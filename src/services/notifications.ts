@@ -1,0 +1,245 @@
+import type {
+  DailyGoals,
+  MealLog,
+  MealReminderConfig,
+  MealType,
+} from '../types';
+import { getSgtClock } from '../db/repository';
+
+export type NudgeMealType = 'breakfast' | 'lunch' | 'dinner';
+
+export interface MealNudgeWindow {
+  startMinutes: number;
+  endMinutes: number;
+  startLabel: string;
+  endLabel: string;
+}
+
+export const MEAL_NUDGE_WINDOWS: Record<NudgeMealType, MealNudgeWindow> = {
+  breakfast: {
+    startMinutes: 6 * 60,
+    endMinutes: 10 * 60 + 30,
+    startLabel: '06:00',
+    endLabel: '10:30',
+  },
+  lunch: {
+    startMinutes: 12 * 60,
+    endMinutes: 14 * 60 + 30,
+    startLabel: '12:00',
+    endLabel: '14:30',
+  },
+  dinner: {
+    startMinutes: 18 * 60,
+    endMinutes: 21 * 60,
+    startLabel: '18:00',
+    endLabel: '21:00',
+  },
+};
+
+export const MEAL_NUDGE_COPY: Record<
+  NudgeMealType,
+  { title: string; message: string }
+> = {
+  breakfast: {
+    title: 'Breakfast time!',
+    message: 'Morning! Snap your kaya toast or kopi-o in 5s ☕',
+  },
+  lunch: {
+    title: 'Lunchtime!',
+    message: 'Lunchtime! Snap your cai fan or chicken rice in 5s 🍗',
+  },
+  dinner: {
+    title: 'Dinner time!',
+    message: 'Dinner time! Snap your zi char or hawker feast in 5s 🍲',
+  },
+};
+
+export const MEAL_NUDGE_CHANNEL_ID = 'meal-reminders';
+
+export function getMealNudgeMessage(mealType: NudgeMealType): string {
+  return MEAL_NUDGE_COPY[mealType].message;
+}
+
+export interface MealNudge {
+  id: string;
+  mealType: NudgeMealType;
+  title: string;
+  message: string;
+  dateKey: string;
+  window: { start: string; end: string };
+}
+
+/**
+ * Returns the contextual in-app nudge banner for the current Singapore time,
+ * or null when outside a meal window or the meal is already logged.
+ */
+export function getCurrentMealNudge(
+  now: Date = new Date(),
+  mealsToday: MealLog[] = [],
+): MealNudge | null {
+  const clock = getSgtClock(now);
+  const order: NudgeMealType[] = ['breakfast', 'lunch', 'dinner'];
+
+  for (const mealType of order) {
+    const window = MEAL_NUDGE_WINDOWS[mealType];
+    if (
+      clock.minutesOfDay < window.startMinutes ||
+      clock.minutesOfDay > window.endMinutes
+    ) {
+      continue;
+    }
+    const alreadyLogged = (mealsToday ?? []).some(
+      (meal) =>
+        meal.mealType === (mealType as MealType) &&
+        (!meal.dateKey || meal.dateKey === clock.dateKey),
+    );
+    if (alreadyLogged) {
+      return null;
+    }
+    const copy = MEAL_NUDGE_COPY[mealType];
+    return {
+      id: `meal-nudge-${mealType}-${clock.dateKey}`,
+      mealType,
+      title: copy.title,
+      message: copy.message,
+      dateKey: clock.dateKey,
+      window: { start: window.startLabel, end: window.endLabel },
+    };
+  }
+  return null;
+}
+
+/* ------------------------ expo-notifications bridge ----------------------- */
+
+type NotificationsModule = typeof import('expo-notifications');
+
+let handlerConfigured = false;
+
+async function loadNotifications(): Promise<NotificationsModule | null> {
+  try {
+    return await import('expo-notifications');
+  } catch {
+    return null;
+  }
+}
+
+export async function configureNotificationHandler(): Promise<void> {
+  if (handlerConfigured) {
+    return;
+  }
+  const Notifications = await loadNotifications();
+  if (!Notifications) {
+    return;
+  }
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+    }),
+  });
+  handlerConfigured = true;
+}
+
+async function cancelMealNudgesWith(Notifications: NotificationsModule): Promise<void> {
+  try {
+    const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+    const ours = scheduled.filter(
+      (request) => request.content?.data?.kind === 'meal_nudge',
+    );
+    await Promise.all(
+      ours.map((request) =>
+        Notifications.cancelScheduledNotificationAsync(request.identifier),
+      ),
+    );
+  } catch {
+    // No scheduled notifications available in this runtime.
+  }
+}
+
+/** Cancels only CalorieKaki meal nudges, leaving any other notifications alone. */
+export async function cancelMealReminders(): Promise<void> {
+  const Notifications = await loadNotifications();
+  if (!Notifications) {
+    return;
+  }
+  await cancelMealNudgesWith(Notifications);
+}
+
+/**
+ * Requests permission (if needed), cancels any previous meal nudges, then
+ * schedules daily breakfast/lunch/dinner nudges from the given goals/reminders.
+ * Returns the newly scheduled notification identifiers.
+ */
+export async function scheduleMealReminders(
+  input: DailyGoals | MealReminderConfig,
+): Promise<string[]> {
+  const reminders: MealReminderConfig =
+    'reminders' in input ? input.reminders : input;
+
+  const Notifications = await loadNotifications();
+  if (!Notifications) {
+    return [];
+  }
+
+  try {
+    await configureNotificationHandler();
+
+    let permission = await Notifications.getPermissionsAsync();
+    if (!permission.granted) {
+      permission = await Notifications.requestPermissionsAsync();
+    }
+    if (!permission.granted) {
+      return [];
+    }
+
+    try {
+      await Notifications.setNotificationChannelAsync(MEAL_NUDGE_CHANNEL_ID, {
+        name: 'Meal reminders',
+        importance: Notifications.AndroidImportance.DEFAULT,
+        sound: 'default',
+      });
+    } catch {
+      // Channel API is Android-only; safe to ignore elsewhere.
+    }
+
+    await cancelMealNudgesWith(Notifications);
+
+    const scheduledIds: string[] = [];
+    const mealTypes: NudgeMealType[] = ['breakfast', 'lunch', 'dinner'];
+    for (const mealType of mealTypes) {
+      const config = reminders[mealType];
+      if (!config?.enabled) {
+        continue;
+      }
+      const hour = Math.min(23, Math.max(0, Math.floor(config.hour)));
+      const minute = Math.min(59, Math.max(0, Math.floor(config.minute)));
+      const id = await Notifications.scheduleNotificationAsync({
+        content: {
+          title: MEAL_NUDGE_COPY[mealType].title,
+          body: MEAL_NUDGE_COPY[mealType].message,
+          sound: 'default',
+          data: { kind: 'meal_nudge', mealType },
+        },
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DAILY,
+          hour,
+          minute,
+          channelId: MEAL_NUDGE_CHANNEL_ID,
+        },
+      });
+      scheduledIds.push(id);
+    }
+    return scheduledIds;
+  } catch {
+    return [];
+  }
+}
+
+/** Cancels and reschedules meal nudges after goals or reminders change. */
+export async function rescheduleMealReminders(
+  input: DailyGoals | MealReminderConfig,
+): Promise<string[]> {
+  return scheduleMealReminders(input);
+}

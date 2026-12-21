@@ -1,0 +1,850 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { Platform } from 'react-native';
+import type { AnalyzerConfig } from '../ai/analyzer';
+import type { ToolDependencies } from '../ai/tools';
+import {
+  addDaysToDateKey,
+  ExpoSqliteRepository,
+  getSgtDateKey,
+  InMemoryRepository,
+  type StorageAdapter,
+} from '../db/repository';
+import { DEFAULT_GOALS, DEFAULT_HABITS } from '../db/schema';
+import { lookupBarcode } from '../services/barcode';
+import {
+  exportAndShareFile,
+  exportBundleToJson,
+  exportMealsToCsv,
+} from '../services/exportData';
+import { getSgFoodStats, lookupChainMenu, searchSgFoodDb } from '../services/foodSearch';
+import { scheduleMealReminders } from '../services/notifications';
+import {
+  clearAllSecureKeys,
+  getDeepseekApiKey,
+  getGeminiApiKey,
+  getMcpApiToken,
+  getPreferredProvider,
+  getSupabaseConfig,
+  getTrialScansUsed,
+  getUserTier,
+  setDeepseekApiKey,
+  setGeminiApiKey,
+  setMcpApiToken,
+  setPreferredProvider,
+  setSupabaseConfig,
+  setTrialScansUsed,
+  setUserTier,
+  type UserTier,
+} from '../services/secureKeys';
+import type {
+  AiProviderMode,
+  DailyGoals,
+  DailySummary,
+  Habit,
+  HabitLog,
+  MealItem,
+  MealLog,
+  MealType,
+  SgFoodItem,
+} from '../types';
+
+export interface ProviderSettingsState {
+  preferredMode: AiProviderMode;
+  geminiKey: string;
+  deepseekKey: string;
+  supabaseUrl: string;
+  supabaseAnonKey: string;
+  mcpToken: string;
+  userTier: UserTier;
+  trialScansUsed: number;
+}
+
+export interface AppContextValue {
+  repo: StorageAdapter;
+  isLoading: boolean;
+  hasOnboarded: boolean;
+  todayDateKey: string;
+  selectedDateKey: string;
+  setSelectedDateKey: (dateKey: string) => void;
+  shiftSelectedDate: (deltaDays: number) => void;
+  todaySummary: DailySummary;
+  goals: DailyGoals;
+  habits: Habit[];
+  habitLogs: HabitLog[];
+  habitStreaks: Record<string, number>;
+  streakDays: number;
+  foodStats: { totalItems: number; hpbCount: number; chainCount: number };
+  providerState: ProviderSettingsState;
+  providerConfig: AnalyzerConfig;
+  toolDeps: ToolDependencies;
+  refreshData: (dateKey?: string) => Promise<void>;
+  saveMeal: (meal: MealLog) => Promise<void>;
+  updateMeal: (meal: MealLog) => Promise<void>;
+  deleteMeal: (id: string) => Promise<void>;
+  loadSampleSgDay: (dateKey?: string) => Promise<void>;
+  saveGoals: (goals: DailyGoals, options?: { syncReminders?: boolean }) => Promise<void>;
+  toggleHabit: (habitId: string, delta?: number) => Promise<void>;
+  addHabit: (input: { name: string; icon: string; targetCount: number; unit: string; color: string }) => Promise<void>;
+  saveProviderSettings: (updates: {
+    preferredMode?: AiProviderMode;
+    geminiKey?: string;
+    deepseekKey?: string;
+    supabaseUrl?: string;
+    supabaseAnonKey?: string;
+    userTier?: UserTier;
+  }) => Promise<void>;
+  generateMcpToken: () => Promise<string>;
+  recordProScanUsed: () => Promise<void>;
+  completeOnboarding: (options?: { mode?: AiProviderMode; geminiKey?: string; goals?: DailyGoals }) => Promise<void>;
+  exportDataJson: () => Promise<string>;
+  exportDataCsv: () => Promise<string>;
+  resetAllLocalData: () => Promise<void>;
+}
+
+const VALID_MODES: readonly AiProviderMode[] = [
+  'gemini_byok',
+  'deepseek_byok',
+  'openrouter_paid',
+  'local_heuristic',
+];
+
+function isAiProviderMode(value: string | null | undefined): value is AiProviderMode {
+  return typeof value === 'string' && (VALID_MODES as readonly string[]).includes(value);
+}
+
+function emptySummary(dateKey: string, goals: DailyGoals): DailySummary {
+  return {
+    dateKey,
+    totalCalories: 0,
+    totalProteinG: 0,
+    totalCarbsG: 0,
+    totalFatG: 0,
+    mealCount: 0,
+    goals,
+    streakDays: 0,
+    meals: [],
+  };
+}
+
+export function generateRandomToken(prefix = 'ck_live_'): string {
+  const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  let out = '';
+  for (let i = 0; i < 32; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return `${prefix}${out}`;
+}
+
+export function round1(val: number): number {
+  return Math.round(val * 10) / 10;
+}
+
+function sgFoodToMealItem(food: SgFoodItem, id: string, uncertaintyPct: number, sourceLabel: string): MealItem {
+  return {
+    id,
+    name: food.name,
+    matchedFoodId: food.id,
+    portionLabel: food.servingDesc || '1 serving',
+    portionMultiplier: 1,
+    grams: Math.round(food.servingGrams || 0),
+    calories: Math.round(food.calories || 0),
+    proteinG: round1(food.proteinG || 0),
+    carbsG: round1(food.carbsG || 0),
+    fatG: round1(food.fatG || 0),
+    fiberG: food.fiberG,
+    sodiumMg: food.sodiumMg,
+    source: food.source,
+    sourceLabel,
+    confidence: Math.max(0.5, Math.min(0.98, 1 - uncertaintyPct / 100)),
+    uncertaintyPct,
+  };
+}
+
+function makeSampleMeal(
+  dateKey: string,
+  sgtTimeHHMM: string,
+  mealType: MealType,
+  title: string,
+  items: MealItem[],
+  notes: string,
+): MealLog {
+  const totalCalories = Math.round(items.reduce((sum, i) => sum + i.calories, 0));
+  const totalProteinG = round1(items.reduce((sum, i) => sum + i.proteinG, 0));
+  const totalCarbsG = round1(items.reduce((sum, i) => sum + i.carbsG, 0));
+  const totalFatG = round1(items.reduce((sum, i) => sum + i.fatG, 0));
+  const weightSum = items.reduce((sum, i) => sum + Math.max(1, i.calories), 0);
+  const uncertaintyPct =
+    weightSum > 0
+      ? Math.round(items.reduce((sum, i) => sum + i.uncertaintyPct * Math.max(1, i.calories), 0) / weightSum)
+      : 6;
+  return {
+    id: `sample-${mealType}-${dateKey}`,
+    loggedAt: `${dateKey}T${sgtTimeHHMM}:00+08:00`,
+    dateKey,
+    mealType,
+    title,
+    notes,
+    totalCalories,
+    totalProteinG,
+    totalCarbsG,
+    totalFatG,
+    uncertaintyPct,
+    aiProvider: 'local_heuristic',
+    aiModel: 'sg-food-db-sample',
+    items,
+  };
+}
+
+function findBestFood(query: string, fallback: SgFoodItem, chain?: string): SgFoodItem {
+  const matches = chain ? lookupChainMenu(chain, query) : searchSgFoodDb(query, 3);
+  return matches[0] ?? fallback;
+}
+
+function buildSampleMealsForDate(dateKey: string): MealLog[] {
+  const kayaToast = findBestFood(
+    'kaya toast',
+    {
+      id: 'sg_chain_yakun_kaya_toast',
+      name: 'Kaya Butter Toast Set (2 Soft Boiled Eggs)',
+      aliases: ['ya kun kaya toast'],
+      category: 'Breakfast',
+      servingDesc: '1 set (4 slices + 2 eggs)',
+      servingGrams: 220,
+      calories: 448,
+      proteinG: 18.2,
+      carbsG: 54.0,
+      fatG: 17.4,
+      source: 'sg_chain',
+      chainName: 'Ya Kun Kaya Toast',
+    },
+    'ya kun',
+  );
+  const kopiOKosong = findBestFood('kopi o kosong', {
+    id: 'hpb_kopi_o_kosong',
+    name: 'Kopi O Kosong',
+    aliases: ['black coffee no sugar'],
+    category: 'Beverage',
+    servingDesc: '1 cup (240 ml)',
+    servingGrams: 240,
+    calories: 5,
+    proteinG: 0.3,
+    carbsG: 0.8,
+    fatG: 0.1,
+    source: 'hpb_sg_foodid',
+  });
+  const chickenRice = findBestFood('roasted chicken rice', {
+    id: 'hpb_chicken_rice_roasted',
+    name: 'Roasted Chicken Rice',
+    aliases: ['chicken rice'],
+    category: 'Hawker · Rice',
+    servingDesc: '1 plate (420 g)',
+    servingGrams: 420,
+    calories: 607,
+    proteinG: 32,
+    carbsG: 74,
+    fatG: 18,
+    source: 'hpb_sg_foodid',
+  });
+  const mcSpicy = findBestFood(
+    'mcspicy',
+    {
+      id: 'sg_chain_mcd_mcspicy',
+      name: 'McSpicy Burger',
+      aliases: ['mcspicy'],
+      category: 'Fast Food',
+      servingDesc: '1 burger (205 g)',
+      servingGrams: 205,
+      calories: 530,
+      proteinG: 26,
+      carbsG: 47,
+      fatG: 27,
+      source: 'sg_chain',
+      chainName: "McDonald's",
+    },
+    'mcd',
+  );
+  const friesMed = findBestFood(
+    'french fries medium',
+    {
+      id: 'sg_chain_mcd_fries_med',
+      name: 'French Fries (Medium)',
+      aliases: ['fries'],
+      category: 'Fast Food',
+      servingDesc: '1 medium (114 g)',
+      servingGrams: 114,
+      calories: 320,
+      proteinG: 4,
+      carbsG: 43,
+      fatG: 15,
+      source: 'sg_chain',
+      chainName: "McDonald's",
+    },
+    'mcd',
+  );
+  const cokeZero = findBestFood(
+    'coca cola zero',
+    {
+      id: 'sg_chain_mcd_coke_zero',
+      name: 'Coca-Cola Zero Sugar (Medium)',
+      aliases: ['coke zero'],
+      category: 'Beverage',
+      servingDesc: '1 cup (400 ml)',
+      servingGrams: 400,
+      calories: 0,
+      proteinG: 0,
+      carbsG: 0,
+      fatG: 0,
+      source: 'sg_chain',
+      chainName: "McDonald's",
+    },
+    'mcd',
+  );
+
+  const breakfastItems: MealItem[] = [
+    sgFoodToMealItem(
+      kayaToast,
+      'sample-bf-1',
+      5,
+      kayaToast.chainName ? `${kayaToast.chainName}` : 'Ya Kun SG',
+    ),
+    sgFoodToMealItem(kopiOKosong, 'sample-bf-2', 6, 'HPB SG'),
+  ];
+
+  const lunchItems: MealItem[] = [
+    sgFoodToMealItem(chickenRice, 'sample-lu-1', 6, 'HPB SG'),
+    sgFoodToMealItem(kopiOKosong, 'sample-lu-2', 6, 'HPB SG'),
+  ];
+
+  const dinnerItems: MealItem[] = [
+    sgFoodToMealItem(mcSpicy, 'sample-di-1', 5, "McDonald's SG"),
+    sgFoodToMealItem(friesMed, 'sample-di-2', 5, "McDonald's SG"),
+    sgFoodToMealItem(cokeZero, 'sample-di-3', 3, "McDonald's SG"),
+  ];
+
+  return [
+    makeSampleMeal(
+      dateKey,
+      '08:25',
+      'breakfast',
+      'Ya Kun Kaya Toast Set + Kopi O Kosong',
+      breakfastItems,
+      'Classic Singapore morning kopitiam fuel.',
+    ),
+    makeSampleMeal(
+      dateKey,
+      '12:40',
+      'lunch',
+      'Roasted Chicken Rice + Kopi O Kosong',
+      lunchItems,
+      'Maxwell hawker centre style, standard plate.',
+    ),
+    makeSampleMeal(
+      dateKey,
+      '19:15',
+      'dinner',
+      'McSpicy Meal (Medium, Coke Zero)',
+      dinnerItems,
+      "Official McDonald's SG nutrition guide.",
+    ),
+  ];
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const repoRef = useRef<StorageAdapter | null>(null);
+  if (!repoRef.current) {
+    repoRef.current =
+      Platform.OS === 'web'
+        ? new InMemoryRepository({ seedDefaults: true })
+        : new ExpoSqliteRepository('caloriekaki.db');
+  }
+
+  const todayDateKey = useMemo(() => getSgtDateKey(), []);
+  const foodStats = useMemo(() => {
+    try {
+      return getSgFoodStats();
+    } catch {
+      return { totalItems: 2782, hpbCount: 2692, chainCount: 90 };
+    }
+  }, []);
+
+  const [selectedDateKey, setSelectedDateKey] = useState<string>(todayDateKey);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [hasOnboarded, setHasOnboarded] = useState<boolean>(true);
+  const [goals, setGoals] = useState<DailyGoals>(DEFAULT_GOALS);
+  const [todaySummary, setTodaySummary] = useState<DailySummary>(() =>
+    emptySummary(todayDateKey, DEFAULT_GOALS),
+  );
+  const [habits, setHabits] = useState<Habit[]>(DEFAULT_HABITS);
+  const [habitLogs, setHabitLogs] = useState<HabitLog[]>([]);
+  const [habitStreaks, setHabitStreaks] = useState<Record<string, number>>({});
+  const [streakDays, setStreakDays] = useState<number>(0);
+  const [providerState, setProviderState] = useState<ProviderSettingsState>({
+    preferredMode: 'local_heuristic',
+    geminiKey: '',
+    deepseekKey: '',
+    supabaseUrl: '',
+    supabaseAnonKey: '',
+    mcpToken: '',
+    userTier: 'byok_free',
+    trialScansUsed: 0,
+  });
+
+  const activeDateRef = useRef(selectedDateKey);
+  activeDateRef.current = selectedDateKey;
+
+  const ensureRepo = useCallback((): StorageAdapter => {
+    return repoRef.current!;
+  }, []);
+
+  const refreshData = useCallback(
+    async (dateKeyOverride?: string) => {
+      const targetDate = dateKeyOverride ?? activeDateRef.current;
+      let repo = ensureRepo();
+
+      try {
+        const [summary, nextGoals, nextHabits, nextLogs, nextStreak] = await Promise.all([
+          repo.getDailySummary(targetDate),
+          repo.getGoals(),
+          repo.listHabits(),
+          repo.getHabitLogsByDate(targetDate),
+          repo.getStreakDays(todayDateKey),
+        ]);
+
+        const streaksEntries = await Promise.all(
+          nextHabits.map(async (habit) => [
+            habit.id,
+            await repo.getHabitStreak(habit.id, todayDateKey),
+          ] as const),
+        );
+
+        setTodaySummary(summary);
+        setGoals(nextGoals);
+        setHabits(nextHabits.filter((h) => !h.archived));
+        setHabitLogs(nextLogs);
+        setHabitStreaks(Object.fromEntries(streaksEntries));
+        setStreakDays(nextStreak);
+      } catch {
+        // Fallback seamlessly to in-memory store if native SQLite is unavailable
+        if (!(repo instanceof InMemoryRepository)) {
+          repo = new InMemoryRepository({ seedDefaults: true });
+          repoRef.current = repo;
+          const [summary, nextGoals, nextHabits, nextLogs] = await Promise.all([
+            repo.getDailySummary(targetDate),
+            repo.getGoals(),
+            repo.listHabits(),
+            repo.getHabitLogsByDate(targetDate),
+          ]);
+          setTodaySummary(summary);
+          setGoals(nextGoals);
+          setHabits(nextHabits.filter((h) => !h.archived));
+          setHabitLogs(nextLogs);
+          setHabitStreaks({});
+          setStreakDays(0);
+        }
+      }
+    },
+    [ensureRepo, todayDateKey],
+  );
+
+  // Initial load: SQLite + Keychain secure settings
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [
+          storedPreferred,
+          geminiKey,
+          deepseekKey,
+          supabaseCfg,
+          mcpToken,
+          userTier,
+          trialScansUsed,
+        ] = await Promise.all([
+          getPreferredProvider(),
+          getGeminiApiKey(),
+          getDeepseekApiKey(),
+          getSupabaseConfig(),
+          getMcpApiToken(),
+          getUserTier(),
+          getTrialScansUsed(),
+        ]);
+
+        if (!cancelled) {
+          const resolvedMode: AiProviderMode = isAiProviderMode(storedPreferred)
+            ? storedPreferred
+            : geminiKey
+              ? 'gemini_byok'
+              : deepseekKey
+                ? 'deepseek_byok'
+                : 'local_heuristic';
+
+          setProviderState({
+            preferredMode: resolvedMode,
+            geminiKey: geminiKey ?? '',
+            deepseekKey: deepseekKey ?? '',
+            supabaseUrl: supabaseCfg.url ?? '',
+            supabaseAnonKey: supabaseCfg.anonKey ?? '',
+            mcpToken: mcpToken ?? '',
+            userTier,
+            trialScansUsed,
+          });
+          setHasOnboarded(storedPreferred !== null);
+        }
+
+        await refreshData(todayDateKey);
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshData, todayDateKey]);
+
+  // Refresh when date changes (after initial load)
+  useEffect(() => {
+    if (!isLoading) {
+      void refreshData(selectedDateKey);
+    }
+  }, [selectedDateKey, isLoading, refreshData]);
+
+  const shiftSelectedDate = useCallback((deltaDays: number) => {
+    setSelectedDateKey((prev) => addDaysToDateKey(prev, deltaDays));
+  }, []);
+
+  const saveMeal = useCallback(
+    async (meal: MealLog) => {
+      await ensureRepo().saveMeal(meal);
+      await refreshData(meal.dateKey);
+      if (meal.dateKey !== activeDateRef.current) {
+        setSelectedDateKey(meal.dateKey);
+      }
+    },
+    [ensureRepo, refreshData],
+  );
+
+  const updateMeal = useCallback(
+    async (meal: MealLog) => {
+      await ensureRepo().updateMeal(meal);
+      await refreshData(activeDateRef.current);
+    },
+    [ensureRepo, refreshData],
+  );
+
+  const deleteMeal = useCallback(
+    async (id: string) => {
+      await ensureRepo().deleteMeal(id);
+      await refreshData(activeDateRef.current);
+    },
+    [ensureRepo, refreshData],
+  );
+
+  const loadSampleSgDay = useCallback(
+    async (dateKeyOverride?: string) => {
+      const targetDate = dateKeyOverride ?? activeDateRef.current;
+      const sampleMeals = buildSampleMealsForDate(targetDate);
+      const repo = ensureRepo();
+      for (const meal of sampleMeals) {
+        await repo.saveMeal(meal);
+      }
+      // Also bump water habit slightly so Habits tab looks alive
+      try {
+        const existingLogs = await repo.getHabitLogsByDate(targetDate);
+        const waterLogged = existingLogs.find((l) => l.habitId === 'habit-water');
+        if (!waterLogged) {
+          await repo.toggleOrIncrementHabit('habit-water', targetDate, 4);
+        }
+        const mealHabitLogged = existingLogs.find((l) => l.habitId === 'habit-meals');
+        if (!mealHabitLogged) {
+          await repo.toggleOrIncrementHabit('habit-meals', targetDate, 3);
+        }
+      } catch {
+        // Ignore if user deleted starter habits
+      }
+      await refreshData(targetDate);
+    },
+    [ensureRepo, refreshData],
+  );
+
+  const saveGoals = useCallback(
+    async (nextGoals: DailyGoals, options?: { syncReminders?: boolean }) => {
+      await ensureRepo().saveGoals(nextGoals);
+      setGoals(nextGoals);
+      if (options?.syncReminders) {
+        void scheduleMealReminders(nextGoals);
+      }
+      await refreshData(activeDateRef.current);
+    },
+    [ensureRepo, refreshData],
+  );
+
+  const toggleHabit = useCallback(
+    async (habitId: string, delta = 1) => {
+      await ensureRepo().toggleOrIncrementHabit(habitId, activeDateRef.current, delta);
+      await refreshData(activeDateRef.current);
+    },
+    [ensureRepo, refreshData],
+  );
+
+  const addHabit = useCallback(
+    async (input: {
+      name: string;
+      icon: string;
+      targetCount: number;
+      unit: string;
+      color: string;
+    }) => {
+      const existing = await ensureRepo().listHabits();
+      const newHabit: Habit = {
+        id: `habit-${Date.now()}`,
+        name: input.name.trim(),
+        icon: input.icon,
+        targetCount: Math.max(1, Math.round(input.targetCount)),
+        unit: input.unit.trim() || 'times',
+        color: input.color,
+        sortOrder: existing.length,
+        archived: false,
+      };
+      await ensureRepo().saveHabit(newHabit);
+      await refreshData(activeDateRef.current);
+    },
+    [ensureRepo, refreshData],
+  );
+
+  const saveProviderSettings = useCallback(
+    async (updates: {
+      preferredMode?: AiProviderMode;
+      geminiKey?: string;
+      deepseekKey?: string;
+      supabaseUrl?: string;
+      supabaseAnonKey?: string;
+      userTier?: UserTier;
+    }) => {
+      const tasks: Promise<void>[] = [];
+      if (updates.preferredMode !== undefined) {
+        tasks.push(setPreferredProvider(updates.preferredMode));
+      }
+      if (updates.geminiKey !== undefined) {
+        tasks.push(setGeminiApiKey(updates.geminiKey));
+      }
+      if (updates.deepseekKey !== undefined) {
+        tasks.push(setDeepseekApiKey(updates.deepseekKey));
+      }
+      if (updates.supabaseUrl !== undefined || updates.supabaseAnonKey !== undefined) {
+        const nextUrl = updates.supabaseUrl ?? providerState.supabaseUrl;
+        const nextAnon = updates.supabaseAnonKey ?? providerState.supabaseAnonKey;
+        tasks.push(setSupabaseConfig(nextUrl, nextAnon));
+      }
+      if (updates.userTier !== undefined) {
+        tasks.push(setUserTier(updates.userTier));
+      }
+      await Promise.all(tasks);
+      setProviderState((prev) => ({
+        ...prev,
+        ...(updates.preferredMode !== undefined ? { preferredMode: updates.preferredMode } : {}),
+        ...(updates.geminiKey !== undefined ? { geminiKey: updates.geminiKey.trim() } : {}),
+        ...(updates.deepseekKey !== undefined ? { deepseekKey: updates.deepseekKey.trim() } : {}),
+        ...(updates.supabaseUrl !== undefined ? { supabaseUrl: updates.supabaseUrl.trim() } : {}),
+        ...(updates.supabaseAnonKey !== undefined
+          ? { supabaseAnonKey: updates.supabaseAnonKey.trim() }
+          : {}),
+        ...(updates.userTier !== undefined ? { userTier: updates.userTier } : {}),
+      }));
+    },
+    [providerState.supabaseAnonKey, providerState.supabaseUrl],
+  );
+
+  const generateMcpToken = useCallback(async () => {
+    const token = generateRandomToken('ck_live_');
+    await setMcpApiToken(token);
+    setProviderState((prev) => ({ ...prev, mcpToken: token }));
+    return token;
+  }, []);
+
+  const recordProScanUsed = useCallback(async () => {
+    const next = providerState.trialScansUsed + 1;
+    await setTrialScansUsed(next);
+    setProviderState((prev) => ({ ...prev, trialScansUsed: next }));
+  }, [providerState.trialScansUsed]);
+
+  const completeOnboarding = useCallback(
+    async (options?: { mode?: AiProviderMode; geminiKey?: string; goals?: DailyGoals }) => {
+      const nextMode: AiProviderMode =
+        options?.mode ?? (options?.geminiKey?.trim() ? 'gemini_byok' : 'local_heuristic');
+      if (options?.goals) {
+        await saveGoals(options.goals, { syncReminders: false });
+      }
+      await saveProviderSettings({
+        preferredMode: nextMode,
+        ...(options?.geminiKey !== undefined ? { geminiKey: options.geminiKey } : {}),
+      });
+      setHasOnboarded(true);
+    },
+    [saveGoals, saveProviderSettings],
+  );
+
+  const exportDataJson = useCallback(async () => {
+    const bundle = await ensureRepo().exportAllData();
+    const json = exportBundleToJson(bundle);
+    const filename = `caloriekaki-backup-${todayDateKey}.json`;
+    return exportAndShareFile(json, filename, 'application/json');
+  }, [ensureRepo, todayDateKey]);
+
+  const exportDataCsv = useCallback(async () => {
+    const bundle = await ensureRepo().exportAllData();
+    const csv = exportMealsToCsv(bundle.meals);
+    const filename = `caloriekaki-meals-${todayDateKey}.csv`;
+    return exportAndShareFile(csv, filename, 'text/csv');
+  }, [ensureRepo, todayDateKey]);
+
+  const resetAllLocalData = useCallback(async () => {
+    const repo = ensureRepo();
+    await repo.wipeAllLocalData();
+    await repo.saveGoals(DEFAULT_GOALS);
+    for (const habit of DEFAULT_HABITS) {
+      await repo.saveHabit(habit);
+    }
+    await clearAllSecureKeys();
+    setProviderState({
+      preferredMode: 'local_heuristic',
+      geminiKey: '',
+      deepseekKey: '',
+      supabaseUrl: '',
+      supabaseAnonKey: '',
+      mcpToken: '',
+      userTier: 'byok_free',
+      trialScansUsed: 0,
+    });
+    setSelectedDateKey(todayDateKey);
+    await refreshData(todayDateKey);
+  }, [ensureRepo, refreshData, todayDateKey]);
+
+  const providerConfig = useMemo<AnalyzerConfig>(() => {
+    const mode = providerState.preferredMode;
+    // Automatically fall back to local_heuristic when the selected BYOK key is missing
+    const effectiveMode: AiProviderMode =
+      mode === 'gemini_byok' && !providerState.geminiKey.trim()
+        ? 'local_heuristic'
+        : mode === 'deepseek_byok' && !providerState.deepseekKey.trim()
+          ? 'local_heuristic'
+          : mode === 'openrouter_paid' && !providerState.supabaseUrl.trim()
+            ? 'local_heuristic'
+            : mode;
+
+    return {
+      mode: effectiveMode,
+      geminiApiKey: providerState.geminiKey.trim() || undefined,
+      deepseekApiKey: providerState.deepseekKey.trim() || undefined,
+      supabaseUrl: providerState.supabaseUrl.trim() || undefined,
+      supabaseAnonKey: providerState.supabaseAnonKey.trim() || undefined,
+    };
+  }, [providerState]);
+
+  const toolDeps = useMemo<ToolDependencies>(
+    () => ({
+      searchSgFoodDb: async (query: string, limit = 10) => searchSgFoodDb(query, limit),
+      lookupChainMenu: async (chainName: string, itemQuery: string) =>
+        lookupChainMenu(chainName, itemQuery),
+      lookupBarcode: async (barcode: string) => {
+        const found = await lookupBarcode(barcode);
+        return found ? [found] : [];
+      },
+      getDailySummary: async (dateKey?: string) =>
+        ensureRepo().getDailySummary(dateKey || activeDateRef.current),
+    }),
+    [ensureRepo],
+  );
+
+  const value = useMemo<AppContextValue>(
+    () => ({
+      repo: ensureRepo(),
+      isLoading,
+      hasOnboarded,
+      todayDateKey,
+      selectedDateKey,
+      setSelectedDateKey,
+      shiftSelectedDate,
+      todaySummary,
+      goals,
+      habits,
+      habitLogs,
+      habitStreaks,
+      streakDays,
+      foodStats,
+      providerState,
+      providerConfig,
+      toolDeps,
+      refreshData,
+      saveMeal,
+      updateMeal,
+      deleteMeal,
+      loadSampleSgDay,
+      saveGoals,
+      toggleHabit,
+      addHabit,
+      saveProviderSettings,
+      generateMcpToken,
+      recordProScanUsed,
+      completeOnboarding,
+      exportDataJson,
+      exportDataCsv,
+      resetAllLocalData,
+    }),
+    [
+      ensureRepo,
+      isLoading,
+      hasOnboarded,
+      todayDateKey,
+      selectedDateKey,
+      shiftSelectedDate,
+      todaySummary,
+      goals,
+      habits,
+      habitLogs,
+      habitStreaks,
+      streakDays,
+      foodStats,
+      providerState,
+      providerConfig,
+      toolDeps,
+      refreshData,
+      saveMeal,
+      updateMeal,
+      deleteMeal,
+      loadSampleSgDay,
+      saveGoals,
+      toggleHabit,
+      addHabit,
+      saveProviderSettings,
+      generateMcpToken,
+      recordProScanUsed,
+      completeOnboarding,
+      exportDataJson,
+      exportDataCsv,
+      resetAllLocalData,
+    ],
+  );
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}
+
+export function useApp(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) {
+    throw new Error('useApp must be used inside <AppProvider>');
+  }
+  return ctx;
+}
