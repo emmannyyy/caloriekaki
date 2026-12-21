@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Image,
@@ -24,6 +24,9 @@ import {
   DumbbellIcon,
   FlameIcon,
   GridIcon,
+  MinusIcon,
+  PlusIcon,
+  RefreshIcon,
   SparklesIcon,
   TargetIcon,
   TrashIcon,
@@ -35,6 +38,7 @@ import { MacroRings, MealCard, UncertaintyBadge } from '../components';
 import { useApp, round1 } from '../context/AppContext';
 import { addDaysToDateKey } from '../db/repository';
 import { getCurrentMealNudge } from '../services/notifications';
+import type { FrequentMealSuggestion } from '../services/frequentMeals';
 import {
   colors,
   mealTypeMeta,
@@ -143,6 +147,12 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
     todayCaloriesBurned,
     strictDay,
     biometrics,
+    weightLogs,
+    adaptiveTdee,
+    logWeight,
+    applyAdaptiveTarget,
+    frequentMeals,
+    quickRelogMeal,
     refreshData,
     loadSampleSgDay,
     toggleHabit,
@@ -153,6 +163,38 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
   const [refreshing, setRefreshing] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
   const [editingMeal, setEditingMeal] = useState<MealLog | null>(null);
+  const [weightDraft, setWeightDraft] = useState<number | null>(null);
+  const [savingWeight, setSavingWeight] = useState(false);
+  const [weightSaved, setWeightSaved] = useState(false);
+  const [applyingTarget, setApplyingTarget] = useState(false);
+  const [reloggingKey, setReloggingKey] = useState<string | null>(null);
+  const [repeatingMeal, setRepeatingMeal] = useState(false);
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current) {
+        clearTimeout(savedTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    setWeightDraft(null);
+  }, [selectedDateKey]);
+
+  const selectedDateWeight = useMemo(
+    () => weightLogs.find((entry) => entry.dateKey === selectedDateKey)?.weightKg ?? null,
+    [weightLogs, selectedDateKey],
+  );
+  const defaultWeightKg = round1(
+    selectedDateWeight ?? adaptiveTdee.latestWeightKg ?? biometrics?.currentWeightKg ?? 70.0,
+  );
+  const displayedWeightKg = weightDraft ?? defaultWeightKg;
+  const weightProgressRatio = Math.min(1, adaptiveTdee.daysLogged / 5);
+  const isTargetApplied =
+    adaptiveTdee.suggestedDailyKcal !== null &&
+    Math.round(goals.caloriesKcal) === Math.round(adaptiveTdee.suggestedDailyKcal);
 
   const isToday = selectedDateKey === todayDateKey;
   const dateLabel = formatFriendlyDate(selectedDateKey, todayDateKey);
@@ -223,6 +265,69 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
     const current = habitLogMap.get(habit.id) ?? 0;
     const delta = habit.targetCount === 1 && current >= 1 ? -1 : 1;
     await toggleHabit(habit.id, delta);
+  };
+
+  const handleStepWeight = (delta: number) => {
+    void Haptics.selectionAsync().catch(() => {});
+    const next = round1(Math.min(400, Math.max(20, displayedWeightKg + delta)));
+    setWeightDraft(next);
+    if (weightSaved) setWeightSaved(false);
+  };
+
+  const handleSaveWeight = async () => {
+    if (savingWeight) return;
+    setSavingWeight(true);
+    try {
+      await logWeight(displayedWeightKg, selectedDateKey);
+      setWeightDraft(null);
+      setWeightSaved(true);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = setTimeout(() => setWeightSaved(false), 1600);
+    } catch (err) {
+      Alert.alert(
+        'Could not save weight',
+        err instanceof Error ? err.message : 'Please enter a valid weight between 20 and 400 kg.',
+      );
+    } finally {
+      setSavingWeight(false);
+    }
+  };
+
+  const handleApplyAdaptiveTarget = async () => {
+    if (applyingTarget || adaptiveTdee.suggestedDailyKcal === null || isTargetApplied) return;
+    setApplyingTarget(true);
+    try {
+      await applyAdaptiveTarget();
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    } finally {
+      setApplyingTarget(false);
+    }
+  };
+
+  const handleQuickRelog = async (suggestion: FrequentMealSuggestion) => {
+    if (reloggingKey) return;
+    setReloggingKey(suggestion.key);
+    try {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      await quickRelogMeal(suggestion);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    } finally {
+      setReloggingKey(null);
+    }
+  };
+
+  const handleRepeatEditingMeal = async () => {
+    if (!editingMeal || repeatingMeal) return;
+    setRepeatingMeal(true);
+    try {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      await quickRelogMeal(editingMeal);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      setEditingMeal(null);
+    } finally {
+      setRepeatingMeal(false);
+    }
   };
 
   const handleSaveEdit = async () => {
@@ -502,6 +607,175 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
           <ChevronRightIcon size={17} color={colors.inkMuted} />
         </Pressable>
 
+        {/* Weight & Adaptive TDEE Card */}
+        <View style={styles.weightCard}>
+          <View style={styles.weightTopRow}>
+            <View style={styles.weightTitleCol}>
+              <Text style={styles.weightCardTitle}>Weight & Adaptive TDEE</Text>
+              <Text style={styles.weightCardSub}>
+                {adaptiveTdee.confidence === 'confident'
+                  ? 'Confident 12d+ estimate'
+                  : adaptiveTdee.confidence === 'emerging'
+                    ? 'Early estimate · improves daily'
+                    : '7-day EMA trend smoothing'}
+              </Text>
+            </View>
+            <View style={styles.weightStatsRow}>
+              <View style={styles.weightStatCell}>
+                <Text style={styles.weightStatLabel}>SCALE</Text>
+                <Text style={styles.weightStatValue}>
+                  {adaptiveTdee.latestWeightKg !== null
+                    ? `${adaptiveTdee.latestWeightKg.toFixed(1)}`
+                    : '—'}
+                  {adaptiveTdee.latestWeightKg !== null ? (
+                    <Text style={styles.weightStatUnit}> kg</Text>
+                  ) : null}
+                </Text>
+              </View>
+              <View style={styles.weightStatDivider} />
+              <View style={styles.weightStatCell}>
+                <Text style={styles.weightStatLabel}>7D TREND</Text>
+                <Text style={[styles.weightStatValue, adaptiveTdee.trendWeightKg !== null && { color: colors.primaryDark }]}>
+                  {adaptiveTdee.trendWeightKg !== null
+                    ? `${adaptiveTdee.trendWeightKg.toFixed(1)}`
+                    : '—'}
+                  {adaptiveTdee.trendWeightKg !== null ? (
+                    <Text style={styles.weightStatUnit}> kg</Text>
+                  ) : null}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          <View style={styles.weightStepperRow}>
+            <View style={styles.weightStepper}>
+              <Pressable
+                onPress={() => handleStepWeight(-0.1)}
+                style={({ pressed }) => [styles.weightStepBtn, pressed && styles.pressedSubtle]}
+                accessibilityRole="button"
+                accessibilityLabel="Decrease weight by 0.1 kg"
+              >
+                <MinusIcon size={13} color={colors.ink} strokeWidth={2.2} />
+                <Text style={styles.weightStepLabel}>0.1</Text>
+              </Pressable>
+
+              <View style={styles.weightValueWrap}>
+                <Text style={styles.weightDraftValue}>{displayedWeightKg.toFixed(1)}</Text>
+                <Text style={styles.weightDraftUnit}>kg</Text>
+              </View>
+
+              <Pressable
+                onPress={() => handleStepWeight(0.1)}
+                style={({ pressed }) => [styles.weightStepBtn, pressed && styles.pressedSubtle]}
+                accessibilityRole="button"
+                accessibilityLabel="Increase weight by 0.1 kg"
+              >
+                <PlusIcon size={13} color={colors.ink} strokeWidth={2.2} />
+                <Text style={styles.weightStepLabel}>0.1</Text>
+              </Pressable>
+            </View>
+
+            <Pressable
+              onPress={() => void handleSaveWeight()}
+              disabled={savingWeight}
+              style={({ pressed }) => [
+                styles.weightSaveBtn,
+                weightSaved && styles.weightSaveBtnDone,
+                pressed && styles.quickPillPressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`Log weight ${displayedWeightKg.toFixed(1)} kg`}
+            >
+              {weightSaved ? (
+                <CheckIcon size={13} color={colors.protein} strokeWidth={2.5} />
+              ) : null}
+              <Text style={[styles.weightSaveBtnText, weightSaved && styles.weightSaveBtnTextDone]}>
+                {savingWeight ? 'Saving…' : weightSaved ? 'Saved' : 'Save'}
+              </Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.tdeeFooter}>
+            {adaptiveTdee.estimatedTdeeKcal === null ? (
+              <View style={styles.tdeeCalibratingBlock}>
+                <View style={styles.tdeeCalibratingTop}>
+                  <Text style={styles.tdeeCalibratingText}>
+                    Calibrating Adaptive TDEE · {Math.min(5, adaptiveTdee.daysLogged)}/5 days
+                  </Text>
+                  <Text style={styles.tdeeCalibratingPct}>
+                    {Math.round(weightProgressRatio * 100)}%
+                  </Text>
+                </View>
+                <View style={styles.tdeeProgressTrack}>
+                  <View
+                    style={[
+                      styles.tdeeProgressFill,
+                      { width: `${Math.max(4, Math.round(weightProgressRatio * 100))}%` },
+                    ]}
+                  />
+                </View>
+                {adaptiveTdee.daysLogged >= 5 && adaptiveTdee.summaryText ? (
+                  <Text style={styles.tdeeHintText} numberOfLines={2}>
+                    {adaptiveTdee.summaryText}
+                  </Text>
+                ) : null}
+              </View>
+            ) : (
+              <View style={styles.tdeeLiveRow}>
+                <View style={styles.tdeeLiveInfo}>
+                  <Text style={styles.tdeeLiveLabel}>
+                    Adaptive TDEE{' '}
+                    <Text style={styles.tdeeLiveValue}>
+                      {adaptiveTdee.estimatedTdeeKcal.toLocaleString('en-SG')} kcal
+                    </Text>
+                  </Text>
+                  <Text style={styles.tdeeLiveMeta} numberOfLines={1}>
+                    {adaptiveTdee.weeklyWeightDeltaKg !== null
+                      ? `${adaptiveTdee.weeklyWeightDeltaKg > 0 ? '+' : ''}${adaptiveTdee.weeklyWeightDeltaKg.toFixed(1)} kg/wk`
+                      : 'Steady trend'}
+                    {adaptiveTdee.suggestedDailyKcal !== null
+                      ? ` · Target ${adaptiveTdee.suggestedDailyKcal.toLocaleString('en-SG')} kcal`
+                      : ''}
+                  </Text>
+                </View>
+                {adaptiveTdee.suggestedDailyKcal !== null && (
+                  <Pressable
+                    onPress={() => void handleApplyAdaptiveTarget()}
+                    disabled={applyingTarget || isTargetApplied}
+                    style={({ pressed }) => [
+                      styles.applyTargetPill,
+                      isTargetApplied && styles.applyTargetPillDone,
+                      pressed && !isTargetApplied && styles.quickPillPressed,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      isTargetApplied
+                        ? 'Adaptive target already applied'
+                        : `Apply adaptive target ${adaptiveTdee.suggestedDailyKcal} kcal`
+                    }
+                  >
+                    {isTargetApplied ? (
+                      <CheckIcon size={12} color={colors.protein} strokeWidth={2.5} />
+                    ) : null}
+                    <Text
+                      style={[
+                        styles.applyTargetText,
+                        isTargetApplied && styles.applyTargetTextDone,
+                      ]}
+                    >
+                      {isTargetApplied
+                        ? 'Applied'
+                        : applyingTarget
+                          ? 'Applying…'
+                          : 'Apply Target'}
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            )}
+          </View>
+        </View>
+
         {/* Compact Daily Habits Quick-Tap Strip */}
         {quickHabits.length > 0 && (
           <View style={styles.sectionBlock}>
@@ -548,6 +822,51 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
                 );
               })}
             </View>
+          </View>
+        )}
+
+        {/* 1-Tap Quick Re-Log Rail */}
+        {frequentMeals.length > 0 && (
+          <View style={styles.relogSection}>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Quick Re-Log</Text>
+              <Text style={styles.sectionMeta}>Last 14d</Text>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.relogRail}
+            >
+              {frequentMeals.map((suggestion) => {
+                const busy = reloggingKey === suggestion.key;
+                return (
+                  <Pressable
+                    key={suggestion.key}
+                    onPress={() => void handleQuickRelog(suggestion)}
+                    disabled={Boolean(reloggingKey)}
+                    style={({ pressed }) => [
+                      styles.relogPill,
+                      busy && styles.relogPillBusy,
+                      pressed && styles.quickPillPressed,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Re-log ${suggestion.title}, ${Math.round(suggestion.totalCalories)} kcal`}
+                  >
+                    <View style={styles.relogPillTextWrap}>
+                      <Text style={styles.relogPillTitle} numberOfLines={1}>
+                        {suggestion.title}
+                      </Text>
+                      <Text style={styles.relogPillKcal}>
+                        {Math.round(suggestion.totalCalories)} kcal
+                      </Text>
+                    </View>
+                    <View style={styles.relogPlusCircle}>
+                      <PlusIcon size={12} color={colors.primaryDark} strokeWidth={2.5} />
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
           </View>
         )}
 
@@ -796,15 +1115,34 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
             </ScrollView>
 
             <View style={styles.modalFooter}>
-              <Pressable
-                onPress={() => void handleSaveEdit()}
-                style={({ pressed }) => [
-                  styles.saveEditBtn,
-                  pressed && styles.sampleBtnPressed,
-                ]}
-              >
-                <Text style={styles.saveEditBtnText}>Save Changes</Text>
-              </Pressable>
+              <View style={styles.modalFooterRow}>
+                <Pressable
+                  onPress={() => void handleRepeatEditingMeal()}
+                  disabled={repeatingMeal}
+                  style={({ pressed }) => [
+                    styles.repeatMealBtn,
+                    pressed && styles.pressedSubtle,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Repeat this meal today"
+                >
+                  <RefreshIcon size={15} color={colors.primaryDark} strokeWidth={2.1} />
+                  <Text style={styles.repeatMealBtnText}>
+                    {repeatingMeal ? 'Adding…' : 'Repeat Today'}
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => void handleSaveEdit()}
+                  style={({ pressed }) => [
+                    styles.saveEditBtn,
+                    styles.saveEditBtnFlex,
+                    pressed && styles.sampleBtnPressed,
+                  ]}
+                >
+                  <Text style={styles.saveEditBtnText}>Save Changes</Text>
+                </Pressable>
+              </View>
             </View>
           </View>
         )}
@@ -1043,6 +1381,286 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     color: colors.inkMuted,
     ...tabularNums,
+  },
+  weightCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    gap: spacing.sm + 2,
+    marginTop: -6,
+    ...shadows.soft,
+  },
+  weightTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  weightTitleCol: {
+    flex: 1,
+    gap: 1,
+  },
+  weightCardTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.ink,
+    letterSpacing: -0.2,
+  },
+  weightCardSub: {
+    fontSize: 11.5,
+    color: colors.inkMuted,
+  },
+  weightStatsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  weightStatCell: {
+    alignItems: 'flex-end',
+    gap: 1,
+  },
+  weightStatDivider: {
+    width: 1,
+    height: 22,
+    backgroundColor: colors.divider,
+  },
+  weightStatLabel: {
+    fontSize: 9,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+    color: colors.inkMuted,
+  },
+  weightStatValue: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.ink,
+    ...tabularNums,
+  },
+  weightStatUnit: {
+    fontSize: 10.5,
+    fontWeight: '500',
+    color: colors.inkMuted,
+  },
+  weightStepperRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  weightStepper: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.surfaceSubtle,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: 6,
+    paddingVertical: 5,
+  },
+  weightStepBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    backgroundColor: colors.surface,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+  },
+  weightStepLabel: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: colors.ink,
+    ...tabularNums,
+  },
+  weightValueWrap: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 3,
+  },
+  weightDraftValue: {
+    fontSize: 15.5,
+    fontWeight: '700',
+    color: colors.ink,
+    letterSpacing: -0.2,
+    ...tabularNums,
+  },
+  weightDraftUnit: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: colors.inkMuted,
+  },
+  weightSaveBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    minWidth: 74,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: radii.md,
+    backgroundColor: colors.primary,
+    ...shadows.button,
+  },
+  weightSaveBtnDone: {
+    backgroundColor: colors.proteinSoft,
+    borderWidth: 1,
+    borderColor: colors.proteinBorder,
+    shadowOpacity: 0,
+    elevation: 0,
+  },
+  weightSaveBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.inkInverse,
+  },
+  weightSaveBtnTextDone: {
+    color: colors.protein,
+  },
+  tdeeFooter: {
+    borderTopWidth: 1,
+    borderTopColor: colors.divider,
+    paddingTop: spacing.sm,
+  },
+  tdeeCalibratingBlock: {
+    gap: 6,
+  },
+  tdeeCalibratingTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  tdeeCalibratingText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.inkSecondary,
+    ...tabularNums,
+  },
+  tdeeCalibratingPct: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: colors.primaryDark,
+    ...tabularNums,
+  },
+  tdeeProgressTrack: {
+    height: 5,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceSubtle,
+    overflow: 'hidden',
+  },
+  tdeeProgressFill: {
+    height: '100%',
+    borderRadius: radii.pill,
+    backgroundColor: colors.primary,
+  },
+  tdeeHintText: {
+    fontSize: 11.5,
+    lineHeight: 16,
+    color: colors.inkMuted,
+  },
+  tdeeLiveRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  tdeeLiveInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  tdeeLiveLabel: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: colors.inkSecondary,
+  },
+  tdeeLiveValue: {
+    fontWeight: '700',
+    color: colors.ink,
+    ...tabularNums,
+  },
+  tdeeLiveMeta: {
+    fontSize: 11.5,
+    color: colors.inkMuted,
+    ...tabularNums,
+  },
+  applyTargetPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radii.pill,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+  },
+  applyTargetPillDone: {
+    backgroundColor: colors.proteinSoft,
+    borderColor: colors.proteinBorder,
+  },
+  applyTargetText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.primaryDark,
+  },
+  applyTargetTextDone: {
+    color: colors.protein,
+  },
+  relogSection: {
+    gap: spacing.sm,
+    marginBottom: -4,
+  },
+  relogRail: {
+    gap: spacing.sm,
+    paddingRight: spacing.xs,
+  },
+  relogPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: colors.surface,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingLeft: 13,
+    paddingRight: 7,
+    paddingVertical: 7,
+    maxWidth: 220,
+    ...shadows.soft,
+  },
+  relogPillBusy: {
+    opacity: 0.6,
+  },
+  relogPillTextWrap: {
+    flexShrink: 1,
+    gap: 1,
+  },
+  relogPillTitle: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: colors.ink,
+    maxWidth: 155,
+  },
+  relogPillKcal: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.inkMuted,
+    ...tabularNums,
+  },
+  relogPlusCircle: {
+    width: 24,
+    height: 24,
+    borderRadius: radii.pill,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   sectionBlock: {
     gap: spacing.sm,
@@ -1363,12 +1981,37 @@ const styles = StyleSheet.create({
     borderTopColor: colors.border,
     backgroundColor: colors.surface,
   },
+  modalFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  repeatMealBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    borderRadius: radii.md,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+  },
+  repeatMealBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.primaryDark,
+  },
   saveEditBtn: {
     backgroundColor: colors.primary,
     borderRadius: radii.md,
     paddingVertical: 14,
     alignItems: 'center',
     ...shadows.button,
+  },
+  saveEditBtnFlex: {
+    flex: 1,
   },
   saveEditBtnText: {
     fontSize: 15.5,

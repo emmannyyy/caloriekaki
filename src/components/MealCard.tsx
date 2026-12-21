@@ -159,7 +159,12 @@ function PlaceholderFoodIcon({ mealType }: { mealType: MealType }) {
   );
 }
 
-export function MealCard({ meal, onPress, onLongPress, style }: MealCardProps) {
+export const MealCard = React.memo(function MealCard({
+  meal,
+  onPress,
+  onLongPress,
+  style,
+}: MealCardProps) {
   const meta = mealTypeMeta[meal.mealType] ?? mealTypeMeta.lunch;
   const timeText = formatSgtTime(meal.loggedAt);
   const { source, sourceLabel } = resolveDominantSource(meal);
@@ -242,7 +247,7 @@ export function MealCard({ meal, onPress, onLongPress, style }: MealCardProps) {
       </View>
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {

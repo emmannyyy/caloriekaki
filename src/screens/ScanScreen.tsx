@@ -84,6 +84,104 @@ const CHAIN_FILTERS = [
 
 const MULTIPLIERS = [0.5, 1, 1.5, 2] as const;
 const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
+const SEARCH_DEBOUNCE_MS = 140;
+const GRAM_STEP = 25;
+
+interface HawkerModifier {
+  id: string;
+  chipLabel: string;
+  itemName: string;
+  calories: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+}
+
+const SG_HAWKER_MODIFIERS: readonly HawkerModifier[] = [
+  {
+    id: 'sg-mod-less-rice',
+    chipLabel: 'Less rice (−120 kcal)',
+    itemName: 'Modifier: Less rice',
+    calories: -120,
+    proteinG: -2,
+    carbsG: -28,
+    fatG: 0,
+  },
+  {
+    id: 'sg-mod-no-skin',
+    chipLabel: 'No skin (−90 kcal)',
+    itemName: 'Modifier: No skin',
+    calories: -90,
+    proteinG: -4,
+    carbsG: 0,
+    fatG: -8,
+  },
+  {
+    id: 'sg-mod-extra-gravy',
+    chipLabel: 'Extra gravy / oil (+110 kcal)',
+    itemName: 'Modifier: Extra gravy / oil',
+    calories: 110,
+    proteinG: 0,
+    carbsG: 5,
+    fatG: 10,
+  },
+  {
+    id: 'sg-mod-less-oil',
+    chipLabel: 'Less oil (−70 kcal)',
+    itemName: 'Modifier: Less oil',
+    calories: -70,
+    proteinG: 0,
+    carbsG: 0,
+    fatG: -8,
+  },
+  {
+    id: 'sg-mod-siu-dai',
+    chipLabel: 'Siu dai (−35 kcal)',
+    itemName: 'Modifier: Siu dai',
+    calories: -35,
+    proteinG: 0,
+    carbsG: -9,
+    fatG: 0,
+  },
+];
+
+function isHawkerModifierItem(item: MealItem): boolean {
+  return Boolean(item.matchedFoodId && item.matchedFoodId.startsWith('sg-mod-'));
+}
+
+function modifierToMealItem(mod: HawkerModifier): MealItem {
+  return {
+    id: `${mod.id}-${Date.now()}`,
+    name: mod.itemName,
+    matchedFoodId: mod.id,
+    portionLabel: 'SG hawker modifier',
+    portionMultiplier: 1,
+    grams: 0,
+    calories: mod.calories,
+    proteinG: mod.proteinG,
+    carbsG: mod.carbsG,
+    fatG: mod.fatG,
+    source: 'user_custom',
+    sourceLabel: 'Modifier',
+    confidence: 0.9,
+    uncertaintyPct: 10,
+  };
+}
+
+function formatSignedDelta(value: number, unit: string): string {
+  const rounded = Math.round(value);
+  if (rounded > 0) return `+${rounded}${unit}`;
+  if (rounded < 0) return `−${Math.abs(rounded)}${unit}`;
+  return `0${unit}`;
+}
+
+function parseMacroInput(raw: string): number | null {
+  const cleaned = raw.trim().replace(',', '.');
+  if (!cleaned) return 0;
+  const num = Number(cleaned);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return num;
+}
 
 function inferDefaultMealType(): MealType {
   const { hour } = getSgtClock();
@@ -137,15 +235,17 @@ function sgFoodToDraftItem(food: SgFoodItem): MealItem {
 }
 
 function recalcDraft(draft: MealDraft): MealDraft {
-  const totalCalories = Math.round(draft.items.reduce((s, i) => s + i.calories, 0));
-  const totalProteinG = round1(draft.items.reduce((s, i) => s + i.proteinG, 0));
-  const totalCarbsG = round1(draft.items.reduce((s, i) => s + i.carbsG, 0));
-  const totalFatG = round1(draft.items.reduce((s, i) => s + i.fatG, 0));
-  const weightSum = draft.items.reduce((s, i) => s + Math.max(1, i.calories), 0);
+  const totalCalories = Math.max(0, Math.round(draft.items.reduce((s, i) => s + i.calories, 0)));
+  const totalProteinG = Math.max(0, round1(draft.items.reduce((s, i) => s + i.proteinG, 0)));
+  const totalCarbsG = Math.max(0, round1(draft.items.reduce((s, i) => s + i.carbsG, 0)));
+  const totalFatG = Math.max(0, round1(draft.items.reduce((s, i) => s + i.fatG, 0)));
+  const nonModItems = draft.items.filter((i) => !isHawkerModifierItem(i));
+  const weightItems = nonModItems.length > 0 ? nonModItems : draft.items;
+  const weightSum = weightItems.reduce((s, i) => s + Math.max(1, i.calories), 0);
   const uncertaintyPct =
     weightSum > 0
       ? Math.round(
-          draft.items.reduce((s, i) => s + i.uncertaintyPct * Math.max(1, i.calories), 0) /
+          weightItems.reduce((s, i) => s + i.uncertaintyPct * Math.max(1, i.calories), 0) /
             weightSum,
         )
       : draft.uncertaintyPct;
@@ -159,17 +259,22 @@ function recalcDraft(draft: MealDraft): MealDraft {
   };
 }
 
-function rescaleItem(item: MealItem, nextMult: number): MealItem {
-  const prev = item.portionMultiplier > 0 ? item.portionMultiplier : 1;
-  const factor = nextMult / prev;
+function rescaleFromBase(base: MealItem, nextMult: number, nextGrams?: number): MealItem {
+  const baseMult = base.portionMultiplier > 0 ? base.portionMultiplier : 1;
+  const factor =
+    nextGrams !== undefined && base.grams > 0 ? nextGrams / base.grams : nextMult / baseMult;
+  const clampedMult = Math.max(0.05, Math.round(baseMult * factor * 100) / 100);
   return {
-    ...item,
-    portionMultiplier: nextMult,
-    grams: Math.round(item.grams * factor),
-    calories: Math.round(item.calories * factor),
-    proteinG: round1(item.proteinG * factor),
-    carbsG: round1(item.carbsG * factor),
-    fatG: round1(item.fatG * factor),
+    ...base,
+    portionMultiplier: clampedMult,
+    grams: nextGrams !== undefined ? nextGrams : Math.round(base.grams * factor),
+    calories: Math.max(0, Math.round(base.calories * factor)),
+    proteinG: Math.max(0, round1(base.proteinG * factor)),
+    carbsG: Math.max(0, round1(base.carbsG * factor)),
+    fatG: Math.max(0, round1(base.fatG * factor)),
+    fiberG: base.fiberG !== undefined ? Math.max(0, round1(base.fiberG * factor)) : undefined,
+    sodiumMg:
+      base.sodiumMg !== undefined ? Math.max(0, Math.round(base.sodiumMg * factor)) : undefined,
   };
 }
 
@@ -190,7 +295,23 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
   const [barcodeBusy, setBarcodeBusy] = useState(false);
   const [barcodeLocked, setBarcodeLocked] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [chainFilter, setChainFilter] = useState('All');
+
+  // Inline custom food form inside SG DB tab
+  const [showCustomFoodForm, setShowCustomFoodForm] = useState(false);
+  const [customName, setCustomName] = useState('');
+  const [customCalories, setCustomCalories] = useState('');
+  const [customProtein, setCustomProtein] = useState('');
+  const [customCarbs, setCustomCarbs] = useState('');
+  const [customFat, setCustomFat] = useState('');
+  const [customGrams, setCustomGrams] = useState('');
+  const [customFormError, setCustomFormError] = useState<string | null>(null);
+
+  // Inline gram editor state inside Review Sheet
+  const [editingGramId, setEditingGramId] = useState<string | null>(null);
+  const [editingGramText, setEditingGramText] = useState('');
+  const itemBaseRef = useRef<Record<string, MealItem>>({});
 
   // Streaming state
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -228,8 +349,26 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       setBarcodeInput('');
       setAnalysisError(null);
       setAddingToReview(false);
+      setShowCustomFoodForm(false);
+      setCustomName('');
+      setCustomCalories('');
+      setCustomProtein('');
+      setCustomCarbs('');
+      setCustomFat('');
+      setCustomGrams('');
+      setCustomFormError(null);
+      setEditingGramId(null);
+      setEditingGramText('');
+      itemBaseRef.current = {};
     }
   }, [visible, initialMode]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   useEffect(() => {
     if (!isAnalyzing) {
@@ -247,7 +386,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
   }, [isAnalyzing, pulseAnim]);
 
   const searchResults = useMemo(() => {
-    const q = searchQuery.trim();
+    const q = debouncedSearchQuery.trim();
     if (chainFilter !== 'All') {
       return lookupChainMenu(chainFilter, q).slice(0, 25);
     }
@@ -255,7 +394,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       return searchSgFoodDb('chicken rice', 12);
     }
     return searchSgFoodDb(q, 25);
-  }, [searchQuery, chainFilter]);
+  }, [debouncedSearchQuery, chainFilter]);
 
   const providerBadge = providerBadgeLabel(providerConfig.mode);
 
@@ -268,6 +407,8 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       setStreamTokens('');
       setPartialDraft(null);
       setFinalDraft(null);
+      setEditingGramId(null);
+      itemBaseRef.current = {};
 
       const handleEvent = (event: StreamEvent) => {
         switch (event.type) {
@@ -425,6 +566,8 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
         aiProvider: 'local_heuristic',
         aiModel: 'open-food-facts-v2',
       });
+      itemBaseRef.current = {};
+      setEditingGramId(null);
       setFinalDraft(draft);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     } catch {
@@ -455,6 +598,8 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       setFinalDraft(next);
       setAddingToReview(false);
     } else {
+      itemBaseRef.current = {};
+      setEditingGramId(null);
       setFinalDraft(
         recalcDraft({
           title: food.name,
@@ -471,6 +616,159 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
         }),
       );
     }
+  };
+
+  const handleRescaleItemMultiplier = (itemId: string, nextMult: number) => {
+    void Haptics.selectionAsync().catch(() => {});
+    setEditingGramId(null);
+    setFinalDraft((prev) => {
+      if (!prev) return null;
+      return recalcDraft({
+        ...prev,
+        items: prev.items.map((i) => {
+          if (i.id !== itemId) return i;
+          if (!itemBaseRef.current[itemId]) {
+            itemBaseRef.current[itemId] = i;
+          }
+          return rescaleFromBase(itemBaseRef.current[itemId], nextMult);
+        }),
+      });
+    });
+  };
+
+  const handleSetItemGrams = (itemId: string, nextGrams: number) => {
+    const clampedGrams = Math.max(1, Math.min(5000, Math.round(nextGrams)));
+    void Haptics.selectionAsync().catch(() => {});
+    setFinalDraft((prev) => {
+      if (!prev) return null;
+      return recalcDraft({
+        ...prev,
+        items: prev.items.map((i) => {
+          if (i.id !== itemId) return i;
+          if (!itemBaseRef.current[itemId]) {
+            itemBaseRef.current[itemId] = i;
+          }
+          const base = itemBaseRef.current[itemId];
+          if (base.grams <= 0) {
+            return { ...i, grams: clampedGrams };
+          }
+          const baseMult = base.portionMultiplier > 0 ? base.portionMultiplier : 1;
+          const nextMult = baseMult * (clampedGrams / base.grams);
+          return rescaleFromBase(base, nextMult, clampedGrams);
+        }),
+      });
+    });
+  };
+
+  const handleCommitGramEdit = (itemId: string) => {
+    if (editingGramId !== itemId) return;
+    const parsed = parseInt(editingGramText.replace(/[^\d]/g, ''), 10);
+    setEditingGramId(null);
+    setEditingGramText('');
+    if (Number.isFinite(parsed) && parsed > 0) {
+      handleSetItemGrams(itemId, parsed);
+    }
+  };
+
+  const handleToggleHawkerModifier = (mod: HawkerModifier) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    setFinalDraft((prev) => {
+      if (!prev) return null;
+      const exists = prev.items.some((i) => i.matchedFoodId === mod.id);
+      const nextItems = exists
+        ? prev.items.filter((i) => i.matchedFoodId !== mod.id)
+        : [...prev.items, modifierToMealItem(mod)];
+      return recalcDraft({
+        ...prev,
+        items: nextItems,
+      });
+    });
+  };
+
+  const resetCustomFoodForm = () => {
+    setCustomName('');
+    setCustomCalories('');
+    setCustomProtein('');
+    setCustomCarbs('');
+    setCustomFat('');
+    setCustomGrams('');
+    setCustomFormError(null);
+  };
+
+  const handleAddCustomFood = () => {
+    const name = customName.trim();
+    if (!name) {
+      setCustomFormError('Enter a food name.');
+      return;
+    }
+    if (!customCalories.trim()) {
+      setCustomFormError('Enter calories (kcal).');
+      return;
+    }
+    const calories = parseMacroInput(customCalories);
+    const proteinG = parseMacroInput(customProtein);
+    const carbsG = parseMacroInput(customCarbs);
+    const fatG = parseMacroInput(customFat);
+    const grams = parseMacroInput(customGrams);
+
+    if (
+      calories === null ||
+      proteinG === null ||
+      carbsG === null ||
+      fatG === null ||
+      grams === null
+    ) {
+      setCustomFormError('Use valid non-negative numbers for calories, macros, and grams.');
+      return;
+    }
+
+    const roundedGrams = Math.round(grams);
+    const newItem: MealItem = {
+      id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      portionLabel: roundedGrams > 0 ? `${roundedGrams}g custom serving` : '1 custom serving',
+      portionMultiplier: 1,
+      grams: roundedGrams,
+      calories: Math.round(calories),
+      proteinG: round1(proteinG),
+      carbsG: round1(carbsG),
+      fatG: round1(fatG),
+      source: 'user_custom',
+      sourceLabel: sourceBadgeMeta.user_custom?.label ?? 'Custom',
+      confidence: 1,
+      uncertaintyPct: 0,
+    };
+
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    if (finalDraft) {
+      setFinalDraft(
+        recalcDraft({
+          ...finalDraft,
+          items: [...finalDraft.items, newItem],
+        }),
+      );
+      setAddingToReview(false);
+    } else {
+      itemBaseRef.current = {};
+      setEditingGramId(null);
+      setFinalDraft(
+        recalcDraft({
+          title: name,
+          mealType: inferDefaultMealType(),
+          items: [newItem],
+          totalCalories: newItem.calories,
+          totalProteinG: newItem.proteinG,
+          totalCarbsG: newItem.carbsG,
+          totalFatG: newItem.fatG,
+          uncertaintyPct: 0,
+          reasoning: 'Custom nutrition entry logged directly from label or manual macros.',
+          aiProvider: 'local_heuristic',
+          aiModel: 'user-custom',
+        }),
+      );
+    }
+    resetCustomFoodForm();
+    setShowCustomFoodForm(false);
   };
 
   const handleSaveDraftToLog = async () => {
@@ -730,11 +1028,62 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                         setPhotoUri(null);
                         setToolChips([]);
                         setStreamTokens('');
+                        setEditingGramId(null);
+                        setEditingGramText('');
+                        itemBaseRef.current = {};
                       }}
                     >
                       <Text style={styles.rescanLink}>Start over</Text>
                     </Pressable>
                   </View>
+                </View>
+
+                {/* 1-Tap SG Hawker Modifiers */}
+                <View style={styles.modifierSection}>
+                  <Text style={styles.fieldLabel}>SG HAWKER MODIFIERS</Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.modifierScroll}
+                  >
+                    {SG_HAWKER_MODIFIERS.map((mod) => {
+                      const active = finalDraft.items.some((i) => i.matchedFoodId === mod.id);
+                      const isCut = mod.calories < 0;
+                      return (
+                        <Pressable
+                          key={mod.id}
+                          onPress={() => handleToggleHawkerModifier(mod)}
+                          style={({ pressed }) => [
+                            styles.modifierChip,
+                            active &&
+                              (isCut ? styles.modifierChipCutActive : styles.modifierChipAddActive),
+                            pressed && styles.pressedSubtle,
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: active }}
+                          accessibilityLabel={mod.chipLabel}
+                        >
+                          {active && (
+                            <CheckIcon
+                              size={12}
+                              color={isCut ? colors.success : colors.primaryDark}
+                            />
+                          )}
+                          <Text
+                            style={[
+                              styles.modifierChipText,
+                              active &&
+                                (isCut
+                                  ? styles.modifierChipCutTextActive
+                                  : styles.modifierChipAddTextActive),
+                            ]}
+                          >
+                            {mod.chipLabel}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
                 </View>
 
                 <View style={styles.itemsHeader}>
@@ -748,79 +1097,181 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                   </Pressable>
                 </View>
 
-                {finalDraft.items.map((item) => (
-                  <View key={item.id} style={styles.itemCard}>
-                    <View style={styles.itemTop}>
-                      <View style={styles.itemInfo}>
-                        <Text style={styles.itemName}>{item.name}</Text>
-                        <Text style={styles.itemServing}>
-                          {item.grams > 0 ? `${Math.round(item.grams)}g · ` : ''}
-                          {item.portionLabel}
+                {finalDraft.items.map((item) => {
+                  const isModifier = isHawkerModifierItem(item);
+                  const isEditingGrams = editingGramId === item.id;
+                  const canAdjustGrams = !isModifier && item.grams > 0;
+                  const isCutMod = isModifier && item.calories < 0;
+                  return (
+                    <View
+                      key={item.id}
+                      style={[styles.itemCard, isModifier && styles.modifierItemCard]}
+                    >
+                      <View style={styles.itemTop}>
+                        <View style={styles.itemInfo}>
+                          <Text style={styles.itemName}>{item.name}</Text>
+                          <Text style={styles.itemServing}>
+                            {item.grams > 0 ? `${Math.round(item.grams)}g · ` : ''}
+                            {item.portionLabel}
+                            {!isModifier && Math.abs(item.portionMultiplier - 1) >= 0.05
+                              ? ` · ${item.portionMultiplier}×`
+                              : ''}
+                          </Text>
+                        </View>
+                        <View style={styles.itemRight}>
+                          <Text
+                            style={[
+                              styles.itemKcal,
+                              isModifier && {
+                                color: isCutMod ? colors.success : colors.primaryDark,
+                              },
+                            ]}
+                          >
+                            {isModifier
+                              ? `${formatSignedDelta(item.calories, ' kcal')}`
+                              : `${Math.round(item.calories)} kcal`}
+                          </Text>
+                          {finalDraft.items.length > 1 && (
+                            <Pressable
+                              onPress={() => {
+                                void Haptics.selectionAsync().catch(() => {});
+                                delete itemBaseRef.current[item.id];
+                                if (editingGramId === item.id) {
+                                  setEditingGramId(null);
+                                  setEditingGramText('');
+                                }
+                                setFinalDraft((prev) => {
+                                  if (!prev) return null;
+                                  return recalcDraft({
+                                    ...prev,
+                                    items: prev.items.filter((i) => i.id !== item.id),
+                                  });
+                                });
+                              }}
+                              hitSlop={8}
+                              accessibilityLabel={`Remove ${item.name}`}
+                            >
+                              <TrashIcon size={15} color={colors.inkMuted} />
+                            </Pressable>
+                          )}
+                        </View>
+                      </View>
+
+                      <View style={styles.itemMetaRow}>
+                        <UncertaintyBadge
+                          source={item.source}
+                          sourceLabel={item.sourceLabel}
+                          uncertaintyPct={item.uncertaintyPct}
+                          showUncertainty={!isModifier}
+                        />
+                        <Text style={styles.itemMacros}>
+                          {isModifier
+                            ? `P ${formatSignedDelta(item.proteinG, 'g')} · C ${formatSignedDelta(item.carbsG, 'g')} · F ${formatSignedDelta(item.fatG, 'g')}`
+                            : `P ${Math.round(item.proteinG)}g · C ${Math.round(item.carbsG)}g · F ${Math.round(item.fatG)}g`}
                         </Text>
                       </View>
-                      <View style={styles.itemRight}>
-                        <Text style={styles.itemKcal}>{Math.round(item.calories)} kcal</Text>
-                        {finalDraft.items.length > 1 && (
-                          <Pressable
-                            onPress={() => {
-                              void Haptics.selectionAsync().catch(() => {});
-                              setFinalDraft((prev) => {
-                                if (!prev) return null;
-                                return recalcDraft({
-                                  ...prev,
-                                  items: prev.items.filter((i) => i.id !== item.id),
-                                });
-                              });
-                            }}
-                            hitSlop={8}
-                          >
-                            <TrashIcon size={15} color={colors.inkMuted} />
-                          </Pressable>
-                        )}
-                      </View>
-                    </View>
 
-                    <View style={styles.itemMetaRow}>
-                      <UncertaintyBadge
-                        source={item.source}
-                        sourceLabel={item.sourceLabel}
-                        uncertaintyPct={item.uncertaintyPct}
-                      />
-                      <Text style={styles.itemMacros}>
-                        P {Math.round(item.proteinG)}g · C {Math.round(item.carbsG)}g · F{' '}
-                        {Math.round(item.fatG)}g
-                      </Text>
-                    </View>
+                      {!isModifier && (
+                        <>
+                          <View style={styles.multiplierRow}>
+                            {MULTIPLIERS.map((m) => {
+                              const active = Math.abs(item.portionMultiplier - m) < 0.05;
+                              return (
+                                <Pressable
+                                  key={m}
+                                  onPress={() => handleRescaleItemMultiplier(item.id, m)}
+                                  style={[styles.multPill, active && styles.multPillActive]}
+                                >
+                                  <Text style={[styles.multText, active && styles.multTextActive]}>
+                                    {m}×
+                                  </Text>
+                                </Pressable>
+                              );
+                            })}
+                          </View>
 
-                    <View style={styles.multiplierRow}>
-                      {MULTIPLIERS.map((m) => {
-                        const active = Math.abs(item.portionMultiplier - m) < 0.05;
-                        return (
-                          <Pressable
-                            key={m}
-                            onPress={() => {
-                              void Haptics.selectionAsync().catch(() => {});
-                              setFinalDraft((prev) => {
-                                if (!prev) return null;
-                                return recalcDraft({
-                                  ...prev,
-                                  items: prev.items.map((i) =>
-                                    i.id === item.id ? rescaleItem(i, m) : i,
-                                  ),
-                                });
-                              });
-                            }}
-                            style={[styles.multPill, active && styles.multPillActive]}
-                          >
-                            <Text style={[styles.multText, active && styles.multTextActive]}>
-                              {m}×
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
+                          {canAdjustGrams && (
+                            <View style={styles.gramControlRow}>
+                              <Text style={styles.gramControlLabel}>Weight</Text>
+                              <View style={styles.gramStepper}>
+                                <Pressable
+                                  onPress={() =>
+                                    handleSetItemGrams(
+                                      item.id,
+                                      Math.max(5, Math.round(item.grams) - GRAM_STEP),
+                                    )
+                                  }
+                                  style={({ pressed }) => [
+                                    styles.gramStepBtn,
+                                    pressed && styles.pressedSubtle,
+                                  ]}
+                                  accessibilityLabel={`Decrease ${item.name} weight by 25 grams`}
+                                >
+                                  <Text style={styles.gramStepText}>−{GRAM_STEP}g</Text>
+                                </Pressable>
+
+                                {isEditingGrams ? (
+                                  <View style={styles.gramInputWrap}>
+                                    <TextInput
+                                      value={editingGramText}
+                                      onChangeText={(t) =>
+                                        setEditingGramText(t.replace(/[^\d]/g, ''))
+                                      }
+                                      keyboardType="number-pad"
+                                      returnKeyType="done"
+                                      autoFocus
+                                      selectTextOnFocus
+                                      maxLength={4}
+                                      onSubmitEditing={() => handleCommitGramEdit(item.id)}
+                                      onBlur={() => handleCommitGramEdit(item.id)}
+                                      style={styles.gramInput}
+                                      accessibilityLabel={`Weight in grams for ${item.name}`}
+                                    />
+                                    <Text style={styles.gramInputSuffix}>g</Text>
+                                  </View>
+                                ) : (
+                                  <Pressable
+                                    onPress={() => {
+                                      void Haptics.selectionAsync().catch(() => {});
+                                      setEditingGramId(item.id);
+                                      setEditingGramText(String(Math.round(item.grams)));
+                                    }}
+                                    style={({ pressed }) => [
+                                      styles.gramValuePill,
+                                      pressed && styles.pressedSubtle,
+                                    ]}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Edit weight in grams for ${item.name}, currently ${Math.round(item.grams)} grams`}
+                                  >
+                                    <Text style={styles.gramValueText}>
+                                      {Math.round(item.grams)}g
+                                    </Text>
+                                  </Pressable>
+                                )}
+
+                                <Pressable
+                                  onPress={() =>
+                                    handleSetItemGrams(
+                                      item.id,
+                                      Math.round(item.grams) + GRAM_STEP,
+                                    )
+                                  }
+                                  style={({ pressed }) => [
+                                    styles.gramStepBtn,
+                                    pressed && styles.pressedSubtle,
+                                  ]}
+                                  accessibilityLabel={`Increase ${item.name} weight by 25 grams`}
+                                >
+                                  <Text style={styles.gramStepText}>+{GRAM_STEP}g</Text>
+                                </Pressable>
+                              </View>
+                            </View>
+                          )}
+                        </>
+                      )}
                     </View>
-                  </View>
-                ))}
+                  );
+                })}
 
                 {finalDraft.reasoning ? (
                   <View style={styles.reasoningBox}>
@@ -1033,7 +1484,13 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                         autoCorrect={false}
                       />
                       {searchQuery.length > 0 && (
-                        <Pressable onPress={() => setSearchQuery('')} hitSlop={8}>
+                        <Pressable
+                          onPress={() => {
+                            setSearchQuery('');
+                            setDebouncedSearchQuery('');
+                          }}
+                          hitSlop={8}
+                        >
                           <XIcon size={16} color={colors.inkMuted} />
                         </Pressable>
                       )}
@@ -1063,9 +1520,148 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                       })}
                     </ScrollView>
 
-                    <Text style={styles.fieldLabel}>
-                      {searchResults.length} MATCHES
-                    </Text>
+                    <View style={styles.searchMetaRow}>
+                      <Text style={styles.fieldLabel}>
+                        {searchQuery !== debouncedSearchQuery
+                          ? `${searchResults.length} MATCHES · UPDATING…`
+                          : `${searchResults.length} MATCHES`}
+                      </Text>
+                      <Pressable
+                        onPress={() => {
+                          void Haptics.selectionAsync().catch(() => {});
+                          setCustomFormError(null);
+                          setShowCustomFoodForm((prev) => !prev);
+                        }}
+                        style={({ pressed }) => [
+                          styles.customFoodToggleBtn,
+                          showCustomFoodForm && styles.customFoodToggleBtnActive,
+                          pressed && styles.pressedSubtle,
+                        ]}
+                        accessibilityRole="button"
+                      >
+                        {showCustomFoodForm ? (
+                          <XIcon size={13} color={colors.inkSecondary} />
+                        ) : (
+                          <PlusIcon size={13} color={colors.primaryDark} />
+                        )}
+                        <Text
+                          style={[
+                            styles.customFoodToggleText,
+                            showCustomFoodForm && styles.customFoodToggleTextActive,
+                          ]}
+                        >
+                          {showCustomFoodForm ? 'Close' : 'Custom Food'}
+                        </Text>
+                      </Pressable>
+                    </View>
+
+                    {showCustomFoodForm && (
+                      <View style={styles.customFoodCard}>
+                        <View style={styles.customFoodHead}>
+                          <Text style={styles.fieldLabel}>CUSTOM FOOD / LABEL QUICK-ADD</Text>
+                          <Text style={styles.customFoodHint}>Home-cooked or shakes</Text>
+                        </View>
+
+                        {customFormError && (
+                          <Text style={styles.customFoodError}>{customFormError}</Text>
+                        )}
+
+                        <View style={styles.customFieldGroup}>
+                          <Text style={styles.customFieldLabel}>Food name</Text>
+                          <TextInput
+                            value={customName}
+                            onChangeText={(t) => {
+                              setCustomName(t);
+                              if (customFormError) setCustomFormError(null);
+                            }}
+                            placeholder="e.g. Whey protein shake or salmon bowl"
+                            placeholderTextColor={colors.inkMuted}
+                            style={styles.customInput}
+                          />
+                        </View>
+
+                        <View style={styles.customRowTwo}>
+                          <View style={[styles.customFieldGroup, styles.flex]}>
+                            <Text style={styles.customFieldLabel}>Calories (kcal) *</Text>
+                            <TextInput
+                              value={customCalories}
+                              onChangeText={(t) => {
+                                setCustomCalories(t);
+                                if (customFormError) setCustomFormError(null);
+                              }}
+                              keyboardType="decimal-pad"
+                              placeholder="e.g. 240"
+                              placeholderTextColor={colors.inkMuted}
+                              style={styles.customInput}
+                            />
+                          </View>
+                          <View style={[styles.customFieldGroup, styles.flex]}>
+                            <Text style={styles.customFieldLabel}>Grams (optional)</Text>
+                            <TextInput
+                              value={customGrams}
+                              onChangeText={setCustomGrams}
+                              keyboardType="decimal-pad"
+                              placeholder="e.g. 300"
+                              placeholderTextColor={colors.inkMuted}
+                              style={styles.customInput}
+                            />
+                          </View>
+                        </View>
+
+                        <View style={styles.customRowThree}>
+                          <View style={[styles.customFieldGroup, styles.flex]}>
+                            <Text style={[styles.customFieldLabel, { color: colors.protein }]}>
+                              Protein (g)
+                            </Text>
+                            <TextInput
+                              value={customProtein}
+                              onChangeText={setCustomProtein}
+                              keyboardType="decimal-pad"
+                              placeholder="0"
+                              placeholderTextColor={colors.inkMuted}
+                              style={styles.customInput}
+                            />
+                          </View>
+                          <View style={[styles.customFieldGroup, styles.flex]}>
+                            <Text style={[styles.customFieldLabel, { color: colors.carbsDark }]}>
+                              Carbs (g)
+                            </Text>
+                            <TextInput
+                              value={customCarbs}
+                              onChangeText={setCustomCarbs}
+                              keyboardType="decimal-pad"
+                              placeholder="0"
+                              placeholderTextColor={colors.inkMuted}
+                              style={styles.customInput}
+                            />
+                          </View>
+                          <View style={[styles.customFieldGroup, styles.flex]}>
+                            <Text style={[styles.customFieldLabel, { color: colors.fatDark }]}>
+                              Fat (g)
+                            </Text>
+                            <TextInput
+                              value={customFat}
+                              onChangeText={setCustomFat}
+                              keyboardType="decimal-pad"
+                              placeholder="0"
+                              placeholderTextColor={colors.inkMuted}
+                              style={styles.customInput}
+                            />
+                          </View>
+                        </View>
+
+                        <Pressable
+                          onPress={handleAddCustomFood}
+                          style={({ pressed }) => [
+                            styles.primaryBtn,
+                            pressed && styles.primaryBtnPressed,
+                          ]}
+                        >
+                          <PlusIcon size={16} color={colors.inkInverse} />
+                          <Text style={styles.primaryBtnText}>Add to Meal</Text>
+                        </Pressable>
+                      </View>
+                    )}
 
                     {searchResults.length === 0 ? (
                       <View style={styles.emptySearch}>
@@ -1817,6 +2413,205 @@ const styles = StyleSheet.create({
   multTextActive: {
     color: colors.primaryDark,
     fontWeight: '700',
+  },
+  modifierSection: {
+    gap: 6,
+  },
+  modifierScroll: {
+    gap: 6,
+    paddingVertical: 2,
+  },
+  modifierChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+  },
+  modifierChipCutActive: {
+    backgroundColor: colors.successSoft,
+    borderColor: colors.successBorder,
+  },
+  modifierChipAddActive: {
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primaryBorder,
+  },
+  modifierChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.inkSecondary,
+    ...tabularNums,
+  },
+  modifierChipCutTextActive: {
+    color: colors.success,
+    fontWeight: '700',
+  },
+  modifierChipAddTextActive: {
+    color: colors.primaryDark,
+    fontWeight: '700',
+  },
+  modifierItemCard: {
+    backgroundColor: colors.surfaceWarm,
+    borderColor: colors.border,
+  },
+  gramControlRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 2,
+  },
+  gramControlLabel: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: colors.inkMuted,
+  },
+  gramStepper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  gramStepBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radii.sm,
+    backgroundColor: colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+  },
+  gramStepText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.inkSecondary,
+    ...tabularNums,
+  },
+  gramValuePill: {
+    minWidth: 68,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radii.sm,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+  },
+  gramValueText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: colors.primaryDark,
+    ...tabularNums,
+  },
+  gramInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    minWidth: 68,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radii.sm,
+    backgroundColor: colors.surface,
+    borderWidth: 1.5,
+    borderColor: colors.primary,
+  },
+  gramInput: {
+    minWidth: 34,
+    padding: 0,
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: colors.ink,
+    textAlign: 'right',
+    ...tabularNums,
+  },
+  gramInputSuffix: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.inkMuted,
+    marginLeft: 1,
+  },
+  searchMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  customFoodToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radii.pill,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+  },
+  customFoodToggleBtnActive: {
+    backgroundColor: colors.surfaceSubtle,
+    borderColor: colors.borderStrong,
+  },
+  customFoodToggleText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.primaryDark,
+  },
+  customFoodToggleTextActive: {
+    color: colors.inkSecondary,
+  },
+  customFoodCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+    padding: spacing.md,
+    gap: spacing.sm,
+    ...shadows.card,
+  },
+  customFoodHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  customFoodHint: {
+    fontSize: 11,
+    fontWeight: '500',
+    color: colors.inkMuted,
+  },
+  customFoodError: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.danger,
+  },
+  customFieldGroup: {
+    gap: 4,
+  },
+  customFieldLabel: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: colors.inkSecondary,
+  },
+  customRowTwo: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  customRowThree: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  customInput: {
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 14,
+    color: colors.ink,
+    ...tabularNums,
   },
   reasoningBox: {
     backgroundColor: colors.surfaceWarm,

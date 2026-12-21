@@ -13,6 +13,7 @@ import type { ToolDependencies } from '../ai/tools';
 import {
   addDaysToDateKey,
   ExpoSqliteRepository,
+  getSgtClock,
   getSgtDateKey,
   InMemoryRepository,
   type StorageAdapter,
@@ -23,6 +24,14 @@ import {
   InMemoryWorkoutRepo,
   type WorkoutRepo,
 } from '../db/workoutRepo';
+import {
+  computeAdaptiveTdee,
+  deleteWeightLog,
+  listWeightLogs,
+  upsertWeightLog,
+  type AdaptiveTdeeEstimate,
+  type WeightLogEntry,
+} from '../services/adaptiveTdee';
 import { lookupBarcode } from '../services/barcode';
 import {
   exportAndShareFile,
@@ -30,6 +39,10 @@ import {
   exportMealsToCsv,
 } from '../services/exportData';
 import { getSgFoodStats, lookupChainMenu, searchSgFoodDb } from '../services/foodSearch';
+import {
+  getFrequentMeals,
+  type FrequentMealSuggestion,
+} from '../services/frequentMeals';
 import { scheduleMealReminders } from '../services/notifications';
 import {
   clearAllSecureKeys,
@@ -138,6 +151,13 @@ export interface AppContextValue {
   openRouterScansUsed: number;
   saveSubscriptionPlan: (plan: SubscriptionPlan) => Promise<void>;
   saveDeveloperByok: (updates: DeveloperByokUpdates) => Promise<void>;
+  /* Adaptive TDEE & Quick Re-Log */
+  weightLogs: WeightLogEntry[];
+  adaptiveTdee: AdaptiveTdeeEstimate;
+  logWeight: (weightKg: number, dateKey?: string) => Promise<void>;
+  applyAdaptiveTarget: () => Promise<void>;
+  frequentMeals: FrequentMealSuggestion[];
+  quickRelogMeal: (mealOrSuggestion: FrequentMealSuggestion | MealLog) => Promise<void>;
   /* Existing actions */
   refreshData: (dateKey?: string) => Promise<void>;
   saveMeal: (meal: MealLog) => Promise<void>;
@@ -476,6 +496,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [openRouterScansUsed, setOpenRouterScansUsedState] = useState<number>(0);
   const [openRouterAnalyzerFields, setOpenRouterAnalyzerFields] =
     useState<OpenRouterByokAnalyzerFields | null>(null);
+  const [weightLogs, setWeightLogs] = useState<WeightLogEntry[]>([]);
+  const [recentMeals, setRecentMeals] = useState<MealLog[]>([]);
 
   const activeDateRef = useRef(selectedDateKey);
   activeDateRef.current = selectedDateKey;
@@ -550,14 +572,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const targetDate = dateKeyOverride ?? activeDateRef.current;
       let repo = ensureRepo();
 
+      const rangeStart = addDaysToDateKey(todayDateKey, -29);
       try {
-        const [summary, nextGoals, nextHabits, nextLogs, nextStreak] = await Promise.all([
-          repo.getDailySummary(targetDate),
-          repo.getGoals(),
-          repo.listHabits(),
-          repo.getHabitLogsByDate(targetDate),
-          repo.getStreakDays(todayDateKey),
-        ]);
+        const [summary, nextGoals, nextHabits, nextLogs, nextStreak, nextRecentMeals] =
+          await Promise.all([
+            repo.getDailySummary(targetDate),
+            repo.getGoals(),
+            repo.listHabits(),
+            repo.getHabitLogsByDate(targetDate),
+            repo.getStreakDays(todayDateKey),
+            repo.getMealsRange(rangeStart, todayDateKey),
+          ]);
 
         const streaksEntries = await Promise.all(
           nextHabits.map(async (habit) => [
@@ -572,16 +597,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setHabitLogs(nextLogs);
         setHabitStreaks(Object.fromEntries(streaksEntries));
         setStreakDays(nextStreak);
+        setRecentMeals(nextRecentMeals);
       } catch {
         // Fallback seamlessly to in-memory store if native SQLite is unavailable
         if (!(repo instanceof InMemoryRepository)) {
           repo = new InMemoryRepository({ seedDefaults: true });
           repoRef.current = repo;
-          const [summary, nextGoals, nextHabits, nextLogs] = await Promise.all([
+          const [summary, nextGoals, nextHabits, nextLogs, nextRecentMeals] = await Promise.all([
             repo.getDailySummary(targetDate),
             repo.getGoals(),
             repo.listHabits(),
             repo.getHabitLogsByDate(targetDate),
+            repo.getMealsRange(rangeStart, todayDateKey),
           ]);
           setTodaySummary(summary);
           setGoals(nextGoals);
@@ -589,7 +616,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setHabitLogs(nextLogs);
           setHabitStreaks({});
           setStreakDays(0);
+          setRecentMeals(nextRecentMeals);
         }
+      }
+
+      try {
+        const storedWeights = await listWeightLogs();
+        setWeightLogs(storedWeights);
+      } catch {
+        // Keep existing weight logs if SecureStore is temporarily unavailable
       }
 
       await refreshWorkouts(targetDate);
@@ -851,6 +886,71 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [ensureRepo, refreshData],
   );
 
+  const logWeight = useCallback(async (weightKg: number, dateKey?: string) => {
+    const targetDate = dateKey ?? activeDateRef.current;
+    const next = await upsertWeightLog(weightKg, targetDate);
+    setWeightLogs(next);
+  }, []);
+
+  const quickRelogMeal = useCallback(
+    async (mealOrSuggestion: FrequentMealSuggestion | MealLog) => {
+      const targetDate = activeDateRef.current;
+      const now = new Date();
+      const clock = getSgtClock(now);
+      const pad2 = (n: number) => (n < 10 ? `0${n}` : String(n));
+      const loggedAt =
+        targetDate === todayDateKey
+          ? now.toISOString()
+          : `${targetDate}T${pad2(clock.hour)}:${pad2(clock.minute)}:00+08:00`;
+      const mealId = `relog-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      const isMealLog = 'totalProteinG' in mealOrSuggestion;
+
+      const clonedItems: MealItem[] = (mealOrSuggestion.items ?? []).map((item, idx) => ({
+        ...item,
+        id: `${mealId}-item-${idx}`,
+      }));
+
+      const weightSum = clonedItems.reduce((sum, item) => sum + Math.max(1, item.calories), 0);
+      const fallbackUncertainty = isMealLog ? mealOrSuggestion.uncertaintyPct : 6;
+      const uncertaintyPct =
+        weightSum > 0
+          ? Math.round(
+              clonedItems.reduce(
+                (sum, item) => sum + item.uncertaintyPct * Math.max(1, item.calories),
+                0,
+              ) / weightSum,
+            )
+          : fallbackUncertainty;
+
+      const copy: MealLog = {
+        id: mealId,
+        loggedAt,
+        dateKey: targetDate,
+        mealType: mealOrSuggestion.mealType,
+        title: mealOrSuggestion.title,
+        photoUri: isMealLog ? mealOrSuggestion.photoUri : undefined,
+        notes: isMealLog ? mealOrSuggestion.notes : undefined,
+        totalCalories: Math.round(mealOrSuggestion.totalCalories),
+        totalProteinG: round1(
+          isMealLog ? mealOrSuggestion.totalProteinG : mealOrSuggestion.proteinG,
+        ),
+        totalCarbsG: round1(
+          isMealLog ? mealOrSuggestion.totalCarbsG : mealOrSuggestion.carbsG,
+        ),
+        totalFatG: round1(
+          isMealLog ? mealOrSuggestion.totalFatG : mealOrSuggestion.fatG,
+        ),
+        uncertaintyPct,
+        aiProvider: isMealLog ? mealOrSuggestion.aiProvider : 'local_heuristic',
+        aiModel: isMealLog ? mealOrSuggestion.aiModel : 'quick-relog',
+        items: clonedItems,
+      };
+
+      await saveMeal(copy);
+    },
+    [saveMeal, todayDateKey],
+  );
+
   const toggleHabit = useCallback(
     async (habitId: string, delta = 1) => {
       await ensureRepo().toggleOrIncrementHabit(habitId, activeDateRef.current, delta);
@@ -990,6 +1090,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     }
     await clearAllSecureKeys();
+    try {
+      const existingWeights = await listWeightLogs();
+      for (const entry of existingWeights) {
+        await deleteWeightLog(entry.dateKey);
+      }
+    } catch {
+      // Ignore weight log cleanup failures during reset
+    }
+    setWeightLogs([]);
+    setRecentMeals([]);
     setProviderState({
       preferredMode: 'local_heuristic',
       geminiKey: '',
@@ -1078,6 +1188,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [ensureRepo],
   );
 
+  const frequentMeals = useMemo<FrequentMealSuggestion[]>(() => {
+    const cutoff = addDaysToDateKey(todayDateKey, -13);
+    const last14Days = recentMeals.filter((m) => m.dateKey >= cutoff && m.dateKey <= todayDateKey);
+    return getFrequentMeals(last14Days, 6);
+  }, [recentMeals, todayDateKey]);
+
+  const adaptiveTdee = useMemo<AdaptiveTdeeEstimate>(() => {
+    const baselineTdeeKcal =
+      biometrics?.tdeeKcal && biometrics.tdeeKcal > 0
+        ? biometrics.tdeeKcal
+        : goals.caloriesKcal +
+          (goals.goalMode === 'cut' ? 400 : goals.goalMode === 'bulk' ? -300 : 0);
+    const targetWeeklyRateKg = biometrics
+      ? biometrics.weeklyRateKg
+      : goals.goalMode === 'cut'
+        ? -0.5
+        : goals.goalMode === 'bulk'
+          ? 0.25
+          : 0;
+    const dailyIntakes = recentMeals.map((m) => ({
+      dateKey: m.dateKey,
+      calories: m.totalCalories,
+    }));
+    return computeAdaptiveTdee({
+      weights: weightLogs,
+      dailyIntakes,
+      baselineTdeeKcal,
+      targetWeeklyRateKg,
+    });
+  }, [biometrics, goals.caloriesKcal, goals.goalMode, recentMeals, weightLogs]);
+
+  const applyAdaptiveTarget = useCallback(async () => {
+    const target = adaptiveTdee.suggestedDailyKcal;
+    if (target === null || !Number.isFinite(target)) return;
+    await saveGoals({ ...goals, caloriesKcal: Math.round(target) });
+  }, [adaptiveTdee.suggestedDailyKcal, goals, saveGoals]);
+
   const value = useMemo<AppContextValue>(
     () => ({
       repo: ensureRepo(),
@@ -1116,6 +1263,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       openRouterScansUsed,
       saveSubscriptionPlan,
       saveDeveloperByok,
+      weightLogs,
+      adaptiveTdee,
+      logWeight,
+      applyAdaptiveTarget,
+      frequentMeals,
+      quickRelogMeal,
       refreshData,
       saveMeal,
       updateMeal,
@@ -1168,6 +1321,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       openRouterScansUsed,
       saveSubscriptionPlan,
       saveDeveloperByok,
+      weightLogs,
+      adaptiveTdee,
+      logWeight,
+      applyAdaptiveTarget,
+      frequentMeals,
+      quickRelogMeal,
       refreshData,
       saveMeal,
       updateMeal,

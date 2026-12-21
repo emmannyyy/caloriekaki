@@ -107,7 +107,7 @@ function MacroProgressBar({ label, currentG, goalG, color, trackColor }: MacroBa
   );
 }
 
-export function MacroRings({
+export const MacroRings = React.memo(function MacroRings({
   caloriesEaten,
   caloriesGoal,
   proteinG,
@@ -334,7 +334,7 @@ export function MacroRings({
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {

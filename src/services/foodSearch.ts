@@ -23,6 +23,7 @@ const CHAIN_ALIASES: Record<string, string[]> = {
   'hawker kopitiam': ['hawker', 'kopitiam', 'coffee shop', 'coffeeshop', 'hawker centre', 'hawker center'],
 };
 
+// Built lazily on first query (see ensureIndex) so importing this module is free.
 const CHAIN_GROUP_TOKENS = new Map<string, string[]>();
 
 const PHRASE_REPLACEMENTS: Array<[RegExp, string]> = [
@@ -53,6 +54,7 @@ function tokenize(normalized: string): string[] {
 }
 
 function initChainGroupTokens(): void {
+  if (CHAIN_GROUP_TOKENS.size > 0) return;
   for (const [canonical, aliases] of Object.entries(CHAIN_ALIASES)) {
     const tokens = new Set<string>();
     const addText = (value: string) => {
@@ -91,8 +93,6 @@ function normalizeChainKey(chainName: string): string {
   }
   return norm;
 }
-
-initChainGroupTokens();
 
 interface EntryToken {
   token: string;
@@ -170,15 +170,54 @@ function buildEntry(item: SgFoodItem, index: number): SearchEntry {
   };
 }
 
-const ENTRIES: SearchEntry[] = ALL_ITEMS.map((item, index) => buildEntry(item, index));
-const ID_MAP = new Map<string, SgFoodItem>(ALL_ITEMS.map((item) => [item.id, item]));
-
-// Fuzzy vocabulary (names, aliases, categories, chain tokens).
-const VOCABULARY_SET = new Set<string>();
-for (const entry of ENTRIES) {
-  for (const token of entry.tokens) VOCABULARY_SET.add(token.token);
+/**
+ * Lazily-built search index. Nothing here runs at import time: the first
+ * query (or lookup) pays the one-off build cost, later queries reuse it.
+ */
+interface SearchIndex {
+  /** INDEXED_ITEMS: one pre-tokenised entry per bundled food item. */
+  entries: SearchEntry[];
+  /** token -> sorted entry indices containing that exact token (name/alias/meta). */
+  invertedIndex: Map<string, number[]>;
+  /** first-3-chars -> vocabulary tokens starting with them (prefix lookups). */
+  prefixIndex: Map<string, string[]>;
+  /** Fuzzy vocabulary (names, aliases, categories, chain tokens). */
+  vocabulary: string[];
 }
-const VOCABULARY = [...VOCABULARY_SET];
+
+let SEARCH_INDEX: SearchIndex | null = null;
+let ID_MAP: Map<string, SgFoodItem> | null = null;
+
+function ensureIndex(): SearchIndex {
+  if (SEARCH_INDEX) return SEARCH_INDEX;
+  initChainGroupTokens();
+  const entries = ALL_ITEMS.map((item, index) => buildEntry(item, index));
+  const invertedIndex = new Map<string, number[]>();
+  for (const entry of entries) {
+    for (const { token } of entry.tokens) {
+      const posting = invertedIndex.get(token);
+      if (posting) posting.push(entry.index);
+      else invertedIndex.set(token, [entry.index]);
+    }
+  }
+  const vocabulary = [...invertedIndex.keys()];
+  const prefixIndex = new Map<string, string[]>();
+  for (const token of vocabulary) {
+    if (token.length < 3) continue;
+    const prefix = token.slice(0, 3);
+    const bucket = prefixIndex.get(prefix);
+    if (bucket) bucket.push(token);
+    else prefixIndex.set(prefix, [token]);
+  }
+  SEARCH_INDEX = { entries, invertedIndex, prefixIndex, vocabulary };
+  return SEARCH_INDEX;
+}
+
+/** True once the lazy search index has been built (false right after import). */
+export function isFoodSearchIndexBuilt(): boolean {
+  return SEARCH_INDEX !== null;
+}
+
 const FUZZY_CACHE = new Map<string, Map<string, number>>();
 
 function editDistance(a: string, b: string): number {
@@ -211,7 +250,7 @@ function getFuzzyMatches(token: string): Map<string, number> {
   if (cached) return cached;
   const result = new Map<string, number>();
   const maxDistance = token.length >= 7 ? 2 : 1;
-  for (const candidate of VOCABULARY) {
+  for (const candidate of ensureIndex().vocabulary) {
     if (candidate === token) continue;
     if (Math.abs(candidate.length - token.length) > maxDistance) continue;
     const distance = editDistance(token, candidate);
@@ -335,29 +374,59 @@ function scoreEntry(entry: SearchEntry, normQuery: string, queryTokens: string[]
 }
 
 function resolveScope(chainFilter?: string): SearchEntry[] {
-  if (!chainFilter || !chainFilter.trim()) return ENTRIES;
+  const { entries } = ensureIndex();
+  if (!chainFilter || !chainFilter.trim()) return entries;
   const chainKey = normalizeChainKey(chainFilter);
   if (!chainKey) return [];
-  return ENTRIES.filter((entry) => entry.chainKey === chainKey);
+  return entries.filter((entry) => entry.chainKey === chainKey);
 }
 
 /**
- * Search the bundled SG food database (HPB SG FoodID + published SG chains).
- * Handles token matching, aliases, Singlish modifiers (peng/siu dai/kosong),
- * and typo-tolerant fuzzy token matching.
+ * Candidate generation from the inverted token + 3-char prefix index.
+ * For every query token we pull the postings of (a) the exact token,
+ * (b) vocabulary tokens sharing the 3-char prefix that scoreEntry would treat
+ * as a prefix match, and (c) its typo neighbours (edit distance, cached).
+ * That mirrors every way scoreEntry can give a non-zero score, so the
+ * candidate set is a complete superset of the entries a full scan would rank.
  */
-export function searchSgFoodDb(query: string, limit = 20, chainFilter?: string): SgFoodItem[] {
-  if (typeof query !== 'string') return [];
-  const normQuery = normalizeText(query);
-  if (!normQuery) return [];
-  const queryTokens = tokenize(normQuery);
-  if (queryTokens.length === 0) return [];
+function collectCandidates(queryTokens: string[], index: SearchIndex): Set<number> {
+  const candidates = new Set<number>();
+  const addPosting = (token: string) => {
+    const posting = index.invertedIndex.get(token);
+    if (posting) for (const entryIndex of posting) candidates.add(entryIndex);
+  };
+  for (const queryToken of queryTokens) {
+    addPosting(queryToken);
+    if (queryToken.length >= 3) {
+      const bucket = index.prefixIndex.get(queryToken.slice(0, 3));
+      if (bucket) {
+        for (const token of bucket) {
+          if (
+            token.startsWith(queryToken) ||
+            (queryToken.length >= 4 && token.length >= 4 && queryToken.startsWith(token))
+          ) {
+            addPosting(token);
+          }
+        }
+      }
+    }
+    if (queryToken.length >= 4) {
+      for (const token of getFuzzyMatches(queryToken).keys()) addPosting(token);
+    }
+  }
+  return candidates;
+}
 
-  const safeLimit = Number.isFinite(limit) && limit > 0 ? Math.min(Math.floor(limit), 200) : 20;
-  const scope = resolveScope(chainFilter);
-
+function rankEntries(
+  scope: Iterable<SearchEntry>,
+  normQuery: string,
+  queryTokens: string[],
+  limit: number,
+  chainKey: string | null,
+): SgFoodItem[] {
   const scored: Array<{ entry: SearchEntry; score: number }> = [];
   for (const entry of scope) {
+    if (chainKey !== null && entry.chainKey !== chainKey) continue;
     const score = scoreEntry(entry, normQuery, queryTokens);
     if (score > 0) scored.push({ entry, score });
   }
@@ -368,7 +437,95 @@ export function searchSgFoodDb(query: string, limit = 20, chainFilter?: string):
     return a.entry.normName.length - b.entry.normName.length;
   });
 
-  return scored.slice(0, safeLimit).map(({ entry }) => entry.item);
+  return scored.slice(0, limit).map(({ entry }) => entry.item);
+}
+
+// Bounded LRU cache of query results (Map keeps insertion order).
+const QUERY_CACHE_MAX = 128;
+const QUERY_CACHE = new Map<string, SgFoodItem[]>();
+
+/** Drop all cached query results (tests / benchmarks). */
+export function clearFoodSearchCache(): void {
+  QUERY_CACHE.clear();
+}
+
+function cacheGet(key: string): SgFoodItem[] | undefined {
+  const hit = QUERY_CACHE.get(key);
+  if (hit === undefined) return undefined;
+  QUERY_CACHE.delete(key);
+  QUERY_CACHE.set(key, hit);
+  return hit;
+}
+
+function cacheSet(key: string, value: SgFoodItem[]): void {
+  if (QUERY_CACHE.has(key)) QUERY_CACHE.delete(key);
+  else if (QUERY_CACHE.size >= QUERY_CACHE_MAX) {
+    const oldest = QUERY_CACHE.keys().next();
+    if (!oldest.done) QUERY_CACHE.delete(oldest.value);
+  }
+  QUERY_CACHE.set(key, value);
+}
+
+function prepareQuery(query: unknown, limit: number): { normQuery: string; queryTokens: string[]; safeLimit: number } | null {
+  if (typeof query !== 'string') return null;
+  const normQuery = normalizeText(query);
+  if (!normQuery) return null;
+  const queryTokens = tokenize(normQuery);
+  if (queryTokens.length === 0) return null;
+  const safeLimit = Number.isFinite(limit) && limit > 0 ? Math.min(Math.floor(limit), 200) : 20;
+  return { normQuery, queryTokens, safeLimit };
+}
+
+/**
+ * Search the bundled SG food database (HPB SG FoodID + published SG chains).
+ * Handles token matching, aliases, Singlish modifiers (peng/siu dai/kosong),
+ * and typo-tolerant fuzzy token matching.
+ *
+ * Only the entries reachable through the inverted token / prefix / typo index
+ * are scored; results are cached in a 128-entry LRU.
+ */
+export function searchSgFoodDb(query: string, limit = 20, chainFilter?: string): SgFoodItem[] {
+  const prepared = prepareQuery(query, limit);
+  if (!prepared) return [];
+  const { normQuery, queryTokens, safeLimit } = prepared;
+
+  const cacheKey = `${normQuery}|${safeLimit}|${chainFilter ?? ''}`;
+  const cached = cacheGet(cacheKey);
+  if (cached) return cached.slice();
+
+  const index = ensureIndex();
+  let chainKey: string | null = null;
+  if (chainFilter && chainFilter.trim()) {
+    chainKey = normalizeChainKey(chainFilter);
+    if (!chainKey) {
+      cacheSet(cacheKey, []);
+      return [];
+    }
+  }
+
+  const candidates = collectCandidates(queryTokens, index);
+  const scope: SearchEntry[] = [];
+  for (const entryIndex of candidates) scope.push(index.entries[entryIndex]);
+  let results = rankEntries(scope, normQuery, queryTokens, safeLimit, chainKey);
+
+  // Safety net: the candidate set is already complete by construction, but if
+  // it somehow yields nothing, fall back to the full fuzzy scan.
+  if (results.length === 0 && candidates.size < index.entries.length) {
+    results = rankEntries(index.entries, normQuery, queryTokens, safeLimit, chainKey);
+  }
+
+  cacheSet(cacheKey, results);
+  return results.slice();
+}
+
+/**
+ * Reference implementation: scores every item (no inverted index, no cache).
+ * Used by tests/benchmarks to prove the indexed path returns identical results.
+ */
+export function searchSgFoodDbExhaustive(query: string, limit = 20, chainFilter?: string): SgFoodItem[] {
+  const prepared = prepareQuery(query, limit);
+  if (!prepared) return [];
+  return rankEntries(resolveScope(chainFilter), prepared.normQuery, prepared.queryTokens, prepared.safeLimit, null);
 }
 
 /**
@@ -388,6 +545,7 @@ export function lookupChainMenu(chainName: string, itemQuery: string): SgFoodIte
 
 export function getFoodById(id: string): SgFoodItem | undefined {
   if (typeof id !== 'string') return undefined;
+  if (!ID_MAP) ID_MAP = new Map<string, SgFoodItem>(ALL_ITEMS.map((item) => [item.id, item]));
   return ID_MAP.get(id.trim());
 }
 
