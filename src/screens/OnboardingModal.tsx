@@ -1,10 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
   Easing,
   KeyboardAvoidingView,
-  Linking,
   Modal,
   Platform,
   Pressable,
@@ -14,26 +13,34 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import * as Haptics from 'expo-haptics';
+import Svg, { Circle, Line, Path } from 'react-native-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
-  BrandBowlMark,
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  DatabaseIcon,
   DumbbellIcon,
-  ExternalLinkIcon,
   FlameIcon,
-  KeyIcon,
   MinusIcon,
   PlusIcon,
   ShieldIcon,
   SparklesIcon,
   TargetIcon,
+  UtensilsIcon,
+  XIcon,
 } from '../components/AppIcons';
+import { KakiMascot } from '../components/KakiMascot';
 import { useApp } from '../context/AppContext';
-import { testGeminiApiKey } from '../services/secureKeys';
+import {
+  buildFallbackOnboardingPlan,
+  generateAiOnboardingPlan,
+  type PersonalizedAiPlan,
+} from '../services/cloudSession';
+import {
+  playGoalComplete,
+  playStreakEvolve,
+  playTap,
+} from '../services/feedback';
 import { colors, radii, shadows, spacing, tabularNums } from '../theme/tokens';
 import type {
   ActivityLevel,
@@ -49,15 +56,21 @@ export interface OnboardingModalProps {
 }
 
 type OnboardingStep = 0 | 1 | 2 | 3 | 4 | 5 | 6;
-type ByokProvider = 'gemini' | 'openrouter';
-type PlanBilling = 'annual' | 'monthly';
 
 const TOTAL_PROGRESS_STEPS = 6;
 
+const ANALYSIS_STEPS = [
+  'Estimating your daily energy burn...',
+  'Balancing protein & carbs for your training...',
+  'Crafting your Singapore meal & workout strategy...',
+] as const;
+
+const MIN_ANALYSIS_MS = 2500;
+
 const SEX_OPTIONS: Array<{ id: BiologicalSex; label: string; hint: string }> = [
-  { id: 'male', label: 'Male', hint: 'Standard male BMR constant' },
-  { id: 'female', label: 'Female', hint: 'Standard female BMR constant' },
-  { id: 'unspecified', label: 'Prefer not to say', hint: 'Balanced midpoint estimate' },
+  { id: 'male', label: 'Male', hint: 'Tailors your daily energy baseline' },
+  { id: 'female', label: 'Female', hint: 'Tailors your daily energy baseline' },
+  { id: 'unspecified', label: 'Prefer not to say', hint: 'Uses a balanced midpoint estimate' },
 ];
 
 const GOAL_OPTIONS: Array<{
@@ -69,31 +82,31 @@ const GOAL_OPTIONS: Array<{
   {
     id: 'lose_fat',
     title: 'Lose Fat',
-    desc: 'Sustainable deficit while protecting lean muscle',
+    desc: 'A steady, sustainable pace that keeps you full',
     mode: 'cut',
   },
   {
     id: 'recomp',
-    title: 'Lean Recomp',
-    desc: 'Build strength while gradually trimming body fat',
+    title: 'Tone Up',
+    desc: 'Build strength while gradually leaning out',
     mode: 'maintain',
   },
   {
     id: 'maintain',
     title: 'Maintain',
-    desc: 'Steady daily energy with balanced SG macros',
+    desc: 'Steady daily energy with balanced everyday meals',
     mode: 'maintain',
   },
   {
     id: 'lean_bulk',
-    title: 'Lean Bulk',
-    desc: 'Controlled surplus for clean muscle gain',
+    title: 'Build Muscle',
+    desc: 'A gentle surplus for clean muscle gain',
     mode: 'bulk',
   },
   {
     id: 'race_performance',
     title: 'Race & Hybrid Performance',
-    desc: 'Fuel HYROX, marathons, and high-output blocks',
+    desc: 'Fuel HYROX, marathons, and big training weeks',
     mode: 'maintain',
   },
 ];
@@ -145,12 +158,43 @@ const TRAINING_STYLE_OPTIONS: Array<{ id: TrainingStyle; label: string }> = [
   { id: 'ippt', label: 'SG IPPT' },
 ];
 
-const SCAN_CAP_OPTIONS: Array<{ value: number; label: string }> = [
-  { value: 100, label: '100' },
-  { value: 300, label: '300' },
-  { value: 500, label: '500' },
-  { value: 0, label: '∞' },
-];
+function InfoCircleIcon({
+  size = 14,
+  color = colors.inkMuted,
+  strokeWidth = 2,
+}: {
+  size?: number;
+  color?: string;
+  strokeWidth?: number;
+}) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Circle cx={12} cy={12} r={9} stroke={color} strokeWidth={strokeWidth} />
+      <Line x1={12} y1={11} x2={12} y2={16} stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+      <Circle cx={12} cy={7.6} r={1.1} fill={color} />
+    </Svg>
+  );
+}
+
+function ArrowRightMiniIcon({
+  size = 13,
+  color = colors.protein,
+}: {
+  size?: number;
+  color?: string;
+}) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M5 12H19M13 6L19 12L13 18"
+        stroke={color}
+        strokeWidth={2.4}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
 
 function clamp(val: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, val));
@@ -174,6 +218,40 @@ function formatDateSgt(date: Date): string {
   return `${date.getDate()} ${months[date.getMonth()]} ${date.getFullYear()}`;
 }
 
+function stripAcronymJargon(text: string): string {
+  return text
+    .replace(/\s*\(TDEE\)/gi, '')
+    .replace(/\s*\(BMR\)/gi, '')
+    .replace(/\bTDEE\b/g, 'daily burn')
+    .replace(/\bBMR\b/g, 'resting burn')
+    .replace(/\bMifflin-St Jeor\b/gi, 'our nutrition formula')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function pickTopStrategies(
+  strategies: string[],
+  trainingStyles: TrainingStyle[],
+): string[] {
+  if (strategies.length <= 3) return strategies;
+  const keywords = trainingStyles.map((s) => s.toLowerCase());
+  const trainingIdx = strategies.findIndex((line, i) => {
+    if (i === 0) return false;
+    const lower = line.toLowerCase();
+    return (
+      keywords.some((kw) => lower.includes(kw)) ||
+      lower.includes('training') ||
+      lower.includes('strength') ||
+      lower.includes('session') ||
+      lower.includes('workout')
+    );
+  });
+  if (trainingIdx > 2) {
+    return [strategies[0], strategies[1], strategies[trainingIdx]];
+  }
+  return strategies.slice(0, 3);
+}
+
 function getBmiMeta(bmi: number): {
   label: string;
   dotColor: string;
@@ -183,7 +261,7 @@ function getBmiMeta(bmi: number): {
 } {
   if (bmi < 18.5) {
     return {
-      label: 'Below range · SG HPB',
+      label: 'Below typical range',
       dotColor: colors.fat,
       bgColor: colors.fatSoft,
       textColor: colors.fatDark,
@@ -192,7 +270,7 @@ function getBmiMeta(bmi: number): {
   }
   if (bmi < 23) {
     return {
-      label: 'Healthy range · SG HPB',
+      label: 'Healthy range',
       dotColor: colors.protein,
       bgColor: colors.proteinSoft,
       textColor: colors.protein,
@@ -201,7 +279,7 @@ function getBmiMeta(bmi: number): {
   }
   if (bmi < 27.5) {
     return {
-      label: 'Moderate risk · SG HPB',
+      label: 'Moderate range',
       dotColor: colors.carbs,
       bgColor: colors.carbsSoft,
       textColor: colors.carbsDark,
@@ -209,7 +287,7 @@ function getBmiMeta(bmi: number): {
     };
   }
   return {
-    label: 'Elevated · SG HPB',
+    label: 'Elevated range',
     dotColor: colors.primary,
     bgColor: colors.primarySoft,
     textColor: colors.primaryDark,
@@ -245,8 +323,16 @@ function computeTailoredPlan(params: {
   paceKgPerWeek: number;
   activityLevel: ActivityLevel;
 }): ComputedPlan {
-  const { sex, age, heightCm, currentWeightKg, targetWeightKg, goalType, paceKgPerWeek, activityLevel } =
-    params;
+  const {
+    sex,
+    age,
+    heightCm,
+    currentWeightKg,
+    targetWeightKg,
+    goalType,
+    paceKgPerWeek,
+    activityLevel,
+  } = params;
 
   const base = 10 * currentWeightKg + 6.25 * heightCm - 5 * age;
   const sexOffset = sex === 'male' ? 5 : sex === 'female' ? -161 : -78;
@@ -368,11 +454,12 @@ function computeTailoredPlan(params: {
 export function OnboardingModal({ visible }: OnboardingModalProps) {
   const {
     goals,
+    biometrics,
     saveGoals,
     saveBiometrics,
     saveSubscriptionPlan,
-    saveDeveloperByok,
     saveProviderSettings,
+    ensureAndSyncCloudSession,
     completeOnboarding,
   } = useApp();
 
@@ -381,14 +468,18 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
   // Step 1 — Sex & Age
   const [sex, setSex] = useState<BiologicalSex>('male');
   const [age, setAge] = useState<number>(27);
+  const [ageText, setAgeText] = useState<string>('27');
 
   // Step 2 — Height & Weight
   const [heightCm, setHeightCm] = useState<number>(173);
+  const [heightText, setHeightText] = useState<string>('173');
   const [currentWeightKg, setCurrentWeightKg] = useState<number>(70);
+  const [currentWeightText, setCurrentWeightText] = useState<string>('70.0');
 
   // Step 3 — Goal & Pace
   const [goalType, setGoalType] = useState<FitnessGoalType>('lose_fat');
   const [targetWeightKg, setTargetWeightKg] = useState<number>(65);
+  const [targetWeightText, setTargetWeightText] = useState<string>('65.0');
   const [hasEditedTargetWeight, setHasEditedTargetWeight] = useState<boolean>(false);
   const [paceKgPerWeek, setPaceKgPerWeek] = useState<number>(0.5);
 
@@ -396,17 +487,57 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
   const [activityLevel, setActivityLevel] = useState<ActivityLevel>('moderate');
   const [trainingStyles, setTrainingStyles] = useState<TrainingStyle[]>(['gym', 'running']);
 
-  // Step 6 — Subscription & Developer BYOK drawer
-  const [billing, setBilling] = useState<PlanBilling>('annual');
-  const [showByokDrawer, setShowByokDrawer] = useState<boolean>(false);
-  const [byokProvider, setByokProvider] = useState<ByokProvider>('gemini');
-  const [byokKey, setByokKey] = useState<string>('');
-  const [monthlyScanCap, setMonthlyScanCap] = useState<number>(300);
+  // Step 5 — Animated AI Analysis & Personalized Plan Reveal
+  const [analysisPhase, setAnalysisPhase] = useState<'analyzing' | 'ready'>('analyzing');
+  const [completedAnalysisSteps, setCompletedAnalysisSteps] = useState<number>(0);
+  const [aiPlan, setAiPlan] = useState<PersonalizedAiPlan | null>(null);
+  const [showScienceModal, setShowScienceModal] = useState<boolean>(false);
+
+  // Step 6 — 3-Day Free Trial
   const [saving, setSaving] = useState<boolean>(false);
-  const [byokMsg, setByokMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const progressAnim = useRef(new Animated.Value(0)).current;
+  const analysisBarAnim = useRef(new Animated.Value(0)).current;
+  const revealFadeAnim = useRef(new Animated.Value(0)).current;
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const wasVisibleRef = useRef(false);
+
+  // Hydrate previous biometrics when re-opened to update plan
+  useEffect(() => {
+    if (visible && !wasVisibleRef.current) {
+      setStep(0);
+      setAnalysisPhase('analyzing');
+      setCompletedAnalysisSteps(0);
+      setAiPlan(null);
+      setShowScienceModal(false);
+      if (biometrics) {
+        const nextAge = clamp(Math.round(biometrics.age), 16, 75);
+        const nextHeight = clamp(Math.round(biometrics.heightCm), 130, 230);
+        const nextWeight = clamp(biometrics.currentWeightKg, 35, 220);
+        const nextTarget = clamp(biometrics.targetWeightKg, 35, 220);
+        setSex(biometrics.sex);
+        setAge(nextAge);
+        setAgeText(String(nextAge));
+        setHeightCm(nextHeight);
+        setHeightText(String(nextHeight));
+        setCurrentWeightKg(nextWeight);
+        setCurrentWeightText(nextWeight.toFixed(1));
+        setTargetWeightKg(nextTarget);
+        setTargetWeightText(nextTarget.toFixed(1));
+        setHasEditedTargetWeight(true);
+        setGoalType(biometrics.goalType);
+        setActivityLevel(biometrics.activityLevel);
+        if (Math.abs(biometrics.weeklyRateKg) > 0.01) {
+          const absRate = Math.abs(biometrics.weeklyRateKg);
+          setPaceKgPerWeek(absRate >= 0.62 ? 0.75 : absRate >= 0.37 ? 0.5 : 0.25);
+        }
+        if (Array.isArray(biometrics.trainingStyles) && biometrics.trainingStyles.length > 0) {
+          setTrainingStyles(biometrics.trainingStyles);
+        }
+      }
+    }
+    wasVisibleRef.current = visible;
+  }, [biometrics, visible]);
 
   useEffect(() => {
     Animated.timing(progressAnim, {
@@ -421,6 +552,11 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
   const progressWidth = progressAnim.interpolate({
     inputRange: [0, 1],
     outputRange: ['0%', '100%'],
+  });
+
+  const analysisBarWidth = analysisBarAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['8%', '100%'],
   });
 
   const bmi = useMemo(() => {
@@ -510,34 +646,176 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
     ],
   );
 
+  // Trigger Step 5 animated 3-step AI analysis in parallel with generateAiOnboardingPlan
+  const biometricsRef = useRef<UserBiometrics>(builtBiometrics);
+  biometricsRef.current = builtBiometrics;
+
+  const startStep5Analysis = useCallback(() => {
+    setAnalysisPhase('analyzing');
+    setCompletedAnalysisSteps(0);
+    setAiPlan(null);
+    analysisBarAnim.setValue(0.05);
+    revealFadeAnim.setValue(0);
+
+    Animated.timing(analysisBarAnim, {
+      toValue: 0.94,
+      duration: MIN_ANALYSIS_MS - 150,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  }, [analysisBarAnim, revealFadeAnim]);
+
+  useEffect(() => {
+    if (!visible || step !== 5) return;
+
+    let cancelled = false;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const currentBiometrics = biometricsRef.current;
+
+    startStep5Analysis();
+
+    // Parallel AI plan generation with graceful local fallback
+    const planPromise: Promise<PersonalizedAiPlan> = generateAiOnboardingPlan(currentBiometrics).catch(
+      () => buildFallbackOnboardingPlan(currentBiometrics),
+    );
+
+    const minTimerPromise = new Promise<void>((resolve) => {
+      timers.push(
+        setTimeout(() => {
+          if (!cancelled) setCompletedAnalysisSteps(1);
+        }, 820),
+      );
+      timers.push(
+        setTimeout(() => {
+          if (!cancelled) setCompletedAnalysisSteps(2);
+        }, 1680),
+      );
+      timers.push(
+        setTimeout(() => {
+          if (!cancelled) setCompletedAnalysisSteps(3);
+          resolve();
+        }, MIN_ANALYSIS_MS),
+      );
+    });
+
+    void Promise.all([planPromise, minTimerPromise]).then(([resolvedPlan]) => {
+      if (cancelled) return;
+      Animated.timing(analysisBarAnim, {
+        toValue: 1,
+        duration: 240,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }).start();
+      setAiPlan(resolvedPlan);
+      setCompletedAnalysisSteps(3);
+      timers.push(
+        setTimeout(() => {
+          if (cancelled) return;
+          setAnalysisPhase('ready');
+          playGoalComplete();
+          scrollRef.current?.scrollTo({ y: 0, animated: false });
+          Animated.timing(revealFadeAnim, {
+            toValue: 1,
+            duration: 360,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }).start();
+        }, 260),
+      );
+    });
+
+    return () => {
+      cancelled = true;
+      for (const timer of timers) {
+        clearTimeout(timer);
+      }
+    };
+  }, [analysisBarAnim, revealFadeAnim, startStep5Analysis, step, visible]);
+
+  const activePlanDetails = useMemo(
+    () => aiPlan ?? buildFallbackOnboardingPlan(builtBiometrics),
+    [aiPlan, builtBiometrics],
+  );
+
+  const displayStrategies = useMemo(
+    () => pickTopStrategies(activePlanDetails.dailyStrategy, trainingStyles),
+    [activePlanDetails.dailyStrategy, trainingStyles],
+  );
+
+  const commitAgeText = () => {
+    const parsed = Number.parseInt(ageText.replace(/[^0-9]/g, ''), 10);
+    const next = Number.isFinite(parsed) ? clamp(parsed, 16, 75) : age;
+    setAge(next);
+    setAgeText(String(next));
+  };
+
+  const commitHeightText = () => {
+    const parsed = Number.parseInt(heightText.replace(/[^0-9]/g, ''), 10);
+    const next = Number.isFinite(parsed) ? clamp(parsed, 130, 230) : heightCm;
+    setHeightCm(next);
+    setHeightText(String(next));
+  };
+
+  const commitCurrentWeightText = () => {
+    const parsed = Number.parseFloat(currentWeightText.replace(',', '.'));
+    const next = Number.isFinite(parsed)
+      ? clamp(Math.round(parsed * 10) / 10, 35, 220)
+      : currentWeightKg;
+    setCurrentWeightKg(next);
+    setCurrentWeightText(next.toFixed(1));
+    if (!hasEditedTargetWeight && goalType === 'maintain') {
+      setTargetWeightKg(next);
+      setTargetWeightText(next.toFixed(1));
+    }
+  };
+
+  const commitTargetWeightText = () => {
+    const parsed = Number.parseFloat(targetWeightText.replace(',', '.'));
+    const next = Number.isFinite(parsed)
+      ? clamp(Math.round(parsed * 10) / 10, 35, 220)
+      : targetWeightKg;
+    setHasEditedTargetWeight(true);
+    setTargetWeightKg(next);
+    setTargetWeightText(next.toFixed(1));
+  };
+
   const goNext = () => {
-    void Haptics.selectionAsync().catch(() => {});
+    if (step === 1) commitAgeText();
+    if (step === 2) {
+      commitHeightText();
+      commitCurrentWeightText();
+    }
+    if (step === 3 && goalType !== 'maintain') {
+      commitTargetWeightText();
+    }
+    playTap();
     setStep((prev) => Math.min(6, prev + 1) as OnboardingStep);
   };
 
   const goBack = () => {
-    void Haptics.selectionAsync().catch(() => {});
+    playTap();
     setStep((prev) => Math.max(0, prev - 1) as OnboardingStep);
   };
 
   const handleSelectGoalType = (next: FitnessGoalType) => {
-    void Haptics.selectionAsync().catch(() => {});
+    playTap();
     setGoalType(next);
     if (!hasEditedTargetWeight) {
+      let nextTarget = currentWeightKg;
       if (next === 'lose_fat') {
-        setTargetWeightKg(Math.max(40, Math.round((currentWeightKg - 5) * 2) / 2));
+        nextTarget = Math.max(40, Math.round((currentWeightKg - 5) * 2) / 2);
       } else if (next === 'lean_bulk') {
-        setTargetWeightKg(Math.round((currentWeightKg + 4) * 2) / 2);
+        nextTarget = Math.round((currentWeightKg + 4) * 2) / 2;
       } else if (next === 'recomp') {
-        setTargetWeightKg(Math.max(40, Math.round((currentWeightKg - 1) * 2) / 2));
-      } else {
-        setTargetWeightKg(currentWeightKg);
+        nextTarget = Math.max(40, Math.round((currentWeightKg - 1) * 2) / 2);
       }
+      setTargetWeightKg(nextTarget);
+      setTargetWeightText(nextTarget.toFixed(1));
     }
   };
 
   const handleToggleTrainingStyle = (styleId: TrainingStyle) => {
-    void Haptics.selectionAsync().catch(() => {});
+    playTap();
     setTrainingStyles((prev) =>
       prev.includes(styleId) ? prev.filter((item) => item !== styleId) : [...prev, styleId],
     );
@@ -568,81 +846,38 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
     }
   };
 
+  const handleSkipOnboarding = async () => {
+    playTap();
+    setSaving(true);
+    try {
+      await completeOnboarding({ mode: 'local_heuristic' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleStartTrial = async () => {
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    await persistAndComplete({
-      mode: 'local_heuristic',
-      userTier: 'paid_pro',
-      subscriptionPlan: 'trial',
-    });
+    playStreakEvolve();
+    setSaving(true);
+    try {
+      await ensureAndSyncCloudSession();
+      await persistAndComplete({
+        mode: 'local_heuristic',
+        userTier: 'paid_pro',
+        subscriptionPlan: 'trial',
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleContinueOffline = async () => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    playTap();
     await persistAndComplete({
       mode: 'local_heuristic',
       userTier: 'byok_free',
       subscriptionPlan: 'none',
     });
-  };
-
-  const handleVerifyByok = async () => {
-    const trimmed = byokKey.trim();
-    if (!trimmed) {
-      setByokMsg({ ok: false, text: 'Paste an API key first, or continue with Free Offline DB.' });
-      return;
-    }
-    setSaving(true);
-    setByokMsg(null);
-    try {
-      if (byokProvider === 'gemini') {
-        const res = await testGeminiApiKey(trimmed);
-        if (res.valid) {
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-          await saveBiometrics(builtBiometrics);
-          await saveGoals(builtGoals, { syncReminders: false });
-          await saveSubscriptionPlan('byok_dev');
-          await saveDeveloperByok({
-            developerModeEnabled: true,
-            geminiKey: trimmed,
-          });
-          await completeOnboarding({
-            mode: 'gemini_byok',
-            geminiKey: trimmed,
-            goals: builtGoals,
-          });
-        } else {
-          setByokMsg({
-            ok: false,
-            text: res.error || 'Gemini key check failed. Double-check the key or use offline mode.',
-          });
-        }
-      } else {
-        if (!trimmed.startsWith('sk-or-')) {
-          setByokMsg({
-            ok: false,
-            text: 'OpenRouter keys usually start with sk-or-. Verify and try again.',
-          });
-          return;
-        }
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-        const resolvedCap = monthlyScanCap > 0 ? monthlyScanCap : 99999;
-        await saveBiometrics(builtBiometrics);
-        await saveGoals(builtGoals, { syncReminders: false });
-        await saveSubscriptionPlan('byok_dev');
-        await saveDeveloperByok({
-          developerModeEnabled: true,
-          openRouterKey: trimmed,
-          openRouterMonthlyCap: resolvedCap,
-        });
-        await completeOnboarding({
-          mode: 'openrouter_paid',
-          goals: builtGoals,
-        });
-      }
-    } finally {
-      setSaving(false);
-    }
   };
 
   const goalDeltaLabel =
@@ -651,6 +886,8 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
       : `${plan.dailyDeltaKcal > 0 ? '+' : '−'}${Math.abs(plan.dailyDeltaKcal)} kcal/day`;
 
   const sexLabel = sex === 'male' ? 'Male' : sex === 'female' ? 'Female' : 'Unspecified';
+  const activityMeta =
+    ACTIVITY_OPTIONS.find((a) => a.id === activityLevel) ?? ACTIVITY_OPTIONS[1];
 
   return (
     <Modal visible={visible} animationType="fade" presentationStyle="fullScreen">
@@ -686,7 +923,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
 
             {step === 0 ? (
               <Pressable
-                onPress={() => void handleContinueOffline()}
+                onPress={() => void handleSkipOnboarding()}
                 hitSlop={10}
                 style={({ pressed }) => [styles.skipBtn, pressed && { opacity: 0.6 }]}
               >
@@ -706,34 +943,43 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
             showsVerticalScrollIndicator={false}
           >
             {/* -------------------------------------------------------------- */}
-            {/*  STEP 0 — WELCOME                                              */}
+            {/*  STEP 0 — WELCOME WITH KAKI MASCOT                             */}
             {/* -------------------------------------------------------------- */}
             {step === 0 && (
               <View style={styles.welcomeWrap}>
                 <View style={styles.welcomeHero}>
-                  <View style={styles.brandRingOuter}>
-                    <View style={styles.brandRingInner}>
-                      <BrandBowlMark size={52} bgColor={colors.primary} />
+                  <View style={styles.mascotWelcomeStage}>
+                    <View style={styles.mascotWelcomeHalo}>
+                      <KakiMascot streakDays={0} mood="happy" size={108} />
+                    </View>
+                    <View style={styles.welcomeSpeechPill}>
+                      <Text style={styles.welcomeSpeechText}>
+                        Hi! I&apos;m Kaki — let&apos;s build your plan together.
+                      </Text>
                     </View>
                   </View>
 
                   <Text style={styles.welcomeEyebrow}>CALORIEKAKI · SINGAPORE</Text>
                   <Text style={styles.welcomeTitle}>
-                    Singapore&apos;s smartest calorie &amp; hybrid fitness tracker.
+                    Singapore&apos;s smartest food &amp; fitness companion.
                   </Text>
                   <Text style={styles.welcomeSubtitle}>
-                    Built for hawker lunches, official SG chains, and serious training blocks — fast, calm, and private.
+                    Made for hawker lunches, kopitiam drinks, and real training days — calm, effortless, and private.
                   </Text>
                 </View>
 
                 <View style={styles.valueList}>
                   <View style={styles.valueRow}>
                     <View style={[styles.valueIconBox, { backgroundColor: colors.primarySoft }]}>
-                      <DatabaseIcon size={16} color={colors.primaryDark} />
+                      <UtensilsIcon size={16} color={colors.primaryDark} />
                     </View>
                     <View style={styles.valueTextCol}>
-                      <Text style={styles.valueTitle}>HPB + SG Chains</Text>
-                      <Text style={styles.valueSub}>2,782 verified local dishes offline</Text>
+                      <Text style={styles.valueTitle}>
+                        Verified local hawker &amp; restaurant nutrition
+                      </Text>
+                      <Text style={styles.valueSub}>
+                        2,782 Singapore favourites ready anytime
+                      </Text>
                     </View>
                   </View>
 
@@ -744,8 +990,10 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                       <DumbbellIcon size={16} color={colors.ink} />
                     </View>
                     <View style={styles.valueTextCol}>
-                      <Text style={styles.valueTitle}>Gym / HYROX / BFT / IPPT</Text>
-                      <Text style={styles.valueSub}>Unified strength, cardio &amp; NS scoring</Text>
+                      <Text style={styles.valueTitle}>Strength, running &amp; hybrid training</Text>
+                      <Text style={styles.valueSub}>
+                        Gym, HYROX, BFT, Revel &amp; SG IPPT in one place
+                      </Text>
                     </View>
                   </View>
 
@@ -756,8 +1004,12 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                       <ShieldIcon size={16} color={colors.protein} />
                     </View>
                     <View style={styles.valueTextCol}>
-                      <Text style={styles.valueTitle}>Private On-Device Vault</Text>
-                      <Text style={styles.valueSub}>Local SQLite &amp; Keychain. Your data stays yours.</Text>
+                      <Text style={styles.valueTitle}>
+                        Private progress vault that stays on your phone
+                      </Text>
+                      <Text style={styles.valueSub}>
+                        Your meals, workouts &amp; photos stay yours
+                      </Text>
                     </View>
                   </View>
                 </View>
@@ -770,7 +1022,9 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                     <Text style={styles.primaryBtnText}>Build My Plan</Text>
                     <ChevronRightIcon size={18} color={colors.inkInverse} strokeWidth={2.2} />
                   </Pressable>
-                  <Text style={styles.microFooterNote}>Takes under 45 seconds · No account required</Text>
+                  <Text style={styles.microFooterNote}>
+                    Takes under 45 seconds · No account required
+                  </Text>
                 </View>
               </View>
             )}
@@ -781,10 +1035,10 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
             {step === 1 && (
               <View style={styles.stepWrap}>
                 <View style={styles.stepHeader}>
-                  <Text style={styles.overline}>STEP 1 · METABOLIC BASELINE</Text>
+                  <Text style={styles.overline}>STEP 1 · ABOUT YOU</Text>
                   <Text style={styles.title}>Sex &amp; age</Text>
                   <Text style={styles.subtitle}>
-                    The Mifflin-St Jeor equation uses biological sex and age to estimate your resting basal metabolic rate accurately.
+                    Helps us estimate your daily energy needs accurately.
                   </Text>
                 </View>
 
@@ -797,7 +1051,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                         <Pressable
                           key={opt.id}
                           onPress={() => {
-                            void Haptics.selectionAsync().catch(() => {});
+                            playTap();
                             setSex(opt.id);
                           }}
                           style={({ pressed }) => [
@@ -813,7 +1067,9 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                             <Text style={styles.selectHint}>{opt.hint}</Text>
                           </View>
                           <View style={[styles.radioCircle, active && styles.radioCircleActive]}>
-                            {active && <CheckIcon size={12} color={colors.inkInverse} strokeWidth={3} />}
+                            {active && (
+                              <CheckIcon size={12} color={colors.inkInverse} strokeWidth={3} />
+                            )}
                           </View>
                         </Pressable>
                       );
@@ -826,10 +1082,17 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                   <View style={styles.stepperCard}>
                     <Pressable
                       onPress={() => {
-                        void Haptics.selectionAsync().catch(() => {});
-                        setAge((v) => clamp(v - 1, 16, 75));
+                        playTap();
+                        setAge((v) => {
+                          const next = clamp(v - 1, 16, 75);
+                          setAgeText(String(next));
+                          return next;
+                        });
                       }}
-                      style={({ pressed }) => [styles.stepperBtn, pressed && styles.stepperBtnPressed]}
+                      style={({ pressed }) => [
+                        styles.stepperBtn,
+                        pressed && styles.stepperBtnPressed,
+                      ]}
                       accessibilityLabel="Decrease age"
                     >
                       <MinusIcon size={18} color={colors.ink} />
@@ -837,12 +1100,11 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
 
                     <View style={styles.stepperValueWrap}>
                       <TextInput
-                        value={String(age)}
+                        value={ageText}
                         onChangeText={(raw) => {
-                          const cleaned = raw.replace(/[^0-9]/g, '');
-                          if (!cleaned) return;
-                          setAge(clamp(Number.parseInt(cleaned, 10), 16, 75));
+                          setAgeText(raw.replace(/[^0-9]/g, ''));
                         }}
+                        onBlur={commitAgeText}
                         keyboardType="number-pad"
                         maxLength={2}
                         style={styles.stepperInput}
@@ -852,10 +1114,17 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
 
                     <Pressable
                       onPress={() => {
-                        void Haptics.selectionAsync().catch(() => {});
-                        setAge((v) => clamp(v + 1, 16, 75));
+                        playTap();
+                        setAge((v) => {
+                          const next = clamp(v + 1, 16, 75);
+                          setAgeText(String(next));
+                          return next;
+                        });
                       }}
-                      style={({ pressed }) => [styles.stepperBtn, pressed && styles.stepperBtnPressed]}
+                      style={({ pressed }) => [
+                        styles.stepperBtn,
+                        pressed && styles.stepperBtnPressed,
+                      ]}
                       accessibilityLabel="Increase age"
                     >
                       <PlusIcon size={18} color={colors.ink} />
@@ -880,10 +1149,10 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
             {step === 2 && (
               <View style={styles.stepWrap}>
                 <View style={styles.stepHeader}>
-                  <Text style={styles.overline}>STEP 2 · BODY METRICS</Text>
+                  <Text style={styles.overline}>STEP 2 · YOUR MEASUREMENTS</Text>
                   <Text style={styles.title}>Height &amp; weight</Text>
                   <Text style={styles.subtitle}>
-                    Baseline measurements for calorie expenditure, protein anchors, and hydration targets.
+                    Helps us estimate your daily energy needs accurately and tailor your protein &amp; hydration targets.
                   </Text>
                 </View>
 
@@ -892,10 +1161,17 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                   <View style={styles.stepperCard}>
                     <Pressable
                       onPress={() => {
-                        void Haptics.selectionAsync().catch(() => {});
-                        setHeightCm((v) => clamp(v - 1, 130, 230));
+                        playTap();
+                        setHeightCm((v) => {
+                          const next = clamp(v - 1, 130, 230);
+                          setHeightText(String(next));
+                          return next;
+                        });
                       }}
-                      style={({ pressed }) => [styles.stepperBtn, pressed && styles.stepperBtnPressed]}
+                      style={({ pressed }) => [
+                        styles.stepperBtn,
+                        pressed && styles.stepperBtnPressed,
+                      ]}
                       accessibilityLabel="Decrease height"
                     >
                       <MinusIcon size={18} color={colors.ink} />
@@ -903,15 +1179,11 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
 
                     <View style={styles.stepperValueWrap}>
                       <TextInput
-                        value={String(heightCm)}
+                        value={heightText}
                         onChangeText={(raw) => {
-                          const cleaned = raw.replace(/[^0-9]/g, '');
-                          if (!cleaned) return;
-                          const parsed = Number.parseInt(cleaned, 10);
-                          if (parsed >= 130 && parsed <= 230) {
-                            setHeightCm(parsed);
-                          }
+                          setHeightText(raw.replace(/[^0-9]/g, ''));
                         }}
+                        onBlur={commitHeightText}
                         keyboardType="number-pad"
                         maxLength={3}
                         style={styles.stepperInput}
@@ -921,10 +1193,17 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
 
                     <Pressable
                       onPress={() => {
-                        void Haptics.selectionAsync().catch(() => {});
-                        setHeightCm((v) => clamp(v + 1, 130, 230));
+                        playTap();
+                        setHeightCm((v) => {
+                          const next = clamp(v + 1, 130, 230);
+                          setHeightText(String(next));
+                          return next;
+                        });
                       }}
-                      style={({ pressed }) => [styles.stepperBtn, pressed && styles.stepperBtnPressed]}
+                      style={({ pressed }) => [
+                        styles.stepperBtn,
+                        pressed && styles.stepperBtnPressed,
+                      ]}
                       accessibilityLabel="Increase height"
                     >
                       <PlusIcon size={18} color={colors.ink} />
@@ -937,38 +1216,68 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                   <View style={styles.stepperCard}>
                     <Pressable
                       onPress={() => {
-                        void Haptics.selectionAsync().catch(() => {});
+                        playTap();
                         setCurrentWeightKg((v) => {
                           const next = clamp(Math.round((v - 0.5) * 10) / 10, 35, 220);
+                          setCurrentWeightText(next.toFixed(1));
                           if (!hasEditedTargetWeight && goalType === 'maintain') {
                             setTargetWeightKg(next);
+                            setTargetWeightText(next.toFixed(1));
                           }
                           return next;
                         });
                       }}
-                      style={({ pressed }) => [styles.stepperBtn, pressed && styles.stepperBtnPressed]}
+                      style={({ pressed }) => [
+                        styles.stepperBtn,
+                        pressed && styles.stepperBtnPressed,
+                      ]}
                       accessibilityLabel="Decrease weight"
                     >
                       <MinusIcon size={18} color={colors.ink} />
                     </Pressable>
 
                     <View style={styles.stepperValueWrap}>
-                      <Text style={styles.stepperDisplay}>{currentWeightKg.toFixed(1)}</Text>
+                      <TextInput
+                        value={currentWeightText}
+                        onChangeText={(raw) => {
+                          const cleaned = raw.replace(/[^0-9.,]/g, '');
+                          setCurrentWeightText(cleaned);
+                          const parsed = Number.parseFloat(cleaned.replace(',', '.'));
+                          if (Number.isFinite(parsed) && parsed >= 35 && parsed <= 220) {
+                            const rounded = Math.round(parsed * 10) / 10;
+                            setCurrentWeightKg(rounded);
+                            if (!hasEditedTargetWeight && goalType === 'maintain') {
+                              setTargetWeightKg(rounded);
+                              setTargetWeightText(rounded.toFixed(1));
+                            }
+                          }
+                        }}
+                        onBlur={commitCurrentWeightText}
+                        keyboardType="decimal-pad"
+                        maxLength={5}
+                        accessibilityLabel="Current weight in kilograms"
+                        style={styles.stepperInput}
+                      />
                       <Text style={styles.stepperUnit}>kg</Text>
                     </View>
 
                     <Pressable
                       onPress={() => {
-                        void Haptics.selectionAsync().catch(() => {});
+                        playTap();
                         setCurrentWeightKg((v) => {
                           const next = clamp(Math.round((v + 0.5) * 10) / 10, 35, 220);
+                          setCurrentWeightText(next.toFixed(1));
                           if (!hasEditedTargetWeight && goalType === 'maintain') {
                             setTargetWeightKg(next);
+                            setTargetWeightText(next.toFixed(1));
                           }
                           return next;
                         });
                       }}
-                      style={({ pressed }) => [styles.stepperBtn, pressed && styles.stepperBtnPressed]}
+                      style={({ pressed }) => [
+                        styles.stepperBtn,
+                        pressed && styles.stepperBtnPressed,
+                      ]}
                       accessibilityLabel="Increase weight"
                     >
                       <PlusIcon size={18} color={colors.ink} />
@@ -1009,10 +1318,10 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
             {step === 3 && (
               <View style={styles.stepWrap}>
                 <View style={styles.stepHeader}>
-                  <Text style={styles.overline}>STEP 3 · OBJECTIVE</Text>
+                  <Text style={styles.overline}>STEP 3 · YOUR GOAL</Text>
                   <Text style={styles.title}>Goal &amp; target pace</Text>
                   <Text style={styles.subtitle}>
-                    Pick your primary focus right now. You can shift phases anytime without losing history.
+                    Pick your main focus right now. You can change phases anytime without losing progress.
                   </Text>
                 </View>
 
@@ -1036,7 +1345,9 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                           <Text style={styles.selectHint}>{opt.desc}</Text>
                         </View>
                         <View style={[styles.radioCircle, active && styles.radioCircleActive]}>
-                          {active && <CheckIcon size={12} color={colors.inkInverse} strokeWidth={3} />}
+                          {active && (
+                            <CheckIcon size={12} color={colors.inkInverse} strokeWidth={3} />
+                          )}
                         </View>
                       </Pressable>
                     );
@@ -1049,16 +1360,42 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                     <View style={styles.inlineStepper}>
                       <Pressable
                         onPress={() => {
-                          void Haptics.selectionAsync().catch(() => {});
+                          playTap();
                           setHasEditedTargetWeight(true);
-                          setTargetWeightKg((v) => clamp(Math.round((v - 0.5) * 10) / 10, 35, 220));
+                          setTargetWeightKg((v) => {
+                            const next = clamp(Math.round((v - 0.5) * 10) / 10, 35, 220);
+                            setTargetWeightText(next.toFixed(1));
+                            return next;
+                          });
                         }}
-                        style={({ pressed }) => [styles.inlineStepBtn, pressed && styles.stepperBtnPressed]}
+                        style={({ pressed }) => [
+                          styles.inlineStepBtn,
+                          pressed && styles.stepperBtnPressed,
+                        ]}
                       >
                         <MinusIcon size={16} color={colors.ink} />
                       </Pressable>
                       <View style={styles.inlineStepCenter}>
-                        <Text style={styles.inlineStepVal}>{targetWeightKg.toFixed(1)} kg</Text>
+                        <View style={styles.inlineWeightInputRow}>
+                          <TextInput
+                            value={targetWeightText}
+                            onChangeText={(raw) => {
+                              const cleaned = raw.replace(/[^0-9.,]/g, '');
+                              setHasEditedTargetWeight(true);
+                              setTargetWeightText(cleaned);
+                              const parsed = Number.parseFloat(cleaned.replace(',', '.'));
+                              if (Number.isFinite(parsed) && parsed >= 35 && parsed <= 220) {
+                                setTargetWeightKg(Math.round(parsed * 10) / 10);
+                              }
+                            }}
+                            onBlur={commitTargetWeightText}
+                            keyboardType="decimal-pad"
+                            maxLength={5}
+                            accessibilityLabel="Target weight in kilograms"
+                            style={styles.inlineStepInput}
+                          />
+                          <Text style={styles.inlineStepUnit}>kg</Text>
+                        </View>
                         <Text style={styles.inlineStepSub}>
                           {Math.abs(targetWeightKg - currentWeightKg) < 0.2
                             ? 'Same as current'
@@ -1069,11 +1406,18 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                       </View>
                       <Pressable
                         onPress={() => {
-                          void Haptics.selectionAsync().catch(() => {});
+                          playTap();
                           setHasEditedTargetWeight(true);
-                          setTargetWeightKg((v) => clamp(Math.round((v + 0.5) * 10) / 10, 35, 220));
+                          setTargetWeightKg((v) => {
+                            const next = clamp(Math.round((v + 0.5) * 10) / 10, 35, 220);
+                            setTargetWeightText(next.toFixed(1));
+                            return next;
+                          });
                         }}
-                        style={({ pressed }) => [styles.inlineStepBtn, pressed && styles.stepperBtnPressed]}
+                        style={({ pressed }) => [
+                          styles.inlineStepBtn,
+                          pressed && styles.stepperBtnPressed,
+                        ]}
                       >
                         <PlusIcon size={16} color={colors.ink} />
                       </Pressable>
@@ -1092,7 +1436,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                             <Pressable
                               key={pace.rate}
                               onPress={() => {
-                                void Haptics.selectionAsync().catch(() => {});
+                                playTap();
                                 setPaceKgPerWeek(pace.rate);
                               }}
                               style={[styles.paceChip, active && styles.paceChipActive]}
@@ -1128,10 +1472,10 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
             {step === 4 && (
               <View style={styles.stepWrap}>
                 <View style={styles.stepHeader}>
-                  <Text style={styles.overline}>STEP 4 · TRAINING PROFILE</Text>
+                  <Text style={styles.overline}>STEP 4 · YOUR ROUTINE</Text>
                   <Text style={styles.title}>Activity &amp; training style</Text>
                   <Text style={styles.subtitle}>
-                    Calibrates your daily energy expenditure and highlights the workouts you care about.
+                    Helps us estimate your daily energy needs accurately and tailor your meal strategy around your workouts.
                   </Text>
                 </View>
 
@@ -1144,7 +1488,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                         <Pressable
                           key={opt.id}
                           onPress={() => {
-                            void Haptics.selectionAsync().catch(() => {});
+                            playTap();
                             setActivityLevel(opt.id);
                           }}
                           style={({ pressed }) => [
@@ -1181,8 +1525,12 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                           onPress={() => handleToggleTrainingStyle(styleOpt.id)}
                           style={[styles.styleChip, active && styles.styleChipActive]}
                         >
-                          {active && <CheckIcon size={13} color={colors.inkInverse} strokeWidth={2.8} />}
-                          <Text style={[styles.styleChipText, active && styles.styleChipTextActive]}>
+                          {active && (
+                            <CheckIcon size={13} color={colors.inkInverse} strokeWidth={2.8} />
+                          )}
+                          <Text
+                            style={[styles.styleChipText, active && styles.styleChipTextActive]}
+                          >
                             {styleOpt.label}
                           </Text>
                         </Pressable>
@@ -1204,19 +1552,91 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
             )}
 
             {/* -------------------------------------------------------------- */}
-            {/*  STEP 5 — TAILORED PLAN REVEAL (OBSIDIAN CONTRAST CARD)        */}
+            {/*  STEP 5 — ANIMATED ANALYSIS & PERSONALIZED PLAN REVEAL         */}
             {/* -------------------------------------------------------------- */}
-            {step === 5 && (
-              <View style={styles.stepWrap}>
-                <View style={styles.stepHeader}>
-                  <Text style={styles.overline}>STEP 5 · YOUR BLUEPRINT</Text>
-                  <Text style={styles.title}>Built for your body.</Text>
-                  <Text style={styles.subtitle}>
-                    Calculated with Mifflin-St Jeor and tuned to preserve lean mass across your training week.
+            {step === 5 && analysisPhase === 'analyzing' && (
+              <View style={styles.analysisWrap}>
+                <View style={styles.analysisMascotBox}>
+                  <KakiMascot streakDays={0} mood="cheering" size={88} />
+                </View>
+
+                <View style={styles.analysisHeader}>
+                  <Text style={styles.overline}>PERSONALISING YOUR PLAN</Text>
+                  <Text style={styles.analysisTitle}>
+                    Putting your numbers together...
+                  </Text>
+                  <Text style={styles.analysisSubtitle}>
+                    Tailoring your daily targets around your body, training routine, and Singapore meals.
                   </Text>
                 </View>
 
-                {/* Sleek Obsidian Summary Card */}
+                <View style={styles.analysisProgressCard}>
+                  <View style={styles.analysisBarTrack}>
+                    <Animated.View
+                      style={[styles.analysisBarFill, { width: analysisBarWidth }]}
+                    />
+                  </View>
+
+                  <View style={styles.analysisStepsList}>
+                    {ANALYSIS_STEPS.map((label, idx) => {
+                      const done = completedAnalysisSteps > idx;
+                      const active = completedAnalysisSteps === idx;
+                      return (
+                        <View
+                          key={label}
+                          style={[
+                            styles.analysisStepRow,
+                            active && styles.analysisStepRowActive,
+                            done && styles.analysisStepRowDone,
+                          ]}
+                        >
+                          <View
+                            style={[
+                              styles.analysisStepIndicator,
+                              done && styles.analysisStepIndicatorDone,
+                              active && styles.analysisStepIndicatorActive,
+                            ]}
+                          >
+                            {done ? (
+                              <CheckIcon size={12} color={colors.inkInverse} strokeWidth={3} />
+                            ) : active ? (
+                              <ActivityIndicator size="small" color={colors.primary} />
+                            ) : (
+                              <View style={styles.analysisPendingDot} />
+                            )}
+                          </View>
+                          <Text
+                            style={[
+                              styles.analysisStepText,
+                              active && styles.analysisStepTextActive,
+                              done && styles.analysisStepTextDone,
+                            ]}
+                          >
+                            {label}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                <Text style={styles.analysisFootnote}>
+                  {sexLabel} · {age} yrs · {heightCm} cm · {currentWeightKg.toFixed(1)} kg
+                </Text>
+              </View>
+            )}
+
+            {step === 5 && analysisPhase === 'ready' && (
+              <Animated.View style={[styles.stepWrap, { opacity: revealFadeAnim }]}>
+                <View style={styles.stepHeader}>
+                  <Text style={styles.overline}>STEP 5 · YOUR PERSONAL PLAN</Text>
+                  <Text style={styles.title}>Your Personal Plan</Text>
+                  <Text style={styles.subtitle}>
+                    Built around your body, training week, and everyday Singapore food.
+                  </Text>
+                </View>
+
+                {/* Obsidian Hero Card */}
                 <View style={styles.obsidianCard}>
                   <View style={styles.obsidianTopRow}>
                     <Text style={styles.obsidianEyebrow}>DAILY TARGET</Text>
@@ -1291,19 +1711,25 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
 
                   <View style={styles.obsidianDivider} />
 
-                  {/* BMR / TDEE / Water Metrics */}
+                  {/* Plain-English Resting Burn / Daily Burn / Water */}
                   <View style={styles.metaGrid}>
                     <View style={styles.metaCell}>
-                      <Text style={styles.metaLabel}>BMR</Text>
-                      <Text style={styles.metaVal}>{plan.bmrKcal.toLocaleString()}</Text>
+                      <Text style={styles.metaLabel}>RESTING BURN</Text>
+                      <Text style={styles.metaVal}>
+                        {plan.bmrKcal.toLocaleString()}
+                      </Text>
                     </View>
                     <View style={styles.metaCell}>
-                      <Text style={styles.metaLabel}>TDEE</Text>
-                      <Text style={styles.metaVal}>{plan.tdeeKcal.toLocaleString()}</Text>
+                      <Text style={styles.metaLabel}>DAILY BURN</Text>
+                      <Text style={styles.metaVal}>
+                        {plan.tdeeKcal.toLocaleString()}
+                      </Text>
                     </View>
                     <View style={styles.metaCell}>
                       <Text style={styles.metaLabel}>WATER</Text>
-                      <Text style={styles.metaVal}>{(plan.waterMl / 1000).toFixed(2)} L</Text>
+                      <Text style={styles.metaVal}>
+                        {(plan.waterMl / 1000).toFixed(2)} L
+                      </Text>
                     </View>
                   </View>
 
@@ -1313,12 +1739,114 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                     <Text style={styles.projectionText}>
                       {plan.projectedDate && plan.projectedWeeks
                         ? `Target ${targetWeightKg.toFixed(1)} kg in ~${plan.projectedWeeks} wks · est. ${plan.projectedDate}`
-                        : `Performance maintenance baseline · ${currentWeightKg.toFixed(1)} kg`}
+                        : `Steady maintenance baseline · ${currentWeightKg.toFixed(1)} kg`}
                     </Text>
+                  </View>
+
+                  {/* Discreet Science Explainer Trigger */}
+                  <Pressable
+                    onPress={() => {
+                      playTap();
+                      setShowScienceModal(true);
+                    }}
+                    style={({ pressed }) => [
+                      styles.howCalcPill,
+                      pressed && { opacity: 0.72 },
+                    ]}
+                    accessibilityRole="button"
+                  >
+                    <InfoCircleIcon size={13} color="rgba(255,255,255,0.8)" />
+                    <Text style={styles.howCalcText}>How this was calculated</Text>
+                  </Pressable>
+                </View>
+
+                {/* Kaki's Note (whyThisTarget) */}
+                <View style={styles.insightCard}>
+                  <View style={styles.kakiNoteHeader}>
+                    <View style={styles.kakiNoteAvatar}>
+                      <KakiMascot streakDays={0} mood="proud" size={44} />
+                    </View>
+                    <View style={styles.flex}>
+                      <Text style={styles.insightEyebrow}>KAKI&apos;S NOTE</Text>
+                      <Text style={styles.insightTitle}>Why this plan fits you</Text>
+                    </View>
+                  </View>
+                  <Text style={styles.insightBody}>
+                    {stripAcronymJargon(activePlanDetails.whyThisTarget)}
+                  </Text>
+                </View>
+
+                {/* Your Daily Strategy (3 crisp bullet cards) */}
+                <View style={styles.insightSection}>
+                  <Text style={styles.fieldLabel}>YOUR DAILY STRATEGY</Text>
+                  <View style={styles.strategyList}>
+                    {displayStrategies.map((item, idx) => (
+                      <View key={`${idx}-${item.slice(0, 16)}`} style={styles.strategyCard}>
+                        <View style={styles.strategyNumber}>
+                          <Text style={styles.strategyNumberText}>{idx + 1}</Text>
+                        </View>
+                        <Text style={styles.strategyText}>
+                          {stripAcronymJargon(item)}
+                        </Text>
+                      </View>
+                    ))}
                   </View>
                 </View>
 
-                {/* Crisp Context Chips */}
+                {/* Smart Singapore Swaps */}
+                {activePlanDetails.sgMealSwaps.length > 0 && (
+                  <View style={styles.insightSection}>
+                    <Text style={styles.fieldLabel}>SMART SINGAPORE SWAPS</Text>
+                    <View style={styles.swapsList}>
+                      {activePlanDetails.sgMealSwaps.slice(0, 3).map((swap, idx) => (
+                        <View key={`${idx}-${swap.tryThis.slice(0, 14)}`} style={styles.swapCard}>
+                          <View style={styles.swapTopRow}>
+                            <Text style={styles.swapInsteadLabel}>INSTEAD OF</Text>
+                            {swap.savedKcal > 0 && (
+                              <View style={styles.saveKcalPill}>
+                                <Text style={styles.saveKcalText}>
+                                  Save ~{swap.savedKcal} kcal
+                                </Text>
+                              </View>
+                            )}
+                          </View>
+                          <Text style={styles.swapInsteadText}>{swap.insteadOf}</Text>
+                          <View style={styles.swapArrowRow}>
+                            <ArrowRightMiniIcon size={13} color={colors.protein} />
+                            <Text style={styles.swapTryText}>{swap.tryThis}</Text>
+                          </View>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+                )}
+
+                {/* Weekly Roadmap */}
+                {activePlanDetails.weeklyMilestones.length > 0 && (
+                  <View style={styles.insightCard}>
+                    <Text style={styles.insightEyebrow}>WEEKLY ROADMAP</Text>
+                    <View style={styles.roadmapList}>
+                      {activePlanDetails.weeklyMilestones.map((milestone, idx, arr) => (
+                        <View key={`${idx}-${milestone.slice(0, 14)}`} style={styles.roadmapRow}>
+                          <View style={styles.roadmapRail}>
+                            <View
+                              style={[
+                                styles.roadmapDot,
+                                idx === 0 && styles.roadmapDotActive,
+                              ]}
+                            />
+                            {idx < arr.length - 1 && <View style={styles.roadmapLine} />}
+                          </View>
+                          <Text style={styles.roadmapText}>
+                            {stripAcronymJargon(milestone)}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+                )}
+
+                {/* Crisp Profile Summary */}
                 <View style={styles.summaryMetaCard}>
                   <Text style={styles.summaryMetaLine}>
                     {sexLabel} · {age} yrs · {heightCm} cm · {currentWeightKg.toFixed(1)} kg
@@ -1342,27 +1870,27 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                     <ChevronRightIcon size={18} color={colors.inkInverse} strokeWidth={2.2} />
                   </Pressable>
                 </View>
-              </View>
+              </Animated.View>
             )}
 
             {/* -------------------------------------------------------------- */}
-            {/*  STEP 6 — CALORIEKAKI PRO + TUCKED DEVELOPER BYOK DRAWER       */}
+            {/*  STEP 6 — HONEST 3-DAY FREE TRIAL                              */}
             {/* -------------------------------------------------------------- */}
             {step === 6 && (
               <View style={styles.stepWrap}>
                 <View style={styles.stepHeader}>
                   <Text style={styles.overline}>STEP 6 · GET STARTED</Text>
-                  <Text style={styles.title}>CalorieKaki Pro</Text>
+                  <Text style={styles.title}>Try Kaki AI free for 3 days</Text>
                   <Text style={styles.subtitle}>
-                    Instant AI meal photo &amp; voice logging cross-checked with Singapore&apos;s HPB &amp; chain database.
+                    No payment now. Free for 3 days. Snap any hawker plate or local meal for instant calories &amp; macros, plus daily coaching made for Singapore.
                   </Text>
                 </View>
 
                 <View style={styles.perksCard}>
                   {[
-                    'Snap any hawker plate or cai png for instant macro breakdown',
-                    'Automatic HPB SG & official chain portion matching',
-                    'Hybrid training, HYROX splits & SG IPPT score tracking',
+                    'Snap any hawker plate or cai fan for instant macro breakdowns',
+                    'Verified Singapore hawker, kopitiam & restaurant nutrition',
+                    'Personal coach plus Gym, HYROX, BFT & IPPT tracking',
                   ].map((perk) => (
                     <View key={perk} style={styles.perkRow}>
                       <View style={styles.perkCheck}>
@@ -1373,217 +1901,123 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                   ))}
                 </View>
 
-                {/* Subscription Happy Path Selector */}
-                <View style={styles.planStack}>
+                <View style={styles.ctaGroup}>
                   <Pressable
-                    onPress={() => {
-                      void Haptics.selectionAsync().catch(() => {});
-                      setBilling('annual');
-                    }}
-                    style={[styles.planCard, billing === 'annual' && styles.planCardActive]}
+                    onPress={() => void handleStartTrial()}
+                    disabled={saving}
+                    style={({ pressed }) => [styles.primaryBtn, pressed && styles.btnPressed]}
                   >
-                    <View style={styles.planLeft}>
-                      <View style={styles.planTitleRow}>
-                        <Text
-                          style={[
-                            styles.planTitle,
-                            billing === 'annual' && styles.planTitleActive,
-                          ]}
-                        >
-                          Annual
-                        </Text>
-                        <View style={styles.saveBadge}>
-                          <Text style={styles.saveBadgeText}>Save 33%</Text>
-                        </View>
-                      </View>
-                      <Text style={styles.planSub}>7-day free trial · S$3.33 / mo billed yearly</Text>
-                    </View>
-                    <View style={styles.planRight}>
-                      <Text style={styles.planPrice}>S$39.98</Text>
-                      <Text style={styles.planCycle}>/year</Text>
-                    </View>
+                    {saving ? (
+                      <ActivityIndicator size="small" color={colors.inkInverse} />
+                    ) : (
+                      <Text style={styles.primaryBtnText}>Start 3-Day Free Trial</Text>
+                    )}
                   </Pressable>
 
-                  <Pressable
-                    onPress={() => {
-                      void Haptics.selectionAsync().catch(() => {});
-                      setBilling('monthly');
-                    }}
-                    style={[styles.planCard, billing === 'monthly' && styles.planCardActive]}
-                  >
-                    <View style={styles.planLeft}>
-                      <Text
-                        style={[
-                          styles.planTitle,
-                          billing === 'monthly' && styles.planTitleActive,
-                        ]}
-                      >
-                        Monthly
-                      </Text>
-                      <Text style={styles.planSub}>Flexible billing · Cancel anytime</Text>
-                    </View>
-                    <View style={styles.planRight}>
-                      <Text style={styles.planPrice}>S$4.98</Text>
-                      <Text style={styles.planCycle}>/month</Text>
-                    </View>
-                  </Pressable>
+                  <Text style={styles.trialFinePrint}>
+                    No payment now. Free for 3 days.
+                  </Text>
                 </View>
-
-                <Pressable
-                  onPress={() => void handleStartTrial()}
-                  disabled={saving}
-                  style={({ pressed }) => [styles.primaryBtn, pressed && styles.btnPressed]}
-                >
-                  {saving ? (
-                    <ActivityIndicator size="small" color={colors.inkInverse} />
-                  ) : (
-                    <>
-                      <Text style={styles.primaryBtnText}>Start 7-Day Free Trial</Text>
-                    </>
-                  )}
-                </Pressable>
 
                 <Pressable
                   onPress={() => void handleContinueOffline()}
                   disabled={saving}
                   style={({ pressed }) => [styles.offlineLinkBtn, pressed && { opacity: 0.65 }]}
                 >
-                  <Text style={styles.offlineLinkText}>Continue with Free Offline DB</Text>
+                  <Text style={styles.offlineLinkText}>Continue with the free version</Text>
                 </Pressable>
-
-                {/* Tucked-away Developer / BYOK Drawer */}
-                <View style={styles.byokFooter}>
-                  <Pressable
-                    onPress={() => {
-                      void Haptics.selectionAsync().catch(() => {});
-                      setShowByokDrawer((prev) => !prev);
-                      setByokMsg(null);
-                    }}
-                    hitSlop={10}
-                    style={styles.devLink}
-                  >
-                    <Text style={styles.devLinkText}>
-                      {showByokDrawer ? 'Hide developer options' : 'Developer / BYOK key'}
-                    </Text>
-                  </Pressable>
-                </View>
-
-                {showByokDrawer && (
-                  <View style={styles.byokDrawer}>
-                    <View style={styles.byokHead}>
-                      <KeyIcon size={14} color={colors.inkSecondary} />
-                      <Text style={styles.byokTitle}>Bring Your Own API Key</Text>
-                    </View>
-                    <Text style={styles.byokDesc}>
-                      Unlock unlimited free AI scans forever with your own key. Stored locally on this device.
-                    </Text>
-
-                    {/* Provider Segmented Toggle */}
-                    <View style={styles.providerSwitch}>
-                      {(['gemini', 'openrouter'] as const).map((prov) => {
-                        const active = byokProvider === prov;
-                        return (
-                          <Pressable
-                            key={prov}
-                            onPress={() => {
-                              setByokProvider(prov);
-                              setByokMsg(null);
-                            }}
-                            style={[styles.providerTab, active && styles.providerTabActive]}
-                          >
-                            <Text
-                              style={[
-                                styles.providerTabText,
-                                active && styles.providerTabTextActive,
-                              ]}
-                            >
-                              {prov === 'gemini' ? 'Gemini' : 'OpenRouter'}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-
-                    <View style={styles.keyInputWrap}>
-                      <TextInput
-                        value={byokKey}
-                        onChangeText={setByokKey}
-                        placeholder={
-                          byokProvider === 'gemini'
-                            ? 'AIzaSy... Gemini API key'
-                            : 'sk-or-... OpenRouter API key'
-                        }
-                        placeholderTextColor={colors.inkMuted}
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                        secureTextEntry
-                        style={styles.keyInput}
-                      />
-                    </View>
-
-                    <View style={styles.capRow}>
-                      <Text style={styles.capLabel}>Monthly scan cap</Text>
-                      <View style={styles.capChips}>
-                        {SCAN_CAP_OPTIONS.map((opt) => {
-                          const active = monthlyScanCap === opt.value;
-                          return (
-                            <Pressable
-                              key={opt.value}
-                              onPress={() => setMonthlyScanCap(opt.value)}
-                              style={[styles.capChip, active && styles.capChipActive]}
-                            >
-                              <Text style={[styles.capChipText, active && styles.capChipTextActive]}>
-                                {opt.label}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    </View>
-
-                    <Pressable
-                      onPress={() =>
-                        void Linking.openURL(
-                          byokProvider === 'gemini'
-                            ? 'https://aistudio.google.com/apikey'
-                            : 'https://openrouter.ai/keys',
-                        )
-                      }
-                      style={styles.byokLinkRow}
-                    >
-                      <ExternalLinkIcon size={12} color={colors.primaryDark} />
-                      <Text style={styles.byokLinkText}>
-                        {byokProvider === 'gemini'
-                          ? 'Get free key at aistudio.google.com'
-                          : 'Manage key at openrouter.ai/keys'}
-                      </Text>
-                    </Pressable>
-
-                    {byokMsg && (
-                      <View style={[styles.msgBox, !byokMsg.ok && styles.msgErr]}>
-                        <Text style={[styles.msgText, !byokMsg.ok && { color: colors.danger }]}>
-                          {byokMsg.text}
-                        </Text>
-                      </View>
-                    )}
-
-                    <Pressable
-                      onPress={() => void handleVerifyByok()}
-                      disabled={saving}
-                      style={({ pressed }) => [styles.byokSubmitBtn, pressed && { opacity: 0.85 }]}
-                    >
-                      {saving ? (
-                        <ActivityIndicator size="small" color={colors.inkInverse} />
-                      ) : (
-                        <Text style={styles.byokSubmitText}>Unlock BYOK Free</Text>
-                      )}
-                    </Pressable>
-                  </View>
-                )}
               </View>
             )}
           </ScrollView>
         </KeyboardAvoidingView>
+
+        {/* Science Explainer Modal ("How this was calculated") */}
+        <Modal
+          visible={showScienceModal}
+          transparent
+          animationType="slide"
+          onRequestClose={() => setShowScienceModal(false)}
+        >
+          <View style={styles.sheetBackdrop}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={() => setShowScienceModal(false)}
+            />
+            <View style={styles.sheetContainer}>
+              <View style={styles.sheetHandle} />
+              <View style={styles.sheetHeader}>
+                <View>
+                  <Text style={styles.overline}>THE SCIENCE</Text>
+                  <Text style={styles.sheetTitle}>How this was calculated</Text>
+                </View>
+                <Pressable
+                  onPress={() => {
+                    playTap();
+                    setShowScienceModal(false);
+                  }}
+                  hitSlop={10}
+                  style={styles.sheetCloseBtn}
+                  accessibilityLabel="Close explanation"
+                >
+                  <XIcon size={18} color={colors.ink} />
+                </Pressable>
+              </View>
+
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={styles.sheetBody}
+              >
+                <View style={styles.scienceCard}>
+                  <Text style={styles.scienceHeading}>
+                    1. Resting Burn (Mifflin-St Jeor BMR)
+                  </Text>
+                  <Text style={styles.scienceText}>
+                    We estimate the energy your body uses at complete rest using the Mifflin-St Jeor equation from your sex ({sexLabel}), age ({age}), height ({heightCm} cm), and weight ({currentWeightKg.toFixed(1)} kg).
+                  </Text>
+                  <Text style={styles.scienceStat}>
+                    Result: ~{plan.bmrKcal.toLocaleString()} kcal / day
+                  </Text>
+                </View>
+
+                <View style={styles.scienceCard}>
+                  <Text style={styles.scienceHeading}>
+                    2. Daily Burn (Activity Multiplier / TDEE)
+                  </Text>
+                  <Text style={styles.scienceText}>
+                    We multiply your resting burn by your activity factor ({activityMeta.title} → ×{activityMeta.multiplier}) to estimate total daily energy expenditure (TDEE).
+                  </Text>
+                  <Text style={styles.scienceStat}>
+                    Result: ~{plan.tdeeKcal.toLocaleString()} kcal / day
+                  </Text>
+                </View>
+
+                <View style={styles.scienceCard}>
+                  <Text style={styles.scienceHeading}>
+                    3. Goal Pace &amp; Safe Calorie Floor
+                  </Text>
+                  <Text style={styles.scienceText}>
+                    Adjusting your intake from daily burn ({goalDeltaLabel}) keeps progress realistic and sustainable. We also enforce a minimum safety floor (1,200 kcal for women, 1,400 kcal for men).
+                  </Text>
+                  <Text style={styles.scienceStat}>
+                    Target: {plan.caloriesKcal.toLocaleString()} kcal / day
+                  </Text>
+                </View>
+
+                <View style={styles.scienceCard}>
+                  <Text style={styles.scienceHeading}>
+                    4. Lean-Mass Protein &amp; Balanced Macros
+                  </Text>
+                  <Text style={styles.scienceText}>
+                    Protein is anchored to your body weight (1.7–2.0 g/kg depending on your goal) to protect lean muscle and keep you satisfied. Healthy fats cover ~24–28% of calories, and carbs fuel your remaining energy and workouts.
+                  </Text>
+                  <Text style={styles.scienceStat}>
+                    {plan.proteinG}g protein · {plan.carbsG}g carbs · {plan.fatG}g fat
+                  </Text>
+                </View>
+              </ScrollView>
+            </View>
+          </View>
+        </Modal>
       </SafeAreaView>
     </Modal>
   );
@@ -1661,23 +2095,46 @@ const styles = StyleSheet.create({
   welcomeWrap: {
     flex: 1,
     justifyContent: 'space-between',
-    gap: spacing.xxl,
+    gap: spacing.xl,
   },
   welcomeHero: {
     alignItems: 'flex-start',
     gap: spacing.md,
-    paddingTop: spacing.xl,
+    paddingTop: spacing.md,
   },
-  brandRingOuter: {
-    padding: 8,
-    borderRadius: 24,
+  mascotWelcomeStage: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    marginBottom: spacing.xs,
+  },
+  mascotWelcomeHalo: {
+    width: 118,
+    height: 118,
+    borderRadius: 32,
     backgroundColor: colors.primarySoft,
     borderWidth: 1,
     borderColor: colors.primaryBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  brandRingInner: {
-    borderRadius: 16,
-    overflow: 'hidden',
+  welcomeSpeechPill: {
+    flex: 1,
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    borderTopLeftRadius: 6,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 12,
+    ...shadows.soft,
+  },
+  welcomeSpeechText: {
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontWeight: '600',
+    color: colors.ink,
   },
   welcomeEyebrow: {
     fontSize: 11,
@@ -1687,17 +2144,17 @@ const styles = StyleSheet.create({
     marginTop: spacing.xs,
   },
   welcomeTitle: {
-    fontSize: 32,
-    lineHeight: 37,
+    fontSize: 31,
+    lineHeight: 36,
     fontWeight: '700',
-    letterSpacing: -0.9,
+    letterSpacing: -0.85,
     color: colors.ink,
   },
   welcomeSubtitle: {
     fontSize: 15.5,
     lineHeight: 23,
     color: colors.inkSecondary,
-    maxWidth: 330,
+    maxWidth: 340,
   },
   valueList: {
     backgroundColor: colors.surface,
@@ -1723,10 +2180,10 @@ const styles = StyleSheet.create({
   },
   valueTextCol: {
     flex: 1,
-    gap: 1,
+    gap: 2,
   },
   valueTitle: {
-    fontSize: 14.5,
+    fontSize: 14,
     fontWeight: '600',
     color: colors.ink,
     letterSpacing: -0.15,
@@ -1743,7 +2200,7 @@ const styles = StyleSheet.create({
   /* Shared Step Layout */
   stepWrap: {
     flex: 1,
-    gap: spacing.xl,
+    gap: spacing.lg,
   },
   stepHeader: {
     gap: spacing.xs + 2,
@@ -1942,6 +2399,30 @@ const styles = StyleSheet.create({
     color: colors.ink,
     ...tabularNums,
   },
+  inlineWeightInputRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  inlineStepInput: {
+    fontSize: 22,
+    lineHeight: 26,
+    fontWeight: '700',
+    color: colors.ink,
+    textAlign: 'center',
+    minWidth: 62,
+    paddingVertical: 0,
+    paddingHorizontal: 4,
+    borderBottomWidth: 1.5,
+    borderBottomColor: colors.borderStrong,
+    ...tabularNums,
+  },
+  inlineStepUnit: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.inkSecondary,
+  },
   inlineStepSub: {
     fontSize: 12,
     color: colors.inkMuted,
@@ -2011,6 +2492,128 @@ const styles = StyleSheet.create({
   },
   styleChipTextActive: {
     color: colors.inkInverse,
+  },
+
+  /* Step 5 Animated Analysis Sequence */
+  analysisWrap: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: spacing.xl,
+    paddingVertical: spacing.xxl,
+  },
+  analysisMascotBox: {
+    width: 116,
+    height: 116,
+    borderRadius: 34,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  analysisHeader: {
+    alignItems: 'center',
+    gap: spacing.xs + 2,
+    paddingHorizontal: spacing.md,
+  },
+  analysisTitle: {
+    fontSize: 24,
+    lineHeight: 29,
+    fontWeight: '700',
+    letterSpacing: -0.5,
+    color: colors.ink,
+    textAlign: 'center',
+  },
+  analysisSubtitle: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.inkSecondary,
+    textAlign: 'center',
+  },
+  analysisProgressCard: {
+    width: '100%',
+    backgroundColor: colors.surface,
+    borderRadius: radii.xl,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.lg,
+    gap: spacing.lg,
+    ...shadows.card,
+  },
+  analysisBarTrack: {
+    width: '100%',
+    height: 7,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceSubtle,
+    overflow: 'hidden',
+  },
+  analysisBarFill: {
+    height: '100%',
+    borderRadius: radii.pill,
+    backgroundColor: colors.primary,
+  },
+  analysisStepsList: {
+    gap: 10,
+  },
+  analysisStepRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: radii.md,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  analysisStepRowActive: {
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primaryBorder,
+  },
+  analysisStepRowDone: {
+    backgroundColor: colors.proteinSoft,
+    borderColor: colors.proteinBorder,
+  },
+  analysisStepIndicator: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: colors.surfaceSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  analysisStepIndicatorActive: {
+    backgroundColor: colors.surface,
+  },
+  analysisStepIndicatorDone: {
+    backgroundColor: colors.protein,
+  },
+  analysisPendingDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: colors.borderStrong,
+  },
+  analysisStepText: {
+    flex: 1,
+    fontSize: 13.5,
+    fontWeight: '500',
+    color: colors.inkMuted,
+  },
+  analysisStepTextActive: {
+    color: colors.primaryDark,
+    fontWeight: '600',
+  },
+  analysisStepTextDone: {
+    color: colors.protein,
+    fontWeight: '600',
+  },
+  analysisFootnote: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: colors.inkMuted,
+    ...tabularNums,
   },
 
   /* Step 5 Obsidian Plan Reveal Card */
@@ -2159,6 +2762,199 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.88)',
     ...tabularNums,
   },
+  howCalcPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radii.pill,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+  },
+  howCalcText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: 'rgba(255,255,255,0.9)',
+  },
+
+  /* Step 5 Personalized AI Insights */
+  insightCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.xl,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.lg,
+    gap: spacing.sm + 2,
+    ...shadows.card,
+  },
+  kakiNoteHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  kakiNoteAvatar: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  insightEyebrow: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.9,
+    color: colors.primaryDark,
+  },
+  insightTitle: {
+    fontSize: 15.5,
+    fontWeight: '700',
+    color: colors.ink,
+    letterSpacing: -0.2,
+  },
+  insightBody: {
+    fontSize: 13.5,
+    lineHeight: 20,
+    color: colors.inkSecondary,
+  },
+  insightSection: {
+    gap: spacing.sm,
+  },
+  strategyList: {
+    gap: 8,
+  },
+  strategyCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    ...shadows.soft,
+  },
+  strategyNumber: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
+  strategyNumberText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.primaryDark,
+    ...tabularNums,
+  },
+  strategyText: {
+    flex: 1,
+    fontSize: 13.5,
+    lineHeight: 19.5,
+    color: colors.ink,
+  },
+  swapsList: {
+    gap: 8,
+  },
+  swapCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    gap: 6,
+    ...shadows.soft,
+  },
+  swapTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  swapInsteadLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.75,
+    color: colors.inkMuted,
+  },
+  saveKcalPill: {
+    backgroundColor: colors.proteinSoft,
+    borderWidth: 1,
+    borderColor: colors.proteinBorder,
+    borderRadius: radii.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+  },
+  saveKcalText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.protein,
+    ...tabularNums,
+  },
+  swapInsteadText: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.inkMuted,
+  },
+  swapArrowRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 7,
+    paddingTop: 2,
+  },
+  swapTryText: {
+    flex: 1,
+    fontSize: 13.5,
+    lineHeight: 18.5,
+    fontWeight: '600',
+    color: colors.ink,
+  },
+  roadmapList: {
+    gap: 2,
+    marginTop: 2,
+  },
+  roadmapRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: spacing.md,
+  },
+  roadmapRail: {
+    width: 14,
+    alignItems: 'center',
+  },
+  roadmapDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: colors.borderStrong,
+    marginTop: 5,
+  },
+  roadmapDotActive: {
+    backgroundColor: colors.primary,
+  },
+  roadmapLine: {
+    flex: 1,
+    width: 2,
+    backgroundColor: colors.border,
+    marginVertical: 3,
+    minHeight: 14,
+  },
+  roadmapText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 19,
+    color: colors.inkSecondary,
+    paddingBottom: 12,
+  },
   summaryMetaCard: {
     backgroundColor: colors.surfaceSubtle,
     borderRadius: radii.lg,
@@ -2273,10 +3069,19 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     color: colors.inkMuted,
   },
+  ctaGroup: {
+    gap: 8,
+  },
+  trialFinePrint: {
+    fontSize: 11.5,
+    lineHeight: 16,
+    color: colors.inkMuted,
+    textAlign: 'center',
+  },
   offlineLinkBtn: {
     alignItems: 'center',
     paddingVertical: 8,
-    marginTop: -spacing.sm,
+    marginTop: -spacing.xs,
   },
   offlineLinkText: {
     fontSize: 13.5,
@@ -2284,7 +3089,7 @@ const styles = StyleSheet.create({
     color: colors.inkSecondary,
   },
 
-  /* Tucked-away Developer / BYOK Drawer */
+  /* Tucked-away Developer Key Drawer */
   byokFooter: {
     alignItems: 'flex-end',
     marginTop: spacing.xs,
@@ -2429,6 +3234,84 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     color: colors.inkInverse,
+  },
+
+  /* Science Modal Sheet */
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: colors.scrimMedium,
+    justifyContent: 'flex-end',
+  },
+  sheetContainer: {
+    maxHeight: '82%',
+    backgroundColor: colors.background,
+    borderTopLeftRadius: radii.xxl,
+    borderTopRightRadius: radii.xxl,
+    borderTopWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.xxl,
+  },
+  sheetHandle: {
+    alignSelf: 'center',
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.borderStrong,
+    marginBottom: spacing.md,
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    marginBottom: spacing.md,
+  },
+  sheetTitle: {
+    fontSize: 21,
+    lineHeight: 26,
+    fontWeight: '700',
+    letterSpacing: -0.4,
+    color: colors.ink,
+    marginTop: 2,
+  },
+  sheetCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetBody: {
+    gap: spacing.sm + 2,
+    paddingBottom: spacing.lg,
+  },
+  scienceCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    gap: 6,
+  },
+  scienceHeading: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.ink,
+  },
+  scienceText: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: colors.inkSecondary,
+  },
+  scienceStat: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: colors.primaryDark,
+    ...tabularNums,
   },
 
   /* Shared Footer CTA */

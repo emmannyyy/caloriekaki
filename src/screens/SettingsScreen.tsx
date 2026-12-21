@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Linking,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -13,7 +14,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import * as Haptics from 'expo-haptics';
+import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import {
   BellIcon,
   CheckIcon,
@@ -23,6 +24,7 @@ import {
   DownloadIcon,
   ExternalLinkIcon,
   EyeIcon,
+  FlameIcon,
   HeartIcon,
   KeyIcon,
   RefreshIcon,
@@ -30,9 +32,22 @@ import {
   SparklesIcon,
   TargetIcon,
   TrashIcon,
+  XIcon,
 } from '../components/AppIcons';
+import {
+  getMascotEvolution,
+  KakiMascot,
+  MascotEvolutionModal,
+} from '../components/KakiMascot';
 import { useApp } from '../context/AppContext';
 import { buildAppleHealthPayload } from '../services/exportData';
+import {
+  getSoundEnabled,
+  playGoalComplete,
+  playStreakEvolve,
+  playTap,
+  setSoundEnabled,
+} from '../services/feedback';
 import {
   testGeminiApiKey,
   testOpenRouterApiKey,
@@ -43,6 +58,7 @@ import type { AiProviderMode, DailyGoals, TrainingStyle } from '../types';
 
 export interface SettingsScreenProps {
   onRerunOnboarding?: () => void;
+  onOpenPhysique?: () => void;
 }
 
 type McpClientTab = 'claude' | 'cursor' | 'hermes';
@@ -55,9 +71,9 @@ const GOAL_PRESETS: Record<
   DailyGoals['goalMode'],
   { label: string; kcal: number; protein: number; carbs: number; fat: number }
 > = {
-  cut: { label: 'Cut', kcal: 1750, protein: 145, carbs: 175, fat: 52 },
+  cut: { label: 'Lose Fat', kcal: 1750, protein: 145, carbs: 175, fat: 52 },
   maintain: { label: 'Maintain', kcal: 2050, protein: 140, carbs: 225, fat: 65 },
-  bulk: { label: 'Bulk', kcal: 2550, protein: 165, carbs: 310, fat: 72 },
+  bulk: { label: 'Gain Muscle', kcal: 2550, protein: 165, carbs: 310, fat: 72 },
 };
 
 const TRAINING_STYLE_LABELS: Record<TrainingStyle, string> = {
@@ -70,16 +86,110 @@ const TRAINING_STYLE_LABELS: Record<TrainingStyle, string> = {
 };
 
 const PLAN_BADGE_LABELS: Record<SubscriptionPlan, string> = {
-  none: 'Free Offline',
-  trial: '7-Day Trial',
+  none: 'Free',
+  trial: '3-Day Trial',
   pro_monthly: 'Pro Monthly',
   pro_annual: 'Pro Annual',
-  byok_dev: 'BYOK Dev',
+  byok_dev: 'Developer Key',
 };
+
+function LockBadgeIcon({
+  size = 18,
+  color = '#FFFFFF',
+  strokeWidth = 2,
+}: {
+  size?: number;
+  color?: string;
+  strokeWidth?: number;
+}) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect
+        x={5}
+        y={10.5}
+        width={14}
+        height={10}
+        rx={2.5}
+        stroke={color}
+        strokeWidth={strokeWidth}
+      />
+      <Path
+        d="M8 10.5V7.5A4 4 0 0 1 16 7.5V10.5"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+      />
+      <Circle cx={12} cy={15.5} r={1.25} fill={color} />
+    </Svg>
+  );
+}
+
+function InfoCircleIcon({
+  size = 13,
+  color = colors.inkMuted,
+  strokeWidth = 2,
+}: {
+  size?: number;
+  color?: string;
+  strokeWidth?: number;
+}) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Circle cx={12} cy={12} r={9} stroke={color} strokeWidth={strokeWidth} />
+      <Line
+        x1={12}
+        y1={11}
+        x2={12}
+        y2={16}
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+      />
+      <Circle cx={12} cy={7.6} r={1.1} fill={color} />
+    </Svg>
+  );
+}
+
+function SoundIcon({
+  size = 16,
+  color = colors.ink,
+  strokeWidth = 1.9,
+}: {
+  size?: number;
+  color?: string;
+  strokeWidth?: number;
+}) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M11 5L6 9H3V15H6L11 19V5Z"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M15.5 8.5C16.8 9.8 16.8 14.2 15.5 15.5"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+      />
+      <Path
+        d="M18.5 5.5C21.2 8.2 21.2 15.8 18.5 18.5"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
 
 async function copyOrShareText(text: string, label: string): Promise<void> {
   try {
-    const nav = (globalThis as { navigator?: { clipboard?: { writeText?: (t: string) => Promise<void> } } }).navigator;
+    const nav = (
+      globalThis as {
+        navigator?: { clipboard?: { writeText?: (t: string) => Promise<void> } };
+      }
+    ).navigator;
     if (nav?.clipboard?.writeText) {
       await nav.clipboard.writeText(text);
       Alert.alert('Copied', `${label} copied to clipboard.`);
@@ -91,18 +201,36 @@ async function copyOrShareText(text: string, label: string): Promise<void> {
   await Share.share({ message: text, title: label });
 }
 
-export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
+function formatTrialDaysRemaining(trialExpiresAt: number): string {
+  if (!trialExpiresAt || trialExpiresAt <= 0) return '3-day trial active';
+  const diffMs = trialExpiresAt - Date.now();
+  if (diffMs <= 0) return 'Trial ended';
+  const hours = Math.ceil(diffMs / (60 * 60 * 1000));
+  if (hours <= 24) {
+    return hours === 1 ? 'About 1 hour left' : `About ${hours} hours left`;
+  }
+  const days = Math.ceil(diffMs / (24 * 60 * 60 * 1000));
+  return days === 1 ? '1 day left' : `${days} days left`;
+}
+
+export function SettingsScreen({
+  onRerunOnboarding,
+  onOpenPhysique,
+}: SettingsScreenProps) {
   const {
     providerState,
     goals,
     todaySummary,
     biometrics,
-    strictDay,
+    streakDays,
     subscriptionPlan,
     developerModeEnabled,
     openRouterKey,
     openRouterMonthlyCap,
     openRouterScansUsed,
+    cloudUsage,
+    ensureAndSyncCloudSession,
+    refreshCloudUsage,
     saveGoals,
     saveProviderSettings,
     saveSubscriptionPlan,
@@ -114,7 +242,14 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
     resetAllLocalData,
   } = useApp();
 
-  // Subscription selector state
+  // Mascot evolution modal
+  const [evolutionModalOpen, setEvolutionModalOpen] = useState(false);
+
+  // Plain-English info modals
+  const [planInfoModalOpen, setPlanInfoModalOpen] = useState(false);
+  const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
+
+  // Subscription & live cloud trial status
   const [billing, setBilling] = useState<BillingChoice>(
     subscriptionPlan === 'pro_monthly' ? 'monthly' : 'annual',
   );
@@ -128,13 +263,14 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
   const [fatInput, setFatInput] = useState(String(Math.round(goals.fatG)));
   const [savingGoals, setSavingGoals] = useState(false);
 
-  // MCP & Export state
+  // Sound Effects & Haptics switch
+  const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => getSoundEnabled());
+
+  // Collapsed-by-default single Developer & Advanced accordion
+  const [devExpanded, setDevExpanded] = useState(false);
   const [mcpClient, setMcpClient] = useState<McpClientTab>('claude');
   const [healthPreviewOpen, setHealthPreviewOpen] = useState(false);
   const [exportBusy, setExportBusy] = useState<'json' | 'csv' | null>(null);
-
-  // Tucked-away Developer / BYOK disclosure (collapsed by default)
-  const [devExpanded, setDevExpanded] = useState(false);
   const [selectedMode, setSelectedMode] = useState<AiProviderMode>(providerState.preferredMode);
   const [devModeSwitch, setDevModeSwitch] = useState<boolean>(developerModeEnabled);
   const [geminiInput, setGeminiInput] = useState(providerState.geminiKey);
@@ -144,6 +280,8 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
   const [showSecrets, setShowSecrets] = useState(false);
   const [testingKey, setTestingKey] = useState<'gemini' | 'openrouter' | 'deepseek' | null>(null);
   const [keyStatus, setKeyStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  const evolution = useMemo(() => getMascotEvolution(streakDays), [streakDays]);
 
   useEffect(() => {
     setSelectedMode(providerState.preferredMode);
@@ -164,6 +302,11 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
     setCarbsInput(String(Math.round(goals.carbsG)));
     setFatInput(String(Math.round(goals.fatG)));
   }, [goals]);
+
+  // Refresh trial / Pro status from shared AppContext
+  useEffect(() => {
+    void refreshCloudUsage();
+  }, [refreshCloudUsage, subscriptionPlan]);
 
   const activeToken = providerState.mcpToken || 'ck_live_GENERATE_TOKEN_ABOVE';
 
@@ -210,27 +353,43 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
     return JSON.stringify(buildAppleHealthPayload(sampleMeal), null, 2);
   }, [todaySummary.meals]);
 
-  const isProActive =
-    subscriptionPlan === 'trial' ||
-    subscriptionPlan === 'pro_annual' ||
-    subscriptionPlan === 'pro_monthly';
+  const isTrialActive =
+    subscriptionPlan === 'trial' || Boolean(cloudUsage?.trialActive && subscriptionPlan === 'none');
+  const isPaidPro =
+    subscriptionPlan === 'pro_annual' || subscriptionPlan === 'pro_monthly';
+  const isProActive = isTrialActive || isPaidPro;
+
+  const allowancePct = useMemo(() => {
+    if (!cloudUsage || cloudUsage.spendCapUsd <= 0) return 100;
+    return Math.max(
+      0,
+      Math.min(100, Math.round((cloudUsage.remainingUsd / cloudUsage.spendCapUsd) * 100)),
+    );
+  }, [cloudUsage]);
 
   const handleActivatePlan = async () => {
     setSavingPlan(true);
     try {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       const targetPlan: SubscriptionPlan =
         subscriptionPlan === 'none' || subscriptionPlan === 'byok_dev'
           ? 'trial'
           : billing === 'annual'
             ? 'pro_annual'
             : 'pro_monthly';
+
+      if (targetPlan === 'trial') {
+        playStreakEvolve();
+        await ensureAndSyncCloudSession();
+      } else {
+        playGoalComplete();
+      }
+
       await saveSubscriptionPlan(targetPlan);
       Alert.alert(
-        targetPlan === 'trial' ? '7-Day Free Trial Started' : 'Plan Updated',
+        targetPlan === 'trial' ? '3-Day Free Trial Started' : 'Plan Updated',
         targetPlan === 'trial'
-          ? `You're on CalorieKaki Pro (${billing === 'annual' ? 'S$39.98/yr' : 'S$4.98/mo'} after trial).`
-          : `Active plan set to ${PLAN_BADGE_LABELS[targetPlan]}.`,
+          ? `Your 3-day free trial is active with AI meal scans and coaching included, then ${billing === 'annual' ? 'S$39.98/yr' : 'S$4.98/mo'}.`
+          : `Active plan updated to ${PLAN_BADGE_LABELS[targetPlan]}.`,
       );
     } finally {
       setSavingPlan(false);
@@ -238,7 +397,7 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
   };
 
   const handleRerunPlan = () => {
-    void Haptics.selectionAsync().catch(() => {});
+    playTap();
     if (onRerunOnboarding) {
       onRerunOnboarding();
     } else {
@@ -258,8 +417,8 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
         fatG: Math.max(15, Number.parseInt(fatInput, 10) || goals.fatG),
       };
       await saveGoals(next, { syncReminders: true });
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      Alert.alert('Goals Updated', 'Daily targets and SGT meal reminders saved.');
+      playGoalComplete();
+      Alert.alert('Goals Updated', 'Your daily targets and meal reminders are saved.');
     } finally {
       setSavingGoals(false);
     }
@@ -269,7 +428,7 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
     meal: 'breakfast' | 'lunch' | 'dinner',
     enabled: boolean,
   ) => {
-    void Haptics.selectionAsync().catch(() => {});
+    playTap();
     const next: DailyGoals = {
       ...goals,
       reminders: {
@@ -280,10 +439,18 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
     await saveGoals(next, { syncReminders: true });
   };
 
+  const handleToggleSound = async (nextEnabled: boolean) => {
+    setSoundEnabledState(nextEnabled);
+    await setSoundEnabled(nextEnabled);
+    if (nextEnabled) {
+      playGoalComplete();
+    }
+  };
+
   const handleExport = async (kind: 'json' | 'csv') => {
     setExportBusy(kind);
     try {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      playTap();
       if (kind === 'json') {
         await exportDataJson();
       } else {
@@ -308,7 +475,7 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
           onPress: () => {
             void (async () => {
               await resetAllLocalData();
-              void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+              playTap();
               Alert.alert('Cleared', 'All local CalorieKaki data has been reset.');
             })();
           },
@@ -318,7 +485,7 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
   };
 
   const handleSelectEngine = async (mode: AiProviderMode) => {
-    void Haptics.selectionAsync().catch(() => {});
+    playTap();
     setSelectedMode(mode);
     setKeyStatus(null);
     await saveProviderSettings({ preferredMode: mode });
@@ -337,7 +504,7 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
       openRouterKey: openRouterInput,
       openRouterMonthlyCap: capSelection,
     });
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    playGoalComplete();
     setKeyStatus({ ok: true, msg: 'Keys & monthly cap saved securely to device Keychain.' });
   };
 
@@ -352,11 +519,13 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
           await saveDeveloperByok({ developerModeEnabled: true, geminiKey: geminiInput });
           setDevModeSwitch(true);
           setSelectedMode('gemini_byok');
-          setKeyStatus({ ok: true, msg: 'Gemini key verified & stored in Keychain.' });
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+          setKeyStatus({
+            ok: true,
+            msg: 'Gemini key (gemini-3.5-flash-lite) verified & stored in Keychain.',
+          });
+          playGoalComplete();
         } else {
           setKeyStatus({ ok: false, msg: res.error || 'Gemini rejected this key.' });
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
         }
       } else if (provider === 'openrouter') {
         const res = await testOpenRouterApiKey(openRouterInput);
@@ -374,10 +543,9 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
               ? ` ($${res.limitRemaining.toFixed(2)} remaining)`
               : '';
           setKeyStatus({ ok: true, msg: `OpenRouter key verified${creditNote}.` });
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+          playGoalComplete();
         } else {
           setKeyStatus({ ok: false, msg: res.error || 'OpenRouter rejected this key.' });
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
         }
       } else {
         const key = deepseekInput.trim();
@@ -394,7 +562,7 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
           setDevModeSwitch(true);
           setSelectedMode('deepseek_byok');
           setKeyStatus({ ok: true, msg: 'DeepSeek key verified & stored in Keychain.' });
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+          playGoalComplete();
         } else {
           setKeyStatus({ ok: false, msg: `DeepSeek returned HTTP ${response.status}.` });
         }
@@ -420,7 +588,7 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
           <View>
             <Text style={styles.title}>Profile</Text>
             <Text style={styles.subtitle}>
-              {strictDay.rankTitle} · {strictDay.xpTotal.toLocaleString('en-SG')} XP
+              {evolution.current.name} · {streakDays} day streak
             </Text>
           </View>
           <View style={[styles.planBadge, isProActive && styles.planBadgeActive]}>
@@ -430,35 +598,123 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
           </View>
         </View>
 
-        {/* 1. Primary Happy Path: CalorieKaki Pro Subscription */}
+        {/* 1. Kaki Companion Card */}
+        <View style={styles.card}>
+          <View style={styles.companionTopRow}>
+            <View
+              style={[
+                styles.companionAvatarBox,
+                {
+                  backgroundColor: evolution.current.badgeBg,
+                  borderColor: `${evolution.current.accentColor}40`,
+                },
+              ]}
+            >
+              <KakiMascot streakDays={streakDays} mood="happy" size={56} />
+            </View>
+
+            <View style={styles.companionInfo}>
+              <View style={styles.companionTitleRow}>
+                <Text style={styles.companionName}>{evolution.current.name}</Text>
+                <View style={styles.streakPill}>
+                  <FlameIcon size={12} color={colors.primary} />
+                  <Text style={styles.streakPillText}>{streakDays}d</Text>
+                </View>
+              </View>
+              <Text style={styles.companionSub}>
+                Stage {evolution.current.stage} of 5 ·{' '}
+                {evolution.next
+                  ? `${evolution.daysToNext} ${evolution.daysToNext === 1 ? 'day' : 'days'} to ${evolution.next.name}`
+                  : 'Max evolution reached'}
+              </Text>
+              <View style={styles.companionBarTrack}>
+                <View
+                  style={[
+                    styles.companionBarFill,
+                    {
+                      width: `${evolution.progressPct}%`,
+                      backgroundColor: evolution.current.accentColor,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+          </View>
+
+          <Pressable
+            onPress={() => {
+              playTap();
+              setEvolutionModalOpen(true);
+            }}
+            style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedSubtle]}
+          >
+            <SparklesIcon size={14} color={colors.ink} />
+            <Text style={styles.secondaryBtnText}>View Evolutions</Text>
+          </Pressable>
+        </View>
+
+        {/* 2. CalorieKaki Pro / 3-Day Free Trial Card */}
         <View style={[styles.card, styles.proCard]}>
           <View style={styles.cardHead}>
             <View style={[styles.cardIcon, { backgroundColor: colors.primarySoft }]}>
               <SparklesIcon size={17} color={colors.primaryDark} />
             </View>
             <View style={styles.cardHeadText}>
-              <Text style={styles.cardTitle}>CalorieKaki Pro</Text>
-              <Text style={styles.cardSub}>7-day free trial · Zero API key setup</Text>
+              <Text style={styles.cardTitle}>
+                {isTrialActive ? '3-Day Free Trial Active' : 'CalorieKaki Pro'}
+              </Text>
+              <Text style={styles.cardSub}>
+                {isTrialActive
+                  ? `${cloudUsage ? formatTrialDaysRemaining(cloudUsage.trialExpiresAt) : 'Included with your free trial'}`
+                  : isPaidPro
+                    ? `${PLAN_BADGE_LABELS[subscriptionPlan]} · Smart meal scans & coaching active`
+                    : '3-day free trial · Ready right away'}
+              </Text>
             </View>
           </View>
 
-          <View style={styles.perksList}>
-            {[
-              'Instant hawker & restaurant photo macro scans',
-              'HPB SG & official chain portion matching',
-              'Unified Gym, HYROX, BFT & IPPT tracking',
-            ].map((perk) => (
-              <View key={perk} style={styles.perkRow}>
-                <CheckIcon size={13} color={colors.protein} strokeWidth={2.6} />
-                <Text style={styles.perkText}>{perk}</Text>
+          {isProActive && (
+            <View style={styles.allowanceBox}>
+              <View style={styles.allowanceHeader}>
+                <Text style={styles.allowanceLabel}>Smart allowance remaining</Text>
+                <Text style={styles.allowancePct}>{allowancePct}%</Text>
               </View>
-            ))}
-          </View>
+              <View style={styles.allowanceTrack}>
+                <View
+                  style={[
+                    styles.allowanceFill,
+                    {
+                      width: `${Math.max(4, allowancePct)}%`,
+                      backgroundColor: allowancePct > 20 ? colors.protein : colors.carbs,
+                    },
+                  ]}
+                />
+              </View>
+              <Text style={styles.allowanceHint}>
+                Covers photo meal logs, voice logging, and daily coaching tips.
+              </Text>
+            </View>
+          )}
+
+          {!isProActive && (
+            <View style={styles.perksList}>
+              {[
+                'Instant hawker & restaurant photo meal scans',
+                'Verified Singapore food & portion matching',
+                'Smart coaching plus Gym, HYROX, BFT & IPPT tracking',
+              ].map((perk) => (
+                <View key={perk} style={styles.perkRow}>
+                  <CheckIcon size={13} color={colors.protein} strokeWidth={2.6} />
+                  <Text style={styles.perkText}>{perk}</Text>
+                </View>
+              ))}
+            </View>
+          )}
 
           <View style={styles.planGrid}>
             <Pressable
               onPress={() => {
-                void Haptics.selectionAsync().catch(() => {});
+                playTap();
                 setBilling('annual');
               }}
               style={[styles.planOption, billing === 'annual' && styles.planOptionActive]}
@@ -484,7 +740,7 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
 
             <Pressable
               onPress={() => {
-                void Haptics.selectionAsync().catch(() => {});
+                playTap();
                 setBilling('monthly');
               }}
               style={[styles.planOption, billing === 'monthly' && styles.planOptionActive]}
@@ -516,25 +772,57 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
             ) : (
               <Text style={styles.primaryBtnText}>
                 {isProActive
-                  ? `Switch to ${billing === 'annual' ? 'Annual (S$39.98/yr)' : 'Monthly (S$4.98/mo)'}`
-                  : 'Start 7-Day Free Trial'}
+                  ? `Choose ${billing === 'annual' ? 'Annual (S$39.98/yr)' : 'Monthly (S$4.98/mo)'}`
+                  : 'Start 3-Day Free Trial'}
               </Text>
             )}
           </Pressable>
+
+          {!isProActive && (
+            <Text style={styles.trialSubNote}>
+              No payment now · Free for 3 days, then S$39.98/yr or S$4.98/mo
+            </Text>
+          )}
         </View>
 
-        {/* 2. Your Biometric Plan */}
+        {/* 3. Private Physique Vault Card */}
+        {onOpenPhysique && (
+          <Pressable
+            onPress={() => {
+              playTap();
+              onOpenPhysique();
+            }}
+            style={({ pressed }) => [
+              styles.vaultCard,
+              pressed && styles.vaultCardPressed,
+            ]}
+            accessibilityRole="button"
+          >
+            <View style={styles.vaultIconBox}>
+              <LockBadgeIcon size={18} color="#FBD3C5" />
+            </View>
+            <View style={styles.vaultTextCol}>
+              <Text style={styles.vaultTitle}>Private Physique Vault</Text>
+              <Text style={styles.vaultSub}>
+                Protected by Face ID · Never leaves your phone
+              </Text>
+            </View>
+            <ChevronRightIcon size={18} color="rgba(255,255,255,0.65)" />
+          </Pressable>
+        )}
+
+        {/* 4. Your Personal Plan Card */}
         <View style={styles.card}>
           <View style={styles.cardHead}>
             <View style={[styles.cardIcon, { backgroundColor: colors.surfaceSubtle }]}>
               <TargetIcon size={17} color={colors.ink} />
             </View>
             <View style={styles.cardHeadText}>
-              <Text style={styles.cardTitle}>Your Biometric Plan</Text>
+              <Text style={styles.cardTitle}>Your Personal Plan</Text>
               <Text style={styles.cardSub}>
                 {biometrics
-                  ? 'Mifflin-St Jeor baseline stored on-device'
-                  : 'Calculate your BMR, TDEE & smart macros'}
+                  ? `${Math.round(goals.caloriesKcal).toLocaleString('en-SG')} kcal daily target · Saved on your phone`
+                  : 'Set up your daily energy & macro targets'}
               </Text>
             </View>
           </View>
@@ -543,14 +831,14 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
             <>
               <View style={styles.bioMetricsRow}>
                 <View style={styles.bioCell}>
-                  <Text style={styles.bioLabel}>BMR</Text>
+                  <Text style={styles.bioLabel}>RESTING BURN</Text>
                   <Text style={styles.bioValue}>
                     {Math.round(biometrics.bmrKcal).toLocaleString('en-SG')}
                   </Text>
                 </View>
                 <View style={styles.bioPipe} />
                 <View style={styles.bioCell}>
-                  <Text style={styles.bioLabel}>TDEE</Text>
+                  <Text style={styles.bioLabel}>DAILY BURN</Text>
                   <Text style={styles.bioValue}>
                     {Math.round(biometrics.tdeeKcal).toLocaleString('en-SG')}
                   </Text>
@@ -577,16 +865,31 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
                 </View>
               )}
 
-              {biometrics.projectedDate && (
-                <Text style={styles.bioNote}>
-                  Projected target date: {biometrics.projectedDate}
-                  {biometrics.eatBackWorkouts ? ' · Workout eat-back ON' : ''}
-                </Text>
-              )}
+              <View style={styles.planMetaFooter}>
+                {biometrics.projectedDate ? (
+                  <Text style={styles.bioNote}>
+                    Est. target date: {biometrics.projectedDate}
+                  </Text>
+                ) : (
+                  <Text style={styles.bioNote}>Steady maintenance plan</Text>
+                )}
+
+                <Pressable
+                  onPress={() => {
+                    playTap();
+                    setPlanInfoModalOpen(true);
+                  }}
+                  hitSlop={8}
+                  style={styles.infoPillBtn}
+                >
+                  <InfoCircleIcon size={12} color={colors.inkSecondary} />
+                  <Text style={styles.infoPillText}>How it works</Text>
+                </Pressable>
+              </View>
             </>
           ) : (
             <Text style={styles.emptyBioText}>
-              Complete the 45-second setup to personalise your daily calories, protein, hydration, and training baseline.
+              Take 45 seconds to build a personalised plan for your daily calories, protein, hydration, and training focus.
             </Text>
           )}
 
@@ -595,19 +898,19 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
             style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedSubtle]}
           >
             <RefreshIcon size={14} color={colors.ink} />
-            <Text style={styles.secondaryBtnText}>Re-run Personalised Plan</Text>
+            <Text style={styles.secondaryBtnText}>Update My Plan</Text>
           </Pressable>
         </View>
 
-        {/* 3. Goals & SGT Meal Nudges */}
+        {/* 5. Goals & Meal Reminders + Sounds & Haptics Card */}
         <View style={styles.card}>
           <View style={styles.cardHead}>
             <View style={[styles.cardIcon, { backgroundColor: colors.proteinSoft }]}>
               <BellIcon size={17} color={colors.protein} />
             </View>
             <View style={styles.cardHeadText}>
-              <Text style={styles.cardTitle}>Goals & SGT Meal Nudges</Text>
-              <Text style={styles.cardSub}>Daily macro targets & Singapore reminders</Text>
+              <Text style={styles.cardTitle}>Goals &amp; Meal Reminders</Text>
+              <Text style={styles.cardSub}>Daily targets, gentle nudges &amp; feedback</Text>
             </View>
           </View>
 
@@ -619,7 +922,7 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
                 <Pressable
                   key={gm}
                   onPress={() => {
-                    void Haptics.selectionAsync().catch(() => {});
+                    playTap();
                     setGoalMode(gm);
                     setKcalInput(String(p.kcal));
                     setProteinInput(String(p.protein));
@@ -639,7 +942,7 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
 
           <View style={styles.macroInputsGrid}>
             <View style={styles.macroInputCell}>
-              <Text style={styles.fieldLabel}>KCAL</Text>
+              <Text style={styles.fieldLabel}>CALORIES</Text>
               <TextInput
                 value={kcalInput}
                 onChangeText={setKcalInput}
@@ -696,8 +999,8 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
             return (
               <View key={mealKey} style={styles.switchRow}>
                 <View>
-                  <Text style={styles.switchTitle}>{label} Nudge</Text>
-                  <Text style={styles.switchSub}>{hh}:{mm} SGT daily</Text>
+                  <Text style={styles.switchTitle}>{label} Reminder</Text>
+                  <Text style={styles.switchSub}>{hh}:{mm} daily</Text>
                 </View>
                 <Switch
                   value={cfg.enabled}
@@ -708,160 +1011,62 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
               </View>
             );
           })}
+
+          <View style={styles.divider} />
+
+          <View style={styles.switchRow}>
+            <View style={styles.soundLabelWrap}>
+              <View style={styles.soundIconBadge}>
+                <SoundIcon size={15} color={colors.ink} />
+              </View>
+              <View style={styles.flex}>
+                <Text style={styles.switchTitle}>Sound Effects &amp; Haptics</Text>
+                <Text style={styles.switchSub}>Celebratory chimes &amp; gentle taps</Text>
+              </View>
+            </View>
+            <Switch
+              value={soundEnabled}
+              onValueChange={(v) => void handleToggleSound(v)}
+              trackColor={{ false: colors.borderStrong, true: colors.primary }}
+              thumbColor="#FFFFFF"
+            />
+          </View>
         </View>
 
-        {/* 4. Hosted Convex MCP */}
-        <View style={styles.card}>
-          <View style={styles.cardHead}>
-            <View style={[styles.cardIcon, { backgroundColor: colors.fatSoft }]}>
-              <CodeIcon size={17} color={colors.fatDark} />
+        {/* 6. Your Privacy & Data Card (Simple, Reassuring, Zero Jargon) */}
+        <View style={[styles.card, styles.privacyCard]}>
+          <View style={styles.privacyHeaderRow}>
+            <View style={styles.privacyShieldBadge}>
+              <ShieldIcon size={18} color={colors.protein} />
             </View>
             <View style={styles.cardHeadText}>
-              <Text style={styles.cardTitle}>Hosted Convex MCP</Text>
-              <Text style={styles.cardSub} numberOfLines={1}>
-                {HOSTED_CONVEX_MCP_URL}
-              </Text>
+              <Text style={styles.cardTitle}>Your data stays yours</Text>
+              <Text style={styles.privacyBadgeSub}>Private by design</Text>
             </View>
           </View>
 
-          <View style={styles.tokenDisplay}>
-            <Text style={styles.tokenValue} numberOfLines={1} selectable>
-              {providerState.mcpToken || 'No token generated yet'}
-            </Text>
-            <View style={styles.tokenActions}>
-              <Pressable
-                onPress={() => {
-                  void (async () => {
-                    await generateMcpToken();
-                    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-                  })();
-                }}
-                style={styles.smallBtn}
-              >
-                <RefreshIcon size={13} color={colors.ink} />
-                <Text style={styles.smallBtnText}>
-                  {providerState.mcpToken ? 'Rotate' : 'Generate'}
-                </Text>
-              </Pressable>
-              {providerState.mcpToken ? (
-                <Pressable
-                  onPress={() => void copyOrShareText(providerState.mcpToken, 'MCP Token')}
-                  style={styles.smallBtn}
-                >
-                  <CopyIcon size={13} color={colors.primaryDark} />
-                  <Text style={[styles.smallBtnText, { color: colors.primaryDark }]}>Copy</Text>
-                </Pressable>
-              ) : null}
-            </View>
-          </View>
-
-          <View style={styles.mcpTabs}>
-            {(['claude', 'cursor', 'hermes'] as const).map((client) => {
-              const active = mcpClient === client;
-              const name =
-                client === 'claude' ? 'Claude' : client === 'cursor' ? 'Cursor' : 'Hermes';
-              return (
-                <Pressable
-                  key={client}
-                  onPress={() => setMcpClient(client)}
-                  style={[styles.mcpTab, active && styles.mcpTabActive]}
-                >
-                  <Text style={[styles.mcpTabText, active && styles.mcpTabTextActive]}>{name}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          <View style={styles.codeBlock}>
-            <Text style={styles.codeText} selectable>
-              {mcpSnippet}
-            </Text>
-          </View>
+          <Text style={styles.privacyBodyText}>
+            Your meals and workouts are saved on your phone, and private Physique Vault photos never leave your device. Only the food photos or chat questions you send to Kaki AI are processed to calculate calories.
+          </Text>
 
           <Pressable
-            onPress={() => void copyOrShareText(mcpSnippet, `CalorieKaki ${mcpClient} MCP config`)}
-            style={styles.secondaryBtn}
+            onPress={() => {
+              playTap();
+              setPrivacyModalOpen(true);
+            }}
+            hitSlop={6}
+            style={({ pressed }) => [styles.privacyLearnBtn, pressed && { opacity: 0.7 }]}
           >
-            <CopyIcon size={14} color={colors.ink} />
-            <Text style={styles.secondaryBtnText}>Copy MCP Config</Text>
+            <InfoCircleIcon size={13} color={colors.protein} />
+            <Text style={styles.privacyLearnText}>Learn how we protect you</Text>
           </Pressable>
         </View>
 
-        {/* 5. 1-Tap Data Portability */}
-        <View style={styles.card}>
-          <View style={styles.cardHead}>
-            <View style={[styles.cardIcon, { backgroundColor: colors.surfaceSubtle }]}>
-              <DownloadIcon size={17} color={colors.ink} />
-            </View>
-            <View style={styles.cardHeadText}>
-              <Text style={styles.cardTitle}>Data Portability</Text>
-              <Text style={styles.cardSub}>1-tap export of your local SQLite logs</Text>
-            </View>
-          </View>
-
-          <View style={styles.privacyNotice}>
-            <ShieldIcon size={14} color={colors.protein} />
-            <Text style={styles.privacyNoticeText}>
-              Physique Vault photos are strictly local and never included in JSON or CSV exports.
-            </Text>
-          </View>
-
-          <View style={styles.exportRow}>
-            <Pressable
-              onPress={() => void handleExport('json')}
-              disabled={exportBusy !== null}
-              style={[styles.secondaryBtn, { flex: 1 }]}
-            >
-              <DownloadIcon size={14} color={colors.ink} />
-              <Text style={styles.secondaryBtnText}>
-                {exportBusy === 'json' ? 'Exporting…' : 'Export JSON'}
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => void handleExport('csv')}
-              disabled={exportBusy !== null}
-              style={[styles.secondaryBtn, { flex: 1 }]}
-            >
-              <DownloadIcon size={14} color={colors.ink} />
-              <Text style={styles.secondaryBtnText}>
-                {exportBusy === 'csv' ? 'Exporting…' : 'Export CSV'}
-              </Text>
-            </Pressable>
-          </View>
-
-          <Pressable
-            onPress={() => setHealthPreviewOpen((v) => !v)}
-            style={styles.healthRow}
-          >
-            <HeartIcon size={16} color={colors.danger} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.switchTitle}>Apple HealthKit Preview</Text>
-              <Text style={styles.switchSub}>
-                {healthPreviewOpen ? 'Tap to hide payload' : 'Inspect DietaryEnergyConsumed payload'}
-              </Text>
-            </View>
-          </Pressable>
-
-          {healthPreviewOpen && (
-            <View style={styles.codeBlock}>
-              <Text style={styles.codeText} selectable>
-                {healthPreviewJson ||
-                  'Log at least one meal to preview the HealthKit DietaryEnergyConsumed & macros payload.'}
-              </Text>
-            </View>
-          )}
-
-          <Pressable onPress={handleResetData} style={styles.resetBtn}>
-            <TrashIcon size={14} color={colors.danger} />
-            <Text style={styles.resetBtnText}>Reset Local Data</Text>
-          </Pressable>
-        </View>
-
-        {/* 6. Tucked-Away Collapsed Disclosure: Advanced · Developer & BYOK Keys */}
+        {/* 7. SINGLE Collapsed-by-Default "Developer & Advanced" Accordion */}
         <View style={styles.devCard}>
           <Pressable
             onPress={() => {
-              void Haptics.selectionAsync().catch(() => {});
+              playTap();
               setDevExpanded((prev) => !prev);
             }}
             style={styles.devHeaderRow}
@@ -870,7 +1075,10 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
           >
             <View style={styles.devHeaderLeft}>
               <KeyIcon size={15} color={colors.inkMuted} />
-              <Text style={styles.devHeaderTitle}>Advanced · Developer & BYOK Keys</Text>
+              <View>
+                <Text style={styles.devHeaderTitle}>Developer &amp; Advanced</Text>
+                <Text style={styles.devHeaderSub}>Optional power-user settings</Text>
+              </View>
             </View>
             <View
               style={{
@@ -885,211 +1093,512 @@ export function SettingsScreen({ onRerunOnboarding }: SettingsScreenProps) {
             <View style={styles.devBody}>
               <View style={styles.divider} />
 
-              <View style={styles.switchRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.switchTitle}>Developer BYOK Mode</Text>
-                  <Text style={styles.switchSub}>
-                    All keys stay strictly in device Keychain / Keystore
-                  </Text>
+              {/* Sub-section A: Developer API Keys */}
+              <View style={styles.devSubsection}>
+                <View style={styles.devSubHead}>
+                  <KeyIcon size={15} color={colors.ink} />
+                  <Text style={styles.devSubTitle}>Developer API Keys (BYOK)</Text>
                 </View>
-                <Switch
-                  value={devModeSwitch}
-                  onValueChange={(v) => {
-                    setDevModeSwitch(v);
-                    void saveDeveloperByok({ developerModeEnabled: v });
-                  }}
-                  trackColor={{ false: colors.borderStrong, true: colors.primary }}
-                  thumbColor="#FFFFFF"
-                />
-              </View>
 
-              <Text style={styles.fieldLabel}>PREFERRED AI ENGINE</Text>
-              <View style={styles.engineChipsRow}>
-                {([
-                  { id: 'gemini_byok', label: 'Gemini' },
-                  { id: 'openrouter_paid', label: 'OpenRouter' },
-                  { id: 'deepseek_byok', label: 'DeepSeek' },
-                  { id: 'local_heuristic', label: 'Offline' },
-                ] as Array<{ id: AiProviderMode; label: string }>).map((opt) => {
-                  const active = selectedMode === opt.id;
-                  return (
-                    <Pressable
-                      key={opt.id}
-                      onPress={() => void handleSelectEngine(opt.id)}
-                      style={[styles.engineChip, active && styles.engineChipActive]}
-                    >
-                      <Text
-                        style={[
-                          styles.engineChipText,
-                          active && styles.engineChipTextActive,
-                        ]}
-                      >
-                        {opt.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-
-              {/* Gemini API Key */}
-              <View style={styles.byokSection}>
-                <View style={styles.byokLabelRow}>
-                  <Text style={styles.fieldLabel}>GEMINI API KEY</Text>
-                  <Pressable onPress={() => setShowSecrets((s) => !s)} hitSlop={8}>
-                    <View style={styles.toggleSecret}>
-                      <EyeIcon size={13} color={colors.inkMuted} />
-                      <Text style={styles.toggleSecretText}>{showSecrets ? 'Hide' : 'Show'}</Text>
-                    </View>
-                  </Pressable>
-                </View>
-                <View style={styles.secretRow}>
-                  <TextInput
-                    value={geminiInput}
-                    onChangeText={setGeminiInput}
-                    placeholder="AIzaSy..."
-                    placeholderTextColor={colors.inkMuted}
-                    secureTextEntry={!showSecrets}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    style={[styles.input, { flex: 1 }]}
+                <View style={styles.switchRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.switchTitle}>Developer BYOK Mode</Text>
+                    <Text style={styles.switchSub}>
+                      All keys stay strictly in device Keychain / Keystore
+                    </Text>
+                  </View>
+                  <Switch
+                    value={devModeSwitch}
+                    onValueChange={(v) => {
+                      setDevModeSwitch(v);
+                      void saveDeveloperByok({ developerModeEnabled: v });
+                    }}
+                    trackColor={{ false: colors.borderStrong, true: colors.primary }}
+                    thumbColor="#FFFFFF"
                   />
-                  <Pressable
-                    onPress={() => void handleTestByok('gemini')}
-                    disabled={testingKey !== null}
-                    style={styles.verifyBtn}
-                  >
-                    {testingKey === 'gemini' ? (
-                      <ActivityIndicator size="small" color={colors.ink} />
-                    ) : (
-                      <Text style={styles.verifyBtnText}>Test</Text>
-                    )}
-                  </Pressable>
-                </View>
-                <Pressable
-                  onPress={() => void Linking.openURL('https://aistudio.google.com/apikey')}
-                  style={styles.guideLink}
-                >
-                  <ExternalLinkIcon size={12} color={colors.primaryDark} />
-                  <Text style={styles.guideLinkText}>Get free key at aistudio.google.com</Text>
-                </Pressable>
-              </View>
-
-              {/* OpenRouter API Key + Monthly Scan Cap + Live Counter */}
-              <View style={styles.byokSection}>
-                <View style={styles.byokLabelRow}>
-                  <Text style={styles.fieldLabel}>OPENROUTER API KEY</Text>
-                  <Text style={styles.usageCounter}>
-                    {openRouterScansUsed} / {openRouterMonthlyCap} scans used (SGT)
-                  </Text>
-                </View>
-                <View style={styles.secretRow}>
-                  <TextInput
-                    value={openRouterInput}
-                    onChangeText={setOpenRouterInput}
-                    placeholder="sk-or-..."
-                    placeholderTextColor={colors.inkMuted}
-                    secureTextEntry={!showSecrets}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    style={[styles.input, { flex: 1 }]}
-                  />
-                  <Pressable
-                    onPress={() => void handleTestByok('openrouter')}
-                    disabled={testingKey !== null}
-                    style={styles.verifyBtn}
-                  >
-                    {testingKey === 'openrouter' ? (
-                      <ActivityIndicator size="small" color={colors.ink} />
-                    ) : (
-                      <Text style={styles.verifyBtnText}>Test</Text>
-                    )}
-                  </Pressable>
                 </View>
 
-                <Text style={styles.fieldLabel}>MONTHLY SCAN CAP</Text>
-                <View style={styles.capRow}>
-                  {OPENROUTER_CAP_OPTIONS.map((cap) => {
-                    const active = capSelection === cap;
+                <Text style={styles.fieldLabel}>PREFERRED AI ENGINE</Text>
+                <View style={styles.engineChipsRow}>
+                  {(
+                    [
+                      { id: 'gemini_byok', label: 'Gemini' },
+                      { id: 'openrouter_paid', label: 'OpenRouter' },
+                      { id: 'deepseek_byok', label: 'DeepSeek' },
+                      { id: 'local_heuristic', label: 'Offline' },
+                    ] as Array<{ id: AiProviderMode; label: string }>
+                  ).map((opt) => {
+                    const active = selectedMode === opt.id;
                     return (
                       <Pressable
-                        key={cap}
-                        onPress={() => {
-                          void Haptics.selectionAsync().catch(() => {});
-                          setCapSelection(cap);
-                        }}
-                        style={[styles.capChip, active && styles.capChipActive]}
+                        key={opt.id}
+                        onPress={() => void handleSelectEngine(opt.id)}
+                        style={[styles.engineChip, active && styles.engineChipActive]}
                       >
-                        <Text style={[styles.capChipText, active && styles.capChipTextActive]}>
-                          {cap}/mo
+                        <Text
+                          style={[
+                            styles.engineChipText,
+                            active && styles.engineChipTextActive,
+                          ]}
+                        >
+                          {opt.label}
                         </Text>
                       </Pressable>
                     );
                   })}
                 </View>
-              </View>
 
-              {/* DeepSeek API Key */}
-              <View style={styles.byokSection}>
-                <Text style={styles.fieldLabel}>DEEPSEEK API KEY</Text>
-                <View style={styles.secretRow}>
-                  <TextInput
-                    value={deepseekInput}
-                    onChangeText={setDeepseekInput}
-                    placeholder="sk-..."
-                    placeholderTextColor={colors.inkMuted}
-                    secureTextEntry={!showSecrets}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    style={[styles.input, { flex: 1 }]}
-                  />
+                {/* Gemini Free Key (gemini-3.5-flash-lite) */}
+                <View style={styles.byokSection}>
+                  <View style={styles.byokLabelRow}>
+                    <Text style={styles.fieldLabel}>
+                      GEMINI FREE KEY (GEMINI-3.5-FLASH-LITE)
+                    </Text>
+                    <Pressable onPress={() => setShowSecrets((s) => !s)} hitSlop={8}>
+                      <View style={styles.toggleSecret}>
+                        <EyeIcon size={13} color={colors.inkMuted} />
+                        <Text style={styles.toggleSecretText}>
+                          {showSecrets ? 'Hide' : 'Show'}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  </View>
+                  <View style={styles.secretRow}>
+                    <TextInput
+                      value={geminiInput}
+                      onChangeText={setGeminiInput}
+                      placeholder="AIzaSy..."
+                      placeholderTextColor={colors.inkMuted}
+                      secureTextEntry={!showSecrets}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      style={[styles.input, { flex: 1 }]}
+                    />
+                    <Pressable
+                      onPress={() => void handleTestByok('gemini')}
+                      disabled={testingKey !== null}
+                      style={styles.verifyBtn}
+                    >
+                      {testingKey === 'gemini' ? (
+                        <ActivityIndicator size="small" color={colors.ink} />
+                      ) : (
+                        <Text style={styles.verifyBtnText}>Test</Text>
+                      )}
+                    </Pressable>
+                  </View>
                   <Pressable
-                    onPress={() => void handleTestByok('deepseek')}
-                    disabled={testingKey !== null}
-                    style={styles.verifyBtn}
+                    onPress={() => void Linking.openURL('https://aistudio.google.com/apikey')}
+                    style={styles.guideLink}
                   >
-                    {testingKey === 'deepseek' ? (
-                      <ActivityIndicator size="small" color={colors.ink} />
-                    ) : (
-                      <Text style={styles.verifyBtnText}>Test</Text>
-                    )}
+                    <ExternalLinkIcon size={12} color={colors.primaryDark} />
+                    <Text style={styles.guideLinkText}>Get free key at aistudio.google.com</Text>
                   </Pressable>
                 </View>
-              </View>
 
-              {keyStatus && (
-                <View
-                  style={[
-                    styles.statusBanner,
-                    keyStatus.ok ? styles.statusOk : styles.statusErr,
-                  ]}
-                >
-                  <Text
+                {/* OpenRouter API Key + Monthly Cap */}
+                <View style={styles.byokSection}>
+                  <View style={styles.byokLabelRow}>
+                    <Text style={styles.fieldLabel}>OPENROUTER API KEY</Text>
+                    <Text style={styles.usageCounter}>
+                      {openRouterScansUsed} / {openRouterMonthlyCap} scans used (SGT)
+                    </Text>
+                  </View>
+                  <View style={styles.secretRow}>
+                    <TextInput
+                      value={openRouterInput}
+                      onChangeText={setOpenRouterInput}
+                      placeholder="sk-or-..."
+                      placeholderTextColor={colors.inkMuted}
+                      secureTextEntry={!showSecrets}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      style={[styles.input, { flex: 1 }]}
+                    />
+                    <Pressable
+                      onPress={() => void handleTestByok('openrouter')}
+                      disabled={testingKey !== null}
+                      style={styles.verifyBtn}
+                    >
+                      {testingKey === 'openrouter' ? (
+                        <ActivityIndicator size="small" color={colors.ink} />
+                      ) : (
+                        <Text style={styles.verifyBtnText}>Test</Text>
+                      )}
+                    </Pressable>
+                  </View>
+
+                  <Text style={styles.fieldLabel}>MONTHLY SCAN CAP</Text>
+                  <View style={styles.capRow}>
+                    {OPENROUTER_CAP_OPTIONS.map((cap) => {
+                      const active = capSelection === cap;
+                      return (
+                        <Pressable
+                          key={cap}
+                          onPress={() => {
+                            playTap();
+                            setCapSelection(cap);
+                          }}
+                          style={[styles.capChip, active && styles.capChipActive]}
+                        >
+                          <Text style={[styles.capChipText, active && styles.capChipTextActive]}>
+                            {cap}/mo
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                {/* DeepSeek API Key */}
+                <View style={styles.byokSection}>
+                  <Text style={styles.fieldLabel}>DEEPSEEK API KEY</Text>
+                  <View style={styles.secretRow}>
+                    <TextInput
+                      value={deepseekInput}
+                      onChangeText={setDeepseekInput}
+                      placeholder="sk-..."
+                      placeholderTextColor={colors.inkMuted}
+                      secureTextEntry={!showSecrets}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      style={[styles.input, { flex: 1 }]}
+                    />
+                    <Pressable
+                      onPress={() => void handleTestByok('deepseek')}
+                      disabled={testingKey !== null}
+                      style={styles.verifyBtn}
+                    >
+                      {testingKey === 'deepseek' ? (
+                        <ActivityIndicator size="small" color={colors.ink} />
+                      ) : (
+                        <Text style={styles.verifyBtnText}>Test</Text>
+                      )}
+                    </Pressable>
+                  </View>
+                </View>
+
+                {keyStatus && (
+                  <View
                     style={[
-                      styles.statusText,
-                      { color: keyStatus.ok ? colors.protein : colors.danger },
+                      styles.statusBanner,
+                      keyStatus.ok ? styles.statusOk : styles.statusErr,
                     ]}
                   >
-                    {keyStatus.msg}
+                    <Text
+                      style={[
+                        styles.statusText,
+                        { color: keyStatus.ok ? colors.protein : colors.danger },
+                      ]}
+                    >
+                      {keyStatus.msg}
+                    </Text>
+                  </View>
+                )}
+
+                <Pressable
+                  onPress={() => void handleSaveDeveloperKeys()}
+                  style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedSubtle]}
+                >
+                  <ShieldIcon size={14} color={colors.ink} />
+                  <Text style={styles.secondaryBtnText}>Save Keys to Keychain</Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.divider} />
+
+              {/* Sub-section B: Hosted Convex MCP Server & Token */}
+              <View style={styles.devSubsection}>
+                <View style={styles.devSubHead}>
+                  <CodeIcon size={15} color={colors.fatDark} />
+                  <View style={styles.flex}>
+                    <Text style={styles.devSubTitle}>Hosted Convex MCP Server &amp; Token</Text>
+                    <Text style={styles.devSubCaption} numberOfLines={1}>
+                      {HOSTED_CONVEX_MCP_URL}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.tokenDisplay}>
+                  <Text style={styles.tokenValue} numberOfLines={1} selectable>
+                    {providerState.mcpToken || 'No token generated yet'}
+                  </Text>
+                  <View style={styles.tokenActions}>
+                    <Pressable
+                      onPress={() => {
+                        void (async () => {
+                          await generateMcpToken();
+                          playGoalComplete();
+                        })();
+                      }}
+                      style={styles.smallBtn}
+                    >
+                      <RefreshIcon size={13} color={colors.ink} />
+                      <Text style={styles.smallBtnText}>
+                        {providerState.mcpToken ? 'Rotate' : 'Generate'}
+                      </Text>
+                    </Pressable>
+                    {providerState.mcpToken ? (
+                      <Pressable
+                        onPress={() => void copyOrShareText(providerState.mcpToken, 'MCP Token')}
+                        style={styles.smallBtn}
+                      >
+                        <CopyIcon size={13} color={colors.primaryDark} />
+                        <Text style={[styles.smallBtnText, { color: colors.primaryDark }]}>
+                          Copy
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                </View>
+
+                <View style={styles.mcpTabs}>
+                  {(['claude', 'cursor', 'hermes'] as const).map((client) => {
+                    const active = mcpClient === client;
+                    const name =
+                      client === 'claude' ? 'Claude' : client === 'cursor' ? 'Cursor' : 'Hermes';
+                    return (
+                      <Pressable
+                        key={client}
+                        onPress={() => {
+                          playTap();
+                          setMcpClient(client);
+                        }}
+                        style={[styles.mcpTab, active && styles.mcpTabActive]}
+                      >
+                        <Text style={[styles.mcpTabText, active && styles.mcpTabTextActive]}>
+                          {name}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <View style={styles.codeBlock}>
+                  <Text style={styles.codeText} selectable>
+                    {mcpSnippet}
                   </Text>
                 </View>
-              )}
 
-              <Pressable
-                onPress={() => void handleSaveDeveloperKeys()}
-                style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedSubtle]}
-              >
-                <ShieldIcon size={14} color={colors.ink} />
-                <Text style={styles.secondaryBtnText}>Save Keys to Keychain</Text>
-              </Pressable>
+                <Pressable
+                  onPress={() =>
+                    void copyOrShareText(mcpSnippet, `CalorieKaki ${mcpClient} MCP config`)
+                  }
+                  style={styles.secondaryBtn}
+                >
+                  <CopyIcon size={14} color={colors.ink} />
+                  <Text style={styles.secondaryBtnText}>Copy MCP Config</Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.divider} />
+
+              {/* Sub-section C: Data Portability (JSON / CSV / HealthKit / Reset) */}
+              <View style={styles.devSubsection}>
+                <View style={styles.devSubHead}>
+                  <DownloadIcon size={15} color={colors.ink} />
+                  <View style={styles.flex}>
+                    <Text style={styles.devSubTitle}>Data Export &amp; Reset</Text>
+                    <Text style={styles.devSubCaption}>
+                      Export local SQLite logs or preview HealthKit payloads
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.privacyNotice}>
+                  <ShieldIcon size={14} color={colors.protein} />
+                  <Text style={styles.privacyNoticeText}>
+                    Physique Vault photos are strictly local and never included in JSON or CSV exports.
+                  </Text>
+                </View>
+
+                <View style={styles.exportRow}>
+                  <Pressable
+                    onPress={() => void handleExport('json')}
+                    disabled={exportBusy !== null}
+                    style={[styles.secondaryBtn, { flex: 1 }]}
+                  >
+                    <DownloadIcon size={14} color={colors.ink} />
+                    <Text style={styles.secondaryBtnText}>
+                      {exportBusy === 'json' ? 'Exporting…' : 'Export JSON'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void handleExport('csv')}
+                    disabled={exportBusy !== null}
+                    style={[styles.secondaryBtn, { flex: 1 }]}
+                  >
+                    <DownloadIcon size={14} color={colors.ink} />
+                    <Text style={styles.secondaryBtnText}>
+                      {exportBusy === 'csv' ? 'Exporting…' : 'Export CSV'}
+                    </Text>
+                  </Pressable>
+                </View>
+
+                <Pressable
+                  onPress={() => {
+                    playTap();
+                    setHealthPreviewOpen((v) => !v);
+                  }}
+                  style={styles.healthRow}
+                >
+                  <HeartIcon size={16} color={colors.danger} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.switchTitle}>Apple HealthKit Preview</Text>
+                    <Text style={styles.switchSub}>
+                      {healthPreviewOpen
+                        ? 'Tap to hide payload'
+                        : 'Inspect DietaryEnergyConsumed payload'}
+                    </Text>
+                  </View>
+                </Pressable>
+
+                {healthPreviewOpen && (
+                  <View style={styles.codeBlock}>
+                    <Text style={styles.codeText} selectable>
+                      {healthPreviewJson ||
+                        'Log at least one meal to preview the HealthKit DietaryEnergyConsumed & macros payload.'}
+                    </Text>
+                  </View>
+                )}
+
+                <Pressable onPress={handleResetData} style={styles.resetBtn}>
+                  <TrashIcon size={14} color={colors.danger} />
+                  <Text style={styles.resetBtnText}>Reset Local Data</Text>
+                </Pressable>
+              </View>
             </View>
           )}
         </View>
       </ScrollView>
+
+      {/* Mascot Evolution Showcase Modal */}
+      <MascotEvolutionModal
+        visible={evolutionModalOpen}
+        streakDays={streakDays}
+        onClose={() => setEvolutionModalOpen(false)}
+      />
+
+      {/* Plan Science Explainer Modal (only when user taps "How it works") */}
+      <Modal
+        visible={planInfoModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPlanInfoModalOpen(false)}
+      >
+        <View style={styles.sheetBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setPlanInfoModalOpen(false)}
+          />
+          <View style={styles.sheetContainer}>
+            <View style={styles.sheetHandle} />
+            <View style={styles.sheetHeader}>
+              <View>
+                <Text style={styles.sheetEyebrow}>THE SCIENCE</Text>
+                <Text style={styles.sheetTitle}>How your plan works</Text>
+              </View>
+              <Pressable
+                onPress={() => {
+                  playTap();
+                  setPlanInfoModalOpen(false);
+                }}
+                style={styles.sheetCloseBtn}
+                accessibilityLabel="Close plan explanation"
+              >
+                <XIcon size={18} color={colors.ink} />
+              </Pressable>
+            </View>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.sheetBody}
+            >
+              <View style={styles.infoCard}>
+                <Text style={styles.infoCardTitle}>Resting Burn (BMR)</Text>
+                <Text style={styles.infoCardBody}>
+                  Estimated using the Mifflin-St Jeor equation from your sex, age, height, and current weight — this is the energy your body uses just to keep running at rest.
+                </Text>
+              </View>
+              <View style={styles.infoCard}>
+                <Text style={styles.infoCardTitle}>Daily Burn (TDEE)</Text>
+                <Text style={styles.infoCardBody}>
+                  We multiply your resting burn by your weekly activity factor to estimate how many calories you burn across an average day including workouts.
+                </Text>
+              </View>
+              <View style={styles.infoCard}>
+                <Text style={styles.infoCardTitle}>Protein &amp; Safe Targets</Text>
+                <Text style={styles.infoCardBody}>
+                  Protein is set around 1.7–2.0 g per kg of body weight to support muscle recovery and keep you full, while safe minimum calorie floors protect your energy levels.
+                </Text>
+              </View>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Plain-English Privacy Explainer Modal */}
+      <Modal
+        visible={privacyModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPrivacyModalOpen(false)}
+      >
+        <View style={styles.sheetBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setPrivacyModalOpen(false)}
+          />
+          <View style={styles.sheetContainer}>
+            <View style={styles.sheetHandle} />
+            <View style={styles.sheetHeader}>
+              <View>
+                <Text style={styles.sheetEyebrow}>PRIVACY &amp; TRUST</Text>
+                <Text style={styles.sheetTitle}>How we protect you</Text>
+              </View>
+              <Pressable
+                onPress={() => {
+                  playTap();
+                  setPrivacyModalOpen(false);
+                }}
+                style={styles.sheetCloseBtn}
+                accessibilityLabel="Close privacy details"
+              >
+                <XIcon size={18} color={colors.ink} />
+              </Pressable>
+            </View>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.sheetBody}
+            >
+              <View style={styles.infoCard}>
+                <Text style={styles.infoCardTitle}>Stored safely on your phone</Text>
+                <Text style={styles.infoCardBody}>
+                  Your meals and workouts are saved on your phone, and private Physique Vault photos never leave your device. Only the food photos or chat questions you send to Kaki AI are processed to calculate calories.
+                </Text>
+              </View>
+              <View style={styles.infoCard}>
+                <Text style={styles.infoCardTitle}>Private Physique Vault stays locked</Text>
+                <Text style={styles.infoCardBody}>
+                  Progress photos are protected by Face ID and never leave your device, never sync to the cloud, and are never included in exports.
+                </Text>
+              </View>
+              <View style={styles.infoCard}>
+                <Text style={styles.infoCardTitle}>No ads, no selling your data</Text>
+                <Text style={styles.infoCardBody}>
+                  We never sell your eating habits, weight trends, or personal photos to advertisers or third parties. You stay in complete control.
+                </Text>
+              </View>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  flex: {
+    flex: 1,
+  },
   screen: {
     flex: 1,
     backgroundColor: colors.background,
@@ -1178,6 +1687,150 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.inkMuted,
   },
+
+  /* Kaki Companion Card */
+  companionTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  companionAvatarBox: {
+    width: 68,
+    height: 68,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  companionInfo: {
+    flex: 1,
+    gap: 5,
+  },
+  companionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.xs,
+  },
+  companionName: {
+    fontSize: 16.5,
+    fontWeight: '700',
+    color: colors.ink,
+    letterSpacing: -0.25,
+  },
+  streakPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+    borderRadius: radii.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+  },
+  streakPillText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: colors.primaryDark,
+    ...tabularNums,
+  },
+  companionSub: {
+    fontSize: 12,
+    color: colors.inkSecondary,
+    ...tabularNums,
+  },
+  companionBarTrack: {
+    height: 6,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceSubtle,
+    overflow: 'hidden',
+  },
+  companionBarFill: {
+    height: '100%',
+    borderRadius: radii.pill,
+  },
+
+  /* Fair-use allowance bar */
+  allowanceBox: {
+    backgroundColor: colors.background,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    gap: 6,
+  },
+  allowanceHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  allowanceLabel: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: colors.ink,
+  },
+  allowancePct: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: colors.protein,
+    ...tabularNums,
+  },
+  allowanceTrack: {
+    height: 7,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceSubtle,
+    overflow: 'hidden',
+  },
+  allowanceFill: {
+    height: '100%',
+    borderRadius: radii.pill,
+  },
+  allowanceHint: {
+    fontSize: 11.5,
+    color: colors.inkMuted,
+  },
+
+  /* Private Physique Vault Card */
+  vaultCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    backgroundColor: colors.ink,
+    borderRadius: radii.xl,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 16,
+    ...shadows.elevated,
+  },
+  vaultCardPressed: {
+    opacity: 0.9,
+    transform: [{ scale: 0.99 }],
+  },
+  vaultIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: 'rgba(224, 82, 36, 0.2)',
+    borderWidth: 1,
+    borderColor: 'rgba(224, 82, 36, 0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  vaultTextCol: {
+    flex: 1,
+    gap: 2,
+  },
+  vaultTitle: {
+    fontSize: 15.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: -0.2,
+  },
+  vaultSub: {
+    fontSize: 12,
+    color: 'rgba(255,255,255,0.68)',
+  },
+
   perksList: {
     gap: 7,
   },
@@ -1251,6 +1904,15 @@ const styles = StyleSheet.create({
     color: colors.inkMuted,
     ...tabularNums,
   },
+  trialSubNote: {
+    fontSize: 11.5,
+    lineHeight: 16,
+    color: colors.inkMuted,
+    textAlign: 'center',
+    marginTop: -spacing.xs,
+  },
+
+  /* Personal Plan Card */
   bioMetricsRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1305,16 +1967,41 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.inkSecondary,
   },
+  planMetaFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
   bioNote: {
+    flex: 1,
     fontSize: 12,
     color: colors.inkMuted,
     ...tabularNums,
+  },
+  infoPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.pill,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  infoPillText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.inkSecondary,
   },
   emptyBioText: {
     fontSize: 13,
     lineHeight: 19,
     color: colors.inkSecondary,
   },
+
+  /* Forms & Buttons */
   fieldLabel: {
     fontSize: 10,
     fontWeight: '700',
@@ -1431,124 +2118,68 @@ const styles = StyleSheet.create({
     color: colors.inkMuted,
     ...tabularNums,
   },
-  tokenDisplay: {
-    backgroundColor: colors.background,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radii.md,
-    padding: spacing.md,
+  soundLabelWrap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: spacing.sm,
   },
-  tokenValue: {
+  soundIconBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  /* Your Privacy & Data Card */
+  privacyCard: {
+    backgroundColor: colors.proteinSoft,
+    borderColor: colors.proteinBorder,
+    gap: spacing.sm + 2,
+  },
+  privacyHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  privacyShieldBadge: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.proteinBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  privacyBadgeSub: {
     fontSize: 12,
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontWeight: '600',
+    color: colors.protein,
+  },
+  privacyBodyText: {
+    fontSize: 13.5,
+    lineHeight: 19.5,
     color: colors.ink,
   },
-  tokenActions: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  smallBtn: {
+  privacyLearnBtn: {
+    alignSelf: 'flex-start',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radii.sm,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingTop: 2,
   },
-  smallBtnText: {
-    fontSize: 12,
+  privacyLearnText: {
+    fontSize: 12.5,
     fontWeight: '700',
-    color: colors.ink,
-  },
-  mcpTabs: {
-    flexDirection: 'row',
-    gap: 6,
-    backgroundColor: colors.surfaceSubtle,
-    borderRadius: radii.md,
-    padding: 3,
-  },
-  mcpTab: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 7,
-    borderRadius: radii.sm,
-  },
-  mcpTabActive: {
-    backgroundColor: colors.surface,
-    ...shadows.soft,
-  },
-  mcpTabText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.inkSecondary,
-  },
-  mcpTabTextActive: {
-    color: colors.ink,
-    fontWeight: '700',
-  },
-  codeBlock: {
-    backgroundColor: '#1C1917',
-    borderRadius: radii.md,
-    padding: spacing.md,
-  },
-  codeText: {
-    fontSize: 11,
-    lineHeight: 16,
-    color: '#F5EFE6',
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-  },
-  privacyNotice: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-    backgroundColor: colors.proteinSoft,
-    borderWidth: 1,
-    borderColor: colors.proteinBorder,
-    borderRadius: radii.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 9,
-  },
-  privacyNoticeText: {
-    flex: 1,
-    fontSize: 12,
-    lineHeight: 17,
     color: colors.protein,
-    fontWeight: '600',
   },
-  exportRow: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  healthRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    backgroundColor: colors.background,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radii.md,
-    padding: spacing.md,
-  },
-  resetBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: colors.dangerSoft,
-    borderWidth: 1,
-    borderColor: colors.dangerBorder,
-    borderRadius: radii.md,
-    paddingVertical: 11,
-  },
-  resetBtnText: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    color: colors.danger,
-  },
+
+  /* Collapsed-by-default Developer & Advanced Accordion */
   devCard: {
     backgroundColor: colors.surfaceSubtle,
     borderRadius: radii.lg,
@@ -1566,17 +2197,38 @@ const styles = StyleSheet.create({
   devHeaderLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
   devHeaderTitle: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '600',
     color: colors.inkSecondary,
+  },
+  devHeaderSub: {
+    fontSize: 11.5,
+    color: colors.inkMuted,
   },
   devBody: {
     paddingHorizontal: spacing.lg,
     paddingBottom: spacing.lg,
+    gap: spacing.lg,
+  },
+  devSubsection: {
     gap: spacing.md,
+  },
+  devSubHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  devSubTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.ink,
+  },
+  devSubCaption: {
+    fontSize: 11.5,
+    color: colors.inkMuted,
   },
   engineChipsRow: {
     flexDirection: 'row',
@@ -1705,5 +2357,203 @@ const styles = StyleSheet.create({
   statusText: {
     fontSize: 12,
     fontWeight: '600',
+  },
+  tokenDisplay: {
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.md,
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
+  tokenValue: {
+    fontSize: 12,
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    color: colors.ink,
+  },
+  tokenActions: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  smallBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  smallBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.ink,
+  },
+  mcpTabs: {
+    flexDirection: 'row',
+    gap: 6,
+    backgroundColor: colors.surface,
+    borderRadius: radii.md,
+    padding: 3,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  mcpTab: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 7,
+    borderRadius: radii.sm,
+  },
+  mcpTabActive: {
+    backgroundColor: colors.surfaceSubtle,
+    ...shadows.soft,
+  },
+  mcpTabText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.inkSecondary,
+  },
+  mcpTabTextActive: {
+    color: colors.ink,
+    fontWeight: '700',
+  },
+  codeBlock: {
+    backgroundColor: '#1C1917',
+    borderRadius: radii.md,
+    padding: spacing.md,
+  },
+  codeText: {
+    fontSize: 11,
+    lineHeight: 16,
+    color: '#F5EFE6',
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+  },
+  privacyNotice: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: colors.proteinSoft,
+    borderWidth: 1,
+    borderColor: colors.proteinBorder,
+    borderRadius: radii.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 9,
+  },
+  privacyNoticeText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.protein,
+    fontWeight: '600',
+  },
+  exportRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  healthRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.md,
+    padding: spacing.md,
+  },
+  resetBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: colors.dangerSoft,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
+    borderRadius: radii.md,
+    paddingVertical: 11,
+  },
+  resetBtnText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: colors.danger,
+  },
+
+  /* Bottom Sheet Explainer Modals */
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: colors.scrimMedium,
+    justifyContent: 'flex-end',
+  },
+  sheetContainer: {
+    maxHeight: '78%',
+    backgroundColor: colors.background,
+    borderTopLeftRadius: radii.xxl,
+    borderTopRightRadius: radii.xxl,
+    borderTopWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.xxl,
+  },
+  sheetHandle: {
+    alignSelf: 'center',
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.borderStrong,
+    marginBottom: spacing.md,
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    marginBottom: spacing.md,
+  },
+  sheetEyebrow: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    letterSpacing: 1.0,
+    color: colors.primaryDark,
+  },
+  sheetTitle: {
+    fontSize: 21,
+    lineHeight: 26,
+    fontWeight: '700',
+    letterSpacing: -0.4,
+    color: colors.ink,
+    marginTop: 2,
+  },
+  sheetCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetBody: {
+    gap: spacing.sm + 2,
+    paddingBottom: spacing.lg,
+  },
+  infoCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    gap: 5,
+  },
+  infoCardTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.ink,
+  },
+  infoCardBody: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: colors.inkSecondary,
   },
 });

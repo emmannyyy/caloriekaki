@@ -285,6 +285,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     selectedDateKey,
     saveMeal,
     recordProScanUsed,
+    refreshCloudUsage,
   } = useApp();
 
   const [mode, setMode] = useState<ScanInitialMode>(initialMode);
@@ -465,6 +466,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
         );
         if (providerConfig.mode === 'openrouter_paid') {
           void recordProScanUsed();
+          void refreshCloudUsage();
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Could not analyse meal.';
@@ -474,7 +476,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
         setIsAnalyzing(false);
       }
     },
-    [providerConfig, toolDeps, recordProScanUsed],
+    [providerConfig, toolDeps, recordProScanUsed, refreshCloudUsage],
   );
 
   const handlePickCamera = async () => {
@@ -503,7 +505,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     } catch {
       Alert.alert(
         'Camera Unavailable',
-        'Camera is not available on this device/simulator. Pick a meal photo from your library or try Quick Type.',
+        'Camera is not available on this device. Pick a meal photo from your library or try Quick Type.',
       );
     }
   };

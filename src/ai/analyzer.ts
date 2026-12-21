@@ -37,12 +37,12 @@ import {
 /* Public configuration types                                                 */
 /* -------------------------------------------------------------------------- */
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
-export const DEFAULT_GEMINI_LITE_MODEL = 'gemini-2.5-flash-lite';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+export const DEFAULT_GEMINI_LITE_MODEL = 'gemini-3.5-flash-lite';
 export const DEFAULT_DEEPSEEK_MODEL = 'deepseek-chat';
 export const DEFAULT_DEEPSEEK_V4_MODEL = 'deepseek-v4.1-flash';
 export const DEFAULT_OPENROUTER_MODEL = 'deepseek/deepseek-v4.1-flash';
-export const DEFAULT_OPENROUTER_FALLBACK_MODEL = 'google/gemini-2.5-flash';
+export const DEFAULT_OPENROUTER_FALLBACK_MODEL = 'google/gemini-3.5-flash-lite';
 export const OPENROUTER_CHAT_COMPLETIONS_URL = 'https://openrouter.ai/api/v1/chat/completions';
 export const DEFAULT_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 export const DEFAULT_DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
@@ -1112,7 +1112,7 @@ async function runOpenAiCompatibleLoop(
         requestBody.model = activeModel;
         base.onEvent({
           type: 'status',
-          message: 'Primary model unavailable, retrying with Gemini 2.5 Flash…',
+          message: 'Primary model unavailable, retrying with Gemini 3.5 Flash Lite…',
         });
         tracker = new StreamingDraftTracker(base.ctx, base.onEvent);
         accumulator = await sendRequest();
@@ -1184,6 +1184,36 @@ function shouldFallbackModel(error: unknown): boolean {
   return status === 404 || status === 408 || status === 429 || status >= 500;
 }
 
+/** Gemini model fallback chain, preserving any explicit primary model first. */
+export const GEMINI_FALLBACK_MODEL_CHAIN: readonly string[] = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-2.5-flash',
+];
+
+export function buildGeminiModelChain(primary?: string): string[] {
+  const explicit = primary?.trim();
+  const ordered = explicit ? [explicit, ...GEMINI_FALLBACK_MODEL_CHAIN] : [...GEMINI_FALLBACK_MODEL_CHAIN];
+  const seen = new Set<string>();
+  return ordered.filter((model) => {
+    const trimmed = model.trim();
+    if (!trimmed || seen.has(trimmed)) return false;
+    seen.add(trimmed);
+    return true;
+  });
+}
+
+/** True when a Gemini call failed because the model itself is missing/retired. */
+export function shouldFallbackGeminiModel(error: unknown): boolean {
+  if (!(error instanceof AiEngineError)) return false;
+  if (error.status === 401 || error.status === 403 || error.status === 429) return false;
+  if (error.status === 404) return true;
+  if (error.code === 'model_not_found' || error.code === 'http_404') return true;
+  return /models?\/[^\s]*(?:not found|no longer available|not supported|deprecated)|is no longer available|model.*(?:not found|unavailable|not available|not exist)/i.test(
+    error.message,
+  );
+}
+
 function buildOpenAiUserContent(
   userPrompt: string,
   image: PreparedImage | null,
@@ -1234,15 +1264,14 @@ async function runGeminiLoop(base: LoopBase): Promise<LoopResult> {
   }
   const contents: Array<Record<string, unknown>> = [{ role: 'user', parts: initialParts }];
 
+  const modelChain = buildGeminiModelChain(base.model);
+  let modelIndex = 0;
+  let currentModel = modelChain[0] ?? base.model;
   let toolRoundsUsed = 0;
   const maxToolRounds = base.maxToolRounds;
 
   for (let step = 0; step <= maxToolRounds; step += 1) {
     const allowTools = toolRoundsUsed < maxToolRounds;
-    const url = resolveGeminiStreamUrl(
-      base.config.geminiBaseUrl ?? DEFAULT_GEMINI_BASE_URL,
-      base.model,
-    );
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
@@ -1266,23 +1295,45 @@ async function runGeminiLoop(base: LoopBase): Promise<LoopResult> {
         : {}),
     };
 
-    const tracker = new StreamingDraftTracker(base.ctx, base.onEvent);
-    const accumulator = await postStreamingJson({
-      url,
-      headers,
-      body: requestBody,
-      fetchFn: base.fetchFn,
-      providerLabel: 'Gemini',
-      providerTag: 'gemini',
-      timeoutMs: base.timeoutMs,
-      onParsedEvent: (event) => {
-        if (event.type === 'text_delta') {
-          base.onEvent({ type: 'token', text: event.text });
-          tracker.push(event.text);
+    let accumulator: StreamAccumulator | null = null;
+    while (accumulator === null) {
+      const url = resolveGeminiStreamUrl(
+        base.config.geminiBaseUrl ?? DEFAULT_GEMINI_BASE_URL,
+        currentModel,
+      );
+      const tracker = new StreamingDraftTracker(base.ctx, base.onEvent);
+      try {
+        accumulator = await postStreamingJson({
+          url,
+          headers,
+          body: requestBody,
+          fetchFn: base.fetchFn,
+          providerLabel: 'Gemini',
+          providerTag: 'gemini',
+          timeoutMs: base.timeoutMs,
+          onParsedEvent: (event) => {
+            if (event.type === 'text_delta') {
+              base.onEvent({ type: 'token', text: event.text });
+              tracker.push(event.text);
+            }
+          },
+        });
+        tracker.finish();
+      } catch (error) {
+        if (shouldFallbackGeminiModel(error) && modelIndex + 1 < modelChain.length) {
+          modelIndex += 1;
+          const nextModel = modelChain[modelIndex];
+          const fromModel = currentModel;
+          currentModel = nextModel;
+          base.onEvent({
+            type: 'status',
+            message: `${fromModel} is unavailable on Gemini; retrying with ${nextModel}…`,
+          });
+          continue;
         }
-      },
-    });
-    tracker.finish();
+        throw error;
+      }
+    }
 
     if (accumulator.toolCalls.length > 0 && allowTools) {
       toolRoundsUsed += 1;
@@ -1325,10 +1376,10 @@ async function runGeminiLoop(base: LoopBase): Promise<LoopResult> {
       continue;
     }
 
-    return { text: accumulator.text, toolRoundsUsed };
+    return { text: accumulator.text, toolRoundsUsed, modelUsed: currentModel };
   }
 
-  return { text: '', toolRoundsUsed };
+  return { text: '', toolRoundsUsed, modelUsed: currentModel };
 }
 
 /* -------------------------------------------------------------------------- */

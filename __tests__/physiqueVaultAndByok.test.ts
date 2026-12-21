@@ -798,7 +798,7 @@ describe('analyzer: direct OpenRouter BYOK', () => {
     expect(onScan2).not.toHaveBeenCalled();
   });
 
-  it('falls back to google/gemini-2.5-flash when the primary model is unavailable', async () => {
+  it('falls back to google/gemini-3.5-flash-lite when the primary model is unavailable', async () => {
     const fetchMock = jest.fn(async (_url: string, _init?: RequestInit): Promise<Response> =>
       fetchMock.mock.calls.length === 1
         ? new Response(JSON.stringify({ error: { message: 'No endpoints found' } }), { status: 404 })
@@ -815,9 +815,9 @@ describe('analyzer: direct OpenRouter BYOK', () => {
       'deepseek/deepseek-v4.1-flash',
     );
     expect(JSON.parse((fetchMock.mock.calls[1][1] as RequestInit).body as string).model).toBe(
-      'google/gemini-2.5-flash',
+      'google/gemini-3.5-flash-lite',
     );
-    expect(draft.aiModel).toBe('google/gemini-2.5-flash');
+    expect(draft.aiModel).toBe('google/gemini-3.5-flash-lite');
   });
 
   it('surfaces the error when the fallback model also fails', async () => {

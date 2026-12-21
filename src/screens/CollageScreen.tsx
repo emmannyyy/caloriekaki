@@ -18,7 +18,6 @@ import {
   ChevronRightIcon,
   FlameIcon,
   ShareIcon,
-  SparklesIcon,
 } from '../components/AppIcons';
 import { PhotoCollageCard, UncertaintyBadge } from '../components';
 import { useApp } from '../context/AppContext';
@@ -249,7 +248,6 @@ export function CollageScreen() {
     todaySummary,
     goals,
     streakDays,
-    loadSampleSgDay,
   } = useApp();
 
   const [posterTheme, setPosterTheme] = useState<PosterTheme>('cream');
@@ -413,16 +411,6 @@ export function CollageScreen() {
           </Text>
         </Pressable>
 
-        {todaySummary.meals.length === 0 && (
-          <Pressable
-            onPress={() => void loadSampleSgDay(selectedDateKey)}
-            style={({ pressed }) => [styles.sampleGhostBtn, pressed && { opacity: 0.75 }]}
-          >
-            <SparklesIcon size={16} color={colors.primaryDark} />
-            <Text style={styles.sampleGhostText}>Load Sample SG Day to Preview</Text>
-          </Pressable>
-        )}
-
         {/* Daily Breakdown */}
         {todaySummary.meals.length > 0 && (
           <View style={styles.breakdownCard}>
@@ -577,22 +565,6 @@ const styles = StyleSheet.create({
     fontSize: 15.5,
     fontWeight: '700',
     color: colors.inkInverse,
-  },
-  sampleGhostBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    backgroundColor: colors.surfaceWarm,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
-    paddingVertical: 12,
-  },
-  sampleGhostText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: colors.primaryDark,
   },
   breakdownCard: {
     backgroundColor: colors.surface,

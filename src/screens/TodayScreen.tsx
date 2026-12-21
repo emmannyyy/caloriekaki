@@ -11,7 +11,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import * as Haptics from 'expo-haptics';
+import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import {
   BanIcon,
   BarcodeIcon,
@@ -27,16 +27,26 @@ import {
   MinusIcon,
   PlusIcon,
   RefreshIcon,
-  SparklesIcon,
   TargetIcon,
   TrashIcon,
   TypeIcon,
   UtensilsIcon,
   XIcon,
 } from '../components/AppIcons';
+import {
+  KakiMascot,
+  MascotBannerCard,
+  MascotEvolutionModal,
+  type MascotMood,
+} from '../components/KakiMascot';
 import { MacroRings, MealCard, UncertaintyBadge } from '../components';
 import { useApp, round1 } from '../context/AppContext';
 import { addDaysToDateKey } from '../db/repository';
+import {
+  playGoalComplete,
+  playLogSuccess,
+  playTap,
+} from '../services/feedback';
 import { getCurrentMealNudge } from '../services/notifications';
 import type { FrequentMealSuggestion } from '../services/frequentMeals';
 import {
@@ -55,6 +65,7 @@ export interface TodayScreenProps {
   onOpenScan: (mode: ScanInitialMode) => void;
   onOpenCollage?: () => void;
   onOpenTrain?: () => void;
+  onOpenPhysique?: () => void;
 }
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -114,26 +125,180 @@ function recomputeMealTotals(meal: MealLog): MealLog {
   };
 }
 
-function shortHabitLabel(habit: Habit): string {
-  const key = `${habit.id} ${habit.name}`.toLowerCase();
-  if (key.includes('water') || key.includes('hydrate')) return 'Water';
-  if (key.includes('protein')) return 'Protein';
-  if (key.includes('kosong') || key.includes('sugar')) return 'Kosong';
-  if (key.includes('meal') || key.includes('log')) return 'Meals';
-  if (key.includes('workout') || key.includes('gym') || key.includes('move')) return 'Move';
-  return habit.name.split(/\s+/)[0] || habit.name;
+/* -------------------------------------------------------------------------- */
+/*  Local Minimal SVG Icons                                                   */
+/* -------------------------------------------------------------------------- */
+
+function LockIcon({ size = 12, color = colors.inkSecondary }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x={5} y={10.5} width={14} height={10} rx={2.5} stroke={color} strokeWidth={2.1} />
+      <Path
+        d="M8 10.5V7.5A4 4 0 0 1 16 7.5V10.5"
+        stroke={color}
+        strokeWidth={2.1}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
 }
 
-function renderHabitGlyph(habit: Habit, color: string) {
+function InfoIcon({ size = 14, color = colors.inkMuted }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Circle cx={12} cy={12} r={9} stroke={color} strokeWidth={2} />
+      <Line x1={12} y1={11} x2={12} y2={16} stroke={color} strokeWidth={2.1} strokeLinecap="round" />
+      <Circle cx={12} cy={7.8} r={1.1} fill={color} />
+    </Svg>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Habit Presentation Helpers                                                */
+/* -------------------------------------------------------------------------- */
+
+type HabitKind = 'auto_protein' | 'auto_meals' | 'water' | 'toggle' | 'counter';
+
+interface HabitDisplayRow {
+  habit: Habit;
+  kind: HabitKind;
+  title: string;
+  subtitle: string;
+  current: number;
+  target: number;
+  progressPct: number;
+  done: boolean;
+  barColor: string;
+}
+
+function renderHabitGlyph(kind: HabitKind, habit: Habit, color: string) {
+  if (kind === 'water') return <DropletIcon size={17} color={color} strokeWidth={2} />;
+  if (kind === 'auto_meals') return <UtensilsIcon size={17} color={color} strokeWidth={2} />;
+  if (kind === 'auto_protein') return <TargetIcon size={17} color={color} strokeWidth={2} />;
   const key = `${habit.id} ${habit.name} ${habit.icon}`.toLowerCase();
-  if (key.includes('water') || key.includes('hydrate')) return <DropletIcon size={15} color={color} strokeWidth={2} />;
-  if (key.includes('sugar') || key.includes('kosong') || key.includes('nosugar')) return <BanIcon size={15} color={color} strokeWidth={2} />;
-  if (key.includes('meal') || key.includes('eat')) return <UtensilsIcon size={15} color={color} strokeWidth={2} />;
-  if (key.includes('workout') || key.includes('gym') || key.includes('move')) return <DumbbellIcon size={15} color={color} strokeWidth={2} />;
-  return <TargetIcon size={15} color={color} strokeWidth={2} />;
+  if (key.includes('sugar') || key.includes('kosong') || key.includes('nosugar')) {
+    return <BanIcon size={17} color={color} strokeWidth={2} />;
+  }
+  if (key.includes('workout') || key.includes('gym') || key.includes('move')) {
+    return <DumbbellIcon size={17} color={color} strokeWidth={2} />;
+  }
+  return <TargetIcon size={17} color={color} strokeWidth={2} />;
 }
 
-export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScreenProps) {
+function buildHabitDisplayRow(
+  habit: Habit,
+  habitLogMap: Map<string, number>,
+  totalProteinG: number,
+  proteinGoalG: number,
+  mealsLoggedCount: number,
+): HabitDisplayRow {
+  const hay = `${habit.name} ${habit.id}`.toLowerCase();
+
+  if (hay.includes('protein')) {
+    const target = Math.max(1, Math.round(proteinGoalG));
+    const current = Math.max(0, Math.round(totalProteinG));
+    const done = current >= target;
+    return {
+      habit,
+      kind: 'auto_protein',
+      title: 'Hit protein target',
+      subtitle: `${current}g / ${target}g protein`,
+      current,
+      target,
+      progressPct: Math.min(100, Math.round((current / target) * 100)),
+      done,
+      barColor: colors.protein,
+    };
+  }
+
+  if (hay.includes('meal')) {
+    const target = Math.max(1, habit.targetCount);
+    const current = Math.max(0, mealsLoggedCount);
+    const done = current >= target;
+    return {
+      habit,
+      kind: 'auto_meals',
+      title: `Log ${target} ${target === 1 ? 'meal' : 'meals'}`,
+      subtitle: `${current} / ${target} ${target === 1 ? 'meal' : 'meals'} logged`,
+      current,
+      target,
+      progressPct: Math.min(100, Math.round((current / target) * 100)),
+      done,
+      barColor: colors.protein,
+    };
+  }
+
+  if (hay.includes('water') || hay.includes('hydrate')) {
+    const target = Math.max(1, habit.targetCount);
+    const current = Math.max(0, habitLogMap.get(habit.id) ?? 0);
+    const done = current >= target;
+    return {
+      habit,
+      kind: 'water',
+      title: `Drink ${target} ${target === 1 ? 'glass' : 'glasses'} of water`,
+      subtitle: `${current} of ${target} ${target === 1 ? 'glass' : 'glasses'}`,
+      current,
+      target,
+      progressPct: Math.min(100, Math.round((current / target) * 100)),
+      done,
+      barColor: done ? colors.protein : colors.fat,
+    };
+  }
+
+  if (hay.includes('kosong') || hay.includes('sugar')) {
+    const current = Math.max(0, habitLogMap.get(habit.id) ?? 0);
+    const done = current >= 1;
+    return {
+      habit,
+      kind: 'toggle',
+      title: 'Zero-sugar drinks today',
+      subtitle: 'Kopi O Kosong, plain water, or unsweetened tea',
+      current: done ? 1 : 0,
+      target: 1,
+      progressPct: done ? 100 : 0,
+      done,
+      barColor: colors.protein,
+    };
+  }
+
+  if (habit.targetCount <= 1) {
+    const current = Math.max(0, habitLogMap.get(habit.id) ?? 0);
+    const done = current >= 1;
+    return {
+      habit,
+      kind: 'toggle',
+      title: habit.name,
+      subtitle: done ? 'Done for today' : 'Tap to mark complete',
+      current: done ? 1 : 0,
+      target: 1,
+      progressPct: done ? 100 : 0,
+      done,
+      barColor: colors.protein,
+    };
+  }
+
+  const target = Math.max(1, habit.targetCount);
+  const current = Math.max(0, habitLogMap.get(habit.id) ?? 0);
+  const done = current >= target;
+  return {
+    habit,
+    kind: 'counter',
+    title: habit.name,
+    subtitle: `${current} of ${target}`,
+    current,
+    target,
+    progressPct: Math.min(100, Math.round((current / target) * 100)),
+    done,
+    barColor: colors.protein,
+  };
+}
+
+export function TodayScreen({
+  onOpenScan,
+  onOpenCollage,
+  onOpenTrain,
+  onOpenPhysique,
+}: TodayScreenProps) {
   const {
     todayDateKey,
     selectedDateKey,
@@ -146,6 +311,7 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
     workoutsToday,
     todayCaloriesBurned,
     strictDay,
+    streakDays,
     biometrics,
     weightLogs,
     adaptiveTdee,
@@ -154,14 +320,12 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
     frequentMeals,
     quickRelogMeal,
     refreshData,
-    loadSampleSgDay,
     toggleHabit,
     updateMeal,
     deleteMeal,
   } = useApp();
 
   const [refreshing, setRefreshing] = useState(false);
-  const [loadingSample, setLoadingSample] = useState(false);
   const [editingMeal, setEditingMeal] = useState<MealLog | null>(null);
   const [weightDraft, setWeightDraft] = useState<number | null>(null);
   const [savingWeight, setSavingWeight] = useState(false);
@@ -169,6 +333,8 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
   const [applyingTarget, setApplyingTarget] = useState(false);
   const [reloggingKey, setReloggingKey] = useState<string | null>(null);
   const [repeatingMeal, setRepeatingMeal] = useState(false);
+  const [evolutionOpen, setEvolutionOpen] = useState(false);
+  const [smartTargetInfoOpen, setSmartTargetInfoOpen] = useState(false);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -215,10 +381,6 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
     () => Math.round(workoutsToday.reduce((sum, w) => sum + Math.max(0, w.durationMin || 0), 0)),
     [workoutsToday],
   );
-  const totalTrainingXp = useMemo(
-    () => Math.round(workoutsToday.reduce((sum, w) => sum + Math.max(0, w.xpEarned || 0), 0)),
-    [workoutsToday],
-  );
 
   const habitLogMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -228,17 +390,86 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
     return map;
   }, [habitLogs]);
 
-  const quickHabits = useMemo(() => {
-    const scoreHabit = (h: Habit) => {
-      const k = `${h.id} ${h.name}`.toLowerCase();
-      if (k.includes('water')) return 0;
+  const habitRows = useMemo(() => {
+    const rankOrder = (h: Habit) => {
+      const k = `${h.name} ${h.id}`.toLowerCase();
+      if (k.includes('water') || k.includes('hydrate')) return 0;
       if (k.includes('protein')) return 1;
-      if (k.includes('kosong') || k.includes('sugar')) return 2;
-      if (k.includes('meal')) return 3;
+      if (k.includes('meal')) return 2;
+      if (k.includes('kosong') || k.includes('sugar')) return 3;
       return 4;
     };
-    return [...habits].sort((a, b) => scoreHabit(a) - scoreHabit(b)).slice(0, 4);
-  }, [habits]);
+    return [...habits]
+      .sort((a, b) => rankOrder(a) - rankOrder(b))
+      .map((habit) =>
+        buildHabitDisplayRow(
+          habit,
+          habitLogMap,
+          todaySummary.totalProteinG,
+          goals.proteinG,
+          todaySummary.meals.length,
+        ),
+      );
+  }, [habits, habitLogMap, todaySummary.totalProteinG, goals.proteinG, todaySummary.meals.length]);
+
+  const completedHabitsCount = useMemo(
+    () => habitRows.filter((row) => row.done).length,
+    [habitRows],
+  );
+  const allHabitsDone = habitRows.length > 0 && completedHabitsCount === habitRows.length;
+
+  const mascotState = useMemo((): { mood: MascotMood; speechLine: string } => {
+    const mealsCount = todaySummary.meals.length;
+    const proteinPct = goals.proteinG > 0 ? todaySummary.totalProteinG / goals.proteinG : 0;
+    const kcalRatio = effectiveGoal > 0 ? caloriesEaten / effectiveGoal : 0;
+    const hasWorkout = workoutsToday.length > 0;
+    const nearTarget = mealsCount > 0 && (proteinPct >= 0.85 || (kcalRatio >= 0.82 && kcalRatio <= 1.08));
+
+    if (hasWorkout || nearTarget) {
+      if (hasWorkout && mealsCount > 0) {
+        return {
+          mood: 'proud',
+          speechLine: 'Wah, solid day! Workout done and meals logged — Kaki is proud.',
+        };
+      }
+      if (hasWorkout) {
+        return {
+          mood: 'proud',
+          speechLine: 'Solid workout today! Refuel with some good protein, lah.',
+        };
+      }
+      return {
+        mood: 'proud',
+        speechLine: 'Steady lah! Your protein and calories are right on track today.',
+      };
+    }
+
+    if (mealsCount === 0) {
+      return {
+        mood: 'hungry',
+        speechLine: 'Hungry already? Snap your meal or type what you ate — Kaki got you.',
+      };
+    }
+
+    if (kcalRatio > 1.1) {
+      return {
+        mood: 'happy',
+        speechLine: 'All good, enjoy your food! Keep logging and we balance out tomorrow.',
+      };
+    }
+
+    if (mealsCount === 1) {
+      return {
+        mood: 'cheering',
+        speechLine: 'Nice start! Keep logging as you go — every meal counts.',
+      };
+    }
+
+    return {
+      mood: 'cheering',
+      speechLine: `Shiok, ${mealsCount} meals logged! Only a bit more to hit today's goals.`,
+    };
+  }, [todaySummary.meals.length, todaySummary.totalProteinG, goals.proteinG, effectiveGoal, caloriesEaten, workoutsToday.length]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -249,26 +480,29 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
     }
   };
 
-  const handleLoadSample = async () => {
-    setLoadingSample(true);
-    try {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-      await loadSampleSgDay(selectedDateKey);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    } finally {
-      setLoadingSample(false);
+  const handleHabitStep = async (row: HabitDisplayRow, delta: number) => {
+    if (delta < 0 && row.current <= 0) return;
+    const next = Math.max(0, row.current + delta);
+    if (delta > 0 && row.current < row.target && next === row.target) {
+      playGoalComplete();
+    } else {
+      playTap();
+    }
+    await toggleHabit(row.habit.id, delta);
+  };
+
+  const handleHabitToggle = async (row: HabitDisplayRow) => {
+    if (row.done) {
+      playTap();
+      await toggleHabit(row.habit.id, -Math.max(1, row.current));
+    } else {
+      playGoalComplete();
+      await toggleHabit(row.habit.id, 1);
     }
   };
 
-  const handleQuickHabitTap = async (habit: Habit) => {
-    void Haptics.selectionAsync().catch(() => {});
-    const current = habitLogMap.get(habit.id) ?? 0;
-    const delta = habit.targetCount === 1 && current >= 1 ? -1 : 1;
-    await toggleHabit(habit.id, delta);
-  };
-
   const handleStepWeight = (delta: number) => {
-    void Haptics.selectionAsync().catch(() => {});
+    playTap();
     const next = round1(Math.min(400, Math.max(20, displayedWeightKg + delta)));
     setWeightDraft(next);
     if (weightSaved) setWeightSaved(false);
@@ -281,7 +515,7 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
       await logWeight(displayedWeightKg, selectedDateKey);
       setWeightDraft(null);
       setWeightSaved(true);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      playLogSuccess();
       if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
       savedTimerRef.current = setTimeout(() => setWeightSaved(false), 1600);
     } catch (err) {
@@ -299,7 +533,7 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
     setApplyingTarget(true);
     try {
       await applyAdaptiveTarget();
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      playGoalComplete();
     } finally {
       setApplyingTarget(false);
     }
@@ -309,9 +543,9 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
     if (reloggingKey) return;
     setReloggingKey(suggestion.key);
     try {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      playTap();
       await quickRelogMeal(suggestion);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      playLogSuccess();
     } finally {
       setReloggingKey(null);
     }
@@ -321,9 +555,9 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
     if (!editingMeal || repeatingMeal) return;
     setRepeatingMeal(true);
     try {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      playTap();
       await quickRelogMeal(editingMeal);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      playLogSuccess();
       setEditingMeal(null);
     } finally {
       setRepeatingMeal(false);
@@ -334,7 +568,7 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
     if (!editingMeal) return;
     const finalized = recomputeMealTotals(editingMeal);
     await updateMeal(finalized);
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    playLogSuccess();
     setEditingMeal(null);
   };
 
@@ -347,7 +581,7 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
         onPress: () => {
           void (async () => {
             await deleteMeal(meal.id);
-            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+            playTap();
             setEditingMeal(null);
           })();
         },
@@ -395,7 +629,7 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
     },
   ];
 
-  const hasStrictStreak = strictDay.strictStreakDays > 0 || strictDay.isStrictComplete;
+  const hasActiveStreak = streakDays > 0 || strictDay.isStrictComplete;
 
   return (
     <View style={styles.screen}>
@@ -410,34 +644,55 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
           />
         }
       >
-        {/* Minimal Brand Header + Strict Streak & Athlete Rank Pill */}
+        {/* Minimal Brand Header + Optional Physique Vault Pill + Streak Pill */}
         <View style={styles.header}>
           <View style={styles.brandRow}>
             <BrandBowlMark size={28} />
             <Text style={styles.brandTitle}>CalorieKaki</Text>
           </View>
 
-          <Pressable
-            onPress={() => {
-              void Haptics.selectionAsync().catch(() => {});
-              onOpenTrain?.();
-            }}
-            style={[styles.rankPill, hasStrictStreak && styles.rankPillActive]}
-            accessibilityRole="button"
-            accessibilityLabel={`Strict streak ${strictDay.strictStreakDays} days, rank ${strictDay.rankTitle}`}
-          >
-            <FlameIcon size={12} color={hasStrictStreak ? colors.primary : colors.inkMuted} />
-            <Text style={[styles.rankPillText, hasStrictStreak && styles.rankPillTextActive]}>
-              {strictDay.strictStreakDays}d · {strictDay.rankTitle}
-            </Text>
-          </Pressable>
+          <View style={styles.headerActions}>
+            {onOpenPhysique ? (
+              <Pressable
+                onPress={() => {
+                  playTap();
+                  onOpenPhysique();
+                }}
+                style={({ pressed }) => [styles.physiquePill, pressed && styles.pressedSubtle]}
+                accessibilityRole="button"
+                accessibilityLabel="Open private physique vault"
+              >
+                <LockIcon size={11} color={colors.inkSecondary} />
+                <Text style={styles.physiquePillText}>Physique</Text>
+              </Pressable>
+            ) : null}
+
+            <Pressable
+              onPress={() => {
+                playTap();
+                setEvolutionOpen(true);
+              }}
+              style={({ pressed }) => [
+                styles.rankPill,
+                hasActiveStreak && styles.rankPillActive,
+                pressed && styles.pressedSubtle,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`${streakDays} day streak. Tap to view Kaki evolution.`}
+            >
+              <FlameIcon size={12} color={hasActiveStreak ? colors.primary : colors.inkMuted} />
+              <Text style={[styles.rankPillText, hasActiveStreak && styles.rankPillTextActive]}>
+                {streakDays}d
+              </Text>
+            </Pressable>
+          </View>
         </View>
 
         {/* Compact Date Switcher */}
         <View style={styles.dateRow}>
           <Pressable
             onPress={() => {
-              void Haptics.selectionAsync().catch(() => {});
+              playTap();
               shiftSelectedDate(-1);
             }}
             hitSlop={10}
@@ -451,7 +706,7 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
           <Pressable
             onPress={() => {
               if (!isToday) {
-                void Haptics.selectionAsync().catch(() => {});
+                playTap();
                 setSelectedDateKey(todayDateKey);
               }
             }}
@@ -466,7 +721,7 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
 
           <Pressable
             onPress={() => {
-              void Haptics.selectionAsync().catch(() => {});
+              playTap();
               shiftSelectedDate(1);
             }}
             hitSlop={10}
@@ -488,6 +743,17 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
           carbsGoalG={goals.carbsG}
           fatG={todaySummary.totalFatG}
           fatGoalG={goals.fatG}
+        />
+
+        {/* Kaki Mascot Companion Card */}
+        <MascotBannerCard
+          streakDays={streakDays}
+          mood={mascotState.mood}
+          speechLine={mascotState.speechLine}
+          onPress={() => {
+            playTap();
+            setEvolutionOpen(true);
+          }}
         />
 
         {/* Sleek Net Energy Strip */}
@@ -529,7 +795,7 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
             <Pressable
               key={action.key}
               onPress={() => {
-                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                playTap();
                 action.onPress();
               }}
               accessibilityRole="button"
@@ -557,7 +823,10 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
         {/* Whisper-quiet SGT Meal Nudge */}
         {nudge && (
           <Pressable
-            onPress={() => onOpenScan('snap')}
+            onPress={() => {
+              playTap();
+              onOpenScan('snap');
+            }}
             style={({ pressed }) => [styles.nudgeBar, pressed && styles.pressedSubtle]}
           >
             <View style={styles.nudgeDot} />
@@ -573,7 +842,7 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
         {/* Today's Training Summary Card */}
         <Pressable
           onPress={() => {
-            void Haptics.selectionAsync().catch(() => {});
+            playTap();
             onOpenTrain?.();
           }}
           style={({ pressed }) => [styles.trainingCard, pressed && styles.pressedCard]}
@@ -600,50 +869,70 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
             </Text>
             <Text style={styles.trainingSub} numberOfLines={1}>
               {workoutsToday.length > 0
-                ? `${totalTrainingMin} min · ${caloriesBurned} kcal · +${totalTrainingXp} XP`
+                ? `${totalTrainingMin} min · ${caloriesBurned} kcal burned`
                 : 'Log gym, run, HYROX, BFT, or IPPT'}
             </Text>
           </View>
           <ChevronRightIcon size={17} color={colors.inkMuted} />
         </Pressable>
 
-        {/* Weight & Adaptive TDEE Card */}
+        {/* Weight & Smart Target Card (plain English, zero jargon) */}
         <View style={styles.weightCard}>
           <View style={styles.weightTopRow}>
             <View style={styles.weightTitleCol}>
-              <Text style={styles.weightCardTitle}>Weight & Adaptive TDEE</Text>
+              <View style={styles.weightTitleRow}>
+                <Text style={styles.weightCardTitle}>Weight & Smart Target</Text>
+                <Pressable
+                  onPress={() => {
+                    playTap();
+                    setSmartTargetInfoOpen(true);
+                  }}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel="Learn how Weight and Smart Target works"
+                  style={({ pressed }) => [styles.infoBtn, pressed && styles.pressedSubtle]}
+                >
+                  <InfoIcon size={15} color={colors.inkMuted} />
+                </Pressable>
+              </View>
               <Text style={styles.weightCardSub}>
                 {adaptiveTdee.confidence === 'confident'
-                  ? 'Confident 12d+ estimate'
+                  ? 'Strong estimate from your check-ins'
                   : adaptiveTdee.confidence === 'emerging'
-                    ? 'Early estimate · improves daily'
-                    : '7-day EMA trend smoothing'}
+                    ? 'Early estimate · improves every day'
+                    : 'Smooths out daily water weight'}
               </Text>
             </View>
-            <View style={styles.weightStatsRow}>
-              <View style={styles.weightStatCell}>
-                <Text style={styles.weightStatLabel}>SCALE</Text>
-                <Text style={styles.weightStatValue}>
-                  {adaptiveTdee.latestWeightKg !== null
-                    ? `${adaptiveTdee.latestWeightKg.toFixed(1)}`
-                    : '—'}
-                  {adaptiveTdee.latestWeightKg !== null ? (
-                    <Text style={styles.weightStatUnit}> kg</Text>
-                  ) : null}
-                </Text>
-              </View>
-              <View style={styles.weightStatDivider} />
-              <View style={styles.weightStatCell}>
-                <Text style={styles.weightStatLabel}>7D TREND</Text>
-                <Text style={[styles.weightStatValue, adaptiveTdee.trendWeightKg !== null && { color: colors.primaryDark }]}>
-                  {adaptiveTdee.trendWeightKg !== null
-                    ? `${adaptiveTdee.trendWeightKg.toFixed(1)}`
-                    : '—'}
-                  {adaptiveTdee.trendWeightKg !== null ? (
-                    <Text style={styles.weightStatUnit}> kg</Text>
-                  ) : null}
-                </Text>
-              </View>
+          </View>
+
+          <View style={styles.weightStatsBand}>
+            <View style={styles.weightStatCell}>
+              <Text style={styles.weightStatLabel}>Today&apos;s weight</Text>
+              <Text style={styles.weightStatValue}>
+                {adaptiveTdee.latestWeightKg !== null
+                  ? `${adaptiveTdee.latestWeightKg.toFixed(1)}`
+                  : '—'}
+                {adaptiveTdee.latestWeightKg !== null ? (
+                  <Text style={styles.weightStatUnit}> kg</Text>
+                ) : null}
+              </Text>
+            </View>
+            <View style={styles.weightStatDivider} />
+            <View style={styles.weightStatCell}>
+              <Text style={styles.weightStatLabel}>7-day average</Text>
+              <Text
+                style={[
+                  styles.weightStatValue,
+                  adaptiveTdee.trendWeightKg !== null && { color: colors.primaryDark },
+                ]}
+              >
+                {adaptiveTdee.trendWeightKg !== null
+                  ? `${adaptiveTdee.trendWeightKg.toFixed(1)}`
+                  : '—'}
+                {adaptiveTdee.trendWeightKg !== null ? (
+                  <Text style={styles.weightStatUnit}> kg</Text>
+                ) : null}
+              </Text>
             </View>
           </View>
 
@@ -700,7 +989,7 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
               <View style={styles.tdeeCalibratingBlock}>
                 <View style={styles.tdeeCalibratingTop}>
                   <Text style={styles.tdeeCalibratingText}>
-                    Calibrating Adaptive TDEE · {Math.min(5, adaptiveTdee.daysLogged)}/5 days
+                    Learning your body · {Math.min(5, adaptiveTdee.daysLogged)} of 5 weigh-ins
                   </Text>
                   <Text style={styles.tdeeCalibratingPct}>
                     {Math.round(weightProgressRatio * 100)}%
@@ -724,7 +1013,7 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
               <View style={styles.tdeeLiveRow}>
                 <View style={styles.tdeeLiveInfo}>
                   <Text style={styles.tdeeLiveLabel}>
-                    Adaptive TDEE{' '}
+                    Your body&apos;s daily burn{' '}
                     <Text style={styles.tdeeLiveValue}>
                       {adaptiveTdee.estimatedTdeeKcal.toLocaleString('en-SG')} kcal
                     </Text>
@@ -734,7 +1023,7 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
                       ? `${adaptiveTdee.weeklyWeightDeltaKg > 0 ? '+' : ''}${adaptiveTdee.weeklyWeightDeltaKg.toFixed(1)} kg/wk`
                       : 'Steady trend'}
                     {adaptiveTdee.suggestedDailyKcal !== null
-                      ? ` · Target ${adaptiveTdee.suggestedDailyKcal.toLocaleString('en-SG')} kcal`
+                      ? ` · Suggested daily goal ${adaptiveTdee.suggestedDailyKcal.toLocaleString('en-SG')} kcal`
                       : ''}
                   </Text>
                 </View>
@@ -750,8 +1039,8 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
                     accessibilityRole="button"
                     accessibilityLabel={
                       isTargetApplied
-                        ? 'Adaptive target already applied'
-                        : `Apply adaptive target ${adaptiveTdee.suggestedDailyKcal} kcal`
+                        ? 'Suggested daily goal already applied'
+                        : `Apply suggested daily goal ${adaptiveTdee.suggestedDailyKcal} kcal`
                     }
                   >
                     {isTargetApplied ? (
@@ -767,7 +1056,7 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
                         ? 'Applied'
                         : applyingTarget
                           ? 'Applying…'
-                          : 'Apply Target'}
+                          : 'Apply Goal'}
                     </Text>
                   </Pressable>
                 )}
@@ -776,49 +1065,175 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
           </View>
         </View>
 
-        {/* Compact Daily Habits Quick-Tap Strip */}
-        {quickHabits.length > 0 && (
+        {/* Redesigned Daily Habits Vertical Card List */}
+        {habitRows.length > 0 && (
           <View style={styles.sectionBlock}>
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>Daily Habits</Text>
-              <Text style={styles.sectionMeta}>
-                {Math.round(strictDay.habitsRatio * 100)}%
-              </Text>
+              <View style={[styles.habitsCountBadge, allHabitsDone && styles.habitsCountBadgeDone]}>
+                {allHabitsDone ? (
+                  <CheckIcon size={11} color={colors.protein} strokeWidth={2.6} />
+                ) : null}
+                <Text style={[styles.habitsCountText, allHabitsDone && styles.habitsCountTextDone]}>
+                  {completedHabitsCount} of {habitRows.length} done
+                </Text>
+              </View>
             </View>
-            <View style={styles.habitsStrip}>
-              {quickHabits.map((habit) => {
-                const count = habitLogMap.get(habit.id) ?? 0;
-                const done = count >= Math.max(1, habit.targetCount);
-                const glyphColor = done ? colors.protein : colors.inkSecondary;
-                return (
-                  <Pressable
-                    key={habit.id}
-                    onPress={() => void handleQuickHabitTap(habit)}
-                    style={({ pressed }) => [
-                      styles.habitChip,
-                      done && styles.habitChipDone,
-                      pressed && styles.quickPillPressed,
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${habit.name}, ${count} of ${habit.targetCount}`}
-                  >
-                    <View style={styles.habitTop}>
-                      {done ? (
-                        <CheckIcon size={14} color={colors.protein} strokeWidth={2.5} />
+
+            {allHabitsDone && (
+              <View style={styles.habitsCelebrationRow}>
+                <KakiMascot streakDays={streakDays} mood="cheering" size={28} />
+                <Text style={styles.habitsCelebrationText}>
+                  All daily habits done! Kaki is super proud of you today.
+                </Text>
+              </View>
+            )}
+
+            <View style={styles.habitsList}>
+              {habitRows.map((row) => {
+                const isAuto = row.kind === 'auto_protein' || row.kind === 'auto_meals';
+                const isStepper = row.kind === 'water' || row.kind === 'counter';
+                const isToggle = row.kind === 'toggle';
+                const iconColor = row.done
+                  ? colors.protein
+                  : row.kind === 'water'
+                    ? colors.fat
+                    : colors.inkSecondary;
+
+                const rowInner = (
+                  <View style={styles.habitCardMain}>
+                    <View
+                      style={[
+                        styles.habitIconCircle,
+                        row.done
+                          ? styles.habitIconCircleDone
+                          : row.kind === 'water'
+                            ? styles.habitIconCircleWater
+                            : null,
+                      ]}
+                    >
+                      {row.done ? (
+                        <CheckIcon size={16} color={colors.protein} strokeWidth={2.6} />
                       ) : (
-                        renderHabitGlyph(habit, glyphColor)
+                        renderHabitGlyph(row.kind, row.habit, iconColor)
                       )}
-                      <Text style={[styles.habitCount, done && styles.habitCountDone]}>
-                        {count}/{habit.targetCount}
+                    </View>
+
+                    <View style={styles.habitCopy}>
+                      <Text
+                        style={[styles.habitCardTitle, row.done && styles.habitCardTitleDone]}
+                        numberOfLines={1}
+                      >
+                        {row.title}
+                      </Text>
+                      <Text style={styles.habitCardSub} numberOfLines={2}>
+                        {row.subtitle}
                       </Text>
                     </View>
-                    <Text
-                      style={[styles.habitName, done && styles.habitNameDone]}
-                      numberOfLines={1}
+
+                    {isAuto ? (
+                      <View style={[styles.autoPill, row.done && styles.autoPillDone]}>
+                        <Text style={[styles.autoPillText, row.done && styles.autoPillTextDone]}>
+                          {row.done ? 'Synced · Done' : 'Synced'}
+                        </Text>
+                      </View>
+                    ) : isStepper ? (
+                      <View style={styles.habitStepperGroup}>
+                        <Pressable
+                          onPress={() => void handleHabitStep(row, -1)}
+                          disabled={row.current <= 0}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Decrease ${row.title}`}
+                          hitSlop={6}
+                          style={({ pressed }) => [
+                            styles.habitStepBtn,
+                            row.current <= 0 && styles.habitStepBtnDisabled,
+                            pressed && row.current > 0 && styles.quickPillPressed,
+                          ]}
+                        >
+                          <MinusIcon
+                            size={14}
+                            color={row.current <= 0 ? colors.inkMuted : colors.ink}
+                            strokeWidth={2.4}
+                          />
+                        </Pressable>
+
+                        <Pressable
+                          onPress={() => void handleHabitStep(row, 1)}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Increase ${row.title}`}
+                          hitSlop={6}
+                          style={({ pressed }) => [
+                            styles.habitStepBtn,
+                            row.done ? styles.habitStepBtnDone : styles.habitStepBtnPlus,
+                            pressed && styles.quickPillPressed,
+                          ]}
+                        >
+                          <PlusIcon
+                            size={14}
+                            color={row.done ? colors.protein : colors.inkInverse}
+                            strokeWidth={2.5}
+                          />
+                        </Pressable>
+                      </View>
+                    ) : isToggle ? (
+                      <View
+                        style={[
+                          styles.habitTogglePill,
+                          row.done && styles.habitTogglePillDone,
+                        ]}
+                      >
+                        {row.done ? (
+                          <>
+                            <CheckIcon size={12} color={colors.inkInverse} strokeWidth={2.7} />
+                            <Text style={styles.habitToggleTextDone}>Done</Text>
+                          </>
+                        ) : (
+                          <Text style={styles.habitToggleText}>Mark Done</Text>
+                        )}
+                      </View>
+                    ) : null}
+                  </View>
+                );
+
+                if (isToggle) {
+                  return (
+                    <Pressable
+                      key={row.habit.id}
+                      onPress={() => void handleHabitToggle(row)}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: row.done }}
+                      accessibilityLabel={row.title}
+                      style={({ pressed }) => [
+                        styles.habitCard,
+                        row.done && styles.habitCardDone,
+                        pressed && styles.pressedSubtle,
+                      ]}
                     >
-                      {shortHabitLabel(habit)}
-                    </Text>
-                  </Pressable>
+                      {rowInner}
+                    </Pressable>
+                  );
+                }
+
+                return (
+                  <View
+                    key={row.habit.id}
+                    style={[styles.habitCard, row.done && styles.habitCardDone]}
+                  >
+                    {rowInner}
+
+                    <View style={styles.habitBarTrack}>
+                      <View
+                        style={[
+                          styles.habitBarFill,
+                          {
+                            width: `${Math.max(row.current > 0 ? 4 : 0, row.progressPct)}%`,
+                            backgroundColor: row.barColor,
+                          },
+                        ]}
+                      />
+                    </View>
+                  </View>
                 );
               })}
             </View>
@@ -830,7 +1245,6 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
           <View style={styles.relogSection}>
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>Quick Re-Log</Text>
-              <Text style={styles.sectionMeta}>Last 14d</Text>
             </View>
             <ScrollView
               horizontal
@@ -883,33 +1297,30 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
 
           {todaySummary.meals.length === 0 ? (
             <View style={styles.emptyCard}>
-              <Text style={styles.emptyTitle}>Nothing logged yet</Text>
+              <KakiMascot
+                streakDays={streakDays}
+                mood="hungry"
+                size={76}
+              />
+              <Text style={styles.emptyTitle}>Ready for your first meal?</Text>
               <Text style={styles.emptySubtitle}>
-                Snap a hawker plate, type your meal, or preview a full Singapore day in one tap.
+                Snap a photo or type what you ate — Kaki will handle the math.
               </Text>
               <View style={styles.emptyActions}>
                 <Pressable
-                  onPress={() => void handleLoadSample()}
-                  disabled={loadingSample}
+                  onPress={() => {
+                    playTap();
+                    onOpenScan('snap');
+                  }}
                   style={({ pressed }) => [
-                    styles.sampleBtn,
-                    pressed && styles.sampleBtnPressed,
+                    styles.logFirstPrimaryBtn,
+                    pressed && styles.logFirstPrimaryBtnPressed,
                   ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Log your first meal"
                 >
-                  <SparklesIcon size={15} color={colors.inkInverse} />
-                  <Text style={styles.sampleBtnText}>
-                    {loadingSample ? 'Loading…' : 'Load Sample SG Day'}
-                  </Text>
-                </Pressable>
-
-                <Pressable
-                  onPress={() => onOpenScan('type')}
-                  style={({ pressed }) => [
-                    styles.logFirstBtn,
-                    pressed && styles.pressedSubtle,
-                  ]}
-                >
-                  <Text style={styles.logFirstBtnText}>Log First Meal</Text>
+                  <CameraIcon size={16} color={colors.inkInverse} strokeWidth={2.1} />
+                  <Text style={styles.logFirstPrimaryBtnText}>Log First Meal</Text>
                 </Pressable>
               </View>
             </View>
@@ -920,7 +1331,7 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
                   key={meal.id}
                   meal={meal}
                   onPress={(m) => {
-                    void Haptics.selectionAsync().catch(() => {});
+                    playTap();
                     setEditingMeal(JSON.parse(JSON.stringify(m)) as MealLog);
                   }}
                 />
@@ -929,6 +1340,87 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
           )}
         </View>
       </ScrollView>
+
+      {/* Kaki Evolution Showcase Modal */}
+      <MascotEvolutionModal
+        visible={evolutionOpen}
+        streakDays={streakDays}
+        onClose={() => {
+          playTap();
+          setEvolutionOpen(false);
+        }}
+      />
+
+      {/* Weight & Smart Target Info Modal */}
+      <Modal
+        visible={smartTargetInfoOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSmartTargetInfoOpen(false)}
+      >
+        <View style={styles.infoBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => {
+              playTap();
+              setSmartTargetInfoOpen(false);
+            }}
+          />
+          <View style={styles.infoCard}>
+            <View style={styles.infoHeader}>
+              <Text style={styles.infoTitle}>How Smart Target Works</Text>
+              <Pressable
+                onPress={() => {
+                  playTap();
+                  setSmartTargetInfoOpen(false);
+                }}
+                hitSlop={10}
+                style={styles.infoCloseBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Close info"
+              >
+                <XIcon size={16} color={colors.ink} />
+              </Pressable>
+            </View>
+            <Text style={styles.infoBody}>
+              We look at your 7-day average weight (ignoring daily water fluctuations) and adjust
+              your daily calorie goal automatically so you never plateau.
+            </Text>
+            <View style={styles.infoBullets}>
+              <View style={styles.infoBulletRow}>
+                <View style={styles.infoBulletDot} />
+                <Text style={styles.infoBulletText}>
+                  <Text style={styles.infoBulletStrong}>Today&apos;s weight:</Text> Your latest scale reading.
+                </Text>
+              </View>
+              <View style={styles.infoBulletRow}>
+                <View style={styles.infoBulletDot} />
+                <Text style={styles.infoBulletText}>
+                  <Text style={styles.infoBulletStrong}>7-day average:</Text> Your real trend without salty-meal spikes.
+                </Text>
+              </View>
+              <View style={styles.infoBulletRow}>
+                <View style={styles.infoBulletDot} />
+                <Text style={styles.infoBulletText}>
+                  <Text style={styles.infoBulletStrong}>Your body&apos;s daily burn:</Text> How much energy you truly burn each day.
+                </Text>
+              </View>
+            </View>
+            <Pressable
+              onPress={() => {
+                playTap();
+                setSmartTargetInfoOpen(false);
+              }}
+              style={({ pressed }) => [
+                styles.infoGotItBtn,
+                pressed && styles.logFirstPrimaryBtnPressed,
+              ]}
+            >
+              <Text style={styles.infoGotItText}>Got it</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
 
       {/* Meal Detail / Edit Modal */}
       <Modal
@@ -941,7 +1433,10 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
           <View style={styles.modalContainer}>
             <View style={styles.modalHeader}>
               <Pressable
-                onPress={() => setEditingMeal(null)}
+                onPress={() => {
+                  playTap();
+                  setEditingMeal(null);
+                }}
                 style={styles.modalIconBtn}
                 accessibilityLabel="Close meal details"
               >
@@ -988,9 +1483,10 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
                   return (
                     <Pressable
                       key={mt}
-                      onPress={() =>
-                        setEditingMeal((prev) => (prev ? { ...prev, mealType: mt } : null))
-                      }
+                      onPress={() => {
+                        playTap();
+                        setEditingMeal((prev) => (prev ? { ...prev, mealType: mt } : null));
+                      }}
                       style={[
                         styles.mealTypeChip,
                         active && {
@@ -1057,13 +1553,14 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
                       <Text style={styles.detailItemKcal}>{Math.round(item.calories)} kcal</Text>
                       {editingMeal.items.length > 1 && (
                         <Pressable
-                          onPress={() =>
+                          onPress={() => {
+                            playTap();
                             setEditingMeal((prev) => {
                               if (!prev) return null;
                               const nextItems = prev.items.filter((i) => i.id !== item.id);
                               return recomputeMealTotals({ ...prev, items: nextItems });
-                            })
-                          }
+                            });
+                          }}
                           hitSlop={8}
                         >
                           <TrashIcon size={15} color={colors.inkMuted} />
@@ -1079,7 +1576,7 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
                       uncertaintyPct={item.uncertaintyPct}
                     />
                     <Text style={styles.detailItemMacros}>
-                      P {Math.round(item.proteinG)} · C {Math.round(item.carbsG)} · F {Math.round(item.fatG)}
+                      Protein {Math.round(item.proteinG)}g · Carbs {Math.round(item.carbsG)}g · Fat {Math.round(item.fatG)}g
                     </Text>
                   </View>
 
@@ -1090,7 +1587,7 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
                         <Pressable
                           key={m}
                           onPress={() => {
-                            void Haptics.selectionAsync().catch(() => {});
+                            playTap();
                             setEditingMeal((prev) => {
                               if (!prev) return null;
                               const nextItems = prev.items.map((i) =>
@@ -1137,7 +1634,7 @@ export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScr
                   style={({ pressed }) => [
                     styles.saveEditBtn,
                     styles.saveEditBtnFlex,
-                    pressed && styles.sampleBtnPressed,
+                    pressed && styles.logFirstPrimaryBtnPressed,
                   ]}
                 >
                   <Text style={styles.saveEditBtnText}>Save Changes</Text>
@@ -1180,15 +1677,37 @@ const styles = StyleSheet.create({
     letterSpacing: -0.5,
     color: colors.ink,
   },
-  rankPill: {
+  headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 6,
+  },
+  physiquePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radii.pill,
-    paddingHorizontal: 11,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    ...shadows.soft,
+  },
+  physiquePillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.inkSecondary,
+  },
+  rankPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.pill,
+    paddingHorizontal: 10,
     paddingVertical: 5,
     ...shadows.soft,
   },
@@ -1394,52 +1913,67 @@ const styles = StyleSheet.create({
   },
   weightTopRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
   weightTitleCol: {
     flex: 1,
-    gap: 1,
+    gap: 2,
+  },
+  weightTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   weightCardTitle: {
-    fontSize: 14,
+    fontSize: 14.5,
     fontWeight: '700',
     color: colors.ink,
     letterSpacing: -0.2,
   },
+  infoBtn: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   weightCardSub: {
-    fontSize: 11.5,
+    fontSize: 12,
     color: colors.inkMuted,
   },
-  weightStatsRow: {
+  weightStatsBand: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
+    backgroundColor: colors.surfaceSubtle,
+    borderRadius: radii.md,
+    paddingVertical: 9,
+    paddingHorizontal: spacing.md,
   },
   weightStatCell: {
-    alignItems: 'flex-end',
+    flex: 1,
+    alignItems: 'center',
     gap: 1,
   },
   weightStatDivider: {
     width: 1,
-    height: 22,
-    backgroundColor: colors.divider,
+    height: 24,
+    backgroundColor: colors.borderStrong,
   },
   weightStatLabel: {
-    fontSize: 9,
-    fontWeight: '700',
-    letterSpacing: 0.6,
+    fontSize: 10.5,
+    fontWeight: '600',
     color: colors.inkMuted,
   },
   weightStatValue: {
-    fontSize: 14,
+    fontSize: 15.5,
     fontWeight: '700',
     color: colors.ink,
     ...tabularNums,
   },
   weightStatUnit: {
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: '500',
     color: colors.inkMuted,
   },
@@ -1611,6 +2145,8 @@ const styles = StyleSheet.create({
   applyTargetTextDone: {
     color: colors.protein,
   },
+
+  /* Quick Re-Log */
   relogSection: {
     gap: spacing.sm,
     marginBottom: -4,
@@ -1662,6 +2198,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+
+  /* Shared Sections */
   sectionBlock: {
     gap: spacing.sm,
   },
@@ -1683,49 +2221,192 @@ const styles = StyleSheet.create({
     color: colors.inkMuted,
     ...tabularNums,
   },
-  habitsStrip: {
+
+  /* Redesigned Daily Habits Vertical Cards */
+  habitsCountBadge: {
     flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  habitChip: {
-    flex: 1,
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.surfaceSubtle,
     borderWidth: 1,
     borderColor: colors.border,
-    paddingVertical: 10,
+    borderRadius: radii.pill,
     paddingHorizontal: 9,
-    gap: 6,
-    ...shadows.soft,
+    paddingVertical: 3,
   },
-  habitChipDone: {
+  habitsCountBadgeDone: {
     backgroundColor: colors.proteinSoft,
     borderColor: colors.proteinBorder,
   },
-  habitTop: {
+  habitsCountText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: colors.inkSecondary,
+    ...tabularNums,
+  },
+  habitsCountTextDone: {
+    color: colors.protein,
+  },
+  habitsCelebrationRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: spacing.sm,
+    backgroundColor: colors.proteinSoft,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.proteinBorder,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 8,
   },
-  habitCount: {
+  habitsCelebrationText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: colors.protein,
+    lineHeight: 17,
+  },
+  habitsList: {
+    gap: spacing.sm,
+  },
+  habitCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 12,
+    gap: 9,
+    ...shadows.soft,
+  },
+  habitCardDone: {
+    backgroundColor: colors.proteinSoft,
+    borderColor: colors.proteinBorder,
+  },
+  habitCardMain: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  habitIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: colors.surfaceSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  habitIconCircleWater: {
+    backgroundColor: colors.fatSoft,
+  },
+  habitIconCircleDone: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: colors.proteinBorder,
+  },
+  habitCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  habitCardTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.ink,
+    letterSpacing: -0.15,
+  },
+  habitCardTitleDone: {
+    color: colors.protein,
+  },
+  habitCardSub: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: colors.inkSecondary,
+    ...tabularNums,
+  },
+  autoPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  autoPillDone: {
+    backgroundColor: '#FFFFFF',
+    borderColor: colors.proteinBorder,
+  },
+  autoPillText: {
     fontSize: 11,
     fontWeight: '700',
     color: colors.inkMuted,
-    ...tabularNums,
   },
-  habitCountDone: {
+  autoPillTextDone: {
     color: colors.protein,
   },
-  habitName: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    color: colors.ink,
-    letterSpacing: -0.1,
+  habitStepperGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
   },
-  habitNameDone: {
-    color: colors.protein,
+  habitStepBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  habitStepBtnDisabled: {
+    opacity: 0.4,
+    borderColor: colors.border,
+  },
+  habitStepBtnPlus: {
+    backgroundColor: colors.ink,
+    borderColor: colors.ink,
+  },
+  habitStepBtnDone: {
+    backgroundColor: '#FFFFFF',
+    borderColor: colors.proteinBorder,
+  },
+  habitTogglePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surface,
+    borderWidth: 1.5,
+    borderColor: colors.borderStrong,
+  },
+  habitTogglePillDone: {
+    backgroundColor: colors.protein,
+    borderColor: colors.protein,
+  },
+  habitToggleText: {
+    fontSize: 12,
     fontWeight: '700',
+    color: colors.ink,
   },
+  habitToggleTextDone: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.inkInverse,
+  },
+  habitBarTrack: {
+    height: 6,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceSubtle,
+    overflow: 'hidden',
+  },
+  habitBarFill: {
+    height: '100%',
+    borderRadius: radii.pill,
+  },
+
+  /* Meals & Empty State */
   mealsList: {
     gap: spacing.sm,
   },
@@ -1741,56 +2422,131 @@ const styles = StyleSheet.create({
     ...shadows.soft,
   },
   emptyTitle: {
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '700',
     color: colors.ink,
-    letterSpacing: -0.2,
+    letterSpacing: -0.25,
+    marginTop: 2,
   },
   emptySubtitle: {
     fontSize: 13.5,
-    lineHeight: 19,
+    lineHeight: 19.5,
     color: colors.inkSecondary,
     textAlign: 'center',
     marginBottom: spacing.xs,
-    maxWidth: 280,
+    maxWidth: 270,
   },
   emptyActions: {
     width: '100%',
-    gap: spacing.sm,
     marginTop: spacing.xs,
   },
-  sampleBtn: {
+  logFirstPrimaryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 7,
+    gap: 8,
     backgroundColor: colors.primary,
     borderRadius: radii.md,
-    paddingVertical: 13,
+    paddingVertical: 14,
     ...shadows.button,
   },
-  sampleBtnPressed: {
+  logFirstPrimaryBtnPressed: {
     backgroundColor: colors.primaryDark,
     transform: [{ scale: 0.985 }],
   },
-  sampleBtnText: {
-    fontSize: 14.5,
+  logFirstPrimaryBtnText: {
+    fontSize: 15,
     fontWeight: '700',
     color: colors.inkInverse,
-  },
-  logFirstBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-  },
-  logFirstBtnText: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    color: colors.inkSecondary,
   },
   pressedSubtle: {
     opacity: 0.68,
   },
+
+  /* Smart Target Info Modal */
+  infoBackdrop: {
+    flex: 1,
+    backgroundColor: colors.scrimMedium,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xl,
+  },
+  infoCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.xl,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.xl,
+    gap: spacing.md,
+    ...shadows.elevated,
+  },
+  infoHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  infoTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+    color: colors.ink,
+  },
+  infoCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: colors.surfaceSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  infoBody: {
+    fontSize: 14,
+    lineHeight: 20.5,
+    color: colors.inkSecondary,
+  },
+  infoBullets: {
+    backgroundColor: colors.surfaceSubtle,
+    borderRadius: radii.md,
+    padding: spacing.md,
+    gap: 8,
+  },
+  infoBulletRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  infoBulletDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.primary,
+    marginTop: 6,
+    flexShrink: 0,
+  },
+  infoBulletText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 18.5,
+    color: colors.inkSecondary,
+  },
+  infoBulletStrong: {
+    fontWeight: '700',
+    color: colors.ink,
+  },
+  infoGotItBtn: {
+    backgroundColor: colors.primary,
+    borderRadius: radii.md,
+    paddingVertical: 13,
+    alignItems: 'center',
+    ...shadows.button,
+  },
+  infoGotItText: {
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: colors.inkInverse,
+  },
+
+  /* Meal Edit Modal */
   modalContainer: {
     flex: 1,
     backgroundColor: colors.background,

@@ -436,3 +436,71 @@ export function DatabaseIcon({ size = 14, color = colors.protein, strokeWidth = 
     </Svg>
   );
 }
+
+export function ChatBubbleIcon({ size = 20, color = colors.ink, strokeWidth = 1.9 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M5 18.5L3.8 20.2C3.5 20.6 4 21.1 4.5 20.9L8.3 19.3C9.4 19.7 10.7 20 12 20C16.7 20 20.5 16.5 20.5 12C20.5 7.5 16.7 4 12 4C7.3 4 3.5 7.5 3.5 12C3.5 14.5 4.1 16.8 5 18.5Z"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Path d="M8.5 10.8H15.5M8.5 14H12.8" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+export function MicIcon({ size = 20, color = colors.ink, strokeWidth = 1.9 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x={9} y={3.5} width={6} height={11} rx={3} stroke={color} strokeWidth={strokeWidth} />
+      <Path
+        d="M5.5 11.5C5.5 15.1 8.4 18 12 18C15.6 18 18.5 15.1 18.5 11.5"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+      />
+      <Line x1={12} y1={18} x2={12} y2={21} stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+      <Line x1={8.8} y1={21} x2={15.2} y2={21} stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+export function SendIcon({ size = 18, color = '#FFFFFF', strokeWidth = 2.1 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M20.5 4.5L3.8 10.8C3.2 11 3.3 11.9 3.9 12.1L10.4 14L12.3 20.1C12.5 20.7 13.4 20.8 13.6 20.2L20.5 4.5Z"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Line x1={10.4} y1={14} x2={20.2} y2={4.8} stroke={color} strokeWidth={strokeWidth - 0.2} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+export function BrainIcon({ size = 16, color = colors.ink, strokeWidth = 1.9 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M12 5.5C12 4.1 10.9 3 9.5 3C8.2 3 7.1 3.9 7 5.2C5.3 5.5 4 7 4 8.8C4 9.7 4.3 10.5 4.9 11.1C4.3 11.8 4 12.7 4 13.7C4 15.6 5.4 17.2 7.2 17.5C7.4 19.1 8.8 20.3 10.4 20.3C11.3 20.3 12 19.6 12 18.7V5.5Z"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M12 5.5C12 4.1 13.1 3 14.5 3C15.8 3 16.9 3.9 17 5.2C18.7 5.5 20 7 20 8.8C20 9.7 19.7 10.5 19.1 11.1C19.7 11.8 20 12.7 20 13.7C20 15.6 18.6 17.2 16.8 17.5C16.6 19.1 15.2 20.3 13.6 20.3C12.7 20.3 12 19.6 12 18.7V5.5Z"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Path d="M8.5 9.5C9.2 10 9.8 10 10.5 9.5M13.5 14C14.2 13.5 14.8 13.5 15.5 14" stroke={color} strokeWidth={strokeWidth - 0.3} strokeLinecap="round" />
+    </Svg>
+  );
+}

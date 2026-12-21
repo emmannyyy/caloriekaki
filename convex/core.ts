@@ -1,4 +1,4 @@
-import { mutation, query } from './_generated/server';
+import { internalMutation, internalQuery } from './_generated/server';
 import { v } from 'convex/values';
 
 const DEFAULT_GOALS = {
@@ -22,12 +22,26 @@ const STARTER_HABITS = [
   { habitId: 'meals', name: 'Log All 3 Meals', icon: 'utensils', targetCount: 3, unit: 'meals', color: '#E85D2A', sortOrder: 3 },
 ];
 
+export const TRIAL_DURATION_MS = 3 * 24 * 60 * 60 * 1000;
+export const TRIAL_SPEND_CAP_USD = 5.0;
+export const DEFAULT_PRO_SPEND_CAP_USD = 20.0;
+export const ONBOARDING_PLAN_LIFETIME_LIMIT = 2;
+export const ONBOARDING_PLAN_SPEND_CAP_USD = 0.75;
+export const RATE_LIMIT_WINDOW_MS = 60_000;
+export const RATE_LIMIT_MAX_REQUESTS = 20;
+export const DEVICE_SESSION_WINDOW_MS = 60 * 60 * 1000;
+export const DEVICE_SESSION_MAX_PER_IP = 5;
+
+function round6(value: number): number {
+  return Math.round(value * 1_000_000) / 1_000_000;
+}
+
 export function getSgtDateKey(now = new Date()): string {
   const sgt = new Date(now.getTime() + 8 * 60 * 60 * 1000);
   return sgt.toISOString().slice(0, 10);
 }
 
-export const registerApiToken = mutation({
+export const registerApiToken = internalMutation({
   args: {
     userKey: v.string(),
     label: v.string(),
@@ -41,13 +55,20 @@ export const registerApiToken = mutation({
       .first();
 
     if (!existingProfile) {
+      const now = Date.now();
       await ctx.db.insert('profiles', {
         userKey: args.userKey,
         tier: 'byok_free',
         dailyScanLimit: 10,
         trialScansUsed: 0,
         goalsJson: JSON.stringify(DEFAULT_GOALS),
-        createdAt: Date.now(),
+        createdAt: now,
+        trialStartedAt: now,
+        trialExpiresAt: now + TRIAL_DURATION_MS,
+        spendCapUsd: TRIAL_SPEND_CAP_USD,
+        spendUsedUsd: 0,
+        onboardingPlansUsed: 0,
+        onboardingSpendUsd: 0,
       });
       for (const h of STARTER_HABITS) {
         await ctx.db.insert('habits', {
@@ -69,7 +90,7 @@ export const registerApiToken = mutation({
   },
 });
 
-export const resolveApiToken = query({
+export const resolveApiToken = internalQuery({
   args: { tokenHash: v.string() },
   handler: async (ctx, args) => {
     const token = await ctx.db
@@ -85,7 +106,7 @@ export const resolveApiToken = query({
   },
 });
 
-export const getGoals = query({
+export const getGoals = internalQuery({
   args: { userKey: v.string() },
   handler: async (ctx, args) => {
     const profile = await ctx.db
@@ -101,7 +122,7 @@ export const getGoals = query({
   },
 });
 
-export const saveGoals = mutation({
+export const saveGoals = internalMutation({
   args: { userKey: v.string(), goalsJson: v.string() },
   handler: async (ctx, args) => {
     const profile = await ctx.db
@@ -124,7 +145,7 @@ export const saveGoals = mutation({
   },
 });
 
-export const logMeal = mutation({
+export const logMeal = internalMutation({
   args: {
     userKey: v.string(),
     title: v.string(),
@@ -199,7 +220,7 @@ export const logMeal = mutation({
   },
 });
 
-export const getDailySummary = query({
+export const getDailySummary = internalQuery({
   args: { userKey: v.string(), dateKey: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const dateKey = args.dateKey ?? getSgtDateKey();
@@ -253,7 +274,7 @@ export const getDailySummary = query({
   },
 });
 
-export const logHabit = mutation({
+export const logHabit = internalMutation({
   args: {
     userKey: v.string(),
     habitNameOrId: v.string(),
@@ -301,7 +322,7 @@ export const logHabit = mutation({
   },
 });
 
-export const exportUserData = query({
+export const exportUserData = internalQuery({
   args: { userKey: v.string() },
   handler: async (ctx, args) => {
     const meals = await ctx.db
@@ -340,7 +361,7 @@ export const exportUserData = query({
   },
 });
 
-export const consumeAiScanQuota = mutation({
+export const consumeAiScanQuota = internalMutation({
   args: { userKey: v.string(), dateKey: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const dateKey = args.dateKey ?? getSgtDateKey();
@@ -392,5 +413,406 @@ export const consumeAiScanQuota = mutation({
     }
 
     return { allowed: true, reason: 'pro_ok', remaining: limit - (used + 1), tier: 'paid_pro' };
+  },
+});
+
+
+/* -------------------------------------------------------------------------- */
+/* v3.0 Cloud trial sessions, usage, atomic budget/rate limits & memory       */
+/* -------------------------------------------------------------------------- */
+
+export const createDeviceSession = internalMutation({
+  args: {
+    userKey: v.string(),
+    deviceFingerprint: v.string(),
+    tokenHash: v.string(),
+    ip: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const now = Date.now();
+
+    // Max 5 new sessions per hour per IP / device (atomic via rate_limits).
+    // Skip the shared IP bucket when the caller could not resolve an IP, so
+    // devices behind an unknown-IP proxy can never exhaust one global bucket.
+    const rateLimitKeys = [
+      ...(args.ip ? [`device_session_hour:${args.ip}`] : []),
+      `device_session_hour_device:${args.deviceFingerprint || args.userKey}`,
+    ];
+
+    // Check EVERY bucket before mutating ANY of them: a blocked device must not
+    // consume the shared Wi-Fi IP quota (or vice versa).
+    const existingLimits: Array<{
+      key: string;
+      existing: { _id: any; windowStartMs: number; count: number } | null;
+    }> = [];
+    for (const key of rateLimitKeys) {
+      const existingRl = await ctx.db
+        .query('rate_limits')
+        .withIndex('by_key', (q) => q.eq('key', key))
+        .first();
+      if (
+        existingRl &&
+        now - existingRl.windowStartMs < DEVICE_SESSION_WINDOW_MS &&
+        existingRl.count >= DEVICE_SESSION_MAX_PER_IP
+      ) {
+        return {
+          allowed: false,
+          reason: 'rate_limited',
+          status: 429,
+          retryAfterSeconds: Math.max(
+            1,
+            Math.ceil((existingRl.windowStartMs + DEVICE_SESSION_WINDOW_MS - now) / 1000),
+          ),
+        };
+      }
+      existingLimits.push({ key, existing: existingRl });
+    }
+
+    for (const { key, existing } of existingLimits) {
+      if (!existing || now - existing.windowStartMs >= DEVICE_SESSION_WINDOW_MS) {
+        if (existing) {
+          await ctx.db.patch(existing._id, { windowStartMs: now, count: 1 });
+        } else {
+          await ctx.db.insert('rate_limits', { key, windowStartMs: now, count: 1 });
+        }
+      } else {
+        await ctx.db.patch(existing._id, { count: existing.count + 1 });
+      }
+    }
+
+    let profile = await ctx.db
+      .query('profiles')
+      .withIndex('by_user_key', (q) => q.eq('userKey', args.userKey))
+      .first();
+
+    if (!profile) {
+      const profileId = await ctx.db.insert('profiles', {
+        userKey: args.userKey,
+        tier: 'byok_free',
+        dailyScanLimit: 10,
+        trialScansUsed: 0,
+        goalsJson: JSON.stringify(DEFAULT_GOALS),
+        createdAt: now,
+        trialStartedAt: now,
+        trialExpiresAt: now + TRIAL_DURATION_MS,
+        spendCapUsd: TRIAL_SPEND_CAP_USD,
+        spendUsedUsd: 0,
+        onboardingPlansUsed: 0,
+        onboardingSpendUsd: 0,
+        deviceFingerprint: args.deviceFingerprint,
+      });
+      for (const h of STARTER_HABITS) {
+        await ctx.db.insert('habits', {
+          ...h,
+          userKey: args.userKey,
+          archived: false,
+        });
+      }
+      profile = (await ctx.db.get(profileId))!;
+    } else {
+      const patch: Record<string, unknown> = {};
+      if (typeof profile.trialStartedAt !== 'number') patch.trialStartedAt = now;
+      if (typeof profile.trialExpiresAt !== 'number') {
+        patch.trialExpiresAt = now + TRIAL_DURATION_MS;
+      }
+      if (typeof profile.spendCapUsd !== 'number') {
+        patch.spendCapUsd =
+          profile.tier === 'paid_pro' ? DEFAULT_PRO_SPEND_CAP_USD : TRIAL_SPEND_CAP_USD;
+      }
+      if (typeof profile.spendUsedUsd !== 'number') patch.spendUsedUsd = 0;
+      if (typeof profile.onboardingPlansUsed !== 'number') patch.onboardingPlansUsed = 0;
+      if (typeof profile.onboardingSpendUsd !== 'number') patch.onboardingSpendUsd = 0;
+      if (!profile.deviceFingerprint) patch.deviceFingerprint = args.deviceFingerprint;
+      if (Object.keys(patch).length > 0) {
+        await ctx.db.patch(profile._id, patch);
+        profile = (await ctx.db.get(profile._id))!;
+      }
+    }
+
+    await ctx.db.insert('api_tokens', {
+      userKey: args.userKey,
+      label: 'Cloud device session',
+      tokenHash: args.tokenHash,
+      scopes: ['read', 'write', 'ai'],
+      createdAt: now,
+    });
+
+    return {
+      allowed: true,
+      userKey: args.userKey,
+      tier: profile.tier,
+      trialStartedAt: profile.trialStartedAt ?? now,
+      trialExpiresAt: profile.trialExpiresAt ?? now + TRIAL_DURATION_MS,
+      spendCapUsd:
+        profile.spendCapUsd ??
+        (profile.tier === 'paid_pro' ? DEFAULT_PRO_SPEND_CAP_USD : TRIAL_SPEND_CAP_USD),
+      spendUsedUsd: profile.spendUsedUsd ?? 0,
+      onboardingPlansUsed: profile.onboardingPlansUsed ?? 0,
+    };
+  },
+});
+
+export const getUsage = internalQuery({
+  args: { userKey: v.string() },
+  handler: async (ctx, args) => {
+    const profile = await ctx.db
+      .query('profiles')
+      .withIndex('by_user_key', (q) => q.eq('userKey', args.userKey))
+      .first();
+    const now = Date.now();
+    if (!profile) {
+      return {
+        tier: 'byok_free' as const,
+        trialActive: false,
+        trialExpiresAt: 0,
+        spendCapUsd: TRIAL_SPEND_CAP_USD,
+        spendUsedUsd: 0,
+        remainingUsd: TRIAL_SPEND_CAP_USD,
+        onboardingPlansUsed: 0,
+      };
+    }
+    const tier = profile.tier;
+    const trialExpiresAt = profile.trialExpiresAt ?? 0;
+    const trialActive = tier === 'byok_free' && trialExpiresAt > now;
+    const spendCapUsd =
+      profile.spendCapUsd ??
+      (tier === 'paid_pro' ? DEFAULT_PRO_SPEND_CAP_USD : TRIAL_SPEND_CAP_USD);
+    const spendUsedUsd = profile.spendUsedUsd ?? 0;
+    const remainingUsd = round6(Math.max(0, spendCapUsd - spendUsedUsd));
+    return {
+      tier,
+      trialActive,
+      trialExpiresAt,
+      spendCapUsd,
+      spendUsedUsd,
+      remainingUsd,
+      onboardingPlansUsed: profile.onboardingPlansUsed ?? 0,
+    };
+  },
+});
+
+export const consumeBudgetAndRateLimit = internalMutation({
+  args: {
+    userKey: v.string(),
+    endpoint: v.string(),
+    estimatedUsd: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const now = Date.now();
+    const endpoint = args.endpoint.trim().toLowerCase();
+    const estimatedUsd = Number.isFinite(args.estimatedUsd)
+      ? Math.max(0, args.estimatedUsd)
+      : 0;
+
+    // 1. Per-minute burst rate limit: max 20 requests / 60s per userKey.
+    const rlKey = `minute:${args.userKey}`;
+    const existingRl = await ctx.db
+      .query('rate_limits')
+      .withIndex('by_key', (q) => q.eq('key', rlKey))
+      .first();
+
+    if (!existingRl || now - existingRl.windowStartMs >= RATE_LIMIT_WINDOW_MS) {
+      if (existingRl) {
+        await ctx.db.patch(existingRl._id, { windowStartMs: now, count: 1 });
+      } else {
+        await ctx.db.insert('rate_limits', { key: rlKey, windowStartMs: now, count: 1 });
+      }
+    } else if (existingRl.count >= RATE_LIMIT_MAX_REQUESTS) {
+      const profile = await ctx.db
+        .query('profiles')
+        .withIndex('by_user_key', (q) => q.eq('userKey', args.userKey))
+        .first();
+      const tier = profile?.tier ?? 'byok_free';
+      const spendCapUsd =
+        profile?.spendCapUsd ??
+        (tier === 'paid_pro' ? DEFAULT_PRO_SPEND_CAP_USD : TRIAL_SPEND_CAP_USD);
+      const spendUsedUsd = profile?.spendUsedUsd ?? 0;
+      return {
+        allowed: false,
+        reason: 'rate_limited',
+        status: 429,
+        retryAfterSeconds: Math.max(
+          1,
+          Math.ceil((existingRl.windowStartMs + RATE_LIMIT_WINDOW_MS - now) / 1000),
+        ),
+        tier,
+        spendCapUsd,
+        spendUsedUsd,
+        remainingUsd: round6(Math.max(0, spendCapUsd - spendUsedUsd)),
+        onboardingPlansUsed: profile?.onboardingPlansUsed ?? 0,
+        trialExpiresAt: profile?.trialExpiresAt ?? 0,
+      };
+    } else {
+      await ctx.db.patch(existingRl._id, { count: existingRl.count + 1 });
+    }
+
+    // 2. Load (or create) profile for budget enforcement.
+    let profile = await ctx.db
+      .query('profiles')
+      .withIndex('by_user_key', (q) => q.eq('userKey', args.userKey))
+      .first();
+    if (!profile) {
+      const profileId = await ctx.db.insert('profiles', {
+        userKey: args.userKey,
+        tier: 'byok_free',
+        dailyScanLimit: 10,
+        trialScansUsed: 0,
+        goalsJson: JSON.stringify(DEFAULT_GOALS),
+        createdAt: now,
+        trialStartedAt: now,
+        trialExpiresAt: now + TRIAL_DURATION_MS,
+        spendCapUsd: TRIAL_SPEND_CAP_USD,
+        spendUsedUsd: 0,
+        onboardingPlansUsed: 0,
+        onboardingSpendUsd: 0,
+      });
+      profile = (await ctx.db.get(profileId))!;
+    }
+
+    const tier = profile.tier;
+    const spendCapUsd =
+      profile.spendCapUsd ??
+      (tier === 'paid_pro' ? DEFAULT_PRO_SPEND_CAP_USD : TRIAL_SPEND_CAP_USD);
+    const spendUsedUsd = profile.spendUsedUsd ?? 0;
+    const onboardingPlansUsed = profile.onboardingPlansUsed ?? 0;
+    const onboardingSpendUsd = profile.onboardingSpendUsd ?? 0;
+    const trialExpiresAt = profile.trialExpiresAt ?? 0;
+    const remainingUsd = round6(Math.max(0, spendCapUsd - spendUsedUsd));
+
+    const denied = (reason: string, extra: Record<string, unknown> = {}) => ({
+      allowed: false,
+      reason,
+      status: 429,
+      tier,
+      spendCapUsd,
+      spendUsedUsd,
+      remainingUsd,
+      onboardingPlansUsed,
+      trialExpiresAt,
+      ...extra,
+    });
+
+    // 3. Onboarding plan: active trial + global spend cap + max 2 calls lifetime,
+    //    budgeted up to $0.75.
+    if (endpoint === 'onboarding_plan') {
+      if (tier === 'byok_free' && !(trialExpiresAt > now)) {
+        return denied('trial_expired');
+      }
+      if (round6(spendUsedUsd + estimatedUsd) > spendCapUsd + 1e-9) {
+        return denied('spend_cap_reached');
+      }
+      if (
+        onboardingPlansUsed >= ONBOARDING_PLAN_LIFETIME_LIMIT ||
+        round6(onboardingSpendUsd + estimatedUsd) > ONBOARDING_PLAN_SPEND_CAP_USD + 1e-9
+      ) {
+        return denied('onboarding_limit_reached');
+      }
+      const nextSpendUsed = round6(spendUsedUsd + estimatedUsd);
+      const nextOnboardingSpend = round6(onboardingSpendUsd + estimatedUsd);
+      const nextOnboardingPlansUsed = onboardingPlansUsed + 1;
+      await ctx.db.patch(profile._id, {
+        onboardingPlansUsed: nextOnboardingPlansUsed,
+        onboardingSpendUsd: nextOnboardingSpend,
+        spendUsedUsd: nextSpendUsed,
+      });
+      return {
+        allowed: true,
+        reason: 'ok',
+        status: 200,
+        tier,
+        spendCapUsd,
+        spendUsedUsd: nextSpendUsed,
+        remainingUsd: round6(Math.max(0, spendCapUsd - nextSpendUsed)),
+        onboardingPlansUsed: nextOnboardingPlansUsed,
+        trialExpiresAt,
+      };
+    }
+
+    // 4. Scan / chat: enforce active trial for byok_free + global spend cap.
+    if (tier === 'byok_free' && !(trialExpiresAt > now)) {
+      return denied('trial_expired');
+    }
+    if (round6(spendUsedUsd + estimatedUsd) > spendCapUsd + 1e-9) {
+      return denied('spend_cap_reached');
+    }
+    const nextSpendUsed = round6(spendUsedUsd + estimatedUsd);
+    await ctx.db.patch(profile._id, { spendUsedUsd: nextSpendUsed });
+    return {
+      allowed: true,
+      reason: 'ok',
+      status: 200,
+      tier,
+      spendCapUsd,
+      spendUsedUsd: nextSpendUsed,
+      remainingUsd: round6(Math.max(0, spendCapUsd - nextSpendUsed)),
+      onboardingPlansUsed,
+      trialExpiresAt,
+    };
+  },
+});
+
+/* --------------------------- Shared Coach memory --------------------------- */
+
+export const saveCoachMemory = internalMutation({
+  args: {
+    userKey: v.string(),
+    memoryId: v.string(),
+    category: v.string(),
+    content: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const memories = await ctx.db
+      .query('coach_memories')
+      .withIndex('by_user', (q) => q.eq('userKey', args.userKey))
+      .collect();
+    const existing = memories.find((memory) => memory.memoryId === args.memoryId);
+    const updatedAt = Date.now();
+    if (existing) {
+      await ctx.db.patch(existing._id, {
+        category: args.category,
+        content: args.content,
+        updatedAt,
+      });
+    } else {
+      await ctx.db.insert('coach_memories', {
+        userKey: args.userKey,
+        memoryId: args.memoryId,
+        category: args.category,
+        content: args.content,
+        updatedAt,
+      });
+    }
+    return { ok: true, memoryId: args.memoryId };
+  },
+});
+
+export const listCoachMemories = internalQuery({
+  args: { userKey: v.string() },
+  handler: async (ctx, args) => {
+    const memories = await ctx.db
+      .query('coach_memories')
+      .withIndex('by_user', (q) => q.eq('userKey', args.userKey))
+      .collect();
+    return memories.map((memory) => ({
+      id: memory.memoryId,
+      category: memory.category,
+      content: memory.content,
+      updatedAt: memory.updatedAt,
+    }));
+  },
+});
+
+export const deleteCoachMemory = internalMutation({
+  args: { userKey: v.string(), memoryId: v.string() },
+  handler: async (ctx, args) => {
+    const memories = await ctx.db
+      .query('coach_memories')
+      .withIndex('by_user', (q) => q.eq('userKey', args.userKey))
+      .collect();
+    const matches = memories.filter((memory) => memory.memoryId === args.memoryId);
+    for (const memory of matches) {
+      await ctx.db.delete(memory._id);
+    }
+    return { ok: true, deleted: matches.length };
   },
 });

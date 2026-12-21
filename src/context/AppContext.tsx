@@ -34,6 +34,12 @@ import {
 } from '../services/adaptiveTdee';
 import { lookupBarcode } from '../services/barcode';
 import {
+  DEFAULT_CONVEX_SITE_URL,
+  ensureCloudSession,
+  fetchCloudUsage,
+  type CloudUsage,
+} from '../services/cloudSession';
+import {
   exportAndShareFile,
   exportBundleToJson,
   exportMealsToCsv,
@@ -47,6 +53,8 @@ import { scheduleMealReminders } from '../services/notifications';
 import {
   clearAllSecureKeys,
   DEFAULT_OPENROUTER_MONTHLY_SCAN_CAP,
+  getCloudSessionToken,
+  getCloudUserKey,
   getDeepseekApiKey,
   getDeveloperModeEnabled,
   getGeminiApiKey,
@@ -151,6 +159,12 @@ export interface AppContextValue {
   openRouterScansUsed: number;
   saveSubscriptionPlan: (plan: SubscriptionPlan) => Promise<void>;
   saveDeveloperByok: (updates: DeveloperByokUpdates) => Promise<void>;
+  /* v3.0 Cloud session, allowance & MCP sync */
+  cloudSessionToken: string;
+  cloudUsage: CloudUsage | null;
+  ensureAndSyncCloudSession: () => Promise<string | null>;
+  refreshCloudUsage: () => Promise<CloudUsage | null>;
+  syncMealToCloudMcp: (meal: MealLog) => Promise<void>;
   /* Adaptive TDEE & Quick Re-Log */
   weightLogs: WeightLogEntry[];
   adaptiveTdee: AdaptiveTdeeEstimate;
@@ -498,9 +512,90 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     useState<OpenRouterByokAnalyzerFields | null>(null);
   const [weightLogs, setWeightLogs] = useState<WeightLogEntry[]>([]);
   const [recentMeals, setRecentMeals] = useState<MealLog[]>([]);
+  // v3.0 Cloud session & allowance state
+  const [cloudSessionToken, setCloudSessionTokenState] = useState<string>('');
+  const [cloudUsage, setCloudUsage] = useState<CloudUsage | null>(null);
 
   const activeDateRef = useRef(selectedDateKey);
   activeDateRef.current = selectedDateKey;
+  const cloudSessionTokenRef = useRef(cloudSessionToken);
+  cloudSessionTokenRef.current = cloudSessionToken;
+
+  const refreshCloudUsage = useCallback(async (): Promise<CloudUsage | null> => {
+    try {
+      const usage = await fetchCloudUsage(DEFAULT_CONVEX_SITE_URL);
+      if (usage) {
+        setCloudUsage(usage);
+      }
+      return usage;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const ensureAndSyncCloudSession = useCallback(async (): Promise<string | null> => {
+    try {
+      const session = await ensureCloudSession(DEFAULT_CONVEX_SITE_URL);
+      const token = session?.token?.trim() || null;
+      if (token) {
+        cloudSessionTokenRef.current = token;
+        setCloudSessionTokenState(token);
+      }
+      await refreshCloudUsage();
+      return token;
+    } catch {
+      return null;
+    }
+  }, [refreshCloudUsage]);
+
+  const syncMealToCloudMcp = useCallback(async (meal: MealLog): Promise<void> => {
+    try {
+      let token = cloudSessionTokenRef.current.trim();
+      if (!token) {
+        token = (await getCloudSessionToken())?.trim() ?? '';
+      }
+      if (!token) return;
+      const globalFetch = (globalThis as { fetch?: typeof fetch }).fetch;
+      if (typeof globalFetch !== 'function') return;
+
+      const items = (meal.items ?? []).map((item) => ({
+        name: item.name,
+        ...(item.matchedFoodId ? { matchedFoodId: item.matchedFoodId } : {}),
+        ...(item.portionLabel ? { portionLabel: item.portionLabel } : {}),
+        ...(typeof item.portionMultiplier === 'number'
+          ? { portionMultiplier: item.portionMultiplier }
+          : {}),
+        ...(typeof item.grams === 'number' ? { grams: item.grams } : {}),
+        calories: Math.round(item.calories || 0),
+        proteinG: round1(item.proteinG || 0),
+        carbsG: round1(item.carbsG || 0),
+        fatG: round1(item.fatG || 0),
+        ...(item.source ? { source: item.source } : {}),
+        ...(item.sourceLabel ? { sourceLabel: item.sourceLabel } : {}),
+        ...(typeof item.uncertaintyPct === 'number'
+          ? { uncertaintyPct: Math.round(item.uncertaintyPct) }
+          : {}),
+      }));
+
+      await globalFetch(`${DEFAULT_CONVEX_SITE_URL}/api/meals`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          title: meal.title,
+          meal_type: meal.mealType,
+          date_key: meal.dateKey,
+          ...(meal.notes ? { notes: meal.notes } : {}),
+          items,
+        }),
+      });
+    } catch {
+      // Best-effort sync must never disrupt local meal logging.
+    }
+  }, []);
 
   const ensureRepo = useCallback((): StorageAdapter => {
     return repoRef.current!;
@@ -651,6 +746,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           storedOpenRouterKey,
           storedOpenRouterCap,
           openRouterQuota,
+          storedCloudSessionToken,
         ] = await Promise.all([
           getPreferredProvider(),
           getGeminiApiKey(),
@@ -665,6 +761,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           getOpenRouterApiKey(),
           getOpenRouterMonthlyScanCap(),
           getOpenRouterQuotaStatus(),
+          getCloudSessionToken(),
         ]);
 
         if (!cancelled) {
@@ -692,8 +789,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setOpenRouterKeyState(storedOpenRouterKey ?? '');
           setOpenRouterMonthlyCapState(storedOpenRouterCap);
           setOpenRouterScansUsedState(openRouterQuota.used);
+          setCloudSessionTokenState(storedCloudSessionToken ?? '');
           setHasOnboarded(storedPreferred !== null);
         }
+
+        // Non-blocking background cloud session bootstrap for free-trial / Pro users
+        void ensureCloudSession(DEFAULT_CONVEX_SITE_URL)
+          .then(async (session) => {
+            if (cancelled || !session?.token) return;
+            setCloudSessionTokenState(session.token);
+            const usage = await fetchCloudUsage(DEFAULT_CONVEX_SITE_URL);
+            if (!cancelled && usage) {
+              setCloudUsage(usage);
+            }
+          })
+          .catch(() => {
+            // Offline-first: ignore background cloud session failures.
+          });
 
         await syncOpenRouterAnalyzerFields();
         await refreshData(todayDateKey);
@@ -827,8 +939,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (meal.dateKey !== activeDateRef.current) {
         setSelectedDateKey(meal.dateKey);
       }
+      if (cloudSessionTokenRef.current.trim()) {
+        void syncMealToCloudMcp(meal);
+      }
     },
-    [ensureRepo, refreshData],
+    [ensureRepo, refreshData, syncMealToCloudMcp],
   );
 
   const updateMeal = useCallback(
@@ -1028,7 +1143,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const generateMcpToken = useCallback(async () => {
-    const token = generateRandomToken('ck_live_');
+    const sessionToken = cloudSessionTokenRef.current.trim();
+    let token = '';
+
+    if (sessionToken) {
+      const globalFetch = (globalThis as { fetch?: typeof fetch }).fetch;
+      if (typeof globalFetch === 'function') {
+        try {
+          const userKey = (await getCloudUserKey())?.trim() || undefined;
+          const res = await globalFetch(`${DEFAULT_CONVEX_SITE_URL}/api/tokens`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+              Authorization: `Bearer ${sessionToken}`,
+            },
+            body: JSON.stringify({
+              ...(userKey ? { userKey } : {}),
+              label: 'Personal AI Agent',
+            }),
+          });
+          if (res.ok) {
+            const data = (await res.json()) as { token?: unknown };
+            if (typeof data.token === 'string' && data.token.trim()) {
+              token = data.token.trim();
+            }
+          }
+        } catch {
+          // Offline fallback handled below.
+        }
+      }
+      if (!token) {
+        token = sessionToken;
+      }
+    } else {
+      token = generateRandomToken('ck_live_');
+    }
+
     await setMcpApiToken(token);
     setProviderState((prev) => ({ ...prev, mcpToken: token }));
     return token;
@@ -1117,6 +1268,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setOpenRouterMonthlyCapState(DEFAULT_OPENROUTER_MONTHLY_SCAN_CAP);
     setOpenRouterScansUsedState(0);
     setOpenRouterAnalyzerFields(null);
+    setCloudSessionTokenState('');
+    setCloudUsage(null);
     setWorkoutsToday([]);
     setRecentWorkouts([]);
     setTotalWorkoutXp(0);
@@ -1127,11 +1280,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const providerConfig = useMemo<AnalyzerConfig>(() => {
     const mode = providerState.preferredMode;
     const hasOpenRouterByok = Boolean(openRouterAnalyzerFields?.openRouterByokKey);
+    const hasGeminiByok = Boolean(providerState.geminiKey.trim());
+    const hasDeepseekByok = Boolean(providerState.deepseekKey.trim());
+    const isCloudPlan =
+      subscriptionPlan === 'trial' ||
+      subscriptionPlan === 'pro_monthly' ||
+      subscriptionPlan === 'pro_annual';
+    const hasExplicitDevByokOverride =
+      hasOpenRouterByok ||
+      (mode === 'gemini_byok' && hasGeminiByok) ||
+      (mode === 'deepseek_byok' && hasDeepseekByok);
+    const useConvexCloudProxy =
+      Boolean(cloudSessionToken.trim()) &&
+      !hasExplicitDevByokOverride &&
+      (isCloudPlan || (mode === 'openrouter_paid' && !providerState.supabaseUrl.trim()));
+
+    if (useConvexCloudProxy) {
+      return {
+        mode: 'openrouter_paid',
+        geminiApiKey: providerState.geminiKey.trim() || undefined,
+        deepseekApiKey: providerState.deepseekKey.trim() || undefined,
+        supabaseUrl: providerState.supabaseUrl.trim() || DEFAULT_CONVEX_SITE_URL,
+        supabaseAnonKey: providerState.supabaseAnonKey.trim() || undefined,
+        proxyUrl: `${DEFAULT_CONVEX_SITE_URL}/ai/analyze`,
+        authToken: cloudSessionToken.trim(),
+        ...(openRouterAnalyzerFields ?? {}),
+      };
+    }
+
     // Automatically fall back to local_heuristic when the selected BYOK key is missing
     const effectiveMode: AiProviderMode =
-      mode === 'gemini_byok' && !providerState.geminiKey.trim()
+      mode === 'gemini_byok' && !hasGeminiByok
         ? 'local_heuristic'
-        : mode === 'deepseek_byok' && !providerState.deepseekKey.trim()
+        : mode === 'deepseek_byok' && !hasDeepseekByok
           ? 'local_heuristic'
           : mode === 'openrouter_paid' && !providerState.supabaseUrl.trim() && !hasOpenRouterByok
             ? 'local_heuristic'
@@ -1145,7 +1326,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       supabaseAnonKey: providerState.supabaseAnonKey.trim() || undefined,
       ...(openRouterAnalyzerFields ?? {}),
     };
-  }, [openRouterAnalyzerFields, providerState]);
+  }, [cloudSessionToken, openRouterAnalyzerFields, providerState, subscriptionPlan]);
 
   const todayCaloriesBurned = useMemo(
     () => Math.round(workoutsToday.reduce((sum, w) => sum + Math.max(0, w.caloriesBurned || 0), 0)),
@@ -1263,6 +1444,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       openRouterScansUsed,
       saveSubscriptionPlan,
       saveDeveloperByok,
+      cloudSessionToken,
+      cloudUsage,
+      ensureAndSyncCloudSession,
+      refreshCloudUsage,
+      syncMealToCloudMcp,
       weightLogs,
       adaptiveTdee,
       logWeight,
@@ -1321,6 +1507,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       openRouterScansUsed,
       saveSubscriptionPlan,
       saveDeveloperByok,
+      cloudSessionToken,
+      cloudUsage,
+      ensureAndSyncCloudSession,
+      refreshCloudUsage,
+      syncMealToCloudMcp,
       weightLogs,
       adaptiveTdee,
       logWeight,

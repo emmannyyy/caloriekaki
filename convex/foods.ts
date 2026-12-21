@@ -1,4 +1,4 @@
-import { mutation, query } from './_generated/server';
+import { internalMutation, internalQuery } from './_generated/server';
 import { v } from 'convex/values';
 
 const foodValidator = v.object({
@@ -21,7 +21,7 @@ const foodValidator = v.object({
   sourceUrl: v.optional(v.string()),
 });
 
-export const searchFoods = query({
+export const searchFoods = internalQuery({
   args: {
     query: v.string(),
     chainName: v.optional(v.string()),
@@ -63,7 +63,7 @@ export const searchFoods = query({
   },
 });
 
-export const upsertFoodsBatch = mutation({
+export const upsertFoodsBatch = internalMutation({
   args: {
     items: v.array(foodValidator),
   },
@@ -87,7 +87,7 @@ export const upsertFoodsBatch = mutation({
   },
 });
 
-export const getStats = query({
+export const getStats = internalQuery({
   args: {},
   handler: async (ctx) => {
     const hpb = await ctx.db

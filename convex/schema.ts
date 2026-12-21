@@ -9,6 +9,13 @@ export default defineSchema({
     trialScansUsed: v.number(),
     goalsJson: v.string(),
     createdAt: v.number(),
+    trialStartedAt: v.optional(v.number()),
+    trialExpiresAt: v.optional(v.number()),
+    spendCapUsd: v.optional(v.number()),
+    spendUsedUsd: v.optional(v.number()),
+    onboardingPlansUsed: v.optional(v.number()),
+    onboardingSpendUsd: v.optional(v.number()),
+    deviceFingerprint: v.optional(v.string()),
   }).index('by_user_key', ['userKey']),
 
   api_tokens: defineTable({
@@ -114,4 +121,18 @@ export default defineSchema({
     dateKey: v.string(),
     scansUsed: v.number(),
   }).index('by_user_date', ['userKey', 'dateKey']),
+
+  rate_limits: defineTable({
+    key: v.string(),
+    windowStartMs: v.number(),
+    count: v.number(),
+  }).index('by_key', ['key']),
+
+  coach_memories: defineTable({
+    userKey: v.string(),
+    memoryId: v.string(),
+    category: v.string(),
+    content: v.string(),
+    updatedAt: v.number(),
+  }).index('by_user', ['userKey']),
 });

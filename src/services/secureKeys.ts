@@ -23,7 +23,13 @@ export type SecureKey =
   | 'openrouter_scans_used'
   | 'developer_mode_enabled'
   | 'subscription_plan'
-  | 'user_biometrics_json';
+  | 'user_biometrics_json'
+  | 'cloud_session_token'
+  | 'cloud_user_key'
+  | 'cloud_device_id'
+  | 'sound_effects_enabled'
+  | 'trial_started_at'
+  | 'onboarding_plan_json';
 
 export type UserTier = 'byok_free' | 'paid_pro';
 
@@ -58,6 +64,12 @@ export const SECURE_KEYS: readonly SecureKey[] = [
   'developer_mode_enabled',
   'subscription_plan',
   'user_biometrics_json',
+  'cloud_session_token',
+  'cloud_user_key',
+  'cloud_device_id',
+  'sound_effects_enabled',
+  'trial_started_at',
+  'onboarding_plan_json',
 ] as const;
 
 const memoryFallback = new Map<string, string>();
@@ -251,9 +263,40 @@ export interface GeminiKeyTestResult {
 
 const GEMINI_MODELS_ENDPOINT =
   'https://generativelanguage.googleapis.com/v1beta/models';
+const GEMINI_TEST_MODEL_ENDPOINT =
+  'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite';
+const GEMINI_KEY_TEST_TIMEOUT_MS = 10_000;
+
+async function fetchGeminiKeyEndpoint(
+  url: string,
+  apiKey: string,
+): Promise<Response> {
+  const controller =
+    typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller
+    ? setTimeout(() => controller.abort(), GEMINI_KEY_TEST_TIMEOUT_MS)
+    : null;
+  try {
+    return await fetch(url, {
+      method: 'GET',
+      headers: {
+        'x-goog-api-key': apiKey,
+        Accept: 'application/json',
+      },
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
 
 /**
- * Pings Google AI Studio's models endpoint to verify a Gemini API key.
+ * Verifies a Google AI Studio Gemini API key against the current default
+ * `gemini-3.5-flash-lite` model endpoint using the `x-goog-api-key` header
+ * only (never putting the key in the URL). If that model endpoint returns 404
+ * (model temporarily unavailable or renamed), falls back to the `/models` list
+ * endpoint so a valid key is never rejected because of a retired model alias.
+ *
  * Never throws — network/auth failures resolve to `{ valid: false, error }`.
  */
 export async function testGeminiApiKey(
@@ -264,13 +307,18 @@ export async function testGeminiApiKey(
     return { valid: false, error: 'API key is empty' };
   }
   try {
-    const response = await fetch(GEMINI_MODELS_ENDPOINT, {
-      method: 'GET',
-      headers: {
-        'x-goog-api-key': trimmed,
-        Accept: 'application/json',
-      },
-    });
+    let response = await fetchGeminiKeyEndpoint(
+      GEMINI_TEST_MODEL_ENDPOINT,
+      trimmed,
+    );
+
+    if (response.status === 404) {
+      response = await fetchGeminiKeyEndpoint(
+        GEMINI_MODELS_ENDPOINT,
+        trimmed,
+      );
+    }
+
     if (response.ok) {
       return { valid: true, status: response.status };
     }
@@ -292,6 +340,89 @@ export async function testGeminiApiKey(
       error: error instanceof Error ? error.message : 'Network error',
     };
   }
+}
+
+/* ------------------ v3.0 Cloud session / Coach / polish keys ---------------- */
+
+export async function getCloudSessionToken(): Promise<string | null> {
+  const stored = await getSecureItem('cloud_session_token');
+  return stored && stored.trim() ? stored.trim() : null;
+}
+
+export async function setCloudSessionToken(token: string): Promise<void> {
+  await setSecureItem('cloud_session_token', token.trim());
+}
+
+export async function removeCloudSessionToken(): Promise<void> {
+  await removeSecureItem('cloud_session_token');
+}
+
+export async function getCloudUserKey(): Promise<string | null> {
+  const stored = await getSecureItem('cloud_user_key');
+  return stored && stored.trim() ? stored.trim() : null;
+}
+
+export async function setCloudUserKey(userKey: string): Promise<void> {
+  await setSecureItem('cloud_user_key', userKey.trim());
+}
+
+export async function removeCloudUserKey(): Promise<void> {
+  await removeSecureItem('cloud_user_key');
+}
+
+/** Stable random device identifier used to bind a free-trial cloud session. */
+export async function getCloudDeviceId(): Promise<string | null> {
+  const stored = await getSecureItem('cloud_device_id');
+  return stored && stored.trim() ? stored.trim() : null;
+}
+
+export async function setCloudDeviceId(deviceId: string): Promise<void> {
+  await setSecureItem('cloud_device_id', deviceId.trim());
+}
+
+export async function removeCloudDeviceId(): Promise<void> {
+  await removeSecureItem('cloud_device_id');
+}
+
+export async function getSoundEffectsEnabled(): Promise<boolean> {
+  const stored = await getSecureItem('sound_effects_enabled');
+  if (stored === null || stored === '') return true;
+  return stored !== 'false' && stored !== '0';
+}
+
+export async function setSoundEffectsEnabled(enabled: boolean): Promise<void> {
+  await setSecureItem('sound_effects_enabled', enabled ? 'true' : 'false');
+}
+
+/** Unix epoch milliseconds when the 3-day cloud trial started. */
+export async function getTrialStartedAt(): Promise<number | null> {
+  const stored = await getSecureItem('trial_started_at');
+  if (stored === null || !stored.trim()) return null;
+  const parsed = Number(stored);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+export async function setTrialStartedAt(value: number | string): Promise<void> {
+  const parsed = typeof value === 'number' ? value : Number(value);
+  if (Number.isFinite(parsed) && parsed > 0) {
+    await setSecureItem('trial_started_at', String(Math.floor(parsed)));
+  }
+}
+
+export async function removeTrialStartedAt(): Promise<void> {
+  await removeSecureItem('trial_started_at');
+}
+
+export async function getOnboardingPlanJson(): Promise<string | null> {
+  return getSecureItem('onboarding_plan_json');
+}
+
+export async function setOnboardingPlanJson(json: string): Promise<void> {
+  await setSecureItem('onboarding_plan_json', json);
+}
+
+export async function removeOnboardingPlanJson(): Promise<void> {
+  await removeSecureItem('onboarding_plan_json');
 }
 
 /* ------------------- v2.0 developer BYOK (OpenRouter) --------------------- */

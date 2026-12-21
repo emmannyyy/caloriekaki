@@ -46,7 +46,8 @@
         {
           "color": "#E85D2A"
         }
-      ]
+      ],
+      "expo-audio"
     ]
   }
 }

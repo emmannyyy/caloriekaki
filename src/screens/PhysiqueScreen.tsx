@@ -855,7 +855,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
               <Text style={styles.privacyCardBody}>
                 Your physique photos stay strictly inside this iPhone&apos;s private app storage.
                 They are never uploaded to any server, never sent to AI models, and excluded from
-                cloud sync and JSON/CSV exports.
+                cloud sync and data exports.
               </Text>
 
               <View style={styles.privacySpecs}>

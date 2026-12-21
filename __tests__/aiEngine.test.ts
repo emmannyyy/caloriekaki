@@ -1201,7 +1201,7 @@ describe('gemini_byok streaming engine', () => {
     const config: AnalyzerConfig = {
       mode: 'gemini_byok',
       geminiApiKey: 'test-gemini-key',
-      geminiModel: 'gemini-2.5-flash',
+      geminiModel: 'gemini-3.5-flash',
       fetchImpl: fetchMock,
     };
     const tinyJpegBase64 = btoa('fake-image-bytes-for-test');
@@ -1226,7 +1226,7 @@ describe('gemini_byok streaming engine', () => {
     // Request 1: URL, key header, system prompt, tools, inline image.
     const firstUrl = fetchMock.mock.calls[0][0];
     expect(firstUrl).toBe(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:streamGenerateContent?alt=sse',
     );
     const firstInit = fetchMock.mock.calls[0][1];
     const firstHeaders = firstInit?.headers as Record<string, string>;
@@ -1289,7 +1289,7 @@ describe('gemini_byok streaming engine', () => {
 
     // Parsed meal draft.
     expect(draft.aiProvider).toBe('gemini_byok');
-    expect(draft.aiModel).toBe('gemini-2.5-flash');
+    expect(draft.aiModel).toBe('gemini-3.5-flash');
     expect(draft.title).toBe('Roasted Chicken Rice + Kopi O Kosong');
     expect(draft.mealType).toBe('lunch');
     expect(draft.items).toHaveLength(2);
@@ -1389,6 +1389,56 @@ describe('gemini_byok streaming engine', () => {
     expect(finalBody.toolConfig).toBeUndefined();
     expect(result.totalCalories).toBe(607);
   });
+
+  it('retries through the Gemini fallback chain automatically on HTTP 404 model deprecation', async () => {
+    const finalJson = JSON.stringify(
+      buildFinalMealJson([ROASTED_CHICKEN_RICE_ITEM], {
+        title: 'Roasted Chicken Rice',
+        uncertaintyPct: 6,
+        reasoning: 'HPB match for one plate.',
+      }),
+    );
+    const fetchMock = jest.fn(
+      async (_url: string, _init?: RequestInit): Promise<Response> => {
+        if (fetchMock.mock.calls.length === 1) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: 404,
+                message:
+                  'This model models/gemini-2.5-flash is no longer available to new users. Please update your code to use models/gemini-3.5-flash-lite',
+              },
+            }),
+            { status: 404, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return sseResponse([buildGeminiTextSse(finalJson, 29)]);
+      },
+    );
+
+    const draft = await analyzeMealStream(
+      { text: 'roasted chicken rice', mealType: 'lunch', now: '2026-12-21T12:30:00+08:00' },
+      {
+        mode: 'gemini_byok',
+        geminiApiKey: 'test-key',
+        geminiModel: 'gemini-2.5-flash',
+        fetchImpl: fetchMock,
+      },
+      { searchSgFoodDb: async () => [HPB_ROASTED_CHICKEN_RICE] },
+      () => undefined,
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse',
+    );
+    expect(fetchMock.mock.calls[1][0]).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse',
+    );
+    expect(draft.aiModel).toBe('gemini-3.5-flash-lite');
+    expect(draft.totalCalories).toBe(607);
+    expect(DEFAULT_GEMINI_MODEL).toBe('gemini-3.5-flash-lite');
+  });
 });
 
 /* -------------------------------------------------------------------------- */
@@ -1472,7 +1522,7 @@ describe('openrouter_paid proxy engine', () => {
     expect(firstBody.model).toBe(DEFAULT_OPENROUTER_MODEL);
     expect(firstBody.stream).toBe(true);
     expect(firstBody.mode).toBe('openrouter_paid');
-    expect(firstBody.fallbackModel).toContain('gemini-2.5-flash');
+    expect(firstBody.fallbackModel).toContain('gemini-3.5-flash-lite');
     expect(firstBody.temperature).toBe(0.2);
     expect(firstBody.mealType).toBe('lunch');
     const firstTools = firstBody.tools as Array<{ function: { name: string } }>;
@@ -1846,8 +1896,8 @@ describe('draft parsing and normalisation', () => {
 
   it('resolves provider model defaults and proxy URLs', () => {
     expect(resolveModelForMode({ mode: 'gemini_byok' })).toBe(DEFAULT_GEMINI_MODEL);
-    expect(resolveModelForMode({ mode: 'gemini_byok', geminiModel: 'gemini-2.5-flash-lite' })).toBe(
-      'gemini-2.5-flash-lite',
+    expect(resolveModelForMode({ mode: 'gemini_byok', geminiModel: 'gemini-3.5-flash' })).toBe(
+      'gemini-3.5-flash',
     );
     expect(resolveModelForMode({ mode: 'deepseek_byok' })).toBe(DEFAULT_DEEPSEEK_MODEL);
     expect(

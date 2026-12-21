@@ -8,19 +8,19 @@ import {
   Text,
   View,
 } from 'react-native';
-import * as Haptics from 'expo-haptics';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   BrandBowlMark,
+  ChatBubbleIcon,
   DumbbellIcon,
   HomeIcon,
   PlusIcon,
   SettingsIcon,
-  ShieldIcon,
   XIcon,
 } from './src/components/AppIcons';
 import { AppProvider, useApp } from './src/context/AppContext';
+import { CoachChatScreen } from './src/screens/CoachChatScreen';
 import { CollageScreen } from './src/screens/CollageScreen';
 import { OnboardingModal } from './src/screens/OnboardingModal';
 import { PhysiqueScreen } from './src/screens/PhysiqueScreen';
@@ -28,9 +28,10 @@ import { ScanScreen } from './src/screens/ScanScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { TodayScreen, type ScanInitialMode } from './src/screens/TodayScreen';
 import { TrainScreen } from './src/screens/TrainScreen';
+import { playTap } from './src/services/feedback';
 import { colors, radii, shadows, spacing } from './src/theme/tokens';
 
-type TabKey = 'today' | 'train' | 'physique' | 'profile';
+type TabKey = 'today' | 'train' | 'coach' | 'profile';
 
 function TabBar({
   activeTab,
@@ -55,7 +56,7 @@ function TabBar({
       <Pressable
         key={key}
         onPress={() => {
-          void Haptics.selectionAsync().catch(() => {});
+          playTap();
           onSelectTab(key);
         }}
         accessibilityRole="tab"
@@ -84,7 +85,7 @@ function TabBar({
         <View style={styles.scanSlot}>
           <Pressable
             onPress={() => {
-              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+              playTap();
               onPressScan();
             }}
             accessibilityRole="button"
@@ -95,8 +96,8 @@ function TabBar({
           </Pressable>
         </View>
 
-        {renderTab('physique', 'Physique', (c, a) => (
-          <ShieldIcon size={20} color={c} strokeWidth={a ? 2.2 : 1.75} />
+        {renderTab('coach', 'Coach', (c, a) => (
+          <ChatBubbleIcon size={20} color={c} strokeWidth={a ? 2.2 : 1.75} />
         ))}
         {renderTab('profile', 'Profile', (c, a) => (
           <SettingsIcon size={20} color={c} strokeWidth={a ? 2.2 : 1.75} />
@@ -129,6 +130,7 @@ function MainShell() {
   const [scanOpen, setScanOpen] = useState(false);
   const [scanMode, setScanMode] = useState<ScanInitialMode>('snap');
   const [collageOpen, setCollageOpen] = useState(false);
+  const [physiqueOpen, setPhysiqueOpen] = useState(false);
 
   const openScan = (mode: ScanInitialMode = 'snap') => {
     setScanMode(mode);
@@ -149,20 +151,28 @@ function MainShell() {
       if (params.get('demo') === '1' && todaySummary.meals.length === 0) {
         await loadSampleSgDay();
       }
-      if (route === 'today' || route === 'train' || route === 'physique' || route === 'profile') {
+      if (route === 'today' || route === 'train' || route === 'coach' || route === 'profile') {
         setScanOpen(false);
         setCollageOpen(false);
+        setPhysiqueOpen(false);
         setActiveTab(route);
+      } else if (route === 'physique') {
+        setScanOpen(false);
+        setCollageOpen(false);
+        setPhysiqueOpen(true);
       } else if (route === 'settings') {
         setScanOpen(false);
         setCollageOpen(false);
+        setPhysiqueOpen(false);
         setActiveTab('profile');
       } else if (route === 'collage') {
         setScanOpen(false);
+        setPhysiqueOpen(false);
         setCollageOpen(true);
       } else if (route === 'scan') {
         const mode = (params.get('mode') as ScanInitialMode) || 'type';
         setCollageOpen(false);
+        setPhysiqueOpen(false);
         setScanMode(mode);
         setScanOpen(true);
       }
@@ -194,6 +204,7 @@ function MainShell() {
             onOpenScan={openScan}
             onOpenCollage={() => setCollageOpen(true)}
             onOpenTrain={() => setActiveTab('train')}
+            onOpenPhysique={() => setPhysiqueOpen(true)}
           />
         )}
         {activeTab === 'train' && (
@@ -209,9 +220,14 @@ function MainShell() {
             onDeleteWorkout={deleteWorkout}
           />
         )}
-        {activeTab === 'physique' && <PhysiqueScreen />}
+        {activeTab === 'coach' && (
+          <CoachChatScreen onOpenProfile={() => setActiveTab('profile')} />
+        )}
         {activeTab === 'profile' && (
-          <SettingsScreen onRerunOnboarding={openOnboardingModal} />
+          <SettingsScreen
+            onRerunOnboarding={openOnboardingModal}
+            onOpenPhysique={() => setPhysiqueOpen(true)}
+          />
         )}
       </View>
 
@@ -226,11 +242,22 @@ function MainShell() {
         initialMode={scanMode}
         onClose={() => setScanOpen(false)}
         onSaved={() => {
-          if (activeTab === 'profile' || activeTab === 'physique') {
+          if (activeTab === 'profile') {
             setActiveTab('today');
           }
         }}
       />
+
+      <Modal
+        visible={physiqueOpen}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={() => setPhysiqueOpen(false)}
+      >
+        <SafeAreaView style={styles.physiqueModal} edges={['top', 'bottom']}>
+          <PhysiqueScreen onClose={() => setPhysiqueOpen(false)} />
+        </SafeAreaView>
+      </Modal>
 
       <Modal
         visible={collageOpen}
@@ -352,6 +379,10 @@ const styles = StyleSheet.create({
     transform: [{ scale: 0.94 }],
   },
   collageModal: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  physiqueModal: {
     flex: 1,
     backgroundColor: colors.background,
   },

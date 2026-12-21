@@ -390,8 +390,7 @@ export class SseParser {
     if (
       payload.choices !== undefined ||
       payload.object !== undefined ||
-      payload.system_fingerprint !== undefined ||
-      (typeof payload.model === 'string' && /gemini/i.test(payload.model) && !payload.choices)
+      payload.system_fingerprint !== undefined
     ) {
       return 'openai';
     }

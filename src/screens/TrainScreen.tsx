@@ -12,8 +12,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import * as Haptics from 'expo-haptics';
-import Svg, { Path, Rect } from 'react-native-svg';
+import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import {
   CheckCircleIcon,
   CheckIcon,
@@ -23,11 +22,21 @@ import {
   PlusIcon,
   RefreshIcon,
   SearchIcon,
-  ShieldIcon,
   SparklesIcon,
   TrashIcon,
   XIcon,
 } from '../components/AppIcons';
+import {
+  ExerciseGuideModal,
+  ExerciseMotionSvg,
+  getExerciseGuide,
+} from '../components/ExerciseMotionGuide';
+import {
+  getMascotEvolution,
+  KakiMascot,
+  MascotEvolutionModal,
+} from '../components/KakiMascot';
+import { useApp } from '../context/AppContext';
 import {
   BFT_CLASSES,
   EXERCISES,
@@ -37,6 +46,13 @@ import {
   searchExercises,
   type HyroxDivision,
 } from '../data/exercises';
+import { addDaysToDateKey } from '../db/repository';
+import {
+  playGoalComplete,
+  playStreakEvolve,
+  playTap,
+  playTimerDone,
+} from '../services/feedback';
 import {
   calculateIpptScore,
   formatRunTime,
@@ -50,7 +66,6 @@ import {
   computeWorkoutXp,
   estimateWorkoutCalories,
   formatDuration,
-  getAthleteRank,
   predictRaceTimeRiegel,
   RACE_DISTANCES_KM,
   type WorkoutIntensity,
@@ -365,6 +380,16 @@ function formatSessionDateShort(sessionDateKey: string, todayKey: string): strin
 /*  Minimal Local SVG Icons                                                   */
 /* -------------------------------------------------------------------------- */
 
+function InfoIcon({ size = 14, color = colors.inkMuted }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Circle cx={12} cy={12} r={9} stroke={color} strokeWidth={2} />
+      <Line x1={12} y1={11} x2={12} y2={16} stroke={color} strokeWidth={2.1} strokeLinecap="round" />
+      <Circle cx={12} cy={7.8} r={1.1} fill={color} />
+    </Svg>
+  );
+}
+
 function PlayIcon({ size = 14, color = colors.inkInverse }: { size?: number; color?: string }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -459,6 +484,7 @@ function ExercisePickerModal({
   const [query, setQuery] = useState('');
   const [muscleFilter, setMuscleFilter] = useState<string>('All');
   const [equipmentFilter, setEquipmentFilter] = useState<'all' | EquipmentType>('all');
+  const [previewExercise, setPreviewExercise] = useState<ExerciseDefinition | null>(null);
 
   const filtered = useMemo(() => {
     const base = searchExercises(query);
@@ -470,42 +496,81 @@ function ExercisePickerModal({
   }, [query, muscleFilter, equipmentFilter]);
 
   const handleClose = () => {
+    playTap();
+    setPreviewExercise(null);
     onClose();
   };
 
   const renderItem = useCallback(
     ({ item }: { item: ExerciseDefinition }) => {
       const added = existingIds.has(item.id);
+      const guide = getExerciseGuide(item.id, item.muscleGroup);
       return (
-        <Pressable
-          onPress={() => {
-            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-            onSelect(item);
-          }}
-          style={({ pressed }) => [styles.pickerRow, pressed && styles.pickerRowPressed]}
-        >
-          <View style={styles.pickerRowCopy}>
-            <View style={styles.pickerNameRow}>
-              <Text style={styles.pickerName} numberOfLines={1}>
-                {item.name}
-              </Text>
-              <View style={styles.pickerCatPill}>
-                <Text style={styles.pickerCatText}>{item.category.toUpperCase()}</Text>
+        <View style={styles.pickerRow}>
+          <Pressable
+            onPress={() => {
+              playTap();
+              setPreviewExercise(item);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`Preview form guide for ${item.name}`}
+            style={({ pressed }) => [styles.pickerThumbBtn, pressed && { opacity: 0.72 }]}
+          >
+            <ExerciseMotionSvg pattern={guide.pattern} size={40} animated={false} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => {
+              playTap();
+              onSelect(item);
+            }}
+            style={({ pressed }) => [styles.pickerRowMain, pressed && styles.pickerRowPressed]}
+          >
+            <View style={styles.pickerRowCopy}>
+              <View style={styles.pickerNameRow}>
+                <Text style={styles.pickerName} numberOfLines={1}>
+                  {item.name}
+                </Text>
+                <View style={styles.pickerCatPill}>
+                  <Text style={styles.pickerCatText}>{item.category.toUpperCase()}</Text>
+                </View>
               </View>
+              <Text style={styles.pickerMeta} numberOfLines={1}>
+                {item.muscleGroup} · {item.equipment}
+                {item.defaultTarget ? ` · ${item.defaultTarget}` : ''}
+              </Text>
             </View>
-            <Text style={styles.pickerMeta} numberOfLines={1}>
-              {item.muscleGroup} · {item.equipment}
-              {item.defaultTarget ? ` · ${item.defaultTarget}` : ''}
-            </Text>
-          </View>
-          <View style={[styles.pickerAddBadge, added && styles.pickerAddBadgeDone]}>
+          </Pressable>
+
+          <Pressable
+            onPress={() => {
+              playTap();
+              setPreviewExercise(item);
+            }}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel={`How to do ${item.name}`}
+            style={({ pressed }) => [styles.pickerInfoBtn, pressed && styles.pressedSubtle]}
+          >
+            <InfoIcon size={15} color={colors.inkSecondary} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => {
+              playTap();
+              onSelect(item);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={added ? `${item.name} already added` : `Add ${item.name}`}
+            style={[styles.pickerAddBadge, added && styles.pickerAddBadgeDone]}
+          >
             {added ? (
               <CheckIcon size={14} color={colors.protein} strokeWidth={2.5} />
             ) : (
               <PlusIcon size={15} color={colors.ink} strokeWidth={2.3} />
             )}
-          </View>
-        </Pressable>
+          </Pressable>
+        </View>
       );
     },
     [existingIds, onSelect],
@@ -568,7 +633,7 @@ function ExercisePickerModal({
                 <Pressable
                   key={m}
                   onPress={() => {
-                    void Haptics.selectionAsync().catch(() => {});
+                    playTap();
                     setMuscleFilter(m);
                   }}
                   style={[styles.filterChip, active && styles.filterChipActive]}
@@ -591,7 +656,7 @@ function ExercisePickerModal({
                 <Pressable
                   key={eq.key}
                   onPress={() => {
-                    void Haptics.selectionAsync().catch(() => {});
+                    playTap();
                     setEquipmentFilter(eq.key);
                   }}
                   style={[styles.eqChip, active && styles.eqChipActive]}
@@ -618,6 +683,17 @@ function ExercisePickerModal({
             </View>
           }
         />
+
+        <ExerciseGuideModal
+          visible={Boolean(previewExercise)}
+          exerciseName={previewExercise?.id ?? ''}
+          muscleGroup={previewExercise?.muscleGroup}
+          equipment={previewExercise?.equipment}
+          onClose={() => {
+            playTap();
+            setPreviewExercise(null);
+          }}
+        />
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -634,6 +710,8 @@ function StepperRow({
   onStep,
   smallStep = 1,
   largeStep,
+  onPressInfo,
+  infoLabel = 'Form',
 }: {
   label: string;
   valueText: string;
@@ -641,18 +719,37 @@ function StepperRow({
   onStep: (delta: number) => void;
   smallStep?: number;
   largeStep?: number;
+  onPressInfo?: () => void;
+  infoLabel?: string;
 }) {
   return (
     <View style={styles.stepperCard}>
       <View style={styles.stepperMeta}>
-        <Text style={styles.stepperLabel}>{label}</Text>
+        <View style={styles.stepperLabelRow}>
+          <Text style={styles.stepperLabel}>{label}</Text>
+          {onPressInfo ? (
+            <Pressable
+              onPress={() => {
+                playTap();
+                onPressInfo();
+              }}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={`View ${label} form guide`}
+              style={({ pressed }) => [styles.inlineFormPill, pressed && styles.pressedSubtle]}
+            >
+              <InfoIcon size={11} color={colors.primaryDark} />
+              <Text style={styles.inlineFormPillText}>{infoLabel}</Text>
+            </Pressable>
+          ) : null}
+        </View>
         {subText ? <Text style={styles.stepperSub}>{subText}</Text> : null}
       </View>
       <View style={styles.stepperControls}>
         {largeStep ? (
           <Pressable
             onPress={() => {
-              void Haptics.selectionAsync().catch(() => {});
+              playTap();
               onStep(-largeStep);
             }}
             style={({ pressed }) => [styles.stepPill, pressed && styles.pressedSubtle]}
@@ -662,7 +759,7 @@ function StepperRow({
         ) : null}
         <Pressable
           onPress={() => {
-            void Haptics.selectionAsync().catch(() => {});
+            playTap();
             onStep(-smallStep);
           }}
           style={({ pressed }) => [styles.stepCircle, pressed && styles.pressedSubtle]}
@@ -672,7 +769,7 @@ function StepperRow({
         <Text style={styles.stepperValue}>{valueText}</Text>
         <Pressable
           onPress={() => {
-            void Haptics.selectionAsync().catch(() => {});
+            playTap();
             onStep(smallStep);
           }}
           style={({ pressed }) => [styles.stepCircle, pressed && styles.pressedSubtle]}
@@ -682,7 +779,7 @@ function StepperRow({
         {largeStep ? (
           <Pressable
             onPress={() => {
-              void Haptics.selectionAsync().catch(() => {});
+              playTap();
               onStep(largeStep);
             }}
             style={({ pressed }) => [styles.stepPill, pressed && styles.pressedSubtle]}
@@ -705,7 +802,6 @@ const noopDelete = async () => {};
 export function TrainScreen({
   workoutsToday = [],
   recentWorkouts = [],
-  totalXp = 0,
   strictStreakDays = 0,
   userWeightKg = 70,
   userAge = 26,
@@ -713,9 +809,17 @@ export function TrainScreen({
   onSaveWorkout = noopSave,
   onDeleteWorkout = noopDelete,
 }: TrainScreenProps) {
+  const { streakDays: appStreakDays } = useApp();
+  const unifiedStreakDays = appStreakDays ?? strictStreakDays;
   const [discipline, setDiscipline] = useState<TrainingStyle>('gym');
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [evolutionOpen, setEvolutionOpen] = useState(false);
+  const [guideExercise, setGuideExercise] = useState<{
+    name: string;
+    muscleGroup?: string;
+    equipment?: string;
+  } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const safeWeightKg = userWeightKg > 0 ? userWeightKg : 70;
@@ -755,7 +859,15 @@ export function TrainScreen({
     return { count: workoutsToday.length, kcal };
   }, [workoutsToday]);
 
-  const rank = useMemo(() => getAthleteRank(totalXp), [totalXp]);
+  const weeklyWorkoutsCount = useMemo(() => {
+    const weekStart = addDaysToDateKey(dateKey, -6);
+    return allSessions.filter((s) => s.dateKey >= weekStart && s.dateKey <= dateKey).length;
+  }, [allSessions, dateKey]);
+
+  const evolution = useMemo(
+    () => getMascotEvolution(unifiedStreakDays),
+    [unifiedStreakDays],
+  );
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -769,13 +881,32 @@ export function TrainScreen({
     };
   }, []);
 
+  const openGuide = useCallback(
+    (name: string, muscleGroup?: string, equipment?: string) => {
+      playTap();
+      setGuideExercise({ name, muscleGroup, equipment });
+    },
+    [],
+  );
+
   const persistWorkout = useCallback(
     async (session: WorkoutSession) => {
       setSaving(true);
       try {
         await onSaveWorkout(session);
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-        showToast(`Logged ${session.title} · +${session.xpEarned} XP · ${session.caloriesBurned} kcal`);
+        const hasPr = session.exercises.some((ex) =>
+          ex.sets.some((st) => st.completed && st.isPr),
+        );
+        if (hasPr) {
+          playStreakEvolve();
+        } else {
+          playGoalComplete();
+        }
+        showToast(
+          hasPr
+            ? `New PB! Logged ${session.title} · ${session.caloriesBurned} kcal burned`
+            : `Logged ${session.title} · ${session.durationMin} min · ${session.caloriesBurned} kcal burned`,
+        );
       } catch {
         Alert.alert('Could not save workout', 'Please try again in a moment.');
       } finally {
@@ -826,7 +957,7 @@ export function TrainScreen({
 
   const applyGymTemplate = useCallback(
     (label: string, exerciseIds: string[]) => {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      playTap();
       const defs = exerciseIds
         .map((id) => EXERCISES.find((e) => e.id === id))
         .filter((e): e is ExerciseDefinition => Boolean(e));
@@ -863,7 +994,7 @@ export function TrainScreen({
   );
 
   const addGymSet = useCallback((exKey: string) => {
-    void Haptics.selectionAsync().catch(() => {});
+    playTap();
     setGymExercises((prev) =>
       prev.map((ex) => {
         if (ex.key !== exKey) return ex;
@@ -880,7 +1011,7 @@ export function TrainScreen({
   }, []);
 
   const removeGymSet = useCallback((exKey: string, setKey: string) => {
-    void Haptics.selectionAsync().catch(() => {});
+    playTap();
     setGymExercises((prev) =>
       prev.map((ex) => {
         if (ex.key !== exKey || ex.sets.length <= 1) return ex;
@@ -890,7 +1021,7 @@ export function TrainScreen({
   }, []);
 
   const removeGymExercise = useCallback((exKey: string) => {
-    void Haptics.selectionAsync().catch(() => {});
+    playTap();
     setGymExercises((prev) => prev.filter((ex) => ex.key !== exKey));
   }, []);
 
@@ -960,7 +1091,7 @@ export function TrainScreen({
   const [runNote, setRunNote] = useState('');
 
   const selectRunPreset = (preset: (typeof RUN_PRESETS)[number]) => {
-    void Haptics.selectionAsync().catch(() => {});
+    playTap();
     setRunPreset(preset.key);
     setRunDistanceText(String(preset.distanceKm));
     const h = Math.floor(preset.defaultSec / 3600);
@@ -1061,7 +1192,7 @@ export function TrainScreen({
   const [hyroxRows, setHyroxRows] = useState<HyroxRowState[]>(() => buildInitialHyroxRows());
 
   const toggleHyroxRow = (key: string) => {
-    void Haptics.selectionAsync().catch(() => {});
+    playTap();
     setHyroxRows((prev) =>
       prev.map((row) => (row.key === key ? { ...row, completed: !row.completed } : row)),
     );
@@ -1074,7 +1205,7 @@ export function TrainScreen({
   };
 
   const setAllHyroxCompleted = (completed: boolean) => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    playTap();
     setHyroxRows((prev) => prev.map((r) => ({ ...r, completed })));
   };
 
@@ -1083,7 +1214,7 @@ export function TrainScreen({
       const stationMeta = HYROX_STATIONS.find((s) => s.order === row.order);
       const target =
         row.kind === 'run'
-          ? '1 km compromised run'
+          ? '1 km run'
           : stationMeta?.standards[hyroxDivision] ?? '';
       return {
         station: row.kind === 'run' ? `Run ${row.order} (1km)` : row.stationName,
@@ -1243,11 +1374,11 @@ export function TrainScreen({
       setTimerSecLeft((prev) => {
         if (prev <= 1) {
           setTimerRunning(false);
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+          playTimerDone();
           return 0;
         }
         if (prev === 11 || prev <= 4) {
-          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+          playTap();
         }
         return prev - 1;
       });
@@ -1308,7 +1439,7 @@ export function TrainScreen({
         text: 'Delete',
         style: 'destructive',
         onPress: () => {
-          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+          playTap();
           void onDeleteWorkout(session.id);
         },
       },
@@ -1318,6 +1449,8 @@ export function TrainScreen({
   /* --------------------------------- Render -------------------------------- */
 
   const awardTone = getAwardTone(ipptResult.award);
+  const weeklyGoal = 4;
+  const weeklyFilled = Math.min(weeklyGoal, weeklyWorkoutsCount);
 
   return (
     <View style={styles.screen}>
@@ -1326,61 +1459,111 @@ export function TrainScreen({
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        {/* 1. Top Gamification Header */}
+        {/* 1. Top Header */}
         <View style={styles.header}>
           <View>
             <Text style={styles.title}>Train</Text>
             <Text style={styles.subtitle}>
               {todayStats.count} {todayStats.count === 1 ? 'session' : 'sessions'} today ·{' '}
-              {formatNumberCompact(todayStats.kcal)} kcal
+              {formatNumberCompact(todayStats.kcal)} kcal burned
             </Text>
           </View>
-          <View style={[styles.streakPill, strictStreakDays > 0 && styles.streakPillActive]}>
+          <Pressable
+            onPress={() => {
+              playTap();
+              setEvolutionOpen(true);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`${unifiedStreakDays} day streak. Tap to view Kaki evolution.`}
+            style={({ pressed }) => [
+              styles.streakPill,
+              unifiedStreakDays > 0 && styles.streakPillActive,
+              pressed && styles.pressedSubtle,
+            ]}
+          >
             <FlameIcon
               size={14}
-              color={strictStreakDays > 0 ? colors.primary : colors.inkMuted}
+              color={unifiedStreakDays > 0 ? colors.primary : colors.inkMuted}
             />
             <Text
               style={[
                 styles.streakPillText,
-                strictStreakDays > 0 && styles.streakPillTextActive,
+                unifiedStreakDays > 0 && styles.streakPillTextActive,
               ]}
             >
-              {strictStreakDays}d strict
+              {unifiedStreakDays}d streak
             </Text>
-          </View>
+          </Pressable>
         </View>
 
-        {/* Athlete Rank Card */}
-        <View style={styles.rankCard}>
-          <View style={styles.rankTopRow}>
-            <View style={styles.rankBadge}>
-              <ShieldIcon size={13} color={colors.inkInverse} strokeWidth={2.2} />
-              <Text style={styles.rankBadgeText}>
-                LVL {rank.level} · {rank.title.toUpperCase()}
-              </Text>
-            </View>
-            <Text style={styles.rankXpValue}>
-              {formatNumberCompact(rank.xpTotal)} <Text style={styles.rankXpUnit}>XP</Text>
-            </Text>
-          </View>
-          <View style={styles.rankTrack}>
-            <View
-              style={[
-                styles.rankFill,
-                { width: `${Math.max(4, Math.round(rank.progress * 100))}%` },
-              ]}
+        {/* Weekly Training & Kaki Evolution Card */}
+        <Pressable
+          onPress={() => {
+            playTap();
+            setEvolutionOpen(true);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={`Weekly Training: ${weeklyWorkoutsCount} of ${weeklyGoal} workouts this week. Kaki Stage: ${evolution.current.name}. Tap to view evolutions.`}
+          style={({ pressed }) => [styles.weeklyCard, pressed && styles.weeklyCardPressed]}
+        >
+          <View
+            style={[
+              styles.weeklyMascotFrame,
+              {
+                backgroundColor: evolution.current.badgeBg,
+                borderColor: evolution.current.accentColor + '38',
+              },
+            ]}
+          >
+            <KakiMascot
+              streakDays={unifiedStreakDays}
+              mood={workoutsToday.length > 0 ? 'proud' : 'happy'}
+              size={62}
             />
           </View>
-          <View style={styles.rankFooter}>
-            <Text style={styles.rankFootText}>
-              {rank.xpToNext !== null && rank.nextTitle
-                ? `${formatNumberCompact(rank.xpToNext)} XP to ${rank.nextTitle}`
-                : 'Max rank unlocked'}
-            </Text>
-            <Text style={styles.rankFootPct}>{Math.round(rank.progress * 100)}%</Text>
+
+          <View style={styles.weeklyBody}>
+            <View style={styles.weeklyTopRow}>
+              <Text style={styles.weeklyTitle}>
+                {weeklyWorkoutsCount} of {weeklyGoal} workouts this week
+              </Text>
+              <View style={[styles.stageMiniPill, { backgroundColor: evolution.current.badgeBg }]}>
+                <Text style={[styles.stageMiniPillText, { color: evolution.current.accentColor }]}>
+                  Stage {evolution.current.stage}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.weeklySegmentsRow}>
+              {Array.from({ length: weeklyGoal }).map((_, idx) => {
+                const filled = idx < weeklyFilled;
+                return (
+                  <View
+                    key={idx}
+                    style={[
+                      styles.weeklySegment,
+                      filled && {
+                        backgroundColor:
+                          weeklyWorkoutsCount >= weeklyGoal ? colors.protein : colors.primary,
+                      },
+                    ]}
+                  />
+                );
+              })}
+            </View>
+
+            <View style={styles.weeklyEvoMeta}>
+              <Text style={styles.weeklyStageText} numberOfLines={1}>
+                Kaki Stage: <Text style={styles.weeklyStageBold}>{evolution.current.name}</Text>
+              </Text>
+              <Text style={styles.weeklyNextText} numberOfLines={1}>
+                {evolution.next
+                  ? `${evolution.daysToNext} more active ${evolution.daysToNext === 1 ? 'day' : 'days'} until ${evolution.next.name}!`
+                  : 'Max evolution reached!'}
+              </Text>
+            </View>
           </View>
-        </View>
+        </Pressable>
 
         {/* Toast feedback banner */}
         {toast ? (
@@ -1404,7 +1587,7 @@ export function TrainScreen({
               <Pressable
                 key={item.key}
                 onPress={() => {
-                  void Haptics.selectionAsync().catch(() => {});
+                  playTap();
                   setDiscipline(item.key);
                 }}
                 accessibilityRole="tab"
@@ -1428,7 +1611,7 @@ export function TrainScreen({
             <View style={styles.obsidianHero}>
               <View style={styles.heroStatsRow}>
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>VOLUME</Text>
+                  <Text style={styles.heroStatLabel}>TOTAL LIFTED</Text>
                   <Text style={styles.heroStatValue}>
                     {formatNumberCompact(gymComputed.totalVolumeKg)}
                     <Text style={styles.heroStatUnit}> kg</Text>
@@ -1452,7 +1635,7 @@ export function TrainScreen({
                 <TextInput
                   value={gymTitle}
                   onChangeText={setGymTitle}
-                  placeholder="Session title (e.g. Upper Hypertrophy)"
+                  placeholder="Session title (e.g. Upper Body)"
                   placeholderTextColor="rgba(255,255,255,0.45)"
                   style={styles.heroTitleInput}
                 />
@@ -1479,7 +1662,10 @@ export function TrainScreen({
             {/* Quick actions row */}
             <View style={styles.gymQuickRow}>
               <Pressable
-                onPress={() => setPickerOpen(true)}
+                onPress={() => {
+                  playTap();
+                  setPickerOpen(true);
+                }}
                 style={({ pressed }) => [styles.addExBtn, pressed && { opacity: 0.85 }]}
               >
                 <PlusIcon size={15} color={colors.inkInverse} strokeWidth={2.4} />
@@ -1511,6 +1697,7 @@ export function TrainScreen({
                 const histBest = historicalBest1RmByExercise.get(ex.definition.id) ?? 0;
                 const isWeighted = ex.definition.trackingType === 'weight_reps';
                 const isTimed = ex.definition.trackingType === 'time_only';
+                const guide = getExerciseGuide(ex.definition.id, ex.definition.muscleGroup);
                 let sessionBest1Rm = 0;
                 let hasPr = false;
                 for (const s of ex.sets) {
@@ -1524,6 +1711,21 @@ export function TrainScreen({
                 return (
                   <View key={ex.key} style={styles.card}>
                     <View style={styles.exHeader}>
+                      <Pressable
+                        onPress={() =>
+                          openGuide(
+                            ex.definition.id,
+                            ex.definition.muscleGroup,
+                            ex.definition.equipment,
+                          )
+                        }
+                        accessibilityRole="button"
+                        accessibilityLabel={`Open animated form guide for ${ex.definition.name}`}
+                        style={({ pressed }) => [styles.exMotionThumb, pressed && { opacity: 0.72 }]}
+                      >
+                        <ExerciseMotionSvg pattern={guide.pattern} size={48} animated={false} />
+                      </Pressable>
+
                       <View style={styles.exHeaderCopy}>
                         <View style={styles.exTitleRow}>
                           <Text style={styles.exName} numberOfLines={1}>
@@ -1532,15 +1734,34 @@ export function TrainScreen({
                           {hasPr ? (
                             <View style={styles.prBadge}>
                               <SparklesIcon size={10} color={colors.primaryDark} strokeWidth={2.2} />
-                              <Text style={styles.prBadgeText}>PR</Text>
+                              <Text style={styles.prBadgeText}>PB</Text>
                             </View>
                           ) : null}
                         </View>
                         <Text style={styles.exMeta}>
                           {ex.definition.muscleGroup} · {ex.definition.equipment}
-                          {sessionBest1Rm > 0 ? ` · Est. 1RM ${sessionBest1Rm.toFixed(1)} kg` : ''}
+                          {sessionBest1Rm > 0
+                            ? ` · Best Est. Lift ${sessionBest1Rm.toFixed(1)} kg`
+                            : ''}
                         </Text>
+                        <Pressable
+                          onPress={() =>
+                            openGuide(
+                              ex.definition.id,
+                              ex.definition.muscleGroup,
+                              ex.definition.equipment,
+                            )
+                          }
+                          hitSlop={6}
+                          accessibilityRole="button"
+                          accessibilityLabel={`How to do ${ex.definition.name}`}
+                          style={({ pressed }) => [styles.formGuidePill, pressed && styles.pressedSubtle]}
+                        >
+                          <InfoIcon size={11} color={colors.primaryDark} />
+                          <Text style={styles.formGuidePillText}>Form Guide</Text>
+                        </Pressable>
                       </View>
+
                       <Pressable
                         onPress={() => removeGymExercise(ex.key)}
                         hitSlop={8}
@@ -1560,9 +1781,14 @@ export function TrainScreen({
                         {isTimed ? 'SEC' : 'REPS'}
                       </Text>
                       {isWeighted ? (
-                        <Text style={[styles.setColHead, styles.col1Rm]}>1RM</Text>
+                        <Text
+                          style={[styles.setColHead, styles.col1Rm]}
+                          accessibilityLabel="Best Est. Lift"
+                        >
+                          EST
+                        </Text>
                       ) : null}
-                      <Text style={[styles.setColHead, styles.colPr]}>PR</Text>
+                      <Text style={[styles.setColHead, styles.colPr]}>PB</Text>
                       <Text style={[styles.setColHead, styles.colDone]}>OK</Text>
                     </View>
 
@@ -1627,7 +1853,11 @@ export function TrainScreen({
                           <View style={styles.colPr}>
                             <Pressable
                               onPress={() => {
-                                void Haptics.selectionAsync().catch(() => {});
+                                if (!s.manualPr) {
+                                  playStreakEvolve();
+                                } else {
+                                  playTap();
+                                }
                                 updateGymSet(ex.key, s.key, { manualPr: !s.manualPr });
                               }}
                               style={[styles.prToggle, prActive && styles.prToggleActive]}
@@ -1638,7 +1868,7 @@ export function TrainScreen({
                                   prActive && styles.prToggleTextActive,
                                 ]}
                               >
-                                PR
+                                PB
                               </Text>
                             </Pressable>
                           </View>
@@ -1646,7 +1876,7 @@ export function TrainScreen({
                           <View style={styles.colDone}>
                             <Pressable
                               onPress={() => {
-                                void Haptics.selectionAsync().catch(() => {});
+                                playTap();
                                 updateGymSet(ex.key, s.key, { completed: !s.completed });
                               }}
                               style={[
@@ -1699,8 +1929,8 @@ export function TrainScreen({
               <Text style={styles.primaryCtaText}>
                 {saving ? 'Saving...' : 'Log Workout'}
               </Text>
-              <View style={styles.ctaXpPill}>
-                <Text style={styles.ctaXpText}>+{gymComputed.xpEarned} XP</Text>
+              <View style={styles.ctaMetaPill}>
+                <Text style={styles.ctaMetaText}>{gymComputed.caloriesBurned} kcal</Text>
               </View>
             </Pressable>
           </View>
@@ -1836,11 +2066,27 @@ export function TrainScreen({
               />
             </View>
 
-            {/* Riegel Race Predictor */}
+            {/* Estimated Race Times */}
             <View style={styles.card}>
               <View style={styles.cardHeaderRow}>
-                <Text style={styles.cardEyebrow}>RIEGEL RACE PREDICTOR</Text>
-                <Text style={styles.cardEyebrowSub}>T2 = T1 × (D2/D1)^1.06</Text>
+                <View style={styles.titleWithInfo}>
+                  <Text style={styles.cardEyebrow}>ESTIMATED RACE TIMES</Text>
+                  <Pressable
+                    onPress={() => {
+                      playTap();
+                      Alert.alert(
+                        'Estimated Race Times',
+                        'These estimates use your pace from today and gently adjust for fatigue over longer distances.',
+                      );
+                    }}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel="How estimated race times are calculated"
+                  >
+                    <InfoIcon size={13} color={colors.inkMuted} />
+                  </Pressable>
+                </View>
+                <Text style={styles.cardEyebrowSub}>Based on your pace today</Text>
               </View>
               <View style={styles.predictorGrid}>
                 {runComputed.predictions.map((pred) => {
@@ -1886,8 +2132,8 @@ export function TrainScreen({
               style={({ pressed }) => [styles.primaryCta, pressed && styles.primaryCtaPressed]}
             >
               <Text style={styles.primaryCtaText}>{saving ? 'Saving...' : 'Log Run'}</Text>
-              <View style={styles.ctaXpPill}>
-                <Text style={styles.ctaXpText}>+{runComputed.xpEarned} XP</Text>
+              <View style={styles.ctaMetaPill}>
+                <Text style={styles.ctaMetaText}>{runComputed.caloriesBurned} kcal</Text>
               </View>
             </Pressable>
           </View>
@@ -1903,7 +2149,7 @@ export function TrainScreen({
                   <Pressable
                     key={div.key}
                     onPress={() => {
-                      void Haptics.selectionAsync().catch(() => {});
+                      playTap();
                       setHyroxDivision(div.key);
                     }}
                     style={[styles.subPill, active && styles.subPillActive]}
@@ -1967,7 +2213,7 @@ export function TrainScreen({
                     : undefined;
                 const standardText = stationMeta
                   ? stationMeta.standards[hyroxDivision]
-                  : '1 km compromised run';
+                  : '1 km run';
 
                 return (
                   <View
@@ -1989,24 +2235,46 @@ export function TrainScreen({
                         <CheckIcon size={12} color={colors.inkInverse} strokeWidth={2.7} />
                       ) : null}
                     </Pressable>
-                    <Pressable
-                      onPress={() => toggleHyroxRow(row.key)}
-                      style={styles.hyroxCopy}
-                    >
-                      <Text
-                        style={[
-                          row.kind === 'run' ? styles.hyroxRunTitle : styles.hyroxStationTitle,
-                          row.completed && styles.hyroxTitleDone,
-                        ]}
-                      >
-                        {row.kind === 'run'
-                          ? `Run ${row.order} · 1 km`
-                          : `${row.order}. ${row.stationName}`}
-                      </Text>
-                      <Text style={styles.hyroxStandard} numberOfLines={1}>
-                        {standardText}
-                      </Text>
-                    </Pressable>
+                    <View style={styles.hyroxCopy}>
+                      <View style={styles.hyroxTitleRow}>
+                        <Pressable
+                          onPress={() => toggleHyroxRow(row.key)}
+                          style={{ flexShrink: 1 }}
+                        >
+                          <Text
+                            style={[
+                              row.kind === 'run' ? styles.hyroxRunTitle : styles.hyroxStationTitle,
+                              row.completed && styles.hyroxTitleDone,
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {row.kind === 'run'
+                              ? `Run ${row.order} · 1 km`
+                              : `${row.order}. ${row.stationName}`}
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() =>
+                            openGuide(
+                              row.kind === 'run' ? 'Running' : row.stationName,
+                              row.kind === 'run' ? 'Cardio' : 'Full Body',
+                            )
+                          }
+                          hitSlop={8}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Form guide for ${row.kind === 'run' ? `Run ${row.order}` : row.stationName}`}
+                          style={({ pressed }) => [styles.stationFormBtn, pressed && styles.pressedSubtle]}
+                        >
+                          <InfoIcon size={11} color={colors.primaryDark} />
+                          <Text style={styles.stationFormText}>Form</Text>
+                        </Pressable>
+                      </View>
+                      <Pressable onPress={() => toggleHyroxRow(row.key)}>
+                        <Text style={styles.hyroxStandard} numberOfLines={1}>
+                          {standardText}
+                        </Text>
+                      </Pressable>
+                    </View>
                     <TextInput
                       value={row.splitText}
                       onChangeText={(txt) => updateHyroxSplit(row.key, txt)}
@@ -2026,8 +2294,8 @@ export function TrainScreen({
               style={({ pressed }) => [styles.primaryCta, pressed && styles.primaryCtaPressed]}
             >
               <Text style={styles.primaryCtaText}>{saving ? 'Saving...' : 'Log HYROX'}</Text>
-              <View style={styles.ctaXpPill}>
-                <Text style={styles.ctaXpText}>+{hyroxComputed.xpEarned} XP</Text>
+              <View style={styles.ctaMetaPill}>
+                <Text style={styles.ctaMetaText}>{hyroxComputed.caloriesBurned} kcal</Text>
               </View>
             </Pressable>
           </View>
@@ -2070,19 +2338,24 @@ export function TrainScreen({
                     <Pressable
                       key={cls.id}
                       onPress={() => {
-                        void Haptics.selectionAsync().catch(() => {});
+                        playTap();
                         setBftClass(cls.classType);
                       }}
-                      style={[styles.bftTile, active && styles.bftTileActive]}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={`Select BFT ${cls.classType}`}
+                      style={({ pressed }) => [
+                        styles.bftTile,
+                        styles.bftTileTap,
+                        active && styles.bftTileActive,
+                        pressed && styles.pressedSubtle,
+                      ]}
                     >
                       <Text
                         style={[styles.bftTileTitle, active && styles.bftTileTitleActive]}
                         numberOfLines={1}
                       >
                         {cls.classType}
-                      </Text>
-                      <Text style={[styles.bftTileMet, active && styles.bftTileMetActive]}>
-                        MET {cls.metValue.toFixed(1)}
                       </Text>
                     </Pressable>
                   );
@@ -2100,7 +2373,7 @@ export function TrainScreen({
                     <Pressable
                       key={m}
                       onPress={() => {
-                        void Haptics.selectionAsync().catch(() => {});
+                        playTap();
                         setBftMedal(m);
                       }}
                       style={[
@@ -2148,8 +2421,8 @@ export function TrainScreen({
               style={({ pressed }) => [styles.primaryCta, pressed && styles.primaryCtaPressed]}
             >
               <Text style={styles.primaryCtaText}>{saving ? 'Saving...' : 'Log BFT Class'}</Text>
-              <View style={styles.ctaXpPill}>
-                <Text style={styles.ctaXpText}>+{bftComputed.xpEarned} XP</Text>
+              <View style={styles.ctaMetaPill}>
+                <Text style={styles.ctaMetaText}>{bftComputed.caloriesBurned} kcal</Text>
               </View>
             </Pressable>
           </View>
@@ -2189,18 +2462,23 @@ export function TrainScreen({
                     <Pressable
                       key={cls.id}
                       onPress={() => {
-                        void Haptics.selectionAsync().catch(() => {});
+                        playTap();
                         setRevelClass(cls.classType);
                       }}
-                      style={[styles.revelTile, active && styles.revelTileActive]}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={`Select Revel ${cls.classType}`}
+                      style={({ pressed }) => [
+                        styles.revelTile,
+                        styles.revelTileTap,
+                        active && styles.revelTileActive,
+                        pressed && styles.pressedSubtle,
+                      ]}
                     >
                       <Text
                         style={[styles.revelTileTitle, active && styles.revelTileTitleActive]}
                       >
                         {cls.classType}
-                      </Text>
-                      <Text style={[styles.revelTileSub, active && styles.revelTileSubActive]}>
-                        MET {cls.metValue.toFixed(1)}
                       </Text>
                     </Pressable>
                   );
@@ -2245,7 +2523,7 @@ export function TrainScreen({
                 </View>
               ) : (
                 <View style={styles.fieldCol}>
-                  <Text style={styles.fieldLabel}>Rounds Completed (+3 XP/round)</Text>
+                  <Text style={styles.fieldLabel}>Rounds Completed</Text>
                   <TextInput
                     value={revelRoundsText}
                     onChangeText={setRevelRoundsText}
@@ -2264,8 +2542,8 @@ export function TrainScreen({
               style={({ pressed }) => [styles.primaryCta, pressed && styles.primaryCtaPressed]}
             >
               <Text style={styles.primaryCtaText}>{saving ? 'Saving...' : 'Log Revel Class'}</Text>
-              <View style={styles.ctaXpPill}>
-                <Text style={styles.ctaXpText}>+{revelComputed.xpEarned} XP</Text>
+              <View style={styles.ctaMetaPill}>
+                <Text style={styles.ctaMetaText}>{revelComputed.caloriesBurned} kcal</Text>
               </View>
             </Pressable>
           </View>
@@ -2340,7 +2618,7 @@ export function TrainScreen({
             <View style={styles.vocationBar}>
               <Pressable
                 onPress={() => {
-                  void Haptics.selectionAsync().catch(() => {});
+                  playTap();
                   setIpptVocation('standard');
                 }}
                 style={[
@@ -2359,7 +2637,7 @@ export function TrainScreen({
               </Pressable>
               <Pressable
                 onPress={() => {
-                  void Haptics.selectionAsync().catch(() => {});
+                  playTap();
                   setIpptVocation('commando_diver_guards');
                 }}
                 style={[
@@ -2393,6 +2671,7 @@ export function TrainScreen({
               smallStep={1}
               largeStep={5}
               onStep={(d) => setIpptPushUps((v) => Math.max(0, Math.min(80, v + d)))}
+              onPressInfo={() => openGuide('Push-Ups', 'Chest', 'bodyweight')}
             />
             <StepperRow
               label="Sit-Ups (60s)"
@@ -2401,6 +2680,7 @@ export function TrainScreen({
               smallStep={1}
               largeStep={5}
               onStep={(d) => setIpptSitUps((v) => Math.max(0, Math.min(80, v + d)))}
+              onPressInfo={() => openGuide('Sit-Ups', 'Core', 'bodyweight')}
             />
             <StepperRow
               label="2.4km Run"
@@ -2409,6 +2689,7 @@ export function TrainScreen({
               smallStep={5}
               largeStep={15}
               onStep={(d) => setIpptRunSec((v) => Math.max(420, Math.min(1200, v + d)))}
+              onPressInfo={() => openGuide('2.4km Run', 'Cardio', 'bodyweight')}
             />
 
             {/* Built-in 60s Countdown Timer */}
@@ -2422,6 +2703,7 @@ export function TrainScreen({
                       <Pressable
                         key={st}
                         onPress={() => {
+                          playTap();
                           setTimerStation(st);
                           setTimerRunning(false);
                           setTimerSecLeft(60);
@@ -2442,7 +2724,7 @@ export function TrainScreen({
                 <View style={styles.timerBtns}>
                   <Pressable
                     onPress={() => {
-                      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                      playTap();
                       if (timerSecLeft === 0) {
                         setTimerSecLeft(60);
                         setTimerRunning(true);
@@ -2459,6 +2741,7 @@ export function TrainScreen({
                   </Pressable>
                   <Pressable
                     onPress={() => {
+                      playTap();
                       setTimerRunning(false);
                       setTimerSecLeft(60);
                     }}
@@ -2517,8 +2800,8 @@ export function TrainScreen({
               <Text style={styles.primaryCtaText}>
                 {saving ? 'Saving...' : 'Log IPPT Attempt'}
               </Text>
-              <View style={styles.ctaXpPill}>
-                <Text style={styles.ctaXpText}>+{ipptXp} XP</Text>
+              <View style={styles.ctaMetaPill}>
+                <Text style={styles.ctaMetaText}>{ipptCalories} kcal</Text>
               </View>
             </Pressable>
           </View>
@@ -2542,6 +2825,9 @@ export function TrainScreen({
               {allSessions.slice(0, 12).map((session, idx) => {
                 const badge = DISCIPLINE_BADGE_META[session.category];
                 const detail = getSessionDetail(session);
+                const hasPr = session.exercises.some((ex) =>
+                  ex.sets.some((st) => st.completed && st.isPr),
+                );
                 return (
                   <View
                     key={session.id}
@@ -2559,6 +2845,11 @@ export function TrainScreen({
                             {badge.label}
                           </Text>
                         </View>
+                        {hasPr ? (
+                          <View style={styles.recentPbBadge}>
+                            <Text style={styles.recentPbText}>New PB</Text>
+                          </View>
+                        ) : null}
                         <Text style={styles.recentDate}>
                           {formatSessionDateShort(session.dateKey, dateKey)}
                         </Text>
@@ -2567,14 +2858,16 @@ export function TrainScreen({
                         {session.title}
                       </Text>
                       <Text style={styles.recentMeta} numberOfLines={1}>
-                        {session.durationMin} min · {session.caloriesBurned} kcal
+                        {session.caloriesBurned} kcal burned
                         {detail ? ` · ${detail}` : ''}
                       </Text>
                     </View>
 
                     <View style={styles.recentRowRight}>
-                      <View style={styles.xpPill}>
-                        <Text style={styles.xpPillText}>+{session.xpEarned} XP</Text>
+                      <View style={styles.activeSessionPill}>
+                        <Text style={styles.activeSessionPillText}>
+                          Active · {session.durationMin} min
+                        </Text>
                       </View>
                       <Pressable
                         onPress={() => confirmDelete(session)}
@@ -2598,6 +2891,26 @@ export function TrainScreen({
         existingIds={gymExistingIds}
         onClose={() => setPickerOpen(false)}
         onSelect={handleAddExercise}
+      />
+
+      <MascotEvolutionModal
+        visible={evolutionOpen}
+        streakDays={unifiedStreakDays}
+        onClose={() => {
+          playTap();
+          setEvolutionOpen(false);
+        }}
+      />
+
+      <ExerciseGuideModal
+        visible={Boolean(guideExercise)}
+        exerciseName={guideExercise?.name ?? ''}
+        muscleGroup={guideExercise?.muscleGroup}
+        equipment={guideExercise?.equipment}
+        onClose={() => {
+          playTap();
+          setGuideExercise(null);
+        }}
       />
     </View>
   );
@@ -2664,74 +2977,83 @@ const styles = StyleSheet.create({
     color: colors.primaryDark,
   },
 
-  rankCard: {
+  weeklyCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
     backgroundColor: colors.surface,
-    borderRadius: radii.lg,
+    borderRadius: radii.xl,
     borderWidth: 1,
     borderColor: colors.border,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: 13,
-    gap: 9,
-    ...shadows.soft,
+    padding: spacing.md,
+    ...shadows.card,
   },
-  rankTopRow: {
+  weeklyCardPressed: {
+    backgroundColor: colors.surfaceWarm,
+    transform: [{ scale: 0.99 }],
+  },
+  weeklyMascotFrame: {
+    width: 72,
+    height: 72,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  weeklyBody: {
+    flex: 1,
+    gap: 8,
+  },
+  weeklyTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.xs,
   },
-  rankBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: radii.pill,
-    backgroundColor: colors.ink,
-  },
-  rankBadgeText: {
-    fontSize: 10.5,
+  weeklyTitle: {
+    fontSize: 14,
     fontWeight: '700',
-    letterSpacing: 0.65,
-    color: colors.inkInverse,
-  },
-  rankXpValue: {
-    fontSize: 17,
-    fontWeight: '800',
     color: colors.ink,
-    letterSpacing: -0.3,
+    letterSpacing: -0.2,
+    flexShrink: 1,
     ...tabularNums,
   },
-  rankXpUnit: {
+  stageMiniPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+    borderRadius: radii.pill,
+  },
+  stageMiniPillText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    ...tabularNums,
+  },
+  weeklySegmentsRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  weeklySegment: {
+    flex: 1,
+    height: 7,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceSubtle,
+  },
+  weeklyEvoMeta: {
+    gap: 1,
+  },
+  weeklyStageText: {
+    fontSize: 12,
+    color: colors.inkSecondary,
+  },
+  weeklyStageBold: {
+    fontWeight: '700',
+    color: colors.ink,
+  },
+  weeklyNextText: {
     fontSize: 11.5,
     fontWeight: '600',
     color: colors.inkMuted,
-  },
-  rankTrack: {
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.surfaceSubtle,
-    overflow: 'hidden',
-  },
-  rankFill: {
-    height: '100%',
-    borderRadius: 2,
-    backgroundColor: colors.primary,
-  },
-  rankFooter: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  rankFootText: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: colors.inkMuted,
-    ...tabularNums,
-  },
-  rankFootPct: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.inkSecondary,
     ...tabularNums,
   },
 
@@ -2956,17 +3278,45 @@ const styles = StyleSheet.create({
     color: colors.inkInverse,
     letterSpacing: -0.2,
   },
-  ctaXpPill: {
-    paddingHorizontal: 8,
+  ctaMetaPill: {
+    paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: radii.pill,
     backgroundColor: 'rgba(255,255,255,0.22)',
   },
-  ctaXpText: {
-    fontSize: 11.5,
+  ctaMetaText: {
+    fontSize: 12,
     fontWeight: '700',
     color: colors.inkInverse,
     ...tabularNums,
+  },
+  titleWithInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  inlineFormPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: radii.pill,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+  },
+  inlineFormPillText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: colors.primaryDark,
+  },
+  tileInfoIcon: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    padding: 2,
+    zIndex: 2,
   },
 
   /* Sub-pills */
@@ -3078,9 +3428,39 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
+  exMotionThumb: {
+    width: 56,
+    height: 50,
+    borderRadius: radii.md,
+    backgroundColor: colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+    overflow: 'hidden',
+  },
   exHeaderCopy: {
     flex: 1,
-    gap: 2,
+    gap: 3,
+  },
+  formGuidePill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radii.pill,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+    marginTop: 2,
+  },
+  formGuidePillText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.primaryDark,
   },
   exTitleRow: {
     flexDirection: 'row',
@@ -3390,17 +3770,41 @@ const styles = StyleSheet.create({
   },
   hyroxCopy: {
     flex: 1,
-    gap: 1,
+    gap: 2,
+  },
+  hyroxTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  stationFormBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2.5,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: radii.pill,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+    flexShrink: 0,
+  },
+  stationFormText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: colors.primaryDark,
   },
   hyroxRunTitle: {
     fontSize: 13,
     fontWeight: '600',
     color: colors.inkSecondary,
+    flexShrink: 1,
   },
   hyroxStationTitle: {
     fontSize: 14,
     fontWeight: '700',
     color: colors.ink,
+    flexShrink: 1,
   },
   hyroxTitleDone: {
     textDecorationLine: 'line-through',
@@ -3435,12 +3839,16 @@ const styles = StyleSheet.create({
   bftTile: {
     width: '31.5%',
     flexGrow: 1,
-    paddingVertical: 12,
-    paddingHorizontal: 8,
     borderRadius: radii.md,
     backgroundColor: colors.surfaceSubtle,
     borderWidth: 1,
     borderColor: colors.border,
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  bftTileTap: {
+    paddingVertical: 12,
+    paddingHorizontal: 8,
     alignItems: 'center',
     gap: 2,
   },
@@ -3495,12 +3903,16 @@ const styles = StyleSheet.create({
   revelTile: {
     width: '48%',
     flexGrow: 1,
-    paddingVertical: 14,
-    paddingHorizontal: 12,
     borderRadius: radii.md,
     backgroundColor: colors.surfaceSubtle,
     borderWidth: 1,
     borderColor: colors.border,
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  revelTileTap: {
+    paddingVertical: 14,
+    paddingHorizontal: 12,
     gap: 2,
   },
   revelTileActive: {
@@ -3541,7 +3953,13 @@ const styles = StyleSheet.create({
   },
   stepperMeta: {
     flex: 1,
-    gap: 1,
+    gap: 2,
+  },
+  stepperLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
   },
   stepperLabel: {
     fontSize: 14,
@@ -3935,16 +4353,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  xpPill: {
-    paddingHorizontal: 8,
+  recentPbBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: radii.xs,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+  },
+  recentPbText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: colors.primaryDark,
+  },
+  activeSessionPill: {
+    paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: radii.pill,
     backgroundColor: colors.proteinSoft,
     borderWidth: 1,
     borderColor: colors.proteinBorder,
   },
-  xpPillText: {
-    fontSize: 11.5,
+  activeSessionPillText: {
+    fontSize: 11,
     fontWeight: '700',
     color: colors.protein,
     ...tabularNums,
@@ -4066,9 +4497,36 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
-    paddingVertical: 13,
+    paddingVertical: 11,
     borderBottomWidth: 1,
     borderBottomColor: colors.divider,
+  },
+  pickerThumbBtn: {
+    width: 48,
+    height: 44,
+    borderRadius: radii.sm,
+    backgroundColor: colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+    overflow: 'hidden',
+  },
+  pickerRowMain: {
+    flex: 1,
+    paddingVertical: 2,
+    borderRadius: radii.sm,
+  },
+  pickerInfoBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   pickerRowPressed: {
     backgroundColor: colors.surfaceSubtle,
