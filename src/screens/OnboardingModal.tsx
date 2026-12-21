@@ -29,7 +29,7 @@ import {
   UtensilsIcon,
   XIcon,
 } from '../components/AppIcons';
-import { KakiMascot } from '../components/KakiMascot';
+import { KakiMascot, resolveMascotStyleFromSex } from '../components/KakiMascot';
 import { useApp } from '../context/AppContext';
 import {
   buildFallbackOnboardingPlan,
@@ -455,6 +455,9 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
   const {
     goals,
     biometrics,
+    mascotStyle,
+    mascotUpgrade,
+    setMascotStyle,
     saveGoals,
     saveBiometrics,
     saveSubscriptionPlan,
@@ -607,6 +610,8 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
     [goals, plan],
   );
 
+  const previewMascotStyle = useMemo(() => resolveMascotStyleFromSex(sex), [sex]);
+
   const builtBiometrics: UserBiometrics = useMemo(
     () => ({
       sex,
@@ -628,6 +633,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
       tdeeKcal: plan.tdeeKcal,
       projectedWeeks: plan.projectedWeeks,
       projectedDate: plan.projectedDate,
+      mascotStyle: previewMascotStyle,
     }),
     [
       activityLevel,
@@ -640,6 +646,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
       plan.projectedWeeks,
       plan.tdeeKcal,
       plan.weeklyRateKg,
+      previewMascotStyle,
       sex,
       targetWeightKg,
       trainingStyles,
@@ -830,6 +837,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
     setSaving(true);
     try {
       await saveBiometrics(builtBiometrics);
+      await setMascotStyle(previewMascotStyle);
       await saveGoals(builtGoals, { syncReminders: false });
       if (options.subscriptionPlan) {
         await saveSubscriptionPlan(options.subscriptionPlan);
@@ -950,7 +958,13 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                 <View style={styles.welcomeHero}>
                   <View style={styles.mascotWelcomeStage}>
                     <View style={styles.mascotWelcomeHalo}>
-                      <KakiMascot streakDays={0} mood="happy" size={108} />
+                      <KakiMascot
+                        streakDays={0}
+                        style={mascotStyle}
+                        upgrade={mascotUpgrade}
+                        mood="happy"
+                        size={108}
+                      />
                     </View>
                     <View style={styles.welcomeSpeechPill}>
                       <Text style={styles.welcomeSpeechText}>
@@ -1053,6 +1067,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                           onPress={() => {
                             playTap();
                             setSex(opt.id);
+                            void setMascotStyle(resolveMascotStyleFromSex(opt.id));
                           }}
                           style={({ pressed }) => [
                             styles.selectCard,
@@ -1557,7 +1572,13 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
             {step === 5 && analysisPhase === 'analyzing' && (
               <View style={styles.analysisWrap}>
                 <View style={styles.analysisMascotBox}>
-                  <KakiMascot streakDays={0} mood="cheering" size={88} />
+                  <KakiMascot
+                    streakDays={0}
+                    style={previewMascotStyle}
+                    upgrade={mascotUpgrade}
+                    mood="cheering"
+                    size={88}
+                  />
                 </View>
 
                 <View style={styles.analysisHeader}>
@@ -1764,7 +1785,13 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                 <View style={styles.insightCard}>
                   <View style={styles.kakiNoteHeader}>
                     <View style={styles.kakiNoteAvatar}>
-                      <KakiMascot streakDays={0} mood="proud" size={44} />
+                      <KakiMascot
+                        streakDays={0}
+                        style={previewMascotStyle}
+                        upgrade={mascotUpgrade}
+                        mood="proud"
+                        size={44}
+                      />
                     </View>
                     <View style={styles.flex}>
                       <Text style={styles.insightEyebrow}>KAKI&apos;S NOTE</Text>

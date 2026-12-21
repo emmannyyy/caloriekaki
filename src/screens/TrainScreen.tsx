@@ -809,7 +809,13 @@ export function TrainScreen({
   onSaveWorkout = noopSave,
   onDeleteWorkout = noopDelete,
 }: TrainScreenProps) {
-  const { streakDays: appStreakDays } = useApp();
+  const {
+    streakDays: appStreakDays,
+    mascotStyle,
+    setMascotStyle,
+    mascotUpgrade,
+    setMascotUpgrade,
+  } = useApp();
   const unifiedStreakDays = appStreakDays ?? strictStreakDays;
   const [discipline, setDiscipline] = useState<TrainingStyle>('gym');
   const [saving, setSaving] = useState(false);
@@ -865,8 +871,8 @@ export function TrainScreen({
   }, [allSessions, dateKey]);
 
   const evolution = useMemo(
-    () => getMascotEvolution(unifiedStreakDays),
-    [unifiedStreakDays],
+    () => getMascotEvolution(unifiedStreakDays, mascotStyle),
+    [unifiedStreakDays, mascotStyle],
   );
 
   const showToast = useCallback((msg: string) => {
@@ -1517,6 +1523,8 @@ export function TrainScreen({
           >
             <KakiMascot
               streakDays={unifiedStreakDays}
+              style={mascotStyle}
+              upgrade={mascotUpgrade}
               mood={workoutsToday.length > 0 ? 'proud' : 'happy'}
               size={62}
             />
@@ -1628,7 +1636,9 @@ export function TrainScreen({
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStatCell}>
                   <Text style={styles.heroStatLabel}>EST. KCAL</Text>
-                  <Text style={styles.heroStatValue}>{gymComputed.caloriesBurned}</Text>
+                  <Text style={styles.heroStatValue}>
+                    {gymExercises.length === 0 ? 0 : gymComputed.caloriesBurned}
+                  </Text>
                 </View>
               </View>
               <View style={styles.heroSubRow}>
@@ -1929,9 +1939,11 @@ export function TrainScreen({
               <Text style={styles.primaryCtaText}>
                 {saving ? 'Saving...' : 'Log Workout'}
               </Text>
-              <View style={styles.ctaMetaPill}>
-                <Text style={styles.ctaMetaText}>{gymComputed.caloriesBurned} kcal</Text>
-              </View>
+              {gymExercises.length > 0 ? (
+                <View style={styles.ctaMetaPill}>
+                  <Text style={styles.ctaMetaText}>{gymComputed.caloriesBurned} kcal</Text>
+                </View>
+              ) : null}
             </Pressable>
           </View>
         )}
@@ -2896,6 +2908,16 @@ export function TrainScreen({
       <MascotEvolutionModal
         visible={evolutionOpen}
         streakDays={unifiedStreakDays}
+        style={mascotStyle}
+        upgrade={mascotUpgrade}
+        onSelectStyle={(next) => {
+          playTap();
+          void setMascotStyle(next);
+        }}
+        onSelectUpgrade={(next) => {
+          playTap();
+          void setMascotUpgrade(next);
+        }}
         onClose={() => {
           playTap();
           setEvolutionOpen(false);

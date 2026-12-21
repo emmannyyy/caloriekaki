@@ -43,11 +43,19 @@ export const DEFAULT_DEEPSEEK_MODEL = 'deepseek-chat';
 export const DEFAULT_DEEPSEEK_V4_MODEL = 'deepseek-v4.1-flash';
 export const DEFAULT_OPENROUTER_MODEL = 'deepseek/deepseek-v4.1-flash';
 export const DEFAULT_OPENROUTER_FALLBACK_MODEL = 'google/gemini-3.5-flash-lite';
+/** Rock-solid vision fallback chain used on OpenRouter for meal photos. */
+export const OPENROUTER_VISION_FALLBACK_MODELS: readonly string[] = [
+  'google/gemini-3.5-flash-lite',
+  'google/gemini-2.5-flash',
+  'openai/gpt-4o-mini',
+  'deepseek/deepseek-v4.1-flash',
+];
 export const OPENROUTER_CHAT_COMPLETIONS_URL = 'https://openrouter.ai/api/v1/chat/completions';
 export const DEFAULT_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 export const DEFAULT_DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
 export const AI_PROXY_FUNCTION_NAME = 'ai-analyze-proxy';
 export const DEFAULT_MAX_TOOL_ROUNDS = 4;
+export const MAX_MEAL_PHOTOS = 4;
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -56,8 +64,12 @@ export interface AnalyzeMealInput {
   text?: string;
   /** Local camera/library URI that expo-image-manipulator can read. */
   imageUri?: string;
+  /** Multiple local URIs for one meal (main, sides, drink — up to 4 photos). */
+  imageUris?: string[];
   /** Raw base64 or a `data:image/...;base64,...` URL. */
   imageBase64?: string;
+  /** Multiple base64/data-URL photos for one meal (up to 4 photos). */
+  imagesBase64?: Array<{ base64: string; mimeType?: string }>;
   imageMimeType?: string;
   /** Data URL alternative to imageBase64. */
   imageDataUrl?: string;
@@ -941,7 +953,7 @@ interface LoopBase {
   fetchFn: FetchLike;
   systemPrompt: string;
   userPrompt: string;
-  image: PreparedImage | null;
+  images: PreparedImage[];
   model: string;
   maxToolRounds: number;
   temperature: number;
@@ -999,13 +1011,19 @@ async function runOpenAiCompatibleLoop(
     { role: 'system', content: base.systemPrompt },
     {
       role: 'user',
-      content: buildOpenAiUserContent(base.userPrompt, base.image),
+      content: buildOpenAiUserContent(base.userPrompt, base.images),
     },
   ];
 
   let toolRoundsUsed = 0;
   const maxToolRounds = base.maxToolRounds;
-  let activeModel = base.model;
+  const hasImages = base.images.length > 0;
+  const modelChain =
+    provider === 'openrouter_byok'
+      ? buildOpenRouterByokModelChain(base.model, hasImages, Boolean(base.config.openRouterModel?.trim()))
+      : [base.model];
+  let modelIndex = 0;
+  let activeModel = modelChain[0] ?? base.model;
 
   for (let step = 0; step <= maxToolRounds; step += 1) {
     const allowTools = toolRoundsUsed < maxToolRounds;
@@ -1071,7 +1089,9 @@ async function runOpenAiCompatibleLoop(
 
     if (provider === 'openrouter_proxy') {
       requestBody.mode = 'openrouter_paid';
-      requestBody.fallbackModel = DEFAULT_OPENROUTER_FALLBACK_MODEL;
+      requestBody.fallbackModel = hasImages
+        ? OPENROUTER_VISION_FALLBACK_MODELS[0]
+        : DEFAULT_OPENROUTER_FALLBACK_MODEL;
       requestBody.mealType = base.ctx.mealType;
       requestBody.dateKey = formatSgtClock(base.ctx.now).dateKey;
     }
@@ -1099,24 +1119,26 @@ async function runOpenAiCompatibleLoop(
         },
       });
 
-    let accumulator: StreamAccumulator;
-    try {
-      accumulator = await sendRequest();
-    } catch (error) {
-      if (
-        provider === 'openrouter_byok' &&
-        activeModel !== DEFAULT_OPENROUTER_FALLBACK_MODEL &&
-        shouldFallbackModel(error)
-      ) {
-        activeModel = DEFAULT_OPENROUTER_FALLBACK_MODEL;
-        requestBody.model = activeModel;
-        base.onEvent({
-          type: 'status',
-          message: 'Primary model unavailable, retrying with Gemini 3.5 Flash Lite…',
-        });
-        tracker = new StreamingDraftTracker(base.ctx, base.onEvent);
+    let accumulator: StreamAccumulator | null = null;
+    while (accumulator === null) {
+      try {
         accumulator = await sendRequest();
-      } else {
+      } catch (error) {
+        if (
+          (provider === 'openrouter_byok' || provider === 'openrouter_proxy') &&
+          modelIndex + 1 < modelChain.length &&
+          shouldFallbackModel(error)
+        ) {
+          modelIndex += 1;
+          activeModel = modelChain[modelIndex];
+          requestBody.model = activeModel;
+          base.onEvent({
+            type: 'status',
+            message: 'Switching to backup AI model...',
+          });
+          tracker = new StreamingDraftTracker(base.ctx, base.onEvent);
+          continue;
+        }
         throw error;
       }
     }
@@ -1175,19 +1197,57 @@ async function runOpenAiCompatibleLoop(
   return { text: '', toolRoundsUsed, modelUsed: activeModel };
 }
 
+function buildOpenRouterByokModelChain(
+  primary: string,
+  hasVision: boolean,
+  explicitPrimary: boolean,
+): string[] {
+  if (hasVision) {
+    // When no explicit model was chosen the default DeepSeek text model cannot
+    // see images, so go straight to the rock-solid vision chain.
+    const ordered = explicitPrimary
+      ? [primary, ...OPENROUTER_VISION_FALLBACK_MODELS]
+      : [...OPENROUTER_VISION_FALLBACK_MODELS];
+    return dedupeModelChain(ordered);
+  }
+  return dedupeModelChain([primary, DEFAULT_OPENROUTER_FALLBACK_MODEL]);
+}
+
+function dedupeModelChain(models: string[]): string[] {
+  const seen = new Set<string>();
+  return models.filter((model) => {
+    const trimmed = model.trim();
+    if (!trimmed || seen.has(trimmed)) return false;
+    seen.add(trimmed);
+    return true;
+  });
+}
+
+const RETRYABLE_PROVIDER_MESSAGE_PATTERN =
+  /high demand|overloaded|temporarily unavailable|resource exhausted|rate limit|too many requests|try again later|service unavailable|timed? ?out|network/i;
+
 /** Errors worth retrying on the fallback model (model down / overloaded / unknown). */
 function shouldFallbackModel(error: unknown): boolean {
   if (!(error instanceof AiEngineError)) return false;
-  if (error.code === 'timeout') return true;
+  if (error.status === 401 || error.status === 403) return false;
+  if (error.code === 'timeout' || error.code === 'network_error') return true;
   const status = error.status;
-  if (status === undefined) return false;
-  return status === 404 || status === 408 || status === 429 || status >= 500;
+  if (status !== undefined) {
+    if (status === 404 || status === 408 || status === 429) return true;
+    if (status >= 500 && status <= 599) return true;
+    return false;
+  }
+  if (error.code === 'stream_error' || error.code === 'model_not_found') {
+    return RETRYABLE_PROVIDER_MESSAGE_PATTERN.test(error.message);
+  }
+  return false;
 }
 
 /** Gemini model fallback chain, preserving any explicit primary model first. */
 export const GEMINI_FALLBACK_MODEL_CHAIN: readonly string[] = [
   'gemini-3.5-flash-lite',
   'gemini-3.5-flash',
+  'gemini-2.5-flash-lite',
   'gemini-2.5-flash',
 ];
 
@@ -1203,29 +1263,38 @@ export function buildGeminiModelChain(primary?: string): string[] {
   });
 }
 
-/** True when a Gemini call failed because the model itself is missing/retired. */
+const GEMINI_RETRYABLE_STATUSES = new Set([404, 408, 429, 500, 502, 503, 504]);
+
+/** True when a Gemini call failed because the model is missing/overloaded/rate-limited. */
 export function shouldFallbackGeminiModel(error: unknown): boolean {
   if (!(error instanceof AiEngineError)) return false;
-  if (error.status === 401 || error.status === 403 || error.status === 429) return false;
-  if (error.status === 404) return true;
+  if (error.status === 401 || error.status === 403) return false;
+  if (error.status !== undefined && GEMINI_RETRYABLE_STATUSES.has(error.status)) return true;
+  if (error.status !== undefined && error.status >= 500 && error.status <= 599) return true;
   if (error.code === 'model_not_found' || error.code === 'http_404') return true;
-  return /models?\/[^\s]*(?:not found|no longer available|not supported|deprecated)|is no longer available|model.*(?:not found|unavailable|not available|not exist)/i.test(
+  if (error.code === 'timeout' || error.code === 'network_error') return true;
+  if (error.code === 'stream_error') {
+    if (RETRYABLE_PROVIDER_MESSAGE_PATTERN.test(error.message)) return true;
+  }
+  return /models?\/[^\s]*(?:not found|no longer available|not supported|deprecated)|is no longer available|model.*(?:not found|unavailable|not available|not exist)|high demand|overloaded|temporarily unavailable|resource exhausted|rate limit|too many requests|try again later/i.test(
     error.message,
   );
 }
 
 function buildOpenAiUserContent(
   userPrompt: string,
-  image: PreparedImage | null,
+  images: PreparedImage[],
 ): string | Array<Record<string, unknown>> {
-  if (!image || !image.base64) return userPrompt;
-  const dataUrl =
-    image.dataUrl ||
-    `data:${image.mimeType || 'image/jpeg'};base64,${image.base64}`;
-  return [
-    { type: 'text', text: userPrompt },
-    { type: 'image_url', image_url: { url: dataUrl } },
-  ];
+  const usable = images.filter((image) => Boolean(image.base64 || image.dataUrl));
+  if (usable.length === 0) return userPrompt;
+  const parts: Array<Record<string, unknown>> = [{ type: 'text', text: userPrompt }];
+  for (const image of usable) {
+    const dataUrl =
+      image.dataUrl ||
+      `data:${image.mimeType || 'image/jpeg'};base64,${image.base64}`;
+    parts.push({ type: 'image_url', image_url: { url: dataUrl } });
+  }
+  return parts;
 }
 
 function buildFallbackGeminiModelParts(
@@ -1254,11 +1323,12 @@ async function runGeminiLoop(base: LoopBase): Promise<LoopResult> {
   }
 
   const initialParts: Array<Record<string, unknown>> = [{ text: base.userPrompt }];
-  if (base.image && base.image.base64) {
+  for (const image of base.images) {
+    if (!image.base64) continue;
     initialParts.push({
       inlineData: {
-        mimeType: base.image.mimeType || 'image/jpeg',
-        data: base.image.base64,
+        mimeType: image.mimeType || 'image/jpeg',
+        data: image.base64,
       },
     });
   }
@@ -1323,11 +1393,10 @@ async function runGeminiLoop(base: LoopBase): Promise<LoopResult> {
         if (shouldFallbackGeminiModel(error) && modelIndex + 1 < modelChain.length) {
           modelIndex += 1;
           const nextModel = modelChain[modelIndex];
-          const fromModel = currentModel;
           currentModel = nextModel;
           base.onEvent({
             type: 'status',
-            message: `${fromModel} is unavailable on Gemini; retrying with ${nextModel}…`,
+            message: 'Switching to backup AI model...',
           });
           continue;
         }
@@ -1414,45 +1483,125 @@ export function resolveProxyUrl(config: AnalyzerConfig): string {
   );
 }
 
-async function resolvePreparedImage(
+type ImageSourceInput = string | { uri?: string; base64?: string; mimeType?: string };
+
+function collectImageSources(input: AnalyzeMealInput): ImageSourceInput[] {
+  const hasMultiUri = Array.isArray(input.imageUris) && input.imageUris.length > 0;
+  const hasMultiBase64 = Array.isArray(input.imagesBase64) && input.imagesBase64.length > 0;
+  if (!hasMultiUri && !hasMultiBase64) {
+    // Preserve legacy single-photo behaviour where uri + base64 describe the same image.
+    if (input.imageDataUrl && input.imageDataUrl.trim()) {
+      return [input.imageDataUrl.trim()];
+    }
+    if (input.imageUri?.trim() || input.imageBase64?.trim()) {
+      return [
+        {
+          ...(input.imageUri?.trim() ? { uri: input.imageUri.trim() } : {}),
+          ...(input.imageBase64?.trim() ? { base64: input.imageBase64.trim() } : {}),
+          ...(input.imageMimeType ? { mimeType: input.imageMimeType } : {}),
+        },
+      ];
+    }
+    return [];
+  }
+
+  const sources: ImageSourceInput[] = [];
+  const seen = new Set<string>();
+
+  const pushUnique = (source: ImageSourceInput, key: string) => {
+    const trimmed = key.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    sources.push(source);
+  };
+
+  if (hasMultiUri) {
+    for (const uri of input.imageUris ?? []) {
+      if (typeof uri === 'string' && uri.trim()) pushUnique(uri.trim(), `uri:${uri.trim()}`);
+    }
+  } else if (input.imageUri && input.imageUri.trim()) {
+    pushUnique(input.imageUri.trim(), `uri:${input.imageUri.trim()}`);
+  }
+
+  if (hasMultiBase64) {
+    for (const entry of input.imagesBase64 ?? []) {
+      if (!entry || typeof entry.base64 !== 'string' || !entry.base64.trim()) continue;
+      const base64 = entry.base64.trim();
+      pushUnique(
+        {
+          base64,
+          ...(entry.mimeType ? { mimeType: entry.mimeType } : {}),
+        },
+        `b64:${base64.slice(0, 64)}:${base64.length}`,
+      );
+    }
+  } else if (input.imageDataUrl && input.imageDataUrl.trim()) {
+    const dataUrl = input.imageDataUrl.trim();
+    pushUnique(dataUrl, `b64:${dataUrl.slice(0, 64)}:${dataUrl.length}`);
+  } else if (input.imageBase64 && input.imageBase64.trim()) {
+    const base64 = input.imageBase64.trim();
+    pushUnique(
+      {
+        base64,
+        ...(input.imageMimeType ? { mimeType: input.imageMimeType } : {}),
+      },
+      `b64:${base64.slice(0, 64)}:${base64.length}`,
+    );
+  }
+
+  return sources.slice(0, MAX_MEAL_PHOTOS);
+}
+
+async function resolvePreparedImages(
   input: AnalyzeMealInput,
   onEvent: (event: StreamEvent) => void,
-): Promise<PreparedImage | null> {
+): Promise<PreparedImage[]> {
   if (input.preparedImage) {
     return input.preparedImage.base64 || input.preparedImage.dataUrl
-      ? input.preparedImage
-      : null;
+      ? [input.preparedImage]
+      : [];
   }
-  const hasImageSource = Boolean(input.imageUri || input.imageBase64 || input.imageDataUrl);
-  if (!hasImageSource) return null;
+  const sources = collectImageSources(input);
+  if (sources.length === 0) return [];
 
-  onEvent({ type: 'status', message: 'Optimising your meal photo for analysis…' });
-  try {
-    const source =
-      input.imageDataUrl ??
-      (input.imageUri || input.imageBase64
-        ? {
-            uri: input.imageUri,
-            base64: input.imageBase64,
-            mimeType: input.imageMimeType,
-          }
-        : '');
-    const prepared = await prepareMealImage(source);
-    if (!prepared.base64) {
-      onEvent({
-        type: 'status',
-        message: 'Photo could not be encoded on this device; continuing with text details only.',
-      });
-      return null;
+  onEvent({
+    type: 'status',
+    message:
+      sources.length > 1
+        ? `Optimising your ${sources.length} meal photos for analysis…`
+        : 'Optimising your meal photo for analysis…',
+  });
+
+  const prepared: PreparedImage[] = [];
+  let failedCount = 0;
+  for (const source of sources) {
+    try {
+      const result = await prepareMealImage(source);
+      if (result.base64 || result.dataUrl) {
+        prepared.push(result);
+      } else {
+        failedCount += 1;
+      }
+    } catch {
+      failedCount += 1;
     }
-    return prepared;
-  } catch {
+  }
+
+  if (prepared.length === 0) {
     onEvent({
       type: 'status',
-      message: 'Could not prepare the meal photo; continuing with text details only.',
+      message:
+        sources.length > 1
+          ? 'Photos could not be prepared on this device; continuing with text details only.'
+          : 'Could not prepare the meal photo; continuing with text details only.',
     });
-    return null;
+  } else if (failedCount > 0) {
+    onEvent({
+      type: 'status',
+      message: `Using ${prepared.length} of ${sources.length} meal photos for analysis…`,
+    });
   }
+  return prepared;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1475,11 +1624,15 @@ async function analyzeMealStreamInternal(
   const mode = config.mode;
 
   if (mode === 'local_heuristic') {
+    const firstImageUri = input.imageUri ?? input.imageUris?.[0];
+    const firstImageBase64 = input.imageBase64 ?? input.imagesBase64?.[0]?.base64;
+    const firstImageMimeType =
+      input.imageMimeType ?? input.imagesBase64?.[0]?.mimeType;
     const heuristicInput: HeuristicMealInput = {
       text: input.text,
-      imageUri: input.imageUri,
-      imageBase64: input.imageBase64,
-      imageMimeType: input.imageMimeType,
+      imageUri: firstImageUri,
+      imageBase64: firstImageBase64,
+      imageMimeType: firstImageMimeType,
       imageDataUrl: input.imageDataUrl,
       barcode: input.barcode,
       mealType,
@@ -1544,10 +1697,10 @@ async function analyzeMealStreamInternal(
       ? Math.floor(config.maxOutputTokens)
       : undefined;
 
-  const image = await resolvePreparedImage(input, onEvent);
+  const images = await resolvePreparedImages(input, onEvent);
   const hasText = Boolean(input.text && input.text.trim());
   const hasBarcode = Boolean(input.barcode && input.barcode.trim());
-  if (!hasText && !hasBarcode && !image) {
+  if (!hasText && !hasBarcode && images.length === 0) {
     throw new AiEngineError(
       'Add a meal description, a photo, or a barcode before analysing.',
       { code: 'empty_input', provider: mode },
@@ -1558,7 +1711,8 @@ async function analyzeMealStreamInternal(
     text: input.text,
     mealType,
     now,
-    hasImage: Boolean(image),
+    hasImage: images.length > 0,
+    imageCount: images.length,
     barcode: input.barcode,
     notes: input.notes,
   });
@@ -1581,7 +1735,7 @@ async function analyzeMealStreamInternal(
     fetchFn,
     systemPrompt: FOOD_ESTIMATION_SYSTEM_PROMPT,
     userPrompt,
-    image,
+    images,
     model,
     maxToolRounds,
     temperature,
@@ -1591,32 +1745,34 @@ async function analyzeMealStreamInternal(
       : {}),
   };
 
+  const hasImages = images.length > 0;
+  const photoNoun = images.length > 1 ? `${images.length} meal photos` : 'your meal photo';
   if (mode === 'gemini_byok') {
     onEvent({
       type: 'status',
-      message: image
-        ? 'Inspecting your meal photo with Gemini…'
+      message: hasImages
+        ? `Inspecting ${photoNoun} with Gemini…`
         : 'Asking Gemini to analyse your meal…',
     });
   } else if (mode === 'deepseek_byok') {
     onEvent({
       type: 'status',
-      message: image
-        ? 'Inspecting your meal photo with DeepSeek…'
+      message: hasImages
+        ? `Inspecting ${photoNoun} with DeepSeek…`
         : 'Asking DeepSeek to analyse your meal…',
     });
   } else if (useOpenRouterByok) {
     onEvent({
       type: 'status',
-      message: image
-        ? 'Inspecting your meal photo with OpenRouter…'
+      message: hasImages
+        ? `Inspecting ${photoNoun} with OpenRouter…`
         : 'Asking OpenRouter to analyse your meal…',
     });
   } else {
     onEvent({
       type: 'status',
-      message: image
-        ? 'Inspecting your meal photo with CalorieKaki AI…'
+      message: hasImages
+        ? `Inspecting ${photoNoun} with CalorieKaki AI…`
         : 'Asking CalorieKaki AI to analyse your meal…',
     });
   }

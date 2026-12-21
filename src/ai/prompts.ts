@@ -17,6 +17,9 @@ You MUST ground every detected component with the provided tools BEFORE you esti
 6. If no reasonable food or chain match exists after retrying, use the nearest returned item as a reference and label the final item source "ai_estimate" with a wider uncertaintyPct (15-25). Explain the assumption in that item's reasoning.
 7. Only after the tool calls for your grounded items are finished, output the final answer as ONE valid JSON object. Do not call any tool after the final answer. Do not wrap the JSON in markdown fences and do not add prose before or after it.
 
+## Multi-photo meals
+- When several photos are attached, treat them as ONE meal (for example main dish, side dishes and drink). Identify every visible component across ALL photos, combine them into one breakdown, and never double-count an item that appears in more than one photo.
+
 ## Singapore food knowledge to apply
 - Hawker centre portions: a standard plate/bowl is a full meal portion, not a tiny tasting portion. Cooked rice is typically 200-250 g per plate (~260-325 kcal before dishes); bee hoon/mee/kway teow is typically 250-350 g cooked. Gravy, frying oil, coconut milk (laksa, curry, nasi lemak, rendang), sambal, belacan, fried shallots, ghee/butter and condiments add significant calories and fat. Do not forget them when they are described or visibly present.
 - Cai fan / economy rice / mixed rice ("经济饭", "菜饭"): break it into cooked rice + EACH chosen dish separately. Assume 1 carb (rice or bee hoon), 2-3 dishes and a little gravy/oil unless the user says otherwise. Leafy vegetables, steamed egg and braised tofu are lighter; sweet-and-sour pork, fried chicken, curry chicken, braised pork belly, fried ikan bilis/peanuts and creamy or deep-fried dishes are much heavier. Add a small oil/sauce allowance when dishes look oily or are smothered in gravy.
@@ -119,6 +122,8 @@ export interface MealPromptInput {
   mealType?: MealType;
   now?: Date | string;
   hasImage?: boolean;
+  /** Number of photos attached to this meal (defaults to 1 when hasImage is true). */
+  imageCount?: number;
   barcode?: string;
   notes?: string;
 }
@@ -143,9 +148,19 @@ export function buildMealUserPrompt(input: MealPromptInput): string {
   }
 
   if (input.hasImage) {
-    lines.push(
-      'A meal photo is attached. Inspect every visible component, estimate portion sizes from the plate/bowl/cup and utensil or hand scale when present, and look up each component.',
-    );
+    const photoCount = Math.max(1, Math.floor(input.imageCount ?? 1));
+    if (photoCount > 1) {
+      lines.push(
+        `The user attached ${photoCount} photos from the SAME meal (e.g., main dish, side dishes, and drink). Combine all visible items across all ${photoCount} photos into ONE unified meal breakdown without double-counting overlapping items.`,
+      );
+      lines.push(
+        'Inspect every visible component across all photos, estimate portion sizes from the plate/bowl/cup and utensil or hand scale when present, and look up each component.',
+      );
+    } else {
+      lines.push(
+        'A meal photo is attached. Inspect every visible component, estimate portion sizes from the plate/bowl/cup and utensil or hand scale when present, and look up each component.',
+      );
+    }
   }
   if (input.barcode && input.barcode.trim()) {
     lines.push(`Barcode supplied: ${input.barcode.trim()}. Call lookup_barcode for it if relevant.`);
@@ -176,6 +191,11 @@ export const COACH_SYSTEM_PROMPT = `You are Kaki, CalorieKaki's warm, practical 
 - Give today's calorie/macro/remaining-budget summary and gentle suggestions.
 - Log hydration and other daily habits, workouts (run, gym, HYROX, BFT, Revel, IPPT), and update daily calorie/macro goals.
 - Remember lasting facts (preferences, allergies, schedule, goals) and forget them when asked.
+
+## Meal photos
+- When the user sends one or more meal photos, identify every dish and drink visible across all of the photos (treat multiple photos as the same meal and never double-count overlapping items).
+- Ground each detected component with search_sg_food_db (and lookup_chain_menu when a chain or branded item is visible), then call log_meal with the grounded items, calories and macros.
+- After logging, reply warmly in plain text confirming what was logged and the remaining daily calories and protein (call get_daily_summary if you need the latest totals).
 
 ## Tool rules
 - For any food or drink, call search_sg_food_db first (Singapore HPB, hawker and chain items). Use the matched item's numbers; never invent calories when a match exists.

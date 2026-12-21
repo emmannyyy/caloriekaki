@@ -1439,6 +1439,161 @@ describe('gemini_byok streaming engine', () => {
     expect(draft.totalCalories).toBe(607);
     expect(DEFAULT_GEMINI_MODEL).toBe('gemini-3.5-flash-lite');
   });
+
+  it('attaches all 3 meal photos as inlineData parts with a unified multi-photo prompt', async () => {
+    const finalJson = JSON.stringify(
+      buildFinalMealJson([ROASTED_CHICKEN_RICE_ITEM, KOPI_O_KOSONG_ITEM], {
+        title: 'Multi-photo meal',
+        uncertaintyPct: 8,
+        reasoning: 'Combined all three photos into one meal.',
+      }),
+    );
+    const fetchMock = jest.fn(
+      async (_url: string, _init?: RequestInit): Promise<Response> =>
+        sseResponse([buildGeminiTextSse(finalJson, 41)]),
+    );
+    const photoBases = [btoa('photo-one'), btoa('photo-two'), btoa('photo-three')];
+    const collector = collectEvents();
+
+    const draft = await analyzeMealStream(
+      {
+        imageUris: photoBases.map((b64) => `data:image/jpeg;base64,${b64}`),
+        mealType: 'lunch',
+        now: '2026-12-21T12:30:00+08:00',
+      },
+      {
+        mode: 'gemini_byok',
+        geminiApiKey: 'test-key',
+        geminiModel: 'gemini-3.5-flash-lite',
+        fetchImpl: fetchMock,
+      },
+      { searchSgFoodDb: async () => [HPB_ROASTED_CHICKEN_RICE] },
+      collector.handler,
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = parseRequestBody(fetchMock.mock.calls[0][1]);
+    const contents = body.contents as Array<{
+      role: string;
+      parts: Array<Record<string, unknown>>;
+    }>;
+    expect(contents[0].parts).toHaveLength(4);
+    expect(String(contents[0].parts[0].text)).toContain('3 photos from the SAME meal');
+    expect(String(contents[0].parts[0].text)).toContain('without double-counting overlapping items');
+    expect(contents[0].parts.slice(1)).toEqual(
+      photoBases.map((b64) => ({ inlineData: { mimeType: 'image/jpeg', data: b64 } })),
+    );
+    expect(draft.totalCalories).toBe(610);
+    expect(
+      collector.ofType('status').some((event) => event.message.includes('3 meal photos')),
+    ).toBe(true);
+  });
+
+  it('falls back from gemini-3.5-flash-lite to gemini-3.5-flash on HTTP 503 high demand with a friendly status', async () => {
+    const finalJson = JSON.stringify(
+      buildFinalMealJson([ROASTED_CHICKEN_RICE_ITEM], {
+        title: 'Roasted Chicken Rice',
+        uncertaintyPct: 6,
+        reasoning: 'HPB match for one plate.',
+      }),
+    );
+    const fetchMock = jest.fn(
+      async (_url: string, _init?: RequestInit): Promise<Response> => {
+        if (fetchMock.mock.calls.length === 1) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: 503,
+                message:
+                  'This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.',
+              },
+            }),
+            { status: 503, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return sseResponse([buildGeminiTextSse(finalJson, 29)]);
+      },
+    );
+    const collector = collectEvents();
+
+    const draft = await analyzeMealStream(
+      { text: 'roasted chicken rice', mealType: 'lunch', now: '2026-12-21T12:30:00+08:00' },
+      {
+        mode: 'gemini_byok',
+        geminiApiKey: 'test-key',
+        fetchImpl: fetchMock,
+      },
+      { searchSgFoodDb: async () => [HPB_ROASTED_CHICKEN_RICE] },
+      collector.handler,
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][0]).toContain(
+      '/models/gemini-3.5-flash-lite:streamGenerateContent',
+    );
+    expect(fetchMock.mock.calls[1][0]).toContain(
+      '/models/gemini-3.5-flash:streamGenerateContent',
+    );
+    expect(draft.aiModel).toBe('gemini-3.5-flash');
+    expect(draft.totalCalories).toBe(607);
+    expect(
+      collector
+        .ofType('status')
+        .some((event) => event.message === 'Switching to backup AI model...'),
+    ).toBe(true);
+    expect(collector.ofType('error')).toHaveLength(0);
+  });
+
+  it('falls back when gemini-3.5-flash-lite emits a mid-stream high demand error chunk', async () => {
+    const finalJson = JSON.stringify(
+      buildFinalMealJson([ROASTED_CHICKEN_RICE_ITEM], {
+        title: 'Roasted Chicken Rice',
+        uncertaintyPct: 6,
+        reasoning: 'HPB match for one plate.',
+      }),
+    );
+    const fetchMock = jest.fn(
+      async (_url: string, _init?: RequestInit): Promise<Response> => {
+        if (fetchMock.mock.calls.length === 1) {
+          return sseResponse([
+            geminiEvent({
+              error: {
+                code: 503,
+                message:
+                  'This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.',
+              },
+            }),
+          ]);
+        }
+        return sseResponse([buildGeminiTextSse(finalJson, 31)]);
+      },
+    );
+    const collector = collectEvents();
+
+    const draft = await analyzeMealStream(
+      { text: 'roasted chicken rice', mealType: 'lunch', now: '2026-12-21T12:30:00+08:00' },
+      {
+        mode: 'gemini_byok',
+        geminiApiKey: 'test-key',
+        fetchImpl: fetchMock,
+      },
+      { searchSgFoodDb: async () => [HPB_ROASTED_CHICKEN_RICE] },
+      collector.handler,
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][0]).toContain(
+      '/models/gemini-3.5-flash:streamGenerateContent',
+    );
+    expect(draft.aiModel).toBe('gemini-3.5-flash');
+    expect(draft.totalCalories).toBe(607);
+    expect(
+      collector
+        .ofType('status')
+        .some((event) => event.message === 'Switching to backup AI model...'),
+    ).toBe(true);
+    expect(collector.ofType('error')).toHaveLength(0);
+  });
 });
 
 /* -------------------------------------------------------------------------- */
@@ -1616,6 +1771,123 @@ describe('openrouter_paid proxy engine', () => {
     expect(collector.ofType('partial_meal').length).toBeGreaterThanOrEqual(1);
     expect(collector.ofType('final_meal')).toHaveLength(1);
     expect(collector.events[collector.events.length - 1].type).toBe('final_meal');
+  });
+
+  it('attaches all 3 photos as image_url parts in one user message for the proxy', async () => {
+    const finalJson = JSON.stringify(
+      buildFinalMealJson([ROASTED_CHICKEN_RICE_ITEM, KOPI_O_KOSONG_ITEM], {
+        title: '3-photo meal',
+        uncertaintyPct: 8,
+        reasoning: 'Combined all photos into one meal.',
+      }),
+    );
+    const fetchMock = jest.fn(
+      async (_url: string, _init?: RequestInit): Promise<Response> =>
+        sseResponse(splitString(buildOpenAiTextSse(finalJson, { chunkSize: 41 }), 37)),
+    );
+    const collector = collectEvents();
+    const b64One = btoa('proxy-photo-1');
+    const b64Two = btoa('proxy-photo-2');
+    const b64Three = btoa('proxy-photo-3');
+
+    const draft = await analyzeMealStream(
+      {
+        imagesBase64: [
+          { base64: b64One, mimeType: 'image/jpeg' },
+          { base64: `data:image/png;base64,${b64Two}`, mimeType: 'image/png' },
+          { base64: b64Three, mimeType: 'image/jpeg' },
+        ],
+        mealType: 'lunch',
+        now: '2026-12-21T12:30:00+08:00',
+      },
+      {
+        mode: 'openrouter_paid',
+        supabaseUrl: 'https://demo.supabase.co',
+        supabaseAnonKey: 'anon-key',
+        fetchImpl: fetchMock,
+      },
+      { searchSgFoodDb: async () => [HPB_ROASTED_CHICKEN_RICE] },
+      collector.handler,
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = parseRequestBody(fetchMock.mock.calls[0][1]);
+    const messages = body.messages as Array<{ role: string; content: unknown }>;
+    expect(messages[1].role).toBe('user');
+    const parts = messages[1].content as Array<Record<string, unknown>>;
+    expect(parts).toHaveLength(4);
+    expect(parts[0].type).toBe('text');
+    expect(String(parts[0].text)).toContain('3 photos from the SAME meal');
+    expect(parts[1]).toEqual({
+      type: 'image_url',
+      image_url: { url: `data:image/jpeg;base64,${b64One}` },
+    });
+    expect(parts[2]).toEqual({
+      type: 'image_url',
+      image_url: { url: `data:image/png;base64,${b64Two}` },
+    });
+    expect(parts[3]).toEqual({
+      type: 'image_url',
+      image_url: { url: `data:image/jpeg;base64,${b64Three}` },
+    });
+    expect(draft.totalCalories).toBe(610);
+    expect(
+      collector
+        .ofType('status')
+        .some((event) => event.message.includes('Optimising your 3 meal photos')),
+    ).toBe(true);
+  });
+
+  it('uses the OpenRouter vision fallback chain for BYOK photo scans', async () => {
+    const finalJson = JSON.stringify(
+      buildFinalMealJson([ROASTED_CHICKEN_RICE_ITEM], {
+        title: 'Roasted Chicken Rice',
+        uncertaintyPct: 6,
+        reasoning: 'HPB match for one plate.',
+      }),
+    );
+    const fetchMock = jest.fn(
+      async (_url: string, _init?: RequestInit): Promise<Response> => {
+        if (fetchMock.mock.calls.length === 1) {
+          return new Response(
+            JSON.stringify({
+              error: { message: 'This model is currently experiencing high demand.' },
+            }),
+            { status: 503, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return sseResponse(splitString(buildOpenAiTextSse(finalJson, { chunkSize: 41 }), 37));
+      },
+    );
+    const collector = collectEvents();
+
+    const draft = await analyzeMealStream(
+      {
+        imagesBase64: [{ base64: btoa('byok-photo'), mimeType: 'image/jpeg' }],
+        mealType: 'lunch',
+        now: '2026-12-21T12:30:00+08:00',
+      },
+      {
+        mode: 'openrouter_paid',
+        openRouterByokKey: 'sk-or-v1-user',
+        fetchImpl: fetchMock,
+      },
+      { searchSgFoodDb: async () => [HPB_ROASTED_CHICKEN_RICE] },
+      collector.handler,
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const models = fetchMock.mock.calls.map(
+      (call) => (parseRequestBody(call[1]).model as string),
+    );
+    expect(models).toEqual(['google/gemini-3.5-flash-lite', 'google/gemini-2.5-flash']);
+    expect(draft.aiModel).toBe('google/gemini-2.5-flash');
+    expect(draft.totalCalories).toBe(607);
+    expect(
+      collector
+        .ofType('status')
+        .some((event) => event.message === 'Switching to backup AI model...'),
+    ).toBe(true);
   });
 
   it('surfaces proxy quota/rate-limit errors with quotaExceeded and error event', async () => {

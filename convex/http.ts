@@ -161,7 +161,198 @@ const OPENROUTER_MODELS = [
   'deepseek/deepseek-v4.1-flash',
   'google/gemini-3.5-flash-lite',
 ] as const;
+const OPENROUTER_VISION_MODELS = [
+  'google/gemini-3.5-flash-lite',
+  'google/gemini-2.5-flash',
+  'openai/gpt-4o-mini',
+  'deepseek/deepseek-v4.1-flash',
+] as const;
 const OPENROUTER_AUDIO_MODEL = 'google/gemini-3.5-flash-lite';
+/** Maximum image/media parts accepted per /ai/analyze or /ai/chat request. */
+export const MAX_MEDIA_PARTS = 4;
+/** Bound total inline base64 media size (characters) per request. */
+export const MAX_MEDIA_BASE64_CHARS = 6_000_000;
+
+function extractUpstreamErrorDetail(text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (
+        isRecord(parsed) &&
+        parsed.error !== undefined &&
+        parsed.error !== null &&
+        !Array.isArray(parsed.choices) &&
+        !Array.isArray(parsed.candidates)
+      ) {
+        return typeof parsed.error === 'string'
+          ? parsed.error
+          : JSON.stringify(parsed.error);
+      }
+    } catch {
+      // Not complete JSON yet.
+    }
+  }
+  for (const line of text.split(/\r?\n/)) {
+    const trimmedLine = line.trim();
+    if (!trimmedLine.startsWith('data:')) continue;
+    const data = trimmedLine.slice(5).trim();
+    if (!data || data === '[DONE]') continue;
+    try {
+      const parsed: unknown = JSON.parse(data);
+      if (
+        isRecord(parsed) &&
+        parsed.error !== undefined &&
+        parsed.error !== null &&
+        !Array.isArray(parsed.choices) &&
+        !Array.isArray(parsed.candidates)
+      ) {
+        return typeof parsed.error === 'string'
+          ? parsed.error
+          : JSON.stringify(parsed.error);
+      }
+    } catch {
+      // Partial JSON chunk; keep reading.
+    }
+  }
+  return null;
+}
+
+/**
+ * Peeks the first SSE data event of a streaming upstream response so an
+ * immediate error chunk (e.g. "high demand") can trigger a clean fallback
+ * before any tokens reach the client. The peeked bytes are replayed intact.
+ */
+async function peekStreamingResponse(
+  response: Response,
+): Promise<{ response: Response; errorDetail?: string }> {
+  if (!response.body) return { response };
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const chunks: Uint8Array[] = [];
+  let text = '';
+  let finished = false;
+  try {
+    while (chunks.length < 4 && text.length < 8192) {
+      const { value, done } = await reader.read();
+      if (done) {
+        finished = true;
+        break;
+      }
+      if (!value) continue;
+      chunks.push(value);
+      text += decoder.decode(value, { stream: true });
+      const errorDetail = extractUpstreamErrorDetail(text);
+      if (errorDetail) {
+        try {
+          await reader.cancel();
+        } catch {
+          // Ignore cancel failures.
+        }
+        return { response: new Response(null, { status: 200 }), errorDetail };
+      }
+      if (/(?:^|\n)\s*data:\s*(?:\{|\[DONE\])[^\n]*\n/.test(text)) break;
+    }
+  } catch {
+    // Fall through and replay whatever we read.
+  }
+
+  if (finished && chunks.length === 0) {
+    return { response };
+  }
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk);
+      if (finished) {
+        controller.close();
+        return;
+      }
+      const pump = (): void => {
+        reader
+          .read()
+          .then(({ value, done }) => {
+            if (done) {
+              controller.close();
+              return;
+            }
+            if (value) controller.enqueue(value);
+            pump();
+          })
+          .catch((error) => controller.error(error));
+      };
+      pump();
+    },
+    cancel(reason) {
+      return reader.cancel(reason).catch(() => {});
+    },
+  });
+
+  return {
+    response: new Response(stream as unknown as BodyInit, {
+      status: response.status,
+      headers: response.headers,
+    }),
+  };
+}
+
+function countRequestMedia(messages: Array<Record<string, unknown>>): {
+  parts: number;
+  base64Chars: number;
+} {
+  let parts = 0;
+  let base64Chars = 0;
+  for (const message of messages) {
+    const content = message.content;
+    if (!Array.isArray(content)) continue;
+    for (const part of content) {
+      if (!isRecord(part)) continue;
+      const type = typeof part.type === 'string' ? part.type.toLowerCase() : '';
+      const isImage =
+        type.includes('image') ||
+        Boolean(part.image_url) ||
+        Boolean(part.inline_data) ||
+        Boolean(part.inlineData);
+      const isAudio =
+        type === 'input_audio' || type.includes('audio') || Boolean(part.input_audio);
+      if (!isImage && !isAudio) continue;
+      if (isImage) parts += 1;
+      const candidates: unknown[] = [
+        isRecord(part.image_url) ? part.image_url.url : part.image_url,
+        isRecord(part.inline_data) ? part.inline_data.data : undefined,
+        isRecord(part.inlineData) ? part.inlineData.data : undefined,
+        isRecord(part.input_audio) ? part.input_audio.data : undefined,
+        typeof part.data === 'string' ? part.data : undefined,
+      ];
+      for (const value of candidates) {
+        if (typeof value === 'string') base64Chars += value.length;
+      }
+    }
+  }
+  return { parts, base64Chars };
+}
+
+function validateMediaPayload(
+  messages: Array<Record<string, unknown>>,
+): { ok: true } | { ok: false; status: number; error: string } {
+  const media = countRequestMedia(messages);
+  if (media.parts > MAX_MEDIA_PARTS) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Too many images (max ${MAX_MEDIA_PARTS} per request)`,
+    };
+  }
+  if (media.base64Chars > MAX_MEDIA_BASE64_CHARS) {
+    return {
+      ok: false,
+      status: 413,
+      error: 'Image payload too large',
+    };
+  }
+  return { ok: true };
+}
 
 interface UpstreamAttemptConfig {
   url: string;
@@ -193,7 +384,13 @@ async function attemptUpstream({
     });
     if (response.ok) {
       if (request.stream) {
-        return { response, provider, model };
+        const peek = await peekStreamingResponse(response);
+        if (peek.errorDetail) {
+          const detail = redactUpstreamText(peek.errorDetail);
+          failures.push(`${provider} stream error: ${detail.slice(0, 160)}`);
+          return null;
+        }
+        return { response: peek.response, provider, model };
       }
       // Some upstreams return HTTP 200 with `{ error: ... }` in JSON; treat that
       // as a failure so we can fall back to the next allowlisted model/provider.
@@ -260,8 +457,9 @@ export async function callUpstreamLlm(
   let attempted = false;
 
   const hasAudio = messagesHaveAudio(request.messages);
-  const hasVisionOrAudio =
-    request.hasVision === true || hasAudio || messagesHaveVision(request.messages);
+  const hasVision =
+    request.hasVision === true || messagesHaveVision(request.messages);
+  const hasVisionOrAudio = hasVision || hasAudio;
 
   if (!hasVisionOrAudio && openCodeKey) {
     attempted = true;
@@ -289,7 +487,11 @@ export async function callUpstreamLlm(
   if (openRouterKey) {
     attempted = true;
     const models = dedupeStrings(
-      hasAudio ? [OPENROUTER_AUDIO_MODEL] : [...OPENROUTER_MODELS],
+      hasVision
+        ? [...OPENROUTER_VISION_MODELS]
+        : hasAudio
+          ? [OPENROUTER_AUDIO_MODEL]
+          : [...OPENROUTER_MODELS],
     );
     for (const model of models) {
       const result = await attemptUpstream({
@@ -1262,6 +1464,10 @@ http.route({
     if (messages.length > 30) {
       return jsonResponse({ error: 'Too many messages (max 30)' }, 400);
     }
+    const mediaCheck = validateMediaPayload(messages);
+    if (!mediaCheck.ok) {
+      return jsonResponse({ error: mediaCheck.error }, mediaCheck.status);
+    }
 
     const budget = await ctx.runMutation(internal.core.consumeBudgetAndRateLimit, {
       userKey: auth.userKey,
@@ -1380,6 +1586,10 @@ http.route({
     if (messages.length > 30) {
       return jsonResponse({ error: 'Too many messages (max 30)' }, 400);
     }
+    const mediaCheck = validateMediaPayload(messages);
+    if (!mediaCheck.ok) {
+      return jsonResponse({ error: mediaCheck.error }, mediaCheck.status);
+    }
 
     const budget = await ctx.runMutation(internal.core.consumeBudgetAndRateLimit, {
       userKey: auth.userKey,
@@ -1408,6 +1618,8 @@ http.route({
     const hasVision =
       body.hasVision === true ||
       Boolean(body.image || body.imageBase64 || body.imageUrl) ||
+      Array.isArray(body.imagesBase64) ||
+      Array.isArray(body.images) ||
       messagesHaveVision(messages);
     const maxTokens = clampRequestMaxTokens(body);
     const temperature = typeof body.temperature === 'number' ? body.temperature : undefined;

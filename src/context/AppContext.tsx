@@ -58,6 +58,8 @@ import {
   getDeepseekApiKey,
   getDeveloperModeEnabled,
   getGeminiApiKey,
+  getMascotAccessory,
+  getMascotStyle,
   getMcpApiToken,
   getOpenRouterApiKey,
   getOpenRouterByokAnalyzerFields,
@@ -69,10 +71,13 @@ import {
   getTrialScansUsed,
   getUserBiometrics,
   getUserTier,
+  removeMascotAccessory,
   removeOpenRouterApiKey,
   setDeepseekApiKey,
   setDeveloperModeEnabled,
   setGeminiApiKey,
+  setMascotAccessory,
+  setMascotStyle as persistMascotStyle,
   setMcpApiToken,
   setOpenRouterApiKey,
   setOpenRouterMonthlyScanCap,
@@ -86,6 +91,11 @@ import {
   type SubscriptionPlan,
   type UserTier,
 } from '../services/secureKeys';
+import {
+  isMascotUpgradeId,
+  resolveMascotStyleFromSex,
+  type MascotUpgradeId,
+} from '../components/KakiMascot';
 import { computeStrictDaySummary } from '../services/workoutEngine';
 import type {
   AiProviderMode,
@@ -93,6 +103,7 @@ import type {
   DailySummary,
   Habit,
   HabitLog,
+  MascotStyle,
   MealItem,
   MealLog,
   MealType,
@@ -165,6 +176,11 @@ export interface AppContextValue {
   ensureAndSyncCloudSession: () => Promise<string | null>;
   refreshCloudUsage: () => Promise<CloudUsage | null>;
   syncMealToCloudMcp: (meal: MealLog) => Promise<void>;
+  /* v4.0 3D Otter Mascot customisation */
+  mascotStyle: MascotStyle;
+  setMascotStyle: (style: MascotStyle) => Promise<void>;
+  mascotUpgrade: MascotUpgradeId;
+  setMascotUpgrade: (upgrade: MascotUpgradeId) => Promise<void>;
   /* Adaptive TDEE & Quick Re-Log */
   weightLogs: WeightLogEntry[];
   adaptiveTdee: AdaptiveTdeeEstimate;
@@ -515,6 +531,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // v3.0 Cloud session & allowance state
   const [cloudSessionToken, setCloudSessionTokenState] = useState<string>('');
   const [cloudUsage, setCloudUsage] = useState<CloudUsage | null>(null);
+  // v4.0 Mascot customisation state
+  const [mascotStyleOverride, setMascotStyleOverride] = useState<MascotStyle | null>(null);
+  const [mascotUpgrade, setMascotUpgradeState] = useState<MascotUpgradeId>('none');
 
   const activeDateRef = useRef(selectedDateKey);
   activeDateRef.current = selectedDateKey;
@@ -747,6 +766,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           storedOpenRouterCap,
           openRouterQuota,
           storedCloudSessionToken,
+          storedMascotStyle,
+          storedMascotAccessory,
         ] = await Promise.all([
           getPreferredProvider(),
           getGeminiApiKey(),
@@ -762,6 +783,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           getOpenRouterMonthlyScanCap(),
           getOpenRouterQuotaStatus(),
           getCloudSessionToken(),
+          getMascotStyle(),
+          getMascotAccessory(),
         ]);
 
         if (!cancelled) {
@@ -790,6 +813,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setOpenRouterMonthlyCapState(storedOpenRouterCap);
           setOpenRouterScansUsedState(openRouterQuota.used);
           setCloudSessionTokenState(storedCloudSessionToken ?? '');
+          setMascotStyleOverride(storedMascotStyle ?? storedBiometrics?.mascotStyle ?? null);
+          setMascotUpgradeState(
+            isMascotUpgradeId(storedMascotAccessory)
+              ? storedMascotAccessory
+              : isMascotUpgradeId(storedBiometrics?.mascotAccessory)
+                ? storedBiometrics.mascotAccessory
+                : 'none',
+          );
           setHasOnboarded(storedPreferred !== null);
         }
 
@@ -843,6 +874,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const saveBiometrics = useCallback(async (nextBiometrics: UserBiometrics) => {
     await setUserBiometrics(nextBiometrics);
     setBiometrics(nextBiometrics);
+  }, []);
+
+  const setMascotStyle = useCallback(async (nextStyle: MascotStyle) => {
+    setMascotStyleOverride(nextStyle);
+    try {
+      await persistMascotStyle(nextStyle);
+    } catch {
+      // Keep local state even if secure storage is temporarily unavailable
+    }
+  }, []);
+
+  const setMascotUpgrade = useCallback(async (nextUpgrade: MascotUpgradeId) => {
+    setMascotUpgradeState(nextUpgrade);
+    try {
+      if (nextUpgrade === 'none') {
+        await removeMascotAccessory();
+      } else {
+        await setMascotAccessory(nextUpgrade);
+      }
+    } catch {
+      // Keep local state even if secure storage is temporarily unavailable
+    }
   }, []);
 
   const saveWorkout = useCallback(
@@ -1270,6 +1323,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setOpenRouterAnalyzerFields(null);
     setCloudSessionTokenState('');
     setCloudUsage(null);
+    setMascotStyleOverride(null);
+    setMascotUpgradeState('none');
     setWorkoutsToday([]);
     setRecentWorkouts([]);
     setTotalWorkoutXp(0);
@@ -1406,6 +1461,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await saveGoals({ ...goals, caloriesKcal: Math.round(target) });
   }, [adaptiveTdee.suggestedDailyKcal, goals, saveGoals]);
 
+  const mascotStyle = useMemo<MascotStyle>(
+    () => mascotStyleOverride ?? resolveMascotStyleFromSex(biometrics?.sex),
+    [biometrics?.sex, mascotStyleOverride],
+  );
+
   const value = useMemo<AppContextValue>(
     () => ({
       repo: ensureRepo(),
@@ -1449,6 +1509,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ensureAndSyncCloudSession,
       refreshCloudUsage,
       syncMealToCloudMcp,
+      mascotStyle,
+      setMascotStyle,
+      mascotUpgrade,
+      setMascotUpgrade,
       weightLogs,
       adaptiveTdee,
       logWeight,
@@ -1512,6 +1576,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ensureAndSyncCloudSession,
       refreshCloudUsage,
       syncMealToCloudMcp,
+      mascotStyle,
+      setMascotStyle,
+      mascotUpgrade,
+      setMascotUpgrade,
       weightLogs,
       adaptiveTdee,
       logWeight,

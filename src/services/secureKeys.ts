@@ -6,7 +6,7 @@
  * available, then an in-memory map so the app never crashes on import.
  */
 
-import type { UserBiometrics } from '../types';
+import type { MascotStyle, UserBiometrics } from '../types';
 
 export type SecureKey =
   | 'gemini_api_key'
@@ -29,7 +29,9 @@ export type SecureKey =
   | 'cloud_device_id'
   | 'sound_effects_enabled'
   | 'trial_started_at'
-  | 'onboarding_plan_json';
+  | 'onboarding_plan_json'
+  | 'mascot_style'
+  | 'mascot_accessory';
 
 export type UserTier = 'byok_free' | 'paid_pro';
 
@@ -70,6 +72,8 @@ export const SECURE_KEYS: readonly SecureKey[] = [
   'sound_effects_enabled',
   'trial_started_at',
   'onboarding_plan_json',
+  'mascot_style',
+  'mascot_accessory',
 ] as const;
 
 const memoryFallback = new Map<string, string>();
@@ -423,6 +427,37 @@ export async function setOnboardingPlanJson(json: string): Promise<void> {
 
 export async function removeOnboardingPlanJson(): Promise<void> {
   await removeSecureItem('onboarding_plan_json');
+}
+
+/* ------------------------ v4.0 Mascot customisation ----------------------- */
+
+const MASCOT_STYLES: readonly MascotStyle[] = ['male', 'female', 'majestic'] as const;
+
+export async function getMascotStyle(): Promise<MascotStyle | null> {
+  const stored = await getSecureItem('mascot_style');
+  const trimmed = stored?.trim() ?? '';
+  return (MASCOT_STYLES as readonly string[]).includes(trimmed)
+    ? (trimmed as MascotStyle)
+    : null;
+}
+
+export async function setMascotStyle(style: MascotStyle): Promise<void> {
+  if (!(MASCOT_STYLES as readonly string[]).includes(style)) return;
+  await setSecureItem('mascot_style', style);
+}
+
+export async function getMascotAccessory(): Promise<string | null> {
+  const stored = await getSecureItem('mascot_accessory');
+  const trimmed = stored?.trim() ?? '';
+  return trimmed ? trimmed : null;
+}
+
+export async function setMascotAccessory(accessory: string): Promise<void> {
+  await setSecureItem('mascot_accessory', accessory.trim());
+}
+
+export async function removeMascotAccessory(): Promise<void> {
+  await removeSecureItem('mascot_accessory');
 }
 
 /* ------------------- v2.0 developer BYOK (OpenRouter) --------------------- */

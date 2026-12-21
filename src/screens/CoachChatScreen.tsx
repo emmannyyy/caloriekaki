@@ -4,6 +4,7 @@ import {
   Alert,
   Animated,
   Easing,
+  Image,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
@@ -15,9 +16,11 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   BrainIcon,
+  CameraIcon,
   CheckIcon,
   MicIcon,
   PlusIcon,
@@ -33,7 +36,9 @@ import {
   type CoachLogMealInput,
   type CoachLogWorkoutInput,
   type CoachMode,
+  type SendCoachMessageParams,
 } from '../ai/coachChat';
+import { prepareMealImage } from '../ai/imagePrep';
 import {
   clearCoachHistory,
   createEmptyCoachMemory,
@@ -82,6 +87,32 @@ const QUICK_PROMPTS: readonly string[] = [
   'High-protein hawker dinner ideas',
   'Quick 20-min workout for today',
 ];
+
+const MAX_COACH_PHOTOS = 3;
+
+interface StagedCoachPhoto {
+  id: string;
+  uri: string;
+  base64: string;
+  mimeType: string;
+}
+
+type ExtendedCoachMessage = CoachMessage & {
+  photoUris?: string[];
+};
+
+type ExtendedSendCoachMessageParams = SendCoachMessageParams & {
+  imagesBase64?: Array<{ base64: string; mimeType: string }>;
+};
+
+function guessImageMimeType(uri: string, explicit?: string | null): string {
+  if (explicit && explicit.startsWith('image/')) return explicit;
+  const lower = uri.toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.heic') || lower.endsWith('.heif')) return 'image/heic';
+  return 'image/jpeg';
+}
 
 const MEMORY_CATEGORIES: ReadonlyArray<{
   key: CoachMemoryCategory;
@@ -639,6 +670,8 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
     saveWorkout,
     saveGoals,
     toggleHabit,
+    mascotStyle,
+    mascotUpgrade,
   } = useApp();
 
   const [memory, setMemory] = useState<CoachMemoryState>(() =>
@@ -648,6 +681,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
   const [memorySheetOpen, setMemorySheetOpen] = useState(false);
 
   const [inputText, setInputText] = useState('');
+  const [stagedPhotos, setStagedPhotos] = useState<StagedCoachPhoto[]>([]);
   const [isSending, setIsSending] = useState(false);
   const [spendWarning, setSpendWarning] = useState<string | null>(null);
   const [voiceHint, setVoiceHint] = useState<string | null>(null);
@@ -837,23 +871,34 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       audioBase64?: string;
       audioMimeType?: string;
       isVoice?: boolean;
+      photos?: StagedCoachPhoto[];
     }) => {
       const trimmedText = (options.text ?? '').trim();
+      const photosToSend = options.photos ?? stagedPhotos;
       const hasAudio = Boolean(options.audioBase64);
-      if ((!trimmedText && !hasAudio) || isSending) return;
+      const hasPhotos = photosToSend.length > 0;
+      if ((!trimmedText && !hasAudio && !hasPhotos) || isSending) return;
 
       playTap();
       setVoiceHint(null);
       setIsSending(true);
 
       const now = new Date();
-      const displayText = trimmedText || (options.isVoice ? 'Voice note' : '');
-      const optimisticUserMessage: CoachMessage = {
+      const attachedPhotoUris = photosToSend.map((p) => p.uri);
+      const displayText =
+        trimmedText ||
+        (options.isVoice
+          ? 'Voice note'
+          : photosToSend.length > 1
+            ? 'Log these meals'
+            : 'Log this meal');
+      const optimisticUserMessage: ExtendedCoachMessage = {
         id: `temp_u_${Date.now().toString(36)}`,
         role: 'user',
         content: displayText,
         createdAt: now.toISOString(),
         ...(options.isVoice ? { isVoice: true } : {}),
+        ...(hasPhotos ? { photoUris: attachedPhotoUris } : {}),
       };
 
       const baseMemory = memory;
@@ -862,6 +907,9 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         messages: [...prev.messages, optimisticUserMessage],
       }));
       setInputText('');
+      if (hasPhotos) {
+        setStagedPhotos([]);
+      }
       scrollToBottom(true);
 
       const prevCalories = todaySummary.totalCalories;
@@ -871,11 +919,19 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       const mode = resolveCoachMode(Boolean(options.isVoice));
 
       try {
-        const result = await sendCoachMessage({
-          text: trimmedText || undefined,
+        const sendParams: ExtendedSendCoachMessageParams = {
+          text: trimmedText || (hasPhotos ? displayText : undefined),
           audioBase64: options.audioBase64,
           audioMimeType: options.audioMimeType,
           isVoice: options.isVoice,
+          ...(hasPhotos
+            ? {
+                imagesBase64: photosToSend.map((p) => ({
+                  base64: p.base64,
+                  mimeType: p.mimeType,
+                })),
+              }
+            : {}),
           mode,
           siteUrl: DEFAULT_CONVEX_SITE_URL,
           cloudSessionToken: cloudSessionToken || undefined,
@@ -961,6 +1017,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
                 dateKey,
                 mealType: input.mealType,
                 title: input.title,
+                photoUri: attachedPhotoUris[0],
                 notes: input.notes,
                 totalCalories,
                 totalProteinG,
@@ -1067,9 +1124,33 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
               return nextGoals;
             },
           },
+        };
+
+        const result = await sendCoachMessage(sendParams);
+
+        // Preserve photo thumbnails on the just-sent user message even if coachMemory strips unknown fields
+        const mergedMessages = result.updatedMemory.messages.map((msg, idx, arr) => {
+          const prevEntry = baseMemory.messages.find((p) => p.id === msg.id) as
+            | ExtendedCoachMessage
+            | undefined;
+          if (prevEntry?.photoUris && !(msg as ExtendedCoachMessage).photoUris) {
+            return { ...msg, photoUris: prevEntry.photoUris } as ExtendedCoachMessage;
+          }
+          if (
+            hasPhotos &&
+            msg.role === 'user' &&
+            idx >= arr.length - 2 &&
+            !(msg as ExtendedCoachMessage).photoUris
+          ) {
+            return { ...msg, photoUris: attachedPhotoUris } as ExtendedCoachMessage;
+          }
+          return msg;
         });
 
-        setMemory(result.updatedMemory);
+        setMemory({
+          ...result.updatedMemory,
+          messages: mergedMessages,
+        });
 
         if (result.spendWarning) {
           setSpendWarning(formatFriendlyWarning(result.spendWarning));
@@ -1126,6 +1207,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       saveWorkout,
       scrollToBottom,
       selectedDateKey,
+      stagedPhotos,
       todaySummary.totalCalories,
       todaySummary.totalProteinG,
       toggleHabit,
@@ -1305,7 +1387,149 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
     setSpendWarning(null);
   }, []);
 
-  const canSendText = inputText.trim().length > 0 && !isSending;
+  const handleRemoveStagedPhoto = useCallback((id: string) => {
+    playTap();
+    setStagedPhotos((prev) => prev.filter((p) => p.id !== id));
+  }, []);
+
+  const handleAttachFromCamera = useCallback(async () => {
+    if (stagedPhotos.length >= MAX_COACH_PHOTOS) {
+      Alert.alert(
+        'Maximum 3 photos',
+        'Remove a photo first to attach another one.',
+      );
+      return;
+    }
+    try {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        setVoiceHint('Allow camera access in Settings to snap a meal photo.');
+        return;
+      }
+      const res = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
+        quality: 0.7,
+        base64: true,
+        allowsEditing: false,
+      });
+      if (!res.canceled && res.assets[0]?.uri) {
+        const asset = res.assets[0];
+        let finalBase64 = asset.base64 ?? '';
+        let finalMime = guessImageMimeType(asset.uri, asset.mimeType);
+        try {
+          const prepped = await prepareMealImage(asset.uri);
+          if (prepped?.base64) {
+            finalBase64 = prepped.base64;
+            finalMime = prepped.mimeType || 'image/jpeg';
+          }
+        } catch {
+          // Fall back to picker base64 if image manipulation is unavailable.
+        }
+        if (!finalBase64) {
+          setVoiceHint("Couldn't read that photo — please try again.");
+          return;
+        }
+        const entry: StagedCoachPhoto = {
+          id: `cp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          uri: asset.uri,
+          base64: finalBase64,
+          mimeType: finalMime,
+        };
+        setVoiceHint(null);
+        setStagedPhotos((prev) => [...prev, entry].slice(0, MAX_COACH_PHOTOS));
+      }
+    } catch {
+      setVoiceHint(
+        'Camera is unavailable on this device — pick a photo from your library instead.',
+      );
+    }
+  }, [stagedPhotos.length]);
+
+  const handleAttachFromLibrary = useCallback(async () => {
+    const remaining = Math.max(1, MAX_COACH_PHOTOS - stagedPhotos.length);
+    if (stagedPhotos.length >= MAX_COACH_PHOTOS) {
+      Alert.alert(
+        'Maximum 3 photos',
+        'Remove a photo first to attach another one.',
+      );
+      return;
+    }
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        setVoiceHint('Allow photo library access in Settings to attach meal photos.');
+        return;
+      }
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.7,
+        base64: true,
+        allowsMultipleSelection: true,
+        selectionLimit: remaining,
+        allowsEditing: false,
+      });
+      if (!res.canceled && res.assets.length > 0) {
+        const additions: StagedCoachPhoto[] = [];
+        for (const asset of res.assets) {
+          if (!asset.uri) continue;
+          let finalBase64 = asset.base64 ?? '';
+          let finalMime = guessImageMimeType(asset.uri, asset.mimeType);
+          try {
+            const prepped = await prepareMealImage(asset.uri);
+            if (prepped?.base64) {
+              finalBase64 = prepped.base64;
+              finalMime = prepped.mimeType || 'image/jpeg';
+            }
+          } catch {
+            // Fall back to picker base64.
+          }
+          if (finalBase64) {
+            additions.push({
+              id: `cp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+              uri: asset.uri,
+              base64: finalBase64,
+              mimeType: finalMime,
+            });
+          }
+        }
+        if (additions.length === 0) {
+          setVoiceHint("Couldn't read the selected photo — please try again.");
+          return;
+        }
+        setVoiceHint(null);
+        setStagedPhotos((prev) => {
+          const existing = new Set(prev.map((p) => p.uri));
+          const deduped = additions.filter((a) => !existing.has(a.uri));
+          return [...prev, ...deduped].slice(0, MAX_COACH_PHOTOS);
+        });
+      }
+    } catch {
+      setVoiceHint("Couldn't open your photo library — please try again.");
+    }
+  }, [stagedPhotos.length]);
+
+  const handlePressAttachPhoto = useCallback(() => {
+    if (isSending) return;
+    playTap();
+    if (stagedPhotos.length >= MAX_COACH_PHOTOS) {
+      Alert.alert(
+        'Maximum 3 photos',
+        'Remove a photo above to attach another meal photo.',
+      );
+      return;
+    }
+    Alert.alert(
+      'Attach Meal Photo',
+      'Snap your meal or pick up to 3 photos for Kaki to log directly.',
+      [
+        { text: 'Take Photo', onPress: () => void handleAttachFromCamera() },
+        { text: 'Photo Library', onPress: () => void handleAttachFromLibrary() },
+        { text: 'Cancel', style: 'cancel' },
+      ],
+    );
+  }, [handleAttachFromCamera, handleAttachFromLibrary, isSending, stagedPhotos.length]);
+
+  const canSend = (inputText.trim().length > 0 || stagedPhotos.length > 0) && !isSending;
   const bottomBarPadding = keyboardOpen ? 8 : Math.max(insets.bottom, 10) + 76;
 
   return (
@@ -1320,6 +1544,8 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
           <View style={styles.mascotWrap}>
             <KakiMascot
               streakDays={streakDays}
+              style={mascotStyle}
+              upgrade={mascotUpgrade}
               mood={isSending ? 'cheering' : 'happy'}
               size={42}
             />
@@ -1414,7 +1640,13 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         ) : memory.messages.length === 0 ? (
           <View style={styles.emptyState}>
             <View style={styles.emptyMascotHalo}>
-              <KakiMascot streakDays={streakDays} mood="happy" size={88} />
+              <KakiMascot
+                streakDays={streakDays}
+                style={mascotStyle}
+                upgrade={mascotUpgrade}
+                mood="happy"
+                size={88}
+              />
             </View>
             <Text style={styles.emptyTitle}>I’m Kaki, your coach</Text>
             <Text style={styles.emptySubtitle}>
@@ -1446,16 +1678,40 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
           memory.messages.map((msg) => {
             const isUser = msg.role === 'user';
             if (isUser) {
+              const msgPhotos = (msg as ExtendedCoachMessage).photoUris;
+              const hasMsgPhotos = Boolean(msgPhotos && msgPhotos.length > 0);
               return (
                 <View key={msg.id} style={styles.userRow}>
-                  <View style={styles.userBubble}>
+                  <View style={[styles.userBubble, hasMsgPhotos && styles.userBubbleWithPhotos]}>
+                    {hasMsgPhotos && msgPhotos ? (
+                      <View style={styles.userPhotosWrap}>
+                        {msgPhotos.length === 1 ? (
+                          <Image
+                            source={{ uri: msgPhotos[0] }}
+                            style={styles.userPhotoSingle}
+                            resizeMode="cover"
+                          />
+                        ) : (
+                          msgPhotos.map((uri, idx) => (
+                            <Image
+                              key={`${msg.id}-photo-${idx}`}
+                              source={{ uri }}
+                              style={styles.userPhotoThumb}
+                              resizeMode="cover"
+                            />
+                          ))
+                        )}
+                      </View>
+                    ) : null}
                     {msg.isVoice ? (
                       <View style={styles.voiceBadgeRow}>
                         <MicIcon size={12} color="#FDE6DC" strokeWidth={2} />
                         <Text style={styles.voiceBadgeText}>Voice</Text>
                       </View>
                     ) : null}
-                    <Text style={styles.userText}>{msg.content}</Text>
+                    {msg.content ? (
+                      <Text style={styles.userText}>{msg.content}</Text>
+                    ) : null}
                   </View>
                 </View>
               );
@@ -1465,7 +1721,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
               <View key={msg.id} style={styles.assistantGroup}>
                 <View style={styles.assistantRow}>
                   <View style={styles.assistantAvatar}>
-                    <KakiMascot streakDays={streakDays} mood="happy" size={26} animated={false} />
+                    <KakiMascot streakDays={streakDays} style={mascotStyle} upgrade={mascotUpgrade} mood="happy" size={26} animated={false} />
                   </View>
                   <View style={styles.assistantCol}>
                     <View style={styles.assistantBubble}>
@@ -1512,7 +1768,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         {isSending ? (
           <View style={styles.assistantRow}>
             <View style={styles.assistantAvatar}>
-              <KakiMascot streakDays={streakDays} mood="cheering" size={26} />
+              <KakiMascot streakDays={streakDays} style={mascotStyle} upgrade={mascotUpgrade} mood="cheering" size={26} />
             </View>
             <View style={styles.thinkingBubble}>
               <ThinkingDots />
@@ -1593,55 +1849,116 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
             </Pressable>
           </View>
         ) : (
-          <View style={styles.composerBar}>
-            <Pressable
-              onPress={() => {
-                void handleToggleVoice();
-              }}
-              disabled={isSending}
-              accessibilityRole="button"
-              accessibilityLabel="Record a voice note for Kaki"
-              style={({ pressed }) => [
-                styles.micBtn,
-                isSending && { opacity: 0.5 },
-                pressed && styles.btnPressed,
-              ]}
-            >
-              <MicIcon size={19} color={colors.primaryDark} strokeWidth={2} />
-            </Pressable>
+          <View style={styles.composerInner}>
+            {stagedPhotos.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.stagedPhotosWrap}
+                keyboardShouldPersistTaps="handled"
+              >
+                {stagedPhotos.map((photo, idx) => (
+                  <View key={photo.id} style={styles.stagedPhotoCard}>
+                    <Image
+                      source={{ uri: photo.uri }}
+                      style={styles.stagedPhotoImg}
+                      resizeMode="cover"
+                    />
+                    <Pressable
+                      onPress={() => handleRemoveStagedPhoto(photo.id)}
+                      hitSlop={6}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove attached photo ${idx + 1}`}
+                      style={({ pressed }) => [
+                        styles.stagedPhotoRemoveBtn,
+                        pressed && { opacity: 0.78 },
+                      ]}
+                    >
+                      <XIcon size={11} color="#FFFFFF" strokeWidth={2.8} />
+                    </Pressable>
+                  </View>
+                ))}
+              </ScrollView>
+            ) : null}
 
-            <TextInput
-              value={inputText}
-              onChangeText={setInputText}
-              placeholder="Tell Kaki what you ate or trained..."
-              placeholderTextColor={colors.inkMuted}
-              multiline
-              maxLength={1000}
-              style={styles.textInput}
-              returnKeyType="send"
-              blurOnSubmit
-              onSubmitEditing={() => {
-                if (canSendText) {
-                  void handleSend({ text: inputText });
+            <View style={styles.composerBar}>
+              <Pressable
+                onPress={handlePressAttachPhoto}
+                disabled={isSending}
+                accessibilityRole="button"
+                accessibilityLabel="Attach meal photo"
+                style={({ pressed }) => [
+                  styles.photoBtn,
+                  stagedPhotos.length >= MAX_COACH_PHOTOS && styles.photoBtnFull,
+                  isSending && { opacity: 0.5 },
+                  pressed && styles.btnPressed,
+                ]}
+              >
+                <CameraIcon
+                  size={19}
+                  color={stagedPhotos.length > 0 ? colors.primaryDark : colors.inkSecondary}
+                  strokeWidth={2}
+                />
+                {stagedPhotos.length > 0 ? (
+                  <View style={styles.photoBtnBadge}>
+                    <Text style={styles.photoBtnBadgeText}>{stagedPhotos.length}</Text>
+                  </View>
+                ) : null}
+              </Pressable>
+
+              <Pressable
+                onPress={() => {
+                  void handleToggleVoice();
+                }}
+                disabled={isSending}
+                accessibilityRole="button"
+                accessibilityLabel="Record a voice note for Kaki"
+                style={({ pressed }) => [
+                  styles.micBtn,
+                  isSending && { opacity: 0.5 },
+                  pressed && styles.btnPressed,
+                ]}
+              >
+                <MicIcon size={19} color={colors.primaryDark} strokeWidth={2} />
+              </Pressable>
+
+              <TextInput
+                value={inputText}
+                onChangeText={setInputText}
+                placeholder={
+                  stagedPhotos.length > 0
+                    ? 'Add a note (optional)...'
+                    : 'Tell Kaki what you ate or trained...'
                 }
-              }}
-            />
+                placeholderTextColor={colors.inkMuted}
+                multiline
+                maxLength={1000}
+                style={styles.textInput}
+                returnKeyType="send"
+                blurOnSubmit
+                onSubmitEditing={() => {
+                  if (canSend) {
+                    void handleSend({ text: inputText, photos: stagedPhotos });
+                  }
+                }}
+              />
 
-            <Pressable
-              onPress={() => {
-                void handleSend({ text: inputText });
-              }}
-              disabled={!canSendText}
-              accessibilityRole="button"
-              accessibilityLabel="Send message to Kaki"
-              style={({ pressed }) => [
-                styles.sendBtn,
-                !canSendText && styles.sendBtnDisabled,
-                pressed && canSendText && styles.sendBtnPressed,
-              ]}
-            >
-              <SendIcon size={17} color="#FFFFFF" strokeWidth={2.2} />
-            </Pressable>
+              <Pressable
+                onPress={() => {
+                  void handleSend({ text: inputText, photos: stagedPhotos });
+                }}
+                disabled={!canSend}
+                accessibilityRole="button"
+                accessibilityLabel="Send message to Kaki"
+                style={({ pressed }) => [
+                  styles.sendBtn,
+                  !canSend && styles.sendBtnDisabled,
+                  pressed && canSend && styles.sendBtnPressed,
+                ]}
+              >
+                <SendIcon size={17} color="#FFFFFF" strokeWidth={2.2} />
+              </Pressable>
+            </View>
           </View>
         )}
       </View>
@@ -1819,11 +2136,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm,
   },
   emptyMascotHalo: {
-    width: 112,
-    height: 112,
-    borderRadius: 56,
+    width: 104,
+    height: 104,
+    borderRadius: 28,
     backgroundColor: colors.surfaceWarm,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: colors.primaryBorder,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1884,6 +2201,27 @@ const styles = StyleSheet.create({
     borderRadius: radii.lg,
     borderBottomRightRadius: 6,
     gap: 3,
+  },
+  userBubbleWithPhotos: {
+    padding: 8,
+    gap: 6,
+  },
+  userPhotosWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  userPhotoSingle: {
+    width: 196,
+    height: 142,
+    borderRadius: radii.md,
+    backgroundColor: '#2A2825',
+  },
+  userPhotoThumb: {
+    width: 78,
+    height: 78,
+    borderRadius: radii.sm,
+    backgroundColor: '#2A2825',
   },
   voiceBadgeRow: {
     flexDirection: 'row',
@@ -2021,6 +2359,43 @@ const styles = StyleSheet.create({
     paddingTop: spacing.xs,
     backgroundColor: colors.background,
   },
+  composerInner: {
+    gap: spacing.xs + 2,
+  },
+  stagedPhotosWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: 4,
+    paddingTop: 2,
+  },
+  stagedPhotoCard: {
+    width: 56,
+    height: 56,
+    borderRadius: radii.md,
+    position: 'relative',
+    backgroundColor: colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+  },
+  stagedPhotoImg: {
+    width: '100%',
+    height: '100%',
+    borderRadius: radii.md - 1,
+  },
+  stagedPhotoRemoveBtn: {
+    position: 'absolute',
+    top: -6,
+    right: -6,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: colors.ink,
+    borderWidth: 1.5,
+    borderColor: colors.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   composerBar: {
     flexDirection: 'row',
     alignItems: 'flex-end',
@@ -2032,6 +2407,41 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xs + 2,
     paddingVertical: 6,
     ...shadows.card,
+  },
+  photoBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  photoBtnFull: {
+    borderColor: colors.primaryBorder,
+    backgroundColor: colors.primarySoft,
+  },
+  photoBtnBadge: {
+    position: 'absolute',
+    top: -3,
+    right: -3,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: colors.primary,
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: colors.surface,
+  },
+  photoBtnBadgeText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: colors.inkInverse,
+    ...tabularNums,
   },
   micBtn: {
     width: 38,

@@ -57,7 +57,10 @@ export interface MealLog {
   dateKey: string; // YYYY-MM-DD (SGT)
   mealType: MealType;
   title: string;
+  /** Primary cover photo (kept for backwards compatibility). */
   photoUri?: string;
+  /** All photos attached to this meal (up to 4), with photoUri as the cover. */
+  photoUris?: string[];
   notes?: string;
   totalCalories: number;
   totalProteinG: number;
@@ -131,7 +134,13 @@ export interface DailySummary {
 }
 
 export type StreamEvent =
-  | { type: 'status'; message: string }
+  | {
+      type: 'status';
+      message: string;
+      detectedItem?: string;
+      progressPct?: number;
+      imageUris?: string[];
+    }
   | { type: 'token'; text: string }
   | { type: 'tool_call'; name: string; args: Record<string, unknown> }
   | { type: 'tool_result'; name: string; summary: string }
@@ -170,6 +179,8 @@ export interface ExportBundle {
 
 export type BiologicalSex = 'male' | 'female' | 'unspecified';
 
+export type MascotStyle = 'male' | 'female' | 'majestic';
+
 export type ActivityLevel =
   | 'sedentary'
   | 'light'
@@ -206,6 +217,10 @@ export interface UserBiometrics {
   tdeeKcal: number;
   projectedWeeks?: number;
   projectedDate?: string;
+  /** Chosen Kaki mascot style. */
+  mascotStyle?: MascotStyle;
+  /** Chosen Kaki mascot accessory id/label. */
+  mascotAccessory?: string;
 }
 
 export type EquipmentType =

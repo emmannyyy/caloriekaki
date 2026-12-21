@@ -312,6 +312,10 @@ export function TodayScreen({
     todayCaloriesBurned,
     strictDay,
     streakDays,
+    mascotStyle,
+    setMascotStyle,
+    mascotUpgrade,
+    setMascotUpgrade,
     biometrics,
     weightLogs,
     adaptiveTdee,
@@ -748,6 +752,8 @@ export function TodayScreen({
         {/* Kaki Mascot Companion Card */}
         <MascotBannerCard
           streakDays={streakDays}
+          style={mascotStyle}
+          upgrade={mascotUpgrade}
           mood={mascotState.mood}
           speechLine={mascotState.speechLine}
           onPress={() => {
@@ -756,7 +762,8 @@ export function TodayScreen({
           }}
         />
 
-        {/* Sleek Net Energy Strip */}
+        {/* Sleek Net Energy Strip (only shown when workouts burned calories to avoid duplicating Eaten) */}
+        {caloriesBurned > 0 ? (
         <View style={styles.netStrip}>
           <View style={styles.netCell}>
             <Text style={styles.netLabel}>EATEN</Text>
@@ -788,6 +795,7 @@ export function TodayScreen({
             </Text>
           </View>
         </View>
+        ) : null}
 
         {/* Compact 1-Row Quick Actions */}
         <View style={styles.quickRow}>
@@ -1082,7 +1090,13 @@ export function TodayScreen({
 
             {allHabitsDone && (
               <View style={styles.habitsCelebrationRow}>
-                <KakiMascot streakDays={streakDays} mood="cheering" size={28} />
+                <KakiMascot
+                  streakDays={streakDays}
+                  style={mascotStyle}
+                  upgrade={mascotUpgrade}
+                  mood="cheering"
+                  size={28}
+                />
                 <Text style={styles.habitsCelebrationText}>
                   All daily habits done! Kaki is super proud of you today.
                 </Text>
@@ -1299,6 +1313,8 @@ export function TodayScreen({
             <View style={styles.emptyCard}>
               <KakiMascot
                 streakDays={streakDays}
+                style={mascotStyle}
+                upgrade={mascotUpgrade}
                 mood="hungry"
                 size={76}
               />
@@ -1345,6 +1361,16 @@ export function TodayScreen({
       <MascotEvolutionModal
         visible={evolutionOpen}
         streakDays={streakDays}
+        style={mascotStyle}
+        upgrade={mascotUpgrade}
+        onSelectStyle={(next) => {
+          playTap();
+          void setMascotStyle(next);
+        }}
+        onSelectUpgrade={(next) => {
+          playTap();
+          void setMascotUpgrade(next);
+        }}
         onClose={() => {
           playTap();
           setEvolutionOpen(false);

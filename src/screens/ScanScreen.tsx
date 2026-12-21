@@ -86,6 +86,98 @@ const MULTIPLIERS = [0.5, 1, 1.5, 2] as const;
 const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 const SEARCH_DEBOUNCE_MS = 140;
 const GRAM_STEP = 25;
+const MAX_SNAP_PHOTOS = 4;
+const MAX_DETECTED_DISH_PILLS = 8;
+
+const SCAN_STEPS: readonly string[] = [
+  'Spotting items on your plate',
+  'Matching Singapore nutrition',
+  'Calculating calories & macros',
+];
+
+type ExtendedAnalyzeMealInput = Parameters<typeof analyzeMealStream>[0] & {
+  imageUris?: string[];
+};
+
+type ExtendedMealLog = MealLog & {
+  photoUris?: string[];
+};
+
+interface AnalysisRequestInput {
+  text?: string;
+  imageUri?: string;
+  imageUris?: string[];
+  barcode?: string;
+  notes?: string;
+}
+
+const RAW_ERROR_PATTERN =
+  /(openrouter|gemini|deepseek|stream|sse|network|fetch|http|status\s+\d+|5\d\d|4\d\d|timeout|timed out|abort|json|parse|token|syntax|typeerror|referenceerror|stack|exception|proxy|rate limit|quota|overload|busy|unexpected|failed to)/i;
+
+function formatFriendlyScanError(raw: string): { title: string; message: string; isRetryable: boolean } {
+  const cleaned = raw.trim();
+  const isValidation =
+    cleaned.startsWith('Enter a valid') ||
+    cleaned.startsWith('Type a meal description') ||
+    cleaned.includes('was not found in Open Food Facts');
+
+  if (isValidation) {
+    return {
+      title: 'Heads up',
+      message: cleaned,
+      isRetryable: false,
+    };
+  }
+
+  if (!cleaned || RAW_ERROR_PATTERN.test(cleaned) || cleaned.length > 140) {
+    return {
+      title: "Couldn't finish scanning",
+      message: 'AI is busy right now — tap Try Again or log quickly from SG Search.',
+      isRetryable: true,
+    };
+  }
+
+  return {
+    title: "Couldn't finish scanning",
+    message: cleaned,
+    isRetryable: true,
+  };
+}
+
+function toDisplayDishName(raw: string): string | null {
+  let cleaned = raw
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\{[^}]*\}/g, ' ')
+    .replace(/["'`“”‘’]/g, '')
+    .replace(/\b(hpb|chain|off|sg)_[a-z0-9_-]+/gi, ' ')
+    .replace(/[_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!cleaned || cleaned.length < 2) return null;
+  if (/^(search|lookup|get|log|tool|unknown|item|food|meal)$/i.test(cleaned)) return null;
+
+  // Keep concise dish labels
+  if (cleaned.length > 32) {
+    cleaned = cleaned.slice(0, 31).trimEnd() + '…';
+  }
+
+  return cleaned
+    .split(' ')
+    .map((word) => {
+      if (!word) return word;
+      if (word.length <= 2 && word === word.toUpperCase()) return word;
+      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+    })
+    .join(' ');
+}
+
+function extractCleanDishName(args?: Record<string, unknown>): string | null {
+  if (!args || typeof args !== 'object') return null;
+  const candidate = args.query;
+  if (typeof candidate !== 'string') return null;
+  return toDisplayDishName(candidate);
+}
 
 interface HawkerModifier {
   id: string;
@@ -194,13 +286,13 @@ function inferDefaultMealType(): MealType {
 function providerBadgeLabel(mode: string): { label: string; color: string; bg: string } {
   switch (mode) {
     case 'gemini_byok':
-      return { label: 'Gemini Free Key', color: colors.protein, bg: colors.proteinSoft };
+      return { label: 'Gemini AI', color: colors.protein, bg: colors.proteinSoft };
     case 'deepseek_byok':
-      return { label: 'DeepSeek Key', color: colors.fatDark, bg: colors.fatSoft };
+      return { label: 'DeepSeek AI', color: colors.fatDark, bg: colors.fatSoft };
     case 'openrouter_paid':
-      return { label: 'Pro OpenRouter', color: colors.primaryDark, bg: colors.primarySoft };
+      return { label: 'CalorieKaki AI', color: colors.primaryDark, bg: colors.primarySoft };
     default:
-      return { label: 'Offline SG DB', color: colors.carbsDark, bg: colors.carbsSoft };
+      return { label: 'Offline Lookup', color: colors.carbsDark, bg: colors.carbsSoft };
   }
 }
 
@@ -289,7 +381,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
   } = useApp();
 
   const [mode, setMode] = useState<ScanInitialMode>(initialMode);
-  const [photoUri, setPhotoUri] = useState<string | null>(null);
+  const [photoUris, setPhotoUris] = useState<string[]>([]);
   const [photoCaption, setPhotoCaption] = useState('');
   const [mealText, setMealText] = useState('');
   const [barcodeInput, setBarcodeInput] = useState('');
@@ -313,22 +405,43 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
   const [editingGramId, setEditingGramId] = useState<string | null>(null);
   const [editingGramText, setEditingGramText] = useState('');
   const itemBaseRef = useRef<Record<string, MealItem>>({});
+  const lastAnalysisInputRef = useRef<AnalysisRequestInput | null>(null);
 
-  // Streaming state
+  // Clean progress state (zero raw developer logs shown to users)
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [statusMessage, setStatusMessage] = useState('');
-  const [toolChips, setToolChips] = useState<Array<{ name: string; summary: string }>>([]);
-  const [streamTokens, setStreamTokens] = useState('');
-  const [partialDraft, setPartialDraft] = useState<Partial<MealDraft> | null>(null);
+  const [scanProgress, setScanProgress] = useState(0);
+  const [scanStep, setScanStep] = useState<0 | 1 | 2 | 3>(0);
+  const [detectedDishNames, setDetectedDishNames] = useState<string[]>([]);
   const [finalDraft, setFinalDraft] = useState<MealDraft | null>(null);
-  const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [analysisError, setAnalysisError] = useState<{
+    title: string;
+    message: string;
+    isRetryable: boolean;
+  } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [scanThumbHeight, setScanThumbHeight] = useState(140);
 
   // Adding extra item from search while keeping review open
   const [addingToReview, setAddingToReview] = useState(false);
 
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const pulseAnim = useRef(new Animated.Value(1)).current;
+  const progressAnim = useRef(new Animated.Value(0)).current;
+  const sweepAnim = useRef(new Animated.Value(0)).current;
+
+  const setFriendlyError = useCallback((raw: string) => {
+    setAnalysisError(formatFriendlyScanError(raw));
+  }, []);
+
+  const registerDetectedDish = useCallback((rawDish: string | null) => {
+    if (!rawDish) return;
+    setDetectedDishNames((prev) => {
+      if (prev.length >= MAX_DETECTED_DISH_PILLS) return prev;
+      const key = rawDish.toLowerCase();
+      if (prev.some((existing) => existing.toLowerCase() === key)) return prev;
+      return [...prev, rawDish];
+    });
+  }, []);
 
   useEffect(() => {
     if (visible) {
@@ -339,12 +452,11 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     } else {
       // Reset ephemeral draft on dismiss
       setIsAnalyzing(false);
-      setStatusMessage('');
-      setToolChips([]);
-      setStreamTokens('');
-      setPartialDraft(null);
+      setScanProgress(0);
+      setScanStep(0);
+      setDetectedDishNames([]);
       setFinalDraft(null);
-      setPhotoUri(null);
+      setPhotoUris([]);
       setPhotoCaption('');
       setMealText('');
       setBarcodeInput('');
@@ -361,8 +473,10 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       setEditingGramId(null);
       setEditingGramText('');
       itemBaseRef.current = {};
+      lastAnalysisInputRef.current = null;
+      progressAnim.setValue(0);
     }
-  }, [visible, initialMode]);
+  }, [visible, initialMode, progressAnim]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -372,19 +486,39 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
   }, [searchQuery]);
 
   useEffect(() => {
-    if (!isAnalyzing) {
+    const active = isAnalyzing || barcodeBusy;
+    if (!active) {
       pulseAnim.setValue(1);
+      sweepAnim.setValue(0);
       return;
     }
-    const loop = Animated.loop(
+    const pulseLoop = Animated.loop(
       Animated.sequence([
-        Animated.timing(pulseAnim, { toValue: 0.35, duration: 550, useNativeDriver: true }),
-        Animated.timing(pulseAnim, { toValue: 1, duration: 550, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 0.45, duration: 600, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 1, duration: 600, useNativeDriver: true }),
       ]),
     );
-    loop.start();
-    return () => loop.stop();
-  }, [isAnalyzing, pulseAnim]);
+    const sweepLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(sweepAnim, { toValue: 1, duration: 1550, useNativeDriver: true }),
+        Animated.timing(sweepAnim, { toValue: 0, duration: 1550, useNativeDriver: true }),
+      ]),
+    );
+    pulseLoop.start();
+    sweepLoop.start();
+    return () => {
+      pulseLoop.stop();
+      sweepLoop.stop();
+    };
+  }, [isAnalyzing, barcodeBusy, pulseAnim, sweepAnim]);
+
+  useEffect(() => {
+    Animated.timing(progressAnim, {
+      toValue: scanProgress,
+      duration: scanProgress === 0 ? 120 : 420,
+      useNativeDriver: false,
+    }).start();
+  }, [scanProgress, progressAnim]);
 
   const searchResults = useMemo(() => {
     const q = debouncedSearchQuery.trim();
@@ -400,66 +534,92 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
   const providerBadge = providerBadgeLabel(providerConfig.mode);
 
   const runAnalysis = useCallback(
-    async (input: { text?: string; imageUri?: string; barcode?: string; notes?: string }) => {
+    async (input: AnalysisRequestInput) => {
+      lastAnalysisInputRef.current = input;
       setIsAnalyzing(true);
       setAnalysisError(null);
-      setStatusMessage('Preparing SG nutrition lookup…');
-      setToolChips([]);
-      setStreamTokens('');
-      setPartialDraft(null);
+      setDetectedDishNames([]);
       setFinalDraft(null);
       setEditingGramId(null);
+      setScanStep(0);
+      setScanProgress(12);
       itemBaseRef.current = {};
+
+      // Gentle initial ramp so the progress bar feels alive right away
+      const rampTimer = setTimeout(() => {
+        setScanProgress((prev) => (prev < 35 ? 35 : prev));
+        setScanStep((prev) => (prev < 1 ? 1 : prev));
+      }, 650);
+
+      let toolCount = 0;
 
       const handleEvent = (event: StreamEvent) => {
         switch (event.type) {
           case 'status':
-            setStatusMessage(event.message);
+            setScanProgress((prev) => Math.max(prev, 35));
+            setScanStep((prev) => (prev < 1 ? 1 : prev));
             break;
-          case 'tool_call':
-            setToolChips((prev) => {
-              const label = event.name;
-              if (prev.some((c) => c.name === label && c.summary === 'Running…')) return prev;
-              return [...prev.slice(-4), { name: label, summary: 'Running…' }];
-            });
+          case 'tool_call': {
+            toolCount += 1;
+            const cleanName = extractCleanDishName(event.args);
+            registerDetectedDish(cleanName);
+            setScanStep((prev) => (prev < 1 ? 1 : prev));
+            setScanProgress((prev) => Math.max(prev, Math.min(82, 58 + toolCount * 7)));
             break;
+          }
           case 'tool_result':
-            setToolChips((prev) => {
-              const next = [...prev];
-              const idx = next.findIndex((c) => c.name === event.name && c.summary === 'Running…');
-              if (idx >= 0) {
-                next[idx] = { name: event.name, summary: event.summary };
-              } else {
-                next.push({ name: event.name, summary: event.summary });
-              }
-              return next.slice(-5);
-            });
+            setScanStep((prev) => (prev < 1 ? 1 : prev));
+            setScanProgress((prev) => Math.max(prev, 72));
             break;
           case 'token':
-            setStreamTokens((prev) => (prev + event.text).slice(-600));
+            setScanStep((prev) => (prev < 2 ? 2 : prev));
+            setScanProgress((prev) => Math.max(prev, 86));
             break;
           case 'partial_meal':
-            setPartialDraft(event.draft);
+            if (event.draft.items && event.draft.items.length > 0) {
+              for (const item of event.draft.items) {
+                registerDetectedDish(toDisplayDishName(item.name));
+              }
+            }
+            setScanStep(2);
+            setScanProgress((prev) => Math.max(prev, 95));
             break;
           case 'final_meal':
+            setScanStep(3);
+            setScanProgress(100);
             setFinalDraft(recalcDraft(event.draft));
-            setPartialDraft(null);
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
               () => {},
             );
             break;
           case 'error':
-            setAnalysisError(event.message);
+            setFriendlyError(event.message);
             break;
         }
       };
 
+      const normalizedUris =
+        input.imageUris && input.imageUris.length > 0
+          ? input.imageUris.slice(0, MAX_SNAP_PHOTOS)
+          : input.imageUri
+            ? [input.imageUri]
+            : undefined;
+
       try {
+        const analyzePayload: ExtendedAnalyzeMealInput = {
+          text: input.text,
+          barcode: input.barcode,
+          notes: input.notes,
+          mealType: inferDefaultMealType(),
+          ...(normalizedUris && normalizedUris.length > 0
+            ? {
+                imageUri: normalizedUris[0],
+                imageUris: normalizedUris,
+              }
+            : {}),
+        };
         await analyzeMealStream(
-          {
-            ...input,
-            mealType: inferDefaultMealType(),
-          },
+          analyzePayload,
           providerConfig,
           toolDeps,
           handleEvent,
@@ -469,23 +629,35 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
           void refreshCloudUsage();
         }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Could not analyse meal.';
-        setAnalysisError(msg);
+        const msg = err instanceof Error ? err.message : '';
+        setFriendlyError(msg);
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
       } finally {
+        clearTimeout(rampTimer);
         setIsAnalyzing(false);
       }
     },
-    [providerConfig, toolDeps, recordProScanUsed, refreshCloudUsage],
+    [
+      providerConfig,
+      toolDeps,
+      recordProScanUsed,
+      refreshCloudUsage,
+      registerDetectedDish,
+      setFriendlyError,
+    ],
   );
 
   const handlePickCamera = async () => {
+    if (photoUris.length >= MAX_SNAP_PHOTOS) {
+      Alert.alert('Maximum 4 photos', 'Remove a photo first to snap another dish or drink.');
+      return;
+    }
     try {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
       if (!perm.granted) {
         Alert.alert(
           'Camera Permission Needed',
-          'Allow camera access in Settings or pick a photo from your library.',
+          'Allow camera access in Settings or pick photos from your library.',
         );
         return;
       }
@@ -495,22 +667,25 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
         allowsEditing: false,
       });
       if (!res.canceled && res.assets[0]?.uri) {
-        setPhotoUri(res.assets[0].uri);
+        const uri = res.assets[0].uri;
+        setAnalysisError(null);
+        setPhotoUris((prev) => [...prev, uri].slice(0, MAX_SNAP_PHOTOS));
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-        void runAnalysis({
-          imageUri: res.assets[0].uri,
-          text: photoCaption.trim() || undefined,
-        });
       }
     } catch {
       Alert.alert(
         'Camera Unavailable',
-        'Camera is not available on this device. Pick a meal photo from your library or try Quick Type.',
+        'Camera is not available on this device. Pick meal photos from your library or try Quick Type.',
       );
     }
   };
 
   const handlePickGallery = async () => {
+    const remaining = Math.max(1, MAX_SNAP_PHOTOS - photoUris.length);
+    if (photoUris.length >= MAX_SNAP_PHOTOS) {
+      Alert.alert('Maximum 4 photos', 'Remove a photo first to add another dish or drink.');
+      return;
+    }
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
@@ -521,14 +696,22 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
         mediaTypes: ['images'],
         quality: 0.78,
         allowsEditing: false,
+        allowsMultipleSelection: true,
+        selectionLimit: remaining,
       });
-      if (!res.canceled && res.assets[0]?.uri) {
-        setPhotoUri(res.assets[0].uri);
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-        void runAnalysis({
-          imageUri: res.assets[0].uri,
-          text: photoCaption.trim() || undefined,
-        });
+      if (!res.canceled && res.assets.length > 0) {
+        const picked = res.assets
+          .map((asset) => asset.uri)
+          .filter((uri): uri is string => Boolean(uri));
+        if (picked.length > 0) {
+          setAnalysisError(null);
+          setPhotoUris((prev) => {
+            const existing = new Set(prev);
+            const deduped = picked.filter((u) => !existing.has(u));
+            return [...prev, ...deduped].slice(0, MAX_SNAP_PHOTOS);
+          });
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        }
       }
     } catch (err) {
       Alert.alert(
@@ -538,22 +721,43 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     }
   };
 
+  const handlePromptAddPhoto = () => {
+    Alert.alert(
+      'Add Dish or Drink',
+      'Snap another plate, side dish, or drink to combine into one meal.',
+      [
+        { text: 'Take Photo', onPress: () => void handlePickCamera() },
+        { text: 'Photo Library', onPress: () => void handlePickGallery() },
+        { text: 'Cancel', style: 'cancel' },
+      ],
+    );
+  };
+
+  const handleRemovePhoto = (index: number) => {
+    void Haptics.selectionAsync().catch(() => {});
+    setPhotoUris((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
   const handleBarcodeLookup = async (rawCode: string) => {
     const code = rawCode.replace(/[\s-]/g, '');
     if (!/^\d{8,14}$/.test(code)) {
-      setAnalysisError('Enter a valid 8–14 digit barcode (e.g. 8888021200010).');
+      setFriendlyError('Enter a valid 8–14 digit barcode (e.g. 8888021200010).');
       return;
     }
     setBarcodeBusy(true);
     setAnalysisError(null);
-    setStatusMessage(`Looking up barcode ${code} on Open Food Facts…`);
+    setDetectedDishNames([]);
+    setScanStep(1);
+    setScanProgress(45);
     try {
       const item = await lookupBarcode(code);
       if (!item) {
-        setAnalysisError(`Barcode ${code} was not found in Open Food Facts. Try SG Search instead.`);
+        setFriendlyError(`Barcode ${code} was not found in Open Food Facts. Try SG Search instead.`);
         setBarcodeLocked(false);
         return;
       }
+      setScanStep(2);
+      setScanProgress(92);
       const mealItem = sgFoodToDraftItem(item);
       const draft: MealDraft = recalcDraft({
         title: item.name,
@@ -570,14 +774,15 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       });
       itemBaseRef.current = {};
       setEditingGramId(null);
+      setScanStep(3);
+      setScanProgress(100);
       setFinalDraft(draft);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     } catch {
-      setAnalysisError('Network error looking up barcode. Try again or use SG Search.');
+      setFriendlyError('AI is busy right now — tap Try Again or log quickly from SG Search.');
       setBarcodeLocked(false);
     } finally {
       setBarcodeBusy(false);
-      setStatusMessage('');
     }
   };
 
@@ -777,13 +982,14 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     if (!finalDraft || finalDraft.items.length === 0) return;
     setIsSaving(true);
     try {
-      const meal: MealLog = {
+      const meal: ExtendedMealLog = {
         id: `meal-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         loggedAt: new Date().toISOString(),
         dateKey: selectedDateKey,
         mealType: finalDraft.mealType,
         title: finalDraft.title.trim() || finalDraft.items[0].name,
-        photoUri: photoUri ?? undefined,
+        photoUri: photoUris[0] ?? undefined,
+        ...(photoUris.length > 1 ? { photoUris } : {}),
         notes: finalDraft.reasoning || undefined,
         totalCalories: finalDraft.totalCalories,
         totalProteinG: finalDraft.totalProteinG,
@@ -879,57 +1085,233 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            {/* Error Banner */}
-            {analysisError && (
+            {/* Friendly Error Banner */}
+            {analysisError && !isAnalyzing && !barcodeBusy && (
               <View style={styles.errorBox}>
-                <Text style={styles.errorTitle}>Heads up</Text>
-                <Text style={styles.errorText}>{analysisError}</Text>
+                <View style={styles.errorCopy}>
+                  <Text style={styles.errorTitle}>{analysisError.title}</Text>
+                  <Text style={styles.errorText}>{analysisError.message}</Text>
+                </View>
+                {analysisError.isRetryable && (
+                  <View style={styles.errorActionsRow}>
+                    <Pressable
+                      onPress={() => {
+                        void Haptics.selectionAsync().catch(() => {});
+                        const last = lastAnalysisInputRef.current;
+                        if (last) {
+                          void runAnalysis(last);
+                        } else if (photoUris.length > 0) {
+                          void runAnalysis({
+                            imageUri: photoUris[0],
+                            imageUris: photoUris,
+                            text: photoCaption.trim() || undefined,
+                          });
+                        } else {
+                          setAnalysisError(null);
+                        }
+                      }}
+                      style={({ pressed }) => [
+                        styles.errorRetryBtn,
+                        pressed && styles.pressedSubtle,
+                      ]}
+                      accessibilityRole="button"
+                    >
+                      <Text style={styles.errorRetryBtnText}>Try Again</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        void Haptics.selectionAsync().catch(() => {});
+                        setAnalysisError(null);
+                        setMode('search');
+                      }}
+                      style={({ pressed }) => [
+                        styles.errorSearchBtn,
+                        pressed && styles.pressedSubtle,
+                      ]}
+                      accessibilityRole="button"
+                    >
+                      <SearchIcon size={13} color={colors.ink} />
+                      <Text style={styles.errorSearchBtnText}>SG Search</Text>
+                    </Pressable>
+                  </View>
+                )}
               </View>
             )}
 
-            {/* Live Streaming Status Card */}
+            {/* Cal AI-style Scanning Progress Card */}
             {(isAnalyzing || barcodeBusy) && (
-              <View style={styles.streamCard}>
-                <View style={styles.streamTop}>
-                  <Animated.View style={[styles.pulseDot, { opacity: pulseAnim }]} />
-                  <Text style={styles.streamStatus}>
-                    {statusMessage || 'Analysing meal…'}
-                  </Text>
-                  <ActivityIndicator size="small" color={colors.primary} />
+              <View style={styles.scanProgressCard}>
+                {/* Thumbnail preview(s) with animated terracotta scan sweep */}
+                {photoUris.length > 0 ? (
+                  <View
+                    style={styles.scanPhotoFrame}
+                    onLayout={(e) => {
+                      const h = e.nativeEvent.layout.height;
+                      if (h > 20 && Math.abs(h - scanThumbHeight) > 2) {
+                        setScanThumbHeight(h);
+                      }
+                    }}
+                  >
+                    {photoUris.length === 1 ? (
+                      <Image
+                        source={{ uri: photoUris[0] }}
+                        style={styles.scanSinglePhoto}
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <View style={styles.scanMultiPhotoRow}>
+                        {photoUris.map((uri, idx) => (
+                          <View key={`${uri}-${idx}`} style={styles.scanMultiPhotoCell}>
+                            <Image
+                              source={{ uri }}
+                              style={styles.scanMultiPhotoImg}
+                              resizeMode="cover"
+                            />
+                            <View style={styles.scanMiniBadge}>
+                              <Text style={styles.scanMiniBadgeText}>{idx + 1}</Text>
+                            </View>
+                          </View>
+                        ))}
+                      </View>
+                    )}
+
+                    {/* Subtle translucent terracotta scanning sweep */}
+                    <Animated.View
+                      pointerEvents="none"
+                      style={[
+                        styles.scanSweepOverlay,
+                        {
+                          opacity: pulseAnim.interpolate({
+                            inputRange: [0.45, 1],
+                            outputRange: [0.08, 0.2],
+                          }),
+                        },
+                      ]}
+                    />
+                    <Animated.View
+                      pointerEvents="none"
+                      style={[
+                        styles.scanSweepLine,
+                        {
+                          transform: [
+                            {
+                              translateY: sweepAnim.interpolate({
+                                inputRange: [0, 1],
+                                outputRange: [6, Math.max(12, scanThumbHeight - 10)],
+                              }),
+                            },
+                          ],
+                        },
+                      ]}
+                    />
+                  </View>
+                ) : (
+                  <View style={styles.scanNoPhotoHeader}>
+                    <Animated.View
+                      style={[
+                        styles.scanIconHalo,
+                        {
+                          transform: [
+                            {
+                              scale: pulseAnim.interpolate({
+                                inputRange: [0.45, 1],
+                                outputRange: [0.94, 1.04],
+                              }),
+                            },
+                          ],
+                        },
+                      ]}
+                    >
+                      <SparklesIcon size={22} color={colors.primary} />
+                    </Animated.View>
+                    <View style={styles.scanNoPhotoCopy}>
+                      <Text style={styles.scanNoPhotoTitle}>
+                        {barcodeBusy ? 'Looking up your barcode' : 'Analysing your meal'}
+                      </Text>
+                      <Text style={styles.scanNoPhotoSub}>
+                        {barcodeBusy
+                          ? 'Matching verified nutrition details…'
+                          : 'Finding exact Singapore food matches…'}
+                      </Text>
+                    </View>
+                  </View>
+                )}
+
+                {/* Heading + live percentage pill */}
+                <View style={styles.scanProgressHead}>
+                  <View style={styles.scanHeadingRow}>
+                    <Animated.View style={[styles.pulseDot, { opacity: pulseAnim }]} />
+                    <Text style={styles.scanProgressTitle}>
+                      {barcodeBusy
+                        ? 'Checking Open Food Facts'
+                        : photoUris.length > 1
+                          ? `Combining ${photoUris.length} photos`
+                          : 'Scanning your meal'}
+                    </Text>
+                  </View>
+                  <View style={styles.scanPctPill}>
+                    <Text style={styles.scanPctText}>{Math.round(scanProgress)}%</Text>
+                  </View>
                 </View>
 
-                {toolChips.length > 0 && (
-                  <View style={styles.toolChipsWrap}>
-                    {toolChips.map((chip, idx) => (
-                      <View key={`${chip.name}-${idx}`} style={styles.toolChip}>
-                        <Text style={styles.toolChipText}>
-                          Tool: {chip.name}
-                          {chip.summary && chip.summary !== 'Running…' ? ` · ${chip.summary}` : ''}
+                {/* Animated terracotta progress bar */}
+                <View style={styles.progressTrack}>
+                  <Animated.View
+                    style={[
+                      styles.progressFill,
+                      {
+                        width: progressAnim.interpolate({
+                          inputRange: [0, 100],
+                          outputRange: ['0%', '100%'],
+                        }),
+                      },
+                    ]}
+                  />
+                </View>
+
+                {/* 3 plain-English step indicators */}
+                <View style={styles.stepsList}>
+                  {SCAN_STEPS.map((label, idx) => {
+                    const isDone = scanStep > idx;
+                    const isActive = scanStep === idx;
+                    return (
+                      <View key={label} style={styles.stepRow}>
+                        <View
+                          style={[
+                            styles.stepCircle,
+                            isDone && styles.stepCircleDone,
+                            isActive && styles.stepCircleActive,
+                          ]}
+                        >
+                          {isDone ? (
+                            <CheckIcon size={11} color={colors.inkInverse} strokeWidth={3} />
+                          ) : isActive ? (
+                            <ActivityIndicator size="small" color={colors.primary} style={styles.stepSpinner} />
+                          ) : (
+                            <View style={styles.stepIdleDot} />
+                          )}
+                        </View>
+                        <Text
+                          style={[
+                            styles.stepLabel,
+                            isDone && styles.stepLabelDone,
+                            isActive && styles.stepLabelActive,
+                          ]}
+                        >
+                          {label}
                         </Text>
                       </View>
-                    ))}
-                  </View>
-                )}
+                    );
+                  })}
+                </View>
 
-                {streamTokens.length > 0 && (
-                  <View style={styles.tokenBox}>
-                    <Text style={styles.tokenText} numberOfLines={5}>
-                      {streamTokens}
-                    </Text>
-                  </View>
-                )}
-
-                {partialDraft?.items && partialDraft.items.length > 0 && (
-                  <View style={styles.partialWrap}>
-                    <Text style={styles.partialHeading}>
-                      Detected items ({partialDraft.items.length})
-                    </Text>
-                    {partialDraft.items.map((item) => (
-                      <View key={item.id} style={styles.partialRow}>
-                        <Text style={styles.partialName} numberOfLines={1}>
-                          {item.name}
-                        </Text>
-                        <Text style={styles.partialKcal}>{Math.round(item.calories)} kcal</Text>
+                {/* Clean detected dish pills (only clean capitalized names, max 8) */}
+                {detectedDishNames.length > 0 && (
+                  <View style={styles.detectedPillsWrap}>
+                    {detectedDishNames.map((dish) => (
+                      <View key={dish} style={styles.detectedPill}>
+                        <CheckIcon size={11} color={colors.protein} strokeWidth={2.8} />
+                        <Text style={styles.detectedPillText}>{dish}</Text>
                       </View>
                     ))}
                   </View>
@@ -940,8 +1322,32 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
             {/* Editable Review Sheet */}
             {showReview && finalDraft ? (
               <View style={styles.reviewWrap}>
-                {photoUri && (
-                  <Image source={{ uri: photoUri }} style={styles.reviewPhoto} resizeMode="cover" />
+                {photoUris.length === 1 && (
+                  <Image
+                    source={{ uri: photoUris[0] }}
+                    style={styles.reviewPhoto}
+                    resizeMode="cover"
+                  />
+                )}
+                {photoUris.length > 1 && (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.reviewPhotoStrip}
+                  >
+                    {photoUris.map((uri, idx) => (
+                      <View key={`${uri}-${idx}`} style={styles.reviewPhotoCard}>
+                        <Image
+                          source={{ uri }}
+                          style={styles.reviewPhotoStripImg}
+                          resizeMode="cover"
+                        />
+                        <View style={styles.photoIndexBadge}>
+                          <Text style={styles.photoIndexBadgeText}>{idx + 1}</Text>
+                        </View>
+                      </View>
+                    ))}
+                  </ScrollView>
                 )}
 
                 <View style={styles.reviewMetaCard}>
@@ -1027,9 +1433,10 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                     <Pressable
                       onPress={() => {
                         setFinalDraft(null);
-                        setPhotoUri(null);
-                        setToolChips([]);
-                        setStreamTokens('');
+                        setPhotoUris([]);
+                        setDetectedDishNames([]);
+                        setScanProgress(0);
+                        setScanStep(0);
                         setEditingGramId(null);
                         setEditingGramText('');
                         itemBaseRef.current = {};
@@ -1290,15 +1697,56 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                 {/* SNAP / GALLERY */}
                 {!addingToReview && mode === 'snap' && (
                   <View style={styles.modeCard}>
-                    {photoUri ? (
-                      <View style={styles.photoPreviewWrap}>
-                        <Image source={{ uri: photoUri }} style={styles.photoPreview} resizeMode="cover" />
-                        <Pressable
-                          onPress={() => setPhotoUri(null)}
-                          style={styles.removePhotoBtn}
+                    {photoUris.length > 0 ? (
+                      <View style={styles.multiPhotoSection}>
+                        <ScrollView
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          contentContainerStyle={styles.multiPhotoStrip}
                         >
-                          <XIcon size={16} color={colors.inkInverse} />
-                        </Pressable>
+                          {photoUris.map((uri, idx) => (
+                            <View key={`${uri}-${idx}`} style={styles.multiPhotoCard}>
+                              <Image
+                                source={{ uri }}
+                                style={styles.multiPhotoImg}
+                                resizeMode="cover"
+                              />
+                              <View style={styles.photoIndexBadge}>
+                                <Text style={styles.photoIndexBadgeText}>{idx + 1}</Text>
+                              </View>
+                              <Pressable
+                                onPress={() => handleRemovePhoto(idx)}
+                                hitSlop={6}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Remove photo ${idx + 1}`}
+                                style={styles.removePhotoBtnSmall}
+                              >
+                                <XIcon size={13} color={colors.inkInverse} strokeWidth={2.6} />
+                              </Pressable>
+                            </View>
+                          ))}
+
+                          {photoUris.length < MAX_SNAP_PHOTOS && (
+                            <Pressable
+                              onPress={handlePromptAddPhoto}
+                              accessibilityRole="button"
+                              accessibilityLabel="Add dish or drink photo"
+                              style={({ pressed }) => [
+                                styles.addPhotoTile,
+                                pressed && styles.pressedSubtle,
+                              ]}
+                            >
+                              <View style={styles.addPhotoTileIcon}>
+                                <PlusIcon size={18} color={colors.primaryDark} strokeWidth={2.3} />
+                              </View>
+                              <Text style={styles.addPhotoTileText}>Add Dish /{'\n'}Drink</Text>
+                            </Pressable>
+                          )}
+                        </ScrollView>
+
+                        <Text style={styles.multiPhotoHelper}>
+                          Add up to 4 photos (main dish, sides, drink) — Kaki combines them into one meal.
+                        </Text>
                       </View>
                     ) : (
                       <View style={styles.cameraDropzone}>
@@ -1307,7 +1755,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                         </View>
                         <Text style={styles.dropzoneTitle}>Snap your hawker plate or drink</Text>
                         <Text style={styles.dropzoneSub}>
-                          Uses your configured AI key (or local SG DB fallback when offline).
+                          Add up to 4 photos (main dish, sides, drink) — Kaki combines them into one meal.
                         </Text>
                       </View>
                     )}
@@ -1315,7 +1763,13 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                     <View style={styles.snapActions}>
                       <Pressable
                         onPress={() => void handlePickCamera()}
-                        style={({ pressed }) => [styles.primaryBtn, styles.flex, pressed && styles.primaryBtnPressed]}
+                        disabled={photoUris.length >= MAX_SNAP_PHOTOS}
+                        style={({ pressed }) => [
+                          styles.primaryBtn,
+                          styles.flex,
+                          photoUris.length >= MAX_SNAP_PHOTOS && styles.btnDisabled,
+                          pressed && styles.primaryBtnPressed,
+                        ]}
                       >
                         <CameraIcon size={17} color={colors.inkInverse} />
                         <Text style={styles.primaryBtnText}>Take Photo</Text>
@@ -1323,7 +1777,13 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
 
                       <Pressable
                         onPress={() => void handlePickGallery()}
-                        style={({ pressed }) => [styles.secondaryBtn, styles.flex, pressed && styles.pressedSubtle]}
+                        disabled={photoUris.length >= MAX_SNAP_PHOTOS}
+                        style={({ pressed }) => [
+                          styles.secondaryBtn,
+                          styles.flex,
+                          photoUris.length >= MAX_SNAP_PHOTOS && styles.btnDisabled,
+                          pressed && styles.pressedSubtle,
+                        ]}
                       >
                         <GalleryIcon size={17} color={colors.ink} />
                         <Text style={styles.secondaryBtnText}>Library</Text>
@@ -1339,20 +1799,29 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                       style={styles.input}
                     />
 
-                    {photoUri && (
+                    {photoUris.length > 0 && (
                       <Pressable
                         onPress={() =>
                           void runAnalysis({
-                            imageUri: photoUri,
+                            imageUri: photoUris[0],
+                            imageUris: photoUris,
                             text: photoCaption.trim() || undefined,
                           })
                         }
                         disabled={isAnalyzing}
-                        style={({ pressed }) => [styles.primaryBtn, pressed && styles.primaryBtnPressed]}
+                        style={({ pressed }) => [
+                          styles.primaryBtn,
+                          isAnalyzing && styles.btnDisabled,
+                          pressed && styles.primaryBtnPressed,
+                        ]}
                       >
                         <SparklesIcon size={16} color={colors.inkInverse} />
                         <Text style={styles.primaryBtnText}>
-                          {isAnalyzing ? 'Analysing…' : 'Analyse Photo'}
+                          {isAnalyzing
+                            ? 'Analysing…'
+                            : photoUris.length > 1
+                              ? `Analyse ${photoUris.length} Photos`
+                              : 'Analyse Photo'}
                         </Text>
                       </Pressable>
                     )}
@@ -1394,7 +1863,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                     <Pressable
                       onPress={() => {
                         if (!mealText.trim()) {
-                          setAnalysisError('Type a meal description or tap a preset above.');
+                          setFriendlyError('Type a meal description or tap a preset above.');
                           return;
                         }
                         void runAnalysis({ text: mealText.trim() });
@@ -1827,32 +2296,173 @@ const styles = StyleSheet.create({
     backgroundColor: colors.dangerSoft,
     borderWidth: 1,
     borderColor: colors.dangerBorder,
-    borderRadius: radii.md,
+    borderRadius: radii.lg,
     padding: spacing.md,
+    gap: spacing.sm,
+  },
+  errorCopy: {
     gap: 2,
   },
   errorTitle: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
     color: colors.danger,
   },
   errorText: {
     fontSize: 13,
-    lineHeight: 18,
+    lineHeight: 18.5,
     color: colors.ink,
   },
-  streamCard: {
-    backgroundColor: colors.surfaceWarm,
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
-    borderRadius: radii.lg,
-    padding: spacing.md,
-    gap: spacing.sm,
-  },
-  streamTop: {
+  errorActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
+    marginTop: 2,
+  },
+  errorRetryBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: radii.pill,
+    backgroundColor: colors.primary,
+  },
+  errorRetryBtnText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: colors.inkInverse,
+  },
+  errorSearchBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+  },
+  errorSearchBtnText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: colors.ink,
+  },
+  scanProgressCard: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+    borderRadius: radii.xl,
+    padding: spacing.md,
+    gap: spacing.md,
+    ...shadows.card,
+  },
+  scanPhotoFrame: {
+    position: 'relative',
+    borderRadius: radii.lg,
+    overflow: 'hidden',
+    backgroundColor: colors.surfaceSubtle,
+  },
+  scanSinglePhoto: {
+    width: '100%',
+    height: 152,
+    backgroundColor: colors.surfaceSubtle,
+  },
+  scanMultiPhotoRow: {
+    flexDirection: 'row',
+    gap: 6,
+    padding: 6,
+    backgroundColor: colors.surfaceWarm,
+  },
+  scanMultiPhotoCell: {
+    flex: 1,
+    height: 112,
+    borderRadius: radii.md,
+    overflow: 'hidden',
+    position: 'relative',
+    backgroundColor: colors.surfaceSubtle,
+  },
+  scanMultiPhotoImg: {
+    width: '100%',
+    height: '100%',
+  },
+  scanMiniBadge: {
+    position: 'absolute',
+    top: 6,
+    left: 6,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: colors.scrimDark,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scanMiniBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: colors.inkInverse,
+    ...tabularNums,
+  },
+  scanSweepOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: colors.primary,
+  },
+  scanSweepLine: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: 3,
+    backgroundColor: colors.primary,
+    shadowColor: colors.primary,
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.9,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  scanNoPhotoHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    backgroundColor: colors.surfaceWarm,
+    borderRadius: radii.lg,
+    padding: spacing.md,
+  },
+  scanIconHalo: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scanNoPhotoCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  scanNoPhotoTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.ink,
+  },
+  scanNoPhotoSub: {
+    fontSize: 12.5,
+    color: colors.inkSecondary,
+  },
+  scanProgressHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  scanHeadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    flex: 1,
   },
   pulseDot: {
     width: 9,
@@ -1860,72 +2470,107 @@ const styles = StyleSheet.create({
     borderRadius: 5,
     backgroundColor: colors.primary,
   },
-  streamStatus: {
-    flex: 1,
-    fontSize: 13.5,
+  scanProgressTitle: {
+    fontSize: 14.5,
     fontWeight: '700',
     color: colors.ink,
   },
-  toolChipsWrap: {
+  scanPctPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: radii.pill,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+  },
+  scanPctText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: colors.primaryDark,
+    ...tabularNums,
+  },
+  progressTrack: {
+    height: 8,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceSubtle,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: radii.pill,
+    backgroundColor: colors.primary,
+  },
+  stepsList: {
+    gap: 9,
+  },
+  stepRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  stepCircle: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepCircleDone: {
+    backgroundColor: colors.protein,
+    borderColor: colors.protein,
+  },
+  stepCircleActive: {
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primaryBorder,
+  },
+  stepSpinner: {
+    transform: [{ scale: 0.58 }],
+  },
+  stepIdleDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: colors.borderStrong,
+  },
+  stepLabel: {
+    fontSize: 13.5,
+    fontWeight: '500',
+    color: colors.inkMuted,
+  },
+  stepLabelDone: {
+    color: colors.inkSecondary,
+    fontWeight: '600',
+  },
+  stepLabelActive: {
+    color: colors.ink,
+    fontWeight: '700',
+  },
+  detectedPillsWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 6,
-  },
-  toolChip: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radii.pill,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-  },
-  toolChipText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: colors.inkSecondary,
-  },
-  tokenBox: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.sm,
-    padding: spacing.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  tokenText: {
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.inkSecondary,
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-  },
-  partialWrap: {
-    gap: 4,
-    paddingTop: 4,
+    paddingTop: spacing.xs,
     borderTopWidth: 1,
-    borderTopColor: '#EDD9C8',
+    borderTopColor: colors.divider,
   },
-  partialHeading: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: colors.primaryDark,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  partialRow: {
+  detectedPill: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.proteinSoft,
+    borderWidth: 1,
+    borderColor: colors.proteinBorder,
+    borderRadius: radii.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
   },
-  partialName: {
-    flex: 1,
-    fontSize: 13,
-    fontWeight: '500',
-    color: colors.ink,
-  },
-  partialKcal: {
-    fontSize: 13,
+  detectedPillText: {
+    fontSize: 12,
     fontWeight: '700',
-    color: colors.primaryDark,
-    ...tabularNums,
+    color: colors.protein,
   },
   modeCard: {
     backgroundColor: colors.surface,
@@ -1969,26 +2614,92 @@ const styles = StyleSheet.create({
     color: colors.inkSecondary,
     textAlign: 'center',
   },
-  photoPreviewWrap: {
-    position: 'relative',
+  multiPhotoSection: {
+    gap: spacing.sm,
+  },
+  multiPhotoStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: 2,
+  },
+  multiPhotoCard: {
+    width: 112,
+    height: 112,
     borderRadius: radii.lg,
     overflow: 'hidden',
-  },
-  photoPreview: {
-    width: '100%',
-    height: 220,
+    position: 'relative',
     backgroundColor: colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: colors.border,
   },
-  removePhotoBtn: {
+  multiPhotoImg: {
+    width: '100%',
+    height: '100%',
+  },
+  photoIndexBadge: {
     position: 'absolute',
-    top: 10,
-    right: 10,
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    top: 7,
+    left: 7,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     backgroundColor: colors.scrimDark,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  photoIndexBadgeText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: colors.inkInverse,
+    ...tabularNums,
+  },
+  removePhotoBtnSmall: {
+    position: 'absolute',
+    top: 7,
+    right: 7,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: colors.scrimDark,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addPhotoTile: {
+    width: 104,
+    height: 112,
+    borderRadius: radii.lg,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: colors.primaryBorder,
+    backgroundColor: colors.surfaceWarm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: spacing.xs,
+  },
+  addPhotoTileIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addPhotoTileText: {
+    fontSize: 11.5,
+    lineHeight: 14.5,
+    fontWeight: '700',
+    color: colors.primaryDark,
+    textAlign: 'center',
+  },
+  multiPhotoHelper: {
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: colors.inkSecondary,
+  },
+  btnDisabled: {
+    opacity: 0.45,
   },
   snapActions: {
     flexDirection: 'row',
@@ -2238,6 +2949,25 @@ const styles = StyleSheet.create({
     height: 190,
     borderRadius: radii.lg,
     backgroundColor: colors.surfaceSubtle,
+  },
+  reviewPhotoStrip: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    paddingVertical: 2,
+  },
+  reviewPhotoCard: {
+    width: 148,
+    height: 132,
+    borderRadius: radii.lg,
+    overflow: 'hidden',
+    position: 'relative',
+    backgroundColor: colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  reviewPhotoStripImg: {
+    width: '100%',
+    height: '100%',
   },
   reviewMetaCard: {
     backgroundColor: colors.surface,

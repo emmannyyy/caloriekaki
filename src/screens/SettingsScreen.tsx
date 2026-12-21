@@ -231,6 +231,10 @@ export function SettingsScreen({
     cloudUsage,
     ensureAndSyncCloudSession,
     refreshCloudUsage,
+    mascotStyle,
+    setMascotStyle,
+    mascotUpgrade,
+    setMascotUpgrade,
     saveGoals,
     saveProviderSettings,
     saveSubscriptionPlan,
@@ -281,7 +285,10 @@ export function SettingsScreen({
   const [testingKey, setTestingKey] = useState<'gemini' | 'openrouter' | 'deepseek' | null>(null);
   const [keyStatus, setKeyStatus] = useState<{ ok: boolean; msg: string } | null>(null);
 
-  const evolution = useMemo(() => getMascotEvolution(streakDays), [streakDays]);
+  const evolution = useMemo(
+    () => getMascotEvolution(streakDays, mascotStyle),
+    [streakDays, mascotStyle],
+  );
 
   useEffect(() => {
     setSelectedMode(providerState.preferredMode);
@@ -591,9 +598,11 @@ export function SettingsScreen({
               {evolution.current.name} · {streakDays} day streak
             </Text>
           </View>
-          <View style={[styles.planBadge, isProActive && styles.planBadgeActive]}>
-            <Text style={[styles.planBadgeText, isProActive && styles.planBadgeTextActive]}>
-              {PLAN_BADGE_LABELS[subscriptionPlan]}
+          <View style={[styles.planBadge, (isProActive || cloudUsage?.trialActive) && styles.planBadgeActive]}>
+            <Text style={[styles.planBadgeText, (isProActive || cloudUsage?.trialActive) && styles.planBadgeTextActive]}>
+              {subscriptionPlan === 'none' && cloudUsage?.trialActive
+                ? 'Trial'
+                : PLAN_BADGE_LABELS[subscriptionPlan]}
             </Text>
           </View>
         </View>
@@ -610,7 +619,13 @@ export function SettingsScreen({
                 },
               ]}
             >
-              <KakiMascot streakDays={streakDays} mood="happy" size={56} />
+              <KakiMascot
+                streakDays={streakDays}
+                style={mascotStyle}
+                upgrade={mascotUpgrade}
+                mood="happy"
+                size={56}
+              />
             </View>
 
             <View style={styles.companionInfo}>
@@ -1475,6 +1490,16 @@ export function SettingsScreen({
       <MascotEvolutionModal
         visible={evolutionModalOpen}
         streakDays={streakDays}
+        style={mascotStyle}
+        upgrade={mascotUpgrade}
+        onSelectStyle={(next) => {
+          playTap();
+          void setMascotStyle(next);
+        }}
+        onSelectUpgrade={(next) => {
+          playTap();
+          void setMascotUpgrade(next);
+        }}
         onClose={() => setEvolutionModalOpen(false)}
       />
 

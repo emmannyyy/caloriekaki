@@ -61,11 +61,27 @@ export type CoachFetchLike = (input: string, init?: RequestInit) => Promise<Resp
 export const COACH_GEMINI_FALLBACK_MODELS: readonly string[] = [
   'gemini-3.5-flash-lite',
   'gemini-3.5-flash',
+  'gemini-2.5-flash-lite',
   'gemini-2.5-flash',
 ];
 export const COACH_DEFAULT_OPENROUTER_MODEL = 'deepseek/deepseek-v4.1-flash';
+export const COACH_VISION_FALLBACK_MODELS: readonly string[] = [
+  'google/gemini-3.5-flash-lite',
+  'google/gemini-2.5-flash',
+  'openai/gpt-4o-mini',
+  'deepseek/deepseek-v4.1-flash',
+];
+export const COACH_DEFAULT_PHOTO_PROMPT =
+  'Please identify the food in this photo, ground the calories using the SG food database, and log this meal for me.';
 export const COACH_DEFAULT_MAX_TOOL_ROUNDS = 4;
 export const COACH_DEFAULT_TEMPERATURE = 0.4;
+
+export interface CoachImageInput {
+  /** Raw base64 without the data URL prefix. */
+  data: string;
+  mimeType: string;
+  dataUrl: string;
+}
 
 export interface CoachLogMealInput {
   title: string;
@@ -110,7 +126,11 @@ export interface SendCoachMessageParams {
   audioBase64?: string;
   audioMimeType?: string;
   isVoice?: boolean;
+  /** One or more meal photos (raw base64 or data URL) sent directly to Coach. */
+  imagesBase64?: Array<{ base64: string; mimeType?: string }>;
   mode?: CoachMode | 'auto';
+  /** Optional status callback for non-technical progress/failover messages. */
+  onStatus?: (message: string) => void;
 
   // Cloud proxy
   siteUrl?: string;
@@ -1238,16 +1258,58 @@ function parseErrorPayload(rawText: string): { message?: string; reason?: string
   return { message: trimmed.slice(0, 200) };
 }
 
-function buildGeminiModelChain(primary?: string): string[] {
-  const explicit = primary?.trim();
-  const ordered = explicit ? [explicit, ...COACH_GEMINI_FALLBACK_MODELS] : [...COACH_GEMINI_FALLBACK_MODELS];
+function dedupeCoachModels(models: string[]): string[] {
   const seen = new Set<string>();
-  return ordered.filter((model) => {
+  return models.filter((model) => {
     const trimmed = model.trim();
     if (!trimmed || seen.has(trimmed)) return false;
     seen.add(trimmed);
     return true;
   });
+}
+
+function buildGeminiModelChain(primary?: string): string[] {
+  const explicit = primary?.trim();
+  const ordered = explicit ? [explicit, ...COACH_GEMINI_FALLBACK_MODELS] : [...COACH_GEMINI_FALLBACK_MODELS];
+  return dedupeCoachModels(ordered);
+}
+
+const COACH_RETRYABLE_STATUSES = new Set([404, 408, 429, 500, 502, 503, 504]);
+const COACH_RETRYABLE_PATTERN =
+  /high demand|overloaded|temporarily unavailable|resource exhausted|rate limit|too many requests|try again later|service unavailable|no longer available|not found|not supported|deprecated|not available to new users/i;
+
+function isRetryableCoachProviderError(status: number | undefined, body?: string): boolean {
+  if (status === 401 || status === 403) return false;
+  if (typeof status === 'number') {
+    if (COACH_RETRYABLE_STATUSES.has(status)) return true;
+    if (status >= 500 && status <= 599) return true;
+    return false;
+  }
+  return body ? COACH_RETRYABLE_PATTERN.test(body) : false;
+}
+
+function isRetryableCoachPayloadError(payload: unknown): boolean {
+  if (!isRecord(payload) || payload.error === undefined || payload.error === null) return false;
+  if (Array.isArray(payload.choices) || Array.isArray(payload.candidates)) return false;
+  const text =
+    typeof payload.error === 'string' ? payload.error : JSON.stringify(payload.error);
+  return isRetryableCoachProviderError(undefined, text) || /error/i.test(text);
+}
+
+function isTimeoutOrNetworkError(error: unknown): boolean {
+  if (!(error instanceof Error)) return true;
+  const name = error.name.toLowerCase();
+  const message = error.message.toLowerCase();
+  return (
+    name.includes('abort') ||
+    name.includes('timeout') ||
+    message.includes('timeout') ||
+    message.includes('timed out') ||
+    message.includes('network') ||
+    message.includes('fetch failed') ||
+    message.includes('econn') ||
+    message.includes('aborted')
+  );
 }
 
 function stripDataUrl(value: string): { data: string; mimeType?: string } {
@@ -1368,6 +1430,7 @@ async function runLocalCoachFallback(
   audioOnly: boolean,
   ctx: CoachToolContext,
   toolActions: CoachToolAction[],
+  hasImages = false,
 ): Promise<string> {
   const trimmed = text.trim();
   const lowered = trimmed.toLowerCase();
@@ -1382,6 +1445,9 @@ async function runLocalCoachFallback(
 
   if (audioOnly && !trimmed) {
     return "I can't play voice notes offline yet — type what you ate or ask, and I'll sort it out right away!";
+  }
+  if (hasImages && !trimmed) {
+    return "I can't read meal photos offline right now — type what's in the photo (for example 'log chicken rice') and I'll log it right away!";
   }
   if (!trimmed) {
     return "Hey! I'm Kaki, your CalorieKaki coach. Tell me what you ate, ask 'how am I doing?', or say 'remember I'm vegetarian'.";
@@ -1726,6 +1792,7 @@ interface ModeRunContext {
   text: string;
   audioBase64?: string;
   audioMimeType?: string;
+  images: CoachImageInput[];
   isVoice: boolean;
   now: Date;
   systemPrompt: string;
@@ -1853,12 +1920,24 @@ async function runGeminiByokMode(ctx: ModeRunContext): Promise<{ reply: string; 
     parts: [{ text: message.content }],
   }));
   const userParts: Array<Record<string, unknown>> = [];
-  if (ctx.text) userParts.push({ text: ctx.text });
+  if (ctx.text) {
+    userParts.push({ text: ctx.text });
+  } else if (ctx.images.length > 0) {
+    userParts.push({ text: COACH_DEFAULT_PHOTO_PROMPT });
+  }
   if (ctx.audioBase64) {
     userParts.push({
       inlineData: {
         mimeType: ctx.audioMimeType || 'audio/mp4',
         data: ctx.audioBase64,
+      },
+    });
+  }
+  for (const image of ctx.images) {
+    userParts.push({
+      inlineData: {
+        mimeType: image.mimeType,
+        data: image.data,
       },
     });
   }
@@ -1892,20 +1971,36 @@ async function runGeminiByokMode(ctx: ModeRunContext): Promise<{ reply: string; 
     let payload: unknown;
     while (true) {
       const url = `${baseUrl}/models/${encodeURIComponent(currentModel)}:generateContent`;
-      const response = await fetchWithTimeout(
-        fetchFn,
-        url,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-            'x-goog-api-key': apiKey,
+      let response: Response;
+      try {
+        response = await fetchWithTimeout(
+          fetchFn,
+          url,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+              'x-goog-api-key': apiKey,
+            },
+            body: JSON.stringify(requestBody),
           },
-          body: JSON.stringify(requestBody),
-        },
-        params.timeoutMs ?? 20000,
-      );
+          params.timeoutMs ?? 20000,
+        );
+      } catch (error) {
+        if (modelIndex + 1 < models.length) {
+          modelIndex += 1;
+          currentModel = models[modelIndex];
+          params.onStatus?.('Switching to backup AI model...');
+          continue;
+        }
+        throw new CoachUpstreamError(
+          isTimeoutOrNetworkError(error)
+            ? 'Gemini request timed out or could not connect.'
+            : 'Gemini request failed.',
+          { reason: 'network_error', model: currentModel },
+        );
+      }
       if (!response.ok) {
         let rawText = '';
         try {
@@ -1913,14 +2008,11 @@ async function runGeminiByokMode(ctx: ModeRunContext): Promise<{ reply: string; 
         } catch {
           rawText = '';
         }
-        const unavailable =
-          response.status === 404 ||
-          /models?\/[^\s]*(?:not found|no longer available|not supported|deprecated)|is no longer available|not available to new users/i.test(
-            rawText,
-          );
-        if (unavailable && modelIndex + 1 < models.length) {
+        const retryable = isRetryableCoachProviderError(response.status, rawText);
+        if (retryable && modelIndex + 1 < models.length) {
           modelIndex += 1;
           currentModel = models[modelIndex];
+          params.onStatus?.('Switching to backup AI model...');
           continue;
         }
         const parsed = parseErrorPayload(rawText);
@@ -1931,6 +2023,12 @@ async function runGeminiByokMode(ctx: ModeRunContext): Promise<{ reply: string; 
         });
       }
       payload = await response.json();
+      if (isRetryableCoachPayloadError(payload) && modelIndex + 1 < models.length) {
+        modelIndex += 1;
+        currentModel = models[modelIndex];
+        params.onStatus?.('Switching to backup AI model...');
+        continue;
+      }
       break;
     }
 
@@ -2016,10 +2114,19 @@ async function runOpenRouterByokMode(ctx: ModeRunContext): Promise<{ reply: stri
     });
   }
 
-  const model =
-    params.openRouterModel?.trim() ||
-    params.openrouterModel?.trim() ||
-    COACH_DEFAULT_OPENROUTER_MODEL;
+  const explicitModel =
+    params.openRouterModel?.trim() || params.openrouterModel?.trim() || '';
+  const hasImages = ctx.images.length > 0;
+  const model = explicitModel || COACH_DEFAULT_OPENROUTER_MODEL;
+  const modelChain = hasImages
+    ? dedupeCoachModels(
+        explicitModel
+          ? [explicitModel, ...COACH_VISION_FALLBACK_MODELS]
+          : [...COACH_VISION_FALLBACK_MODELS],
+      )
+    : [model];
+  let openRouterModelIndex = 0;
+  let activeOpenRouterModel = modelChain[0] ?? model;
   const messages: Array<Record<string, unknown>> = [
     { role: 'system', content: ctx.systemPrompt },
     ...ctx.history.map((message) => ({ role: message.role, content: message.content })),
@@ -2032,46 +2139,79 @@ async function runOpenRouterByokMode(ctx: ModeRunContext): Promise<{ reply: stri
     toolCtx: ctx.toolCtx,
     toolActions: ctx.toolActions,
     send: async (outgoingMessages, allowTools) => {
-      const response = await fetchWithTimeout(
-        fetchFn,
-        'https://openrouter.ai/api/v1/chat/completions',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-            Authorization: `Bearer ${apiKey}`,
-            'HTTP-Referer': 'https://caloriekaki.app',
-            'X-Title': 'CalorieKaki Coach',
-          },
-          body: JSON.stringify({
-            model,
-            messages: outgoingMessages,
-            stream: false,
-            temperature: ctx.temperature,
-            max_tokens: ctx.maxOutputTokens ?? 1024,
-            ...(allowTools
-              ? { tools: COACH_TOOL_DEFINITIONS, tool_choice: 'auto' }
-              : {}),
-          }),
-        },
-        params.timeoutMs ?? 25000,
-      );
-      if (!response.ok) {
-        let rawText = '';
+      while (true) {
+        let response: Response;
         try {
-          rawText = await response.text();
-        } catch {
-          rawText = '';
+          response = await fetchWithTimeout(
+            fetchFn,
+            'https://openrouter.ai/api/v1/chat/completions',
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                Authorization: `Bearer ${apiKey}`,
+                'HTTP-Referer': 'https://caloriekaki.app',
+                'X-Title': 'CalorieKaki Coach',
+              },
+              body: JSON.stringify({
+                model: activeOpenRouterModel,
+                messages: outgoingMessages,
+                stream: false,
+                temperature: ctx.temperature,
+                max_tokens: ctx.maxOutputTokens ?? 1024,
+                ...(allowTools
+                  ? { tools: COACH_TOOL_DEFINITIONS, tool_choice: 'auto' }
+                  : {}),
+              }),
+            },
+            params.timeoutMs ?? 25000,
+          );
+        } catch (error) {
+          if (openRouterModelIndex + 1 < modelChain.length) {
+            openRouterModelIndex += 1;
+            activeOpenRouterModel = modelChain[openRouterModelIndex];
+            params.onStatus?.('Switching to backup AI model...');
+            continue;
+          }
+          throw new CoachUpstreamError(
+            isTimeoutOrNetworkError(error)
+              ? 'OpenRouter request timed out or could not connect.'
+              : 'OpenRouter request failed.',
+            { reason: 'network_error' },
+          );
         }
-        const parsed = parseErrorPayload(rawText);
-        throw new CoachUpstreamError(parsed.message ?? `OpenRouter error ${response.status}`, {
-          status: response.status,
-          reason: parsed.reason ?? 'openrouter_error',
-        });
+        if (!response.ok) {
+          let rawText = '';
+          try {
+            rawText = await response.text();
+          } catch {
+            rawText = '';
+          }
+          const parsed = parseErrorPayload(rawText);
+          const retryable =
+            isRetryableCoachProviderError(response.status, rawText) ||
+            isRetryableCoachProviderError(undefined, rawText);
+          if (retryable && openRouterModelIndex + 1 < modelChain.length) {
+            openRouterModelIndex += 1;
+            activeOpenRouterModel = modelChain[openRouterModelIndex];
+            params.onStatus?.('Switching to backup AI model...');
+            continue;
+          }
+          throw new CoachUpstreamError(parsed.message ?? `OpenRouter error ${response.status}`, {
+            status: response.status,
+            reason: parsed.reason ?? 'openrouter_error',
+          });
+        }
+        const payload: unknown = await response.json();
+        if (isRetryableCoachPayloadError(payload) && openRouterModelIndex + 1 < modelChain.length) {
+          openRouterModelIndex += 1;
+          activeOpenRouterModel = modelChain[openRouterModelIndex];
+          params.onStatus?.('Switching to backup AI model...');
+          continue;
+        }
+        return extractOpenAiAssistant(payload);
       }
-      const payload: unknown = await response.json();
-      return extractOpenAiAssistant(payload);
     },
   });
   if (!result.reply) {
@@ -2185,6 +2325,21 @@ export async function sendCoachMessage(
   const audioBase64 = strippedAudio?.data || undefined;
   const audioMimeType = params.audioMimeType?.trim() || strippedAudio?.mimeType;
   const isVoice = Boolean(params.isVoice || audioBase64);
+  const images: CoachImageInput[] = [];
+  if (Array.isArray(params.imagesBase64)) {
+    for (const entry of params.imagesBase64.slice(0, 4)) {
+      if (!entry || typeof entry.base64 !== 'string' || !entry.base64.trim()) continue;
+      const stripped = stripDataUrl(entry.base64);
+      if (!stripped.data) continue;
+      const mimeType = entry.mimeType?.trim() || stripped.mimeType || 'image/jpeg';
+      images.push({
+        data: stripped.data,
+        mimeType,
+        dataUrl: `data:${mimeType};base64,${stripped.data}`,
+      });
+    }
+  }
+  const hasImages = images.length > 0;
   const deps = resolveDeps(params);
   const maxToolRounds = clamp(
     Math.floor(params.maxToolRounds ?? COACH_DEFAULT_MAX_TOOL_ROUNDS),
@@ -2213,7 +2368,7 @@ export async function sendCoachMessage(
     buildCoachSystemPrompt(memoryPrompt, now) +
     (params.systemPromptExtra?.trim() ? `\n\n${params.systemPromptExtra.trim()}` : '');
 
-  const userDisplayText = text || (isVoice ? '[Voice note]' : '');
+  const userDisplayText = text || (isVoice ? '[Voice note]' : hasImages ? '[Meal photo]' : '');
   let history = memoryState.messages.slice(-10).map((message) => ({
     role: message.role,
     content: message.content,
@@ -2257,29 +2412,46 @@ export async function sendCoachMessage(
   const mode: CoachMode =
     params.mode && params.mode !== 'auto' ? params.mode : 'cloud_proxy';
 
-  const userContent: unknown = audioBase64
-    ? [
-        {
-          type: 'text',
-          text:
-            text ||
-            'Listen to this voice note from the user and respond helpfully using tools if they mentioned eating, drinking, training, or something to remember.',
+  const photoPromptText = text || COACH_DEFAULT_PHOTO_PROMPT;
+  let userContent: unknown;
+  if (audioBase64 || hasImages) {
+    const parts: Array<Record<string, unknown>> = [
+      {
+        type: 'text',
+        text: audioBase64
+          ? text ||
+            (hasImages
+              ? COACH_DEFAULT_PHOTO_PROMPT
+              : 'Listen to this voice note from the user and respond helpfully using tools if they mentioned eating, drinking, training, or something to remember.')
+          : photoPromptText,
+      },
+    ];
+    if (audioBase64) {
+      parts.push({
+        type: 'input_audio',
+        input_audio: {
+          data: audioBase64,
+          format: mimeToAudioFormat(audioMimeType),
         },
-        {
-          type: 'input_audio',
-          input_audio: {
-            data: audioBase64,
-            format: mimeToAudioFormat(audioMimeType),
-          },
-        },
-      ]
-    : text || 'Hello';
+      });
+    }
+    for (const image of images) {
+      parts.push({
+        type: 'image_url',
+        image_url: { url: image.dataUrl },
+      });
+    }
+    userContent = parts;
+  } else {
+    userContent = text || 'Hello';
+  }
 
   const buildModeContext = (): ModeRunContext => ({
     params,
     text,
     audioBase64,
     audioMimeType,
+    images,
     isVoice,
     now,
     systemPrompt,
@@ -2307,7 +2479,13 @@ export async function sendCoachMessage(
   let spendWarning: string | undefined;
 
   const runLocal = async (): Promise<void> => {
-    reply = await runLocalCoachFallback(text, Boolean(audioBase64 && !text), toolCtx, toolActions);
+    reply = await runLocalCoachFallback(
+      text,
+      Boolean(audioBase64 && !text),
+      toolCtx,
+      toolActions,
+      hasImages,
+    );
     providerUsed = 'local_fallback';
   };
 
@@ -2346,6 +2524,7 @@ export async function sendCoachMessage(
           Boolean(audioBase64 && !text),
           toolCtx,
           localActions,
+          hasImages,
         );
         // A failed upstream attempt should not leave half-executed remote tool calls.
         toolActions.length = 0;

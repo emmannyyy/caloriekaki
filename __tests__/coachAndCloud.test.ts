@@ -20,6 +20,7 @@ import {
 import {
   sendCoachMessage,
   COACH_DEFAULT_OPENROUTER_MODEL,
+  COACH_DEFAULT_PHOTO_PROMPT,
   COACH_TOOL_DEFINITIONS,
   getCoachGeminiTools,
   mimeToAudioFormat,
@@ -64,6 +65,7 @@ import {
 } from '../src/services/secureKeys';
 import {
   callUpstreamLlm,
+  MAX_MEDIA_PARTS,
   type UpstreamLlmRequest,
 } from '../convex/http';
 import type { SgFoodItem, UserBiometrics } from '../src/types';
@@ -217,10 +219,12 @@ describe('Gemini 3.5-flash-lite defaults and key testing', () => {
       'gemini-2.5-flash',
       'gemini-3.5-flash-lite',
       'gemini-3.5-flash',
+      'gemini-2.5-flash-lite',
     ]);
     expect(buildGeminiModelChain('gemini-3.5-flash-lite')).toEqual([
       'gemini-3.5-flash-lite',
       'gemini-3.5-flash',
+      'gemini-2.5-flash-lite',
       'gemini-2.5-flash',
     ]);
     expect(
@@ -229,6 +233,24 @@ describe('Gemini 3.5-flash-lite defaults and key testing', () => {
           status: 404,
           provider: 'gemini',
         }),
+      ),
+    ).toBe(true);
+    expect(
+      shouldFallbackGeminiModel(
+        new AiEngineError('Gemini error 503: high demand', { status: 503, provider: 'gemini' }),
+      ),
+    ).toBe(true);
+    expect(
+      shouldFallbackGeminiModel(
+        new AiEngineError('Gemini error 429: rate limit', { status: 429, provider: 'gemini' }),
+      ),
+    ).toBe(true);
+    expect(
+      shouldFallbackGeminiModel(
+        new AiEngineError(
+          'Gemini stream error: This model is currently experiencing high demand.',
+          { code: 'stream_error', provider: 'gemini' },
+        ),
       ),
     ).toBe(true);
     expect(
@@ -310,6 +332,26 @@ describe('Gemini 3.5-flash-lite defaults and key testing', () => {
     expect(await getTrialStartedAt()).toBe(1766281800000);
     await setOnboardingPlanJson('{"headline":"Hi"}');
     expect(await getOnboardingPlanJson()).toBe('{"headline":"Hi"}');
+  });
+
+  it('persists mascot style and accessory preferences with typed getters/setters', async () => {
+    const {
+      getMascotStyle,
+      setMascotStyle,
+      getMascotAccessory,
+      setMascotAccessory,
+    } = await import('../src/services/secureKeys');
+    expect(await getMascotStyle()).toBeNull();
+    await setMascotStyle('majestic');
+    expect(await getMascotStyle()).toBe('majestic');
+    await setMascotStyle('female');
+    expect(await getMascotStyle()).toBe('female');
+    expect(await getMascotAccessory()).toBeNull();
+    await setMascotAccessory('  chef-hat  ');
+    expect(await getMascotAccessory()).toBe('chef-hat');
+    await clearAllSecureKeys();
+    expect(await getMascotStyle()).toBeNull();
+    expect(await getMascotAccessory()).toBeNull();
   });
 });
 
@@ -929,6 +971,213 @@ describe('sendCoachMessage tool loops across all execution modes', () => {
     });
   });
 
+  it('gemini_byok sends meal photos as inlineData and grounds + logs the meal via tool calls', async () => {
+    const logMeal = jest.fn(async (input) => ({
+      id: 'meal_photo_1',
+      title: input.title,
+    }));
+    const searchSgFoodDb = jest.fn(async () => [CHICKEN_RICE]);
+    const fetchMock = jest.fn(
+      async (_url: string, _init?: RequestInit): Promise<Response> => {
+        if (fetchMock.mock.calls.length === 1) {
+          return jsonResponse(
+            geminiCompletion({
+              functionCalls: [
+                { name: 'search_sg_food_db', args: { query: 'chicken rice', limit: 5 } },
+                {
+                  name: 'log_meal',
+                  args: {
+                    title: 'Chicken rice from photo',
+                    meal_type: 'lunch',
+                    items: [
+                      {
+                        name: 'Roasted Chicken Rice',
+                        matchedFoodId: CHICKEN_RICE.id,
+                        portionLabel: '1 plate (420 g)',
+                        grams: 420,
+                        calories: 607,
+                        proteinG: 32,
+                        carbsG: 74,
+                        fatG: 18,
+                        source: 'hpb_sg_foodid',
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+          );
+        }
+        return jsonResponse(
+          geminiCompletion({
+            text: 'Logged your roasted chicken rice — 607 kcal. You have 893 kcal and 108g protein left today.',
+          }),
+        );
+      },
+    );
+
+    const result = await sendCoachMessage({
+      mode: 'gemini_byok',
+      imagesBase64: [
+        { base64: 'data:image/jpeg;base64,QUJD', mimeType: 'image/jpeg' },
+        { base64: 'QUJDRA==', mimeType: 'image/jpeg' },
+      ],
+      geminiApiKey: 'test-gemini-key',
+      geminiModel: 'gemini-3.5-flash-lite',
+      now: '2026-12-21T12:30:00+08:00',
+      fetchImpl: fetchMock,
+      toolDeps: { searchSgFoodDb, logMeal },
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const firstBody = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as {
+      contents: Array<{ role: string; parts: Array<Record<string, unknown>> }>;
+    };
+    const userParts = firstBody.contents.at(-1)?.parts ?? [];
+    expect(userParts[0]).toEqual({ text: COACH_DEFAULT_PHOTO_PROMPT });
+    const inlineImages = userParts
+      .filter((part) => part.inlineData)
+      .map((part) => part.inlineData);
+    expect(inlineImages).toEqual([
+      { mimeType: 'image/jpeg', data: 'QUJD' },
+      { mimeType: 'image/jpeg', data: 'QUJDRA==' },
+    ]);
+    expect(searchSgFoodDb).toHaveBeenCalledWith('chicken rice', 5);
+    expect(logMeal).toHaveBeenCalledTimes(1);
+    expect(logMeal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Chicken rice from photo',
+        mealType: 'lunch',
+        items: [expect.objectContaining({ name: 'Roasted Chicken Rice', calories: 607 })],
+      }),
+    );
+    expect(result.providerUsed).toBe('gemini_byok');
+    expect(result.reply).toContain('607 kcal');
+    expect(result.toolActions).toEqual([
+      expect.objectContaining({ tool: 'search_sg_food_db', ok: true }),
+      expect.objectContaining({ tool: 'log_meal', ok: true }),
+    ]);
+    expect(result.updatedMemory.messages.slice(-2)[0]).toMatchObject({
+      role: 'user',
+      content: '[Meal photo]',
+    });
+  });
+
+  it('cloud_proxy sends meal photos as image_url parts and logs the meal via tool call', async () => {
+    await setCloudSessionToken('ck_live_photo');
+    await setCloudUserKey('dev_photo');
+    const logMeal = jest.fn(async () => ({ id: 'meal_cloud_photo' }));
+    const fetchMock = jest.fn(
+      async (_url: string, _init?: RequestInit): Promise<Response> => {
+        if (fetchMock.mock.calls.length === 1) {
+          return jsonResponse(
+            openAiCompletion(null, [
+              {
+                id: 'call_photo_meal',
+                name: 'log_meal',
+                arguments: {
+                  title: 'Chicken rice + kopi',
+                  meal_type: 'lunch',
+                  items: [
+                    {
+                      name: 'Roasted Chicken Rice',
+                      calories: 607,
+                      proteinG: 32,
+                      carbsG: 74,
+                      fatG: 18,
+                    },
+                    { name: 'Kopi O Kosong', calories: 3, proteinG: 0.2, carbsG: 0.5, fatG: 0.1 },
+                  ],
+                },
+              },
+            ]),
+          );
+        }
+        return jsonResponse(
+          openAiCompletion(
+            'Logged your chicken rice and kopi o kosong — 610 kcal. You have 890 kcal and 108g protein left.',
+          ),
+        );
+      },
+    );
+
+    const result = await sendCoachMessage({
+      mode: 'cloud_proxy',
+      text: 'Lunch from these photos',
+      imagesBase64: [
+        { base64: 'data:image/jpeg;base64,QUJD', mimeType: 'image/jpeg' },
+        { base64: 'REVG', mimeType: 'image/png' },
+      ],
+      now: '2026-12-21T12:30:00+08:00',
+      fetchImpl: fetchMock,
+      toolDeps: { logMeal },
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const firstBody = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as {
+      messages: Array<{ role: string; content: unknown }>;
+    };
+    const userMessage = firstBody.messages.at(-1);
+    expect(userMessage?.role).toBe('user');
+    expect(Array.isArray(userMessage?.content)).toBe(true);
+    const parts = userMessage?.content as Array<Record<string, unknown>>;
+    expect(parts[0]).toEqual({ type: 'text', text: 'Lunch from these photos' });
+    expect(parts[1]).toEqual({
+      type: 'image_url',
+      image_url: { url: 'data:image/jpeg;base64,QUJD' },
+    });
+    expect(parts[2]).toEqual({
+      type: 'image_url',
+      image_url: { url: 'data:image/png;base64,REVG' },
+    });
+    expect(logMeal).toHaveBeenCalledTimes(1);
+    expect(logMeal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Chicken rice + kopi',
+        mealType: 'lunch',
+        dateKey: '2026-12-21',
+      }),
+    );
+    expect(result.providerUsed).toBe('cloud_proxy');
+    expect(result.reply).toContain('610 kcal');
+    expect(result.toolActions).toEqual([expect.objectContaining({ tool: 'log_meal', ok: true })]);
+  });
+
+  it('gemini_byok falls back on 503/high demand and reports a friendly status', async () => {
+    const statuses: string[] = [];
+    const fetchMock = jest.fn(
+      async (_url: string, _init?: RequestInit): Promise<Response> => {
+        if (fetchMock.mock.calls.length === 1) {
+          return jsonResponse(
+            {
+              error: {
+                code: 503,
+                message: 'This model is currently experiencing high demand. Please try again later.',
+              },
+            },
+            503,
+          );
+        }
+        return jsonResponse(geminiCompletion({ text: 'Backup model here!' }));
+      },
+    );
+
+    const result = await sendCoachMessage({
+      mode: 'gemini_byok',
+      text: 'hello',
+      geminiApiKey: 'test-gemini-key',
+      fetchImpl: fetchMock,
+      onStatus: (message) => statuses.push(message),
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][0]).toContain('/models/gemini-3.5-flash-lite:generateContent');
+    expect(fetchMock.mock.calls[1][0]).toContain('/models/gemini-3.5-flash:generateContent');
+    expect(statuses).toContain('Switching to backup AI model...');
+    expect(result.reply).toBe('Backup model here!');
+    expect(result.providerUsed).toBe('gemini_byok');
+  });
+
   it('openrouter_byok runs tools, honors the monthly cap and reports spend warnings', async () => {
     const updateGoals = jest.fn(async (updates: Record<string, unknown>) => updates);
     const onScan = jest.fn();
@@ -1319,13 +1568,13 @@ describe('convex callUpstreamLlm routing and key redaction', () => {
     expect(result.model).toBe('deepseek-v4.1-flash');
   });
 
-  it('uses OpenRouter for vision and falls back through the OpenRouter model chain', async () => {
+  it('uses OpenRouter for vision and falls back through the 4-model vision chain', async () => {
     process.env.OPENCODE_GO_API_KEY = 'ocg-secret';
     process.env.OPENROUTER_API_KEY = 'or-secret';
     const fetchMock = jest.fn(async (_url: string, init?: RequestInit): Promise<Response> => {
       const body = JSON.parse(String(init?.body)) as { model: string };
-      if (body.model === 'deepseek/deepseek-v4.1-flash') {
-        return jsonResponse({ error: { message: 'No endpoints support image' } }, 404);
+      if (body.model !== 'deepseek/deepseek-v4.1-flash') {
+        return jsonResponse({ error: { message: 'temporarily overloaded' } }, 503);
       }
       return jsonResponse(openAiCompletion('Vision answer'));
     });
@@ -1344,18 +1593,20 @@ describe('convex callUpstreamLlm routing and key redaction', () => {
     const result = await withMockFetch(fetchMock as never, () =>
       callUpstreamLlm(visionRequest),
     );
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(fetchMock.mock.calls[0][0]).toBe('https://openrouter.ai/api/v1/chat/completions');
-    const firstBody = JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body)) as {
-      model: string;
-    };
-    const secondBody = JSON.parse(String((fetchMock.mock.calls[1][1] as RequestInit).body)) as {
-      model: string;
-    };
-    expect(firstBody.model).toBe('deepseek/deepseek-v4.1-flash');
-    expect(secondBody.model).toBe('google/gemini-3.5-flash-lite');
+    const models = fetchMock.mock.calls.map(
+      (call) =>
+        (JSON.parse(String((call[1] as RequestInit).body)) as { model: string }).model,
+    );
+    expect(models).toEqual([
+      'google/gemini-3.5-flash-lite',
+      'google/gemini-2.5-flash',
+      'openai/gpt-4o-mini',
+      'deepseek/deepseek-v4.1-flash',
+    ]);
     expect(result.provider).toBe('openrouter');
-    expect(result.model).toBe('google/gemini-3.5-flash-lite');
+    expect(result.model).toBe('deepseek/deepseek-v4.1-flash');
   });
 
   it('ignores client-supplied model names and only calls server-allowlisted models', async () => {
@@ -1466,6 +1717,59 @@ describe('convex callUpstreamLlm routing and key redaction', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('caps media at 4 images and falls back when a streaming vision model emits an error chunk', async () => {
+    expect(MAX_MEDIA_PARTS).toBe(4);
+    delete process.env.OPENCODE_GO_API_KEY;
+    process.env.OPENROUTER_API_KEY = 'or-secret';
+    const encoder = new TextEncoder();
+    const sseErrorResponse = (): Response => {
+      const body = `data: ${JSON.stringify({
+        error: { message: 'This model is currently experiencing high demand.' },
+      })}\n\n`;
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(body));
+          controller.close();
+        },
+      });
+      return new Response(stream as unknown as BodyInit, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    };
+    const fetchMock = jest.fn(
+      async (_url: string, init?: RequestInit): Promise<Response> => {
+        const body = JSON.parse(String(init?.body)) as { model: string };
+        if (body.model === 'google/gemini-3.5-flash-lite') {
+          return sseErrorResponse();
+        }
+        return jsonResponse(openAiCompletion('Recovered vision answer'));
+      },
+    );
+    const visionRequest = request({
+      stream: true,
+      hasVision: true,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'Identify this meal' },
+            { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AAA' } },
+          ],
+        },
+      ],
+    });
+    const result = await withMockFetch(fetchMock as never, () =>
+      callUpstreamLlm(visionRequest),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.model).toBe('google/gemini-2.5-flash');
+    const payload = (await result.response.json()) as {
+      choices: Array<{ message: { content: string } }>;
+    };
+    expect(payload.choices[0].message.content).toBe('Recovered vision answer');
   });
 
   it('never exposes upstream API keys in thrown errors', async () => {
