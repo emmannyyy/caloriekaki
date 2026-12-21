@@ -11,7 +11,10 @@
 
 ## Key Features
 
-1. **Singapore Food & Chain Nutrition Index (`2,782` verified items):**
+1. **7-Step Biometric Onboarding & Personalized Plans:**
+   - Mifflin-St Jeor BMR + TDEE + body-weight macro split tailored to sex, age, height, current/target weight, weekly pace, activity level, and training styles (Gym, Running/Marathon, HYROX, BFT, Revel, SG IPPT).
+   - Subscription-first happy path (**CalorieKaki Pro**), with **Developer / BYOK Keys** (Google AI Studio Gemini + OpenRouter with SGT monthly scan cap + DeepSeek) discreetly tucked under Advanced settings.
+2. **Singapore Food & Chain Nutrition Index (`2,782` verified items):**
    - **2,692** official **HPB SG FoodID** (Health Promotion Board) dishes including hawker centre plates, *cai fan*, and *kopi/teh* modifiers (`kopi o kosong`, `teh c siu dai`, `peng`, etc.).
    - **90** published Singapore chain menu items (**McDonald's SG, KFC SG, Subway SG, Ya Kun Kaya Toast, Toast Box, Stuff'd, LiHO, Gong Cha, Starbucks SG**).
    - **Open Food Facts** barcode lookup for NTUC / Cold Storage packaged foods.
@@ -20,7 +23,16 @@
    - Calls `search_sg_food_db`, `lookup_chain_menu`, and `lookup_barcode` tools to anchor every plate component to official nutrition sources instead of raw pixel guesses.
    - Downscales meal photos (~896px JPEG) to stay well within Google AI Studio's free-tier TPM/RPD limits.
    - **18-Meal Singapore Accuracy Benchmark:** **17/18 meals within ±10%**, **4.33% MAPE** ([docs/ACCURACY_BENCHMARK.md](docs/ACCURACY_BENCHMARK.md)).
-3. **Retention, Daily Photo Collage & Habit Tracker:**
+3. **Hybrid Athlete Training Hub (`125` exercises) & Official Singapore IPPT Trainer:**
+   - **Weightlifting / Gym:** 83 exercises, Push/Pull/Legs templates, Sets × Reps × kg, Epley 1RM, PR detection, and active calorie burn.
+   - **Running / Half & Full Marathon:** Pace calculator + Riegel race-time predictor.
+   - **HYROX, BFT & Revel:** All 8 official HYROX stations + 8×1km runs (Men/Women Open & Pro), all 9 BFT classes, and Revel Spin/HIIT classes.
+   - **Singapore MINDEF IPPT Trainer:** All 14 age groups (18–60), 60s countdown timer, 400m lap splits, Gold/Silver/Pass thresholds, and S$500/S$300/S$200 awards.
+   - **Gamification:** Strict-day streak, XP, Athlete Ranks (`Rookie → Gold Standard`), and Net Calories (`Eaten − Burned`).
+4. **Private On-Device Physique Progress Vault (Security-Hardened):**
+   - Face ID / Touch ID / Passcode locked (auto-locks on app background), guided Front/Side/Back monthly check-ins, and side-by-side Before/After comparison with Weight/Waist Δ.
+   - **100% On-Device Only:** Random UUID filenames in private app storage + sharded Keychain (`WHEN_UNLOCKED_THIS_DEVICE_ONLY`) index; strictly excluded from cloud sync, AI vision, and JSON/CSV exports.
+5. **Retention, Daily Photo Collage & Data Portability:**
    - Animated SVG calorie/macro rings, streaks, tailored goal modes (Cut / Maintain / Bulk), and contextual SGT meal-time nudges (`expo-notifications`).
    - Shareable **Daily Photo Collage** (`react-native-view-shot`) in Warm Cream & Obsidian Dark themes.
    - Built-in **Habit Tracker** (water, protein target, no sugary drinks, custom habits + streaks) and a v1.1-ready `workouts` schema stub.
