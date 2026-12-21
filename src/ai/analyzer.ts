@@ -43,6 +43,7 @@ export const DEFAULT_DEEPSEEK_MODEL = 'deepseek-chat';
 export const DEFAULT_DEEPSEEK_V4_MODEL = 'deepseek-v4.1-flash';
 export const DEFAULT_OPENROUTER_MODEL = 'deepseek/deepseek-v4.1-flash';
 export const DEFAULT_OPENROUTER_FALLBACK_MODEL = 'google/gemini-2.5-flash';
+export const OPENROUTER_CHAT_COMPLETIONS_URL = 'https://openrouter.ai/api/v1/chat/completions';
 export const DEFAULT_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 export const DEFAULT_DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
 export const AI_PROXY_FUNCTION_NAME = 'ai-analyze-proxy';
@@ -86,8 +87,21 @@ export interface AnalyzerConfig {
   deepseekModel?: string;
   deepseekBaseUrl?: string;
 
-  /** OpenRouter-via-Supabase-proxy settings (openrouter_paid). */
+  /** OpenRouter model id (proxy default or BYOK; defaults to DeepSeek V4.1 Flash). */
   openRouterModel?: string;
+  /**
+   * Tucked-away developer BYOK. When `mode === 'openrouter_paid'` and this key
+   * is set, the app calls OpenRouter directly with the user's own key instead
+   * of the Supabase proxy.
+   */
+  openRouterByokKey?: string;
+  /** Monthly BYOK scan cap (checked before any request is made). */
+  openRouterMonthlyCap?: number;
+  /** BYOK scans already used this month. */
+  openRouterScansUsed?: number;
+  /** Called once after each successful OpenRouter BYOK scan (bump the counter). */
+  onOpenRouterByokScan?: () => void | Promise<void>;
+  /** OpenRouter-via-Supabase-proxy settings (openrouter_paid). */
   supabaseUrl?: string;
   supabaseAnonKey?: string;
   /** User's Supabase auth JWT (defaults to the anon key when omitted). */
@@ -938,6 +952,8 @@ interface LoopBase {
 interface LoopResult {
   text: string;
   toolRoundsUsed: number;
+  /** Model that actually produced the answer (differs after BYOK fallback). */
+  modelUsed?: string;
 }
 
 function parseToolArguments(raw: string): Record<string, unknown> {
@@ -977,7 +993,7 @@ function statusForToolCalls(calls: Array<{ name: string }>): string {
 
 async function runOpenAiCompatibleLoop(
   base: LoopBase,
-  provider: 'deepseek' | 'openrouter_proxy',
+  provider: 'deepseek' | 'openrouter_proxy' | 'openrouter_byok',
 ): Promise<LoopResult> {
   const messages: Array<Record<string, unknown>> = [
     { role: 'system', content: base.systemPrompt },
@@ -989,6 +1005,7 @@ async function runOpenAiCompatibleLoop(
 
   let toolRoundsUsed = 0;
   const maxToolRounds = base.maxToolRounds;
+  let activeModel = base.model;
 
   for (let step = 0; step <= maxToolRounds; step += 1) {
     const allowTools = toolRoundsUsed < maxToolRounds;
@@ -1011,6 +1028,23 @@ async function runOpenAiCompatibleLoop(
         Authorization: `Bearer ${apiKey}`,
       };
       providerLabel = 'DeepSeek';
+    } else if (provider === 'openrouter_byok') {
+      const apiKey = base.config.openRouterByokKey?.trim() ?? '';
+      if (!apiKey) {
+        throw new AiEngineError(
+          'OpenRouter API key is missing. Add your OpenRouter key in Developer settings.',
+          { code: 'missing_api_key', provider: 'openrouter_byok' },
+        );
+      }
+      url = OPENROUTER_CHAT_COMPLETIONS_URL;
+      headers = {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        Authorization: `Bearer ${apiKey}`,
+        'HTTP-Referer': 'https://caloriekaki.app',
+        'X-Title': 'CalorieKaki',
+      };
+      providerLabel = 'OpenRouter';
     } else {
       url = resolveProxyUrl(base.config);
       headers = {
@@ -1025,7 +1059,7 @@ async function runOpenAiCompatibleLoop(
     }
 
     const requestBody: Record<string, unknown> = {
-      model: base.model,
+      model: activeModel,
       messages,
       stream: true,
       temperature: base.temperature,
@@ -1042,22 +1076,50 @@ async function runOpenAiCompatibleLoop(
       requestBody.dateKey = formatSgtClock(base.ctx.now).dateKey;
     }
 
-    const tracker = new StreamingDraftTracker(base.ctx, base.onEvent);
-    const accumulator = await postStreamingJson({
-      url,
-      headers,
-      body: requestBody,
-      fetchFn: base.fetchFn,
-      providerLabel,
-      providerTag: provider === 'deepseek' ? 'deepseek' : 'openrouter_proxy',
-      timeoutMs: base.timeoutMs,
-      onParsedEvent: (event) => {
-        if (event.type === 'text_delta') {
-          base.onEvent({ type: 'token', text: event.text });
-          tracker.push(event.text);
-        }
-      },
-    });
+    let tracker = new StreamingDraftTracker(base.ctx, base.onEvent);
+    const sendRequest = (): Promise<StreamAccumulator> =>
+      postStreamingJson({
+        url,
+        headers,
+        body: requestBody,
+        fetchFn: base.fetchFn,
+        providerLabel,
+        providerTag:
+          provider === 'deepseek'
+            ? 'deepseek'
+            : provider === 'openrouter_byok'
+              ? 'openrouter_byok'
+              : 'openrouter_proxy',
+        timeoutMs: base.timeoutMs,
+        onParsedEvent: (event) => {
+          if (event.type === 'text_delta') {
+            base.onEvent({ type: 'token', text: event.text });
+            tracker.push(event.text);
+          }
+        },
+      });
+
+    let accumulator: StreamAccumulator;
+    try {
+      accumulator = await sendRequest();
+    } catch (error) {
+      if (
+        provider === 'openrouter_byok' &&
+        activeModel !== DEFAULT_OPENROUTER_FALLBACK_MODEL &&
+        shouldFallbackModel(error)
+      ) {
+        activeModel = DEFAULT_OPENROUTER_FALLBACK_MODEL;
+        requestBody.model = activeModel;
+        base.onEvent({
+          type: 'status',
+          message: 'Primary model unavailable, retrying with Gemini 2.5 Flash…',
+        });
+        tracker = new StreamingDraftTracker(base.ctx, base.onEvent);
+        accumulator = await sendRequest();
+      } else {
+        throw error;
+      }
+    }
     tracker.finish();
 
     if (accumulator.toolCalls.length > 0 && allowTools) {
@@ -1107,10 +1169,19 @@ async function runOpenAiCompatibleLoop(
       continue;
     }
 
-    return { text: accumulator.text, toolRoundsUsed };
+    return { text: accumulator.text, toolRoundsUsed, modelUsed: activeModel };
   }
 
-  return { text: '', toolRoundsUsed };
+  return { text: '', toolRoundsUsed, modelUsed: activeModel };
+}
+
+/** Errors worth retrying on the fallback model (model down / overloaded / unknown). */
+function shouldFallbackModel(error: unknown): boolean {
+  if (!(error instanceof AiEngineError)) return false;
+  if (error.code === 'timeout') return true;
+  const status = error.status;
+  if (status === undefined) return false;
+  return status === 404 || status === 408 || status === 429 || status >= 500;
 }
 
 function buildOpenAiUserContent(
@@ -1375,6 +1446,24 @@ async function analyzeMealStreamInternal(
     });
   }
 
+  const useOpenRouterByok =
+    mode === 'openrouter_paid' && Boolean(config.openRouterByokKey?.trim());
+
+  if (useOpenRouterByok) {
+    const cap = config.openRouterMonthlyCap;
+    const used = Math.max(0, config.openRouterScansUsed ?? 0);
+    if (typeof cap === 'number' && Number.isFinite(cap) && used >= cap) {
+      throw new AiEngineError(
+        `You've used all ${Math.floor(cap)} OpenRouter scans for this month. Raise the cap in Developer settings or wait until next month.`,
+        {
+          code: 'byok_monthly_cap_reached',
+          provider: 'openrouter_byok',
+          quotaExceeded: true,
+        },
+      );
+    }
+  }
+
   const model = resolveModelForMode(config);
   const configuredFetch = config.fetchImpl;
   const globalFetch =
@@ -1465,6 +1554,13 @@ async function analyzeMealStreamInternal(
         ? 'Inspecting your meal photo with DeepSeek…'
         : 'Asking DeepSeek to analyse your meal…',
     });
+  } else if (useOpenRouterByok) {
+    onEvent({
+      type: 'status',
+      message: image
+        ? 'Inspecting your meal photo with OpenRouter…'
+        : 'Asking OpenRouter to analyse your meal…',
+    });
   } else {
     onEvent({
       type: 'status',
@@ -1479,6 +1575,8 @@ async function analyzeMealStreamInternal(
     result = await runGeminiLoop(base);
   } else if (mode === 'deepseek_byok') {
     result = await runOpenAiCompatibleLoop(base, 'deepseek');
+  } else if (useOpenRouterByok) {
+    result = await runOpenAiCompatibleLoop(base, 'openrouter_byok');
   } else {
     result = await runOpenAiCompatibleLoop(base, 'openrouter_proxy');
   }
@@ -1493,7 +1591,15 @@ async function analyzeMealStreamInternal(
   const draft = parseMealDraftFromModelText(result.text, ctx);
   // Ensure provider/model metadata always reflects the actual engine used.
   draft.aiProvider = mode;
-  draft.aiModel = model;
+  draft.aiModel = result.modelUsed ?? model;
+
+  if (useOpenRouterByok && config.onOpenRouterByokScan) {
+    try {
+      await config.onOpenRouterByokScan();
+    } catch {
+      // Counter persistence must never fail an otherwise successful scan.
+    }
+  }
 
   onEvent({ type: 'final_meal', draft });
   return draft;

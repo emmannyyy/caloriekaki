@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Linking,
+  Modal,
   Pressable,
   StyleSheet,
   Text,
@@ -12,22 +13,24 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   BrandBowlMark,
-  CheckCircleIcon,
-  GridIcon,
+  DumbbellIcon,
   HomeIcon,
   PlusIcon,
   SettingsIcon,
+  ShieldIcon,
+  XIcon,
 } from './src/components/AppIcons';
 import { AppProvider, useApp } from './src/context/AppContext';
 import { CollageScreen } from './src/screens/CollageScreen';
-import { HabitsScreen } from './src/screens/HabitsScreen';
 import { OnboardingModal } from './src/screens/OnboardingModal';
+import { PhysiqueScreen } from './src/screens/PhysiqueScreen';
 import { ScanScreen } from './src/screens/ScanScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { TodayScreen, type ScanInitialMode } from './src/screens/TodayScreen';
+import { TrainScreen } from './src/screens/TrainScreen';
 import { colors, radii, shadows, spacing } from './src/theme/tokens';
 
-type TabKey = 'today' | 'collage' | 'habits' | 'settings';
+type TabKey = 'today' | 'train' | 'physique' | 'profile';
 
 function TabBar({
   activeTab,
@@ -71,8 +74,12 @@ function TabBar({
   return (
     <View style={[styles.tabBarWrap, { paddingBottom: bottomOffset }]} pointerEvents="box-none">
       <View style={styles.tabBar}>
-        {renderTab('today', 'Today', (c, a) => <HomeIcon size={21} color={c} strokeWidth={a ? 2.25 : 1.85} />)}
-        {renderTab('collage', 'Collage', (c, a) => <GridIcon size={21} color={c} strokeWidth={a ? 2.25 : 1.85} />)}
+        {renderTab('today', 'Today', (c, a) => (
+          <HomeIcon size={20} color={c} strokeWidth={a ? 2.2 : 1.75} />
+        ))}
+        {renderTab('train', 'Train', (c, a) => (
+          <DumbbellIcon size={20} color={c} strokeWidth={a ? 2.2 : 1.75} />
+        ))}
 
         <View style={styles.scanSlot}>
           <Pressable
@@ -84,22 +91,44 @@ function TabBar({
             accessibilityLabel="Scan or log a meal"
             style={({ pressed }) => [styles.scanFab, pressed && styles.scanFabPressed]}
           >
-            <PlusIcon size={26} color="#FFFFFF" strokeWidth={2.6} />
+            <PlusIcon size={25} color="#FFFFFF" strokeWidth={2.5} />
           </Pressable>
         </View>
 
-        {renderTab('habits', 'Habits', (c, a) => <CheckCircleIcon size={21} color={c} strokeWidth={a ? 2.25 : 1.85} />)}
-        {renderTab('settings', 'Settings', (c, a) => <SettingsIcon size={21} color={c} strokeWidth={a ? 2.25 : 1.85} />)}
+        {renderTab('physique', 'Physique', (c, a) => (
+          <ShieldIcon size={20} color={c} strokeWidth={a ? 2.2 : 1.75} />
+        ))}
+        {renderTab('profile', 'Profile', (c, a) => (
+          <SettingsIcon size={20} color={c} strokeWidth={a ? 2.2 : 1.75} />
+        ))}
       </View>
     </View>
   );
 }
 
 function MainShell() {
-  const { isLoading, hasOnboarded, completeOnboarding, loadSampleSgDay, todaySummary } = useApp();
+  const {
+    isLoading,
+    hasOnboarded,
+    onboardingModalOpen,
+    openOnboardingModal,
+    completeOnboarding,
+    loadSampleSgDay,
+    todaySummary,
+    selectedDateKey,
+    biometrics,
+    workoutsToday,
+    recentWorkouts,
+    totalWorkoutXp,
+    strictDay,
+    saveWorkout,
+    deleteWorkout,
+  } = useApp();
+
   const [activeTab, setActiveTab] = useState<TabKey>('today');
   const [scanOpen, setScanOpen] = useState(false);
   const [scanMode, setScanMode] = useState<ScanInitialMode>('snap');
+  const [collageOpen, setCollageOpen] = useState(false);
 
   const openScan = (mode: ScanInitialMode = 'snap') => {
     setScanMode(mode);
@@ -120,11 +149,20 @@ function MainShell() {
       if (params.get('demo') === '1' && todaySummary.meals.length === 0) {
         await loadSampleSgDay();
       }
-      if (route === 'today' || route === 'collage' || route === 'habits' || route === 'settings') {
+      if (route === 'today' || route === 'train' || route === 'physique' || route === 'profile') {
         setScanOpen(false);
+        setCollageOpen(false);
         setActiveTab(route);
+      } else if (route === 'settings') {
+        setScanOpen(false);
+        setCollageOpen(false);
+        setActiveTab('profile');
+      } else if (route === 'collage') {
+        setScanOpen(false);
+        setCollageOpen(true);
       } else if (route === 'scan') {
         const mode = (params.get('mode') as ScanInitialMode) || 'type';
+        setCollageOpen(false);
         setScanMode(mode);
         setScanOpen(true);
       }
@@ -151,10 +189,30 @@ function MainShell() {
     <SafeAreaView style={styles.root} edges={['top']}>
       <StatusBar style="dark" />
       <View style={styles.content}>
-        {activeTab === 'today' && <TodayScreen onOpenScan={openScan} />}
-        {activeTab === 'collage' && <CollageScreen />}
-        {activeTab === 'habits' && <HabitsScreen />}
-        {activeTab === 'settings' && <SettingsScreen />}
+        {activeTab === 'today' && (
+          <TodayScreen
+            onOpenScan={openScan}
+            onOpenCollage={() => setCollageOpen(true)}
+            onOpenTrain={() => setActiveTab('train')}
+          />
+        )}
+        {activeTab === 'train' && (
+          <TrainScreen
+            workoutsToday={workoutsToday}
+            recentWorkouts={recentWorkouts}
+            totalXp={totalWorkoutXp}
+            strictStreakDays={strictDay.strictStreakDays}
+            userWeightKg={biometrics?.currentWeightKg}
+            userAge={biometrics?.age}
+            dateKey={selectedDateKey}
+            onSaveWorkout={saveWorkout}
+            onDeleteWorkout={deleteWorkout}
+          />
+        )}
+        {activeTab === 'physique' && <PhysiqueScreen />}
+        {activeTab === 'profile' && (
+          <SettingsScreen onRerunOnboarding={openOnboardingModal} />
+        )}
       </View>
 
       <TabBar
@@ -168,13 +226,38 @@ function MainShell() {
         initialMode={scanMode}
         onClose={() => setScanOpen(false)}
         onSaved={() => {
-          if (activeTab === 'settings' || activeTab === 'habits') {
+          if (activeTab === 'profile' || activeTab === 'physique') {
             setActiveTab('today');
           }
         }}
       />
 
-      <OnboardingModal visible={!hasOnboarded} />
+      <Modal
+        visible={collageOpen}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={() => setCollageOpen(false)}
+      >
+        <SafeAreaView style={styles.collageModal} edges={['top', 'bottom']}>
+          <View style={styles.collageHeader}>
+            <Text style={styles.collageTitle}>Daily Collage</Text>
+            <Pressable
+              onPress={() => setCollageOpen(false)}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Close collage"
+              style={({ pressed }) => [styles.collageCloseBtn, pressed && { opacity: 0.7 }]}
+            >
+              <XIcon size={19} color={colors.ink} />
+            </Pressable>
+          </View>
+          <View style={styles.content}>
+            <CollageScreen />
+          </View>
+        </SafeAreaView>
+      </Modal>
+
+      <OnboardingModal visible={!hasOnboarded || onboardingModalOpen} />
     </SafeAreaView>
   );
 }
@@ -206,7 +289,7 @@ const styles = StyleSheet.create({
   },
   splashTitle: {
     fontSize: 24,
-    fontWeight: '800',
+    fontWeight: '700',
     letterSpacing: -0.5,
     color: colors.ink,
   },
@@ -226,7 +309,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.xxl,
     borderWidth: 1,
     borderColor: colors.border,
-    paddingHorizontal: spacing.sm,
+    paddingHorizontal: spacing.xs,
     paddingVertical: 8,
     ...shadows.elevated,
   },
@@ -248,24 +331,52 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   scanSlot: {
-    width: 64,
+    width: 60,
     alignItems: 'center',
     justifyContent: 'center',
   },
   scanFab: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: -22,
-    borderWidth: 4,
+    marginTop: -20,
+    borderWidth: 3.5,
     borderColor: colors.background,
     ...shadows.button,
   },
   scanFabPressed: {
     backgroundColor: colors.primaryDark,
     transform: [{ scale: 0.94 }],
+  },
+  collageModal: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  collageHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  collageTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+    color: colors.ink,
+  },
+  collageCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

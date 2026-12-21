@@ -13,19 +13,25 @@ import {
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import {
+  BanIcon,
   BarcodeIcon,
   BrandBowlMark,
   CameraIcon,
+  CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  DatabaseIcon,
-  SearchIcon,
+  DropletIcon,
+  DumbbellIcon,
+  FlameIcon,
+  GridIcon,
   SparklesIcon,
+  TargetIcon,
   TrashIcon,
   TypeIcon,
+  UtensilsIcon,
   XIcon,
 } from '../components/AppIcons';
-import { MacroRings, MealCard, StreakNudgeCard, UncertaintyBadge } from '../components';
+import { MacroRings, MealCard, UncertaintyBadge } from '../components';
 import { useApp, round1 } from '../context/AppContext';
 import { addDaysToDateKey } from '../db/repository';
 import { getCurrentMealNudge } from '../services/notifications';
@@ -37,12 +43,14 @@ import {
   spacing,
   tabularNums,
 } from '../theme/tokens';
-import type { MealItem, MealLog, MealType } from '../types';
+import type { Habit, MealItem, MealLog, MealType } from '../types';
 
 export type ScanInitialMode = 'snap' | 'type' | 'barcode' | 'search';
 
 export interface TodayScreenProps {
   onOpenScan: (mode: ScanInitialMode) => void;
+  onOpenCollage?: () => void;
+  onOpenTrain?: () => void;
 }
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -57,6 +65,12 @@ export function formatFriendlyDate(dateKey: string, todayDateKey: string): strin
   const [y, m, d] = dateKey.split('-').map(Number);
   const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
   return `${SHORT_DAYS[dt.getUTCDay()]}, ${d} ${SHORT_MONTHS[(m || 1) - 1] ?? ''}`;
+}
+
+function formatCompactDate(dateKey: string): string {
+  const [, m, d] = dateKey.split('-').map(Number);
+  if (!m || !d) return dateKey;
+  return `${d} ${SHORT_MONTHS[m - 1] ?? ''}`;
 }
 
 function rescaleItem(item: MealItem, nextMultiplier: number): MealItem {
@@ -96,7 +110,26 @@ function recomputeMealTotals(meal: MealLog): MealLog {
   };
 }
 
-export function TodayScreen({ onOpenScan }: TodayScreenProps) {
+function shortHabitLabel(habit: Habit): string {
+  const key = `${habit.id} ${habit.name}`.toLowerCase();
+  if (key.includes('water') || key.includes('hydrate')) return 'Water';
+  if (key.includes('protein')) return 'Protein';
+  if (key.includes('kosong') || key.includes('sugar')) return 'Kosong';
+  if (key.includes('meal') || key.includes('log')) return 'Meals';
+  if (key.includes('workout') || key.includes('gym') || key.includes('move')) return 'Move';
+  return habit.name.split(/\s+/)[0] || habit.name;
+}
+
+function renderHabitGlyph(habit: Habit, color: string) {
+  const key = `${habit.id} ${habit.name} ${habit.icon}`.toLowerCase();
+  if (key.includes('water') || key.includes('hydrate')) return <DropletIcon size={15} color={color} strokeWidth={2} />;
+  if (key.includes('sugar') || key.includes('kosong') || key.includes('nosugar')) return <BanIcon size={15} color={color} strokeWidth={2} />;
+  if (key.includes('meal') || key.includes('eat')) return <UtensilsIcon size={15} color={color} strokeWidth={2} />;
+  if (key.includes('workout') || key.includes('gym') || key.includes('move')) return <DumbbellIcon size={15} color={color} strokeWidth={2} />;
+  return <TargetIcon size={15} color={color} strokeWidth={2} />;
+}
+
+export function TodayScreen({ onOpenScan, onOpenCollage, onOpenTrain }: TodayScreenProps) {
   const {
     todayDateKey,
     selectedDateKey,
@@ -104,10 +137,15 @@ export function TodayScreen({ onOpenScan }: TodayScreenProps) {
     setSelectedDateKey,
     todaySummary,
     goals,
-    streakDays,
-    foodStats,
+    habits,
+    habitLogs,
+    workoutsToday,
+    todayCaloriesBurned,
+    strictDay,
+    biometrics,
     refreshData,
     loadSampleSgDay,
+    toggleHabit,
     updateMeal,
     deleteMeal,
   } = useApp();
@@ -123,7 +161,42 @@ export function TodayScreen({ onOpenScan }: TodayScreenProps) {
     [isToday, todaySummary.meals],
   );
 
-  const caloriesRemaining = goals.caloriesKcal - todaySummary.totalCalories;
+  const caloriesEaten = Math.round(todaySummary.totalCalories);
+  const caloriesBurned = Math.round(todayCaloriesBurned);
+  const netCalories = caloriesEaten - caloriesBurned;
+  const effectiveGoal = biometrics?.eatBackWorkouts
+    ? goals.caloriesKcal + caloriesBurned
+    : goals.caloriesKcal;
+  const isOverNet = netCalories > effectiveGoal;
+
+  const totalTrainingMin = useMemo(
+    () => Math.round(workoutsToday.reduce((sum, w) => sum + Math.max(0, w.durationMin || 0), 0)),
+    [workoutsToday],
+  );
+  const totalTrainingXp = useMemo(
+    () => Math.round(workoutsToday.reduce((sum, w) => sum + Math.max(0, w.xpEarned || 0), 0)),
+    [workoutsToday],
+  );
+
+  const habitLogMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const log of habitLogs) {
+      map.set(log.habitId, log.count);
+    }
+    return map;
+  }, [habitLogs]);
+
+  const quickHabits = useMemo(() => {
+    const scoreHabit = (h: Habit) => {
+      const k = `${h.id} ${h.name}`.toLowerCase();
+      if (k.includes('water')) return 0;
+      if (k.includes('protein')) return 1;
+      if (k.includes('kosong') || k.includes('sugar')) return 2;
+      if (k.includes('meal')) return 3;
+      return 4;
+    };
+    return [...habits].sort((a, b) => scoreHabit(a) - scoreHabit(b)).slice(0, 4);
+  }, [habits]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -143,6 +216,13 @@ export function TodayScreen({ onOpenScan }: TodayScreenProps) {
     } finally {
       setLoadingSample(false);
     }
+  };
+
+  const handleQuickHabitTap = async (habit: Habit) => {
+    void Haptics.selectionAsync().catch(() => {});
+    const current = habitLogMap.get(habit.id) ?? 0;
+    const delta = habit.targetCount === 1 && current >= 1 ? -1 : 1;
+    await toggleHabit(habit.id, delta);
   };
 
   const handleSaveEdit = async () => {
@@ -171,41 +251,46 @@ export function TodayScreen({ onOpenScan }: TodayScreenProps) {
   };
 
   const quickActions: Array<{
-    key: ScanInitialMode;
+    key: string;
     label: string;
-    bg: string;
-    border: string;
     icon: React.ReactNode;
+    accent?: boolean;
+    onPress: () => void;
   }> = [
     {
       key: 'snap',
-      label: 'Snap Photo',
-      bg: colors.primarySoft,
-      border: colors.primaryBorder,
-      icon: <CameraIcon size={18} color={colors.primaryDark} />,
+      label: 'Snap',
+      accent: true,
+      icon: <CameraIcon size={17} color={colors.primaryDark} strokeWidth={1.9} />,
+      onPress: () => onOpenScan('snap'),
     },
     {
       key: 'type',
-      label: 'Type Meal',
-      bg: colors.carbsSoft,
-      border: colors.carbsBorder,
-      icon: <TypeIcon size={18} color={colors.carbsDark} />,
+      label: 'Type',
+      icon: <TypeIcon size={17} color={colors.ink} strokeWidth={1.8} />,
+      onPress: () => onOpenScan('type'),
     },
     {
       key: 'barcode',
       label: 'Barcode',
-      bg: colors.fatSoft,
-      border: colors.fatBorder,
-      icon: <BarcodeIcon size={18} color={colors.fatDark} />,
+      icon: <BarcodeIcon size={17} color={colors.ink} strokeWidth={1.8} />,
+      onPress: () => onOpenScan('barcode'),
     },
     {
-      key: 'search',
-      label: 'SG Search',
-      bg: colors.proteinSoft,
-      border: colors.proteinBorder,
-      icon: <SearchIcon size={18} color={colors.protein} />,
+      key: 'collage',
+      label: 'Collage',
+      icon: <GridIcon size={17} color={colors.ink} strokeWidth={1.8} />,
+      onPress: () => {
+        if (onOpenCollage) {
+          onOpenCollage();
+        } else {
+          onOpenScan('search');
+        }
+      },
     },
   ];
+
+  const hasStrictStreak = strictDay.strictStreakDays > 0 || strictDay.isStrictComplete;
 
   return (
     <View style={styles.screen}>
@@ -220,33 +305,42 @@ export function TodayScreen({ onOpenScan }: TodayScreenProps) {
           />
         }
       >
-        {/* Header */}
+        {/* Minimal Brand Header + Strict Streak & Athlete Rank Pill */}
         <View style={styles.header}>
           <View style={styles.brandRow}>
-            <BrandBowlMark size={30} />
+            <BrandBowlMark size={28} />
             <Text style={styles.brandTitle}>CalorieKaki</Text>
           </View>
 
-          <View style={styles.dbPill}>
-            <DatabaseIcon size={12} color={colors.protein} />
-            <Text style={styles.dbPillText}>
-              {foodStats.totalItems.toLocaleString('en-SG')} SG foods
+          <Pressable
+            onPress={() => {
+              void Haptics.selectionAsync().catch(() => {});
+              onOpenTrain?.();
+            }}
+            style={[styles.rankPill, hasStrictStreak && styles.rankPillActive]}
+            accessibilityRole="button"
+            accessibilityLabel={`Strict streak ${strictDay.strictStreakDays} days, rank ${strictDay.rankTitle}`}
+          >
+            <FlameIcon size={12} color={hasStrictStreak ? colors.primary : colors.inkMuted} />
+            <Text style={[styles.rankPillText, hasStrictStreak && styles.rankPillTextActive]}>
+              {strictDay.strictStreakDays}d · {strictDay.rankTitle}
             </Text>
-          </View>
+          </Pressable>
         </View>
 
-        {/* SGT Date Switcher */}
-        <View style={styles.dateBar}>
+        {/* Compact Date Switcher */}
+        <View style={styles.dateRow}>
           <Pressable
             onPress={() => {
               void Haptics.selectionAsync().catch(() => {});
               shiftSelectedDate(-1);
             }}
+            hitSlop={10}
             accessibilityRole="button"
             accessibilityLabel="Previous day"
-            style={({ pressed }) => [styles.dateArrow, pressed && styles.pressedSubtle]}
+            style={({ pressed }) => [styles.dateChevron, pressed && styles.pressedSubtle]}
           >
-            <ChevronLeftIcon size={18} color={colors.ink} />
+            <ChevronLeftIcon size={16} color={colors.inkSecondary} />
           </Pressable>
 
           <Pressable
@@ -260,7 +354,8 @@ export function TodayScreen({ onOpenScan }: TodayScreenProps) {
           >
             <Text style={styles.dateLabel}>{dateLabel}</Text>
             <Text style={styles.dateSub}>
-              {selectedDateKey} · SGT{!isToday ? ' (tap for today)' : ''}
+              {formatCompactDate(selectedDateKey)}
+              {!isToday ? ' · tap for today' : ''}
             </Text>
           </Pressable>
 
@@ -269,17 +364,18 @@ export function TodayScreen({ onOpenScan }: TodayScreenProps) {
               void Haptics.selectionAsync().catch(() => {});
               shiftSelectedDate(1);
             }}
+            hitSlop={10}
             accessibilityRole="button"
             accessibilityLabel="Next day"
-            style={({ pressed }) => [styles.dateArrow, pressed && styles.pressedSubtle]}
+            style={({ pressed }) => [styles.dateChevron, pressed && styles.pressedSubtle]}
           >
-            <ChevronRightIcon size={18} color={colors.ink} />
+            <ChevronRightIcon size={16} color={colors.inkSecondary} />
           </Pressable>
         </View>
 
         {/* Hero Macro Rings */}
         <MacroRings
-          caloriesEaten={todaySummary.totalCalories}
+          caloriesEaten={caloriesEaten}
           caloriesGoal={goals.caloriesKcal}
           proteinG={todaySummary.totalProteinG}
           proteinGoalG={goals.proteinG}
@@ -289,107 +385,230 @@ export function TodayScreen({ onOpenScan }: TodayScreenProps) {
           fatGoalG={goals.fatG}
         />
 
-        {/* Streak & Contextual SGT Nudge */}
-        <StreakNudgeCard
-          streakDays={streakDays}
-          caloriesRemaining={caloriesRemaining}
-          caloriesGoal={goals.caloriesKcal}
-          mealsLoggedToday={todaySummary.mealCount}
-          nudgeTitle={nudge?.title}
-          nudgeMessage={nudge?.message}
-          onSnap={() => onOpenScan('snap')}
-          onQuickText={() => onOpenScan('type')}
-        />
+        {/* Sleek Net Energy Strip */}
+        <View style={styles.netStrip}>
+          <View style={styles.netCell}>
+            <Text style={styles.netLabel}>EATEN</Text>
+            <Text style={styles.netValue}>{caloriesEaten.toLocaleString('en-SG')}</Text>
+          </View>
+          <View style={styles.netPipe} />
+          <View style={styles.netCell}>
+            <Text style={styles.netLabel}>BURNED</Text>
+            <Text
+              style={[
+                styles.netValue,
+                caloriesBurned > 0 && { color: colors.protein },
+              ]}
+            >
+              {caloriesBurned > 0 ? `−${caloriesBurned.toLocaleString('en-SG')}` : '0'}
+            </Text>
+          </View>
+          <View style={styles.netPipe} />
+          <View style={styles.netCell}>
+            <Text style={styles.netLabel}>NET</Text>
+            <Text
+              style={[
+                styles.netValue,
+                isOverNet && caloriesEaten > 0 && { color: colors.primaryDark },
+              ]}
+            >
+              {netCalories.toLocaleString('en-SG')}
+              <Text style={styles.netUnit}> kcal</Text>
+            </Text>
+          </View>
+        </View>
 
-        {/* Quick-Add 4-up Bar */}
-        <View style={styles.quickGrid}>
+        {/* Compact 1-Row Quick Actions */}
+        <View style={styles.quickRow}>
           {quickActions.map((action) => (
             <Pressable
               key={action.key}
               onPress={() => {
                 void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                onOpenScan(action.key);
+                action.onPress();
               }}
               accessibilityRole="button"
               accessibilityLabel={action.label}
-              style={({ pressed }) => [styles.quickBtn, pressed && styles.quickBtnPressed]}
+              style={({ pressed }) => [
+                styles.quickPill,
+                action.accent && styles.quickPillAccent,
+                pressed && styles.quickPillPressed,
+              ]}
             >
-              <View
+              {action.icon}
+              <Text
                 style={[
-                  styles.quickIconCircle,
-                  { backgroundColor: action.bg, borderColor: action.border },
+                  styles.quickLabel,
+                  action.accent && styles.quickLabelAccent,
                 ]}
+                numberOfLines={1}
               >
-                {action.icon}
-              </View>
-              <Text style={styles.quickLabel} numberOfLines={1}>
                 {action.label}
               </Text>
             </Pressable>
           ))}
         </View>
 
-        {/* Logged Meals Section */}
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>
-            {isToday ? "Today's Meals" : `Meals · ${dateLabel}`}
-          </Text>
-          <View style={styles.countBadge}>
-            <Text style={styles.countBadgeText}>
+        {/* Whisper-quiet SGT Meal Nudge */}
+        {nudge && (
+          <Pressable
+            onPress={() => onOpenScan('snap')}
+            style={({ pressed }) => [styles.nudgeBar, pressed && styles.pressedSubtle]}
+          >
+            <View style={styles.nudgeDot} />
+            <Text style={styles.nudgeText} numberOfLines={1}>
+              <Text style={styles.nudgeTitle}>{nudge.title}</Text>
+              {'  '}
+              {nudge.message}
+            </Text>
+            <ChevronRightIcon size={14} color={colors.primaryDark} />
+          </Pressable>
+        )}
+
+        {/* Today's Training Summary Card */}
+        <Pressable
+          onPress={() => {
+            void Haptics.selectionAsync().catch(() => {});
+            onOpenTrain?.();
+          }}
+          style={({ pressed }) => [styles.trainingCard, pressed && styles.pressedCard]}
+          accessibilityRole="button"
+          accessibilityLabel="Open training log"
+        >
+          <View
+            style={[
+              styles.trainingIconBox,
+              workoutsToday.length > 0 && styles.trainingIconBoxActive,
+            ]}
+          >
+            <DumbbellIcon
+              size={18}
+              color={workoutsToday.length > 0 ? colors.primaryDark : colors.inkSecondary}
+              strokeWidth={1.9}
+            />
+          </View>
+          <View style={styles.trainingBody}>
+            <Text style={styles.trainingTitle}>
+              {workoutsToday.length > 0
+                ? `${workoutsToday.length} ${workoutsToday.length === 1 ? 'Workout' : 'Workouts'} Logged`
+                : "Today's Training"}
+            </Text>
+            <Text style={styles.trainingSub} numberOfLines={1}>
+              {workoutsToday.length > 0
+                ? `${totalTrainingMin} min · ${caloriesBurned} kcal · +${totalTrainingXp} XP`
+                : 'Log gym, run, HYROX, BFT, or IPPT'}
+            </Text>
+          </View>
+          <ChevronRightIcon size={17} color={colors.inkMuted} />
+        </Pressable>
+
+        {/* Compact Daily Habits Quick-Tap Strip */}
+        {quickHabits.length > 0 && (
+          <View style={styles.sectionBlock}>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Daily Habits</Text>
+              <Text style={styles.sectionMeta}>
+                {Math.round(strictDay.habitsRatio * 100)}%
+              </Text>
+            </View>
+            <View style={styles.habitsStrip}>
+              {quickHabits.map((habit) => {
+                const count = habitLogMap.get(habit.id) ?? 0;
+                const done = count >= Math.max(1, habit.targetCount);
+                const glyphColor = done ? colors.protein : colors.inkSecondary;
+                return (
+                  <Pressable
+                    key={habit.id}
+                    onPress={() => void handleQuickHabitTap(habit)}
+                    style={({ pressed }) => [
+                      styles.habitChip,
+                      done && styles.habitChipDone,
+                      pressed && styles.quickPillPressed,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${habit.name}, ${count} of ${habit.targetCount}`}
+                  >
+                    <View style={styles.habitTop}>
+                      {done ? (
+                        <CheckIcon size={14} color={colors.protein} strokeWidth={2.5} />
+                      ) : (
+                        renderHabitGlyph(habit, glyphColor)
+                      )}
+                      <Text style={[styles.habitCount, done && styles.habitCountDone]}>
+                        {count}/{habit.targetCount}
+                      </Text>
+                    </View>
+                    <Text
+                      style={[styles.habitName, done && styles.habitNameDone]}
+                      numberOfLines={1}
+                    >
+                      {shortHabitLabel(habit)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        )}
+
+        {/* Today's Meals Section */}
+        <View style={styles.sectionBlock}>
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>
+              {isToday ? "Today's Meals" : `Meals · ${dateLabel}`}
+            </Text>
+            <Text style={styles.sectionMeta}>
               {todaySummary.mealCount} {todaySummary.mealCount === 1 ? 'meal' : 'meals'}
             </Text>
           </View>
+
+          {todaySummary.meals.length === 0 ? (
+            <View style={styles.emptyCard}>
+              <Text style={styles.emptyTitle}>Nothing logged yet</Text>
+              <Text style={styles.emptySubtitle}>
+                Snap a hawker plate, type your meal, or preview a full Singapore day in one tap.
+              </Text>
+              <View style={styles.emptyActions}>
+                <Pressable
+                  onPress={() => void handleLoadSample()}
+                  disabled={loadingSample}
+                  style={({ pressed }) => [
+                    styles.sampleBtn,
+                    pressed && styles.sampleBtnPressed,
+                  ]}
+                >
+                  <SparklesIcon size={15} color={colors.inkInverse} />
+                  <Text style={styles.sampleBtnText}>
+                    {loadingSample ? 'Loading…' : 'Load Sample SG Day'}
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => onOpenScan('type')}
+                  style={({ pressed }) => [
+                    styles.logFirstBtn,
+                    pressed && styles.pressedSubtle,
+                  ]}
+                >
+                  <Text style={styles.logFirstBtnText}>Log First Meal</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : (
+            <View style={styles.mealsList}>
+              {todaySummary.meals.map((meal) => (
+                <MealCard
+                  key={meal.id}
+                  meal={meal}
+                  onPress={(m) => {
+                    void Haptics.selectionAsync().catch(() => {});
+                    setEditingMeal(JSON.parse(JSON.stringify(m)) as MealLog);
+                  }}
+                />
+              ))}
+            </View>
+          )}
         </View>
-
-        {todaySummary.meals.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <View style={styles.emptyIconWrap}>
-              <BrandBowlMark size={44} bgColor={colors.primarySoft} />
-            </View>
-            <Text style={styles.emptyTitle}>No meals logged yet</Text>
-            <Text style={styles.emptySubtitle}>
-              Snap a hawker plate, type in Singlish, scan a barcode, or load a sample Singapore day to preview rings & collage.
-            </Text>
-            <View style={styles.emptyActions}>
-              <Pressable
-                onPress={() => void handleLoadSample()}
-                disabled={loadingSample}
-                style={({ pressed }) => [
-                  styles.sampleBtn,
-                  pressed && styles.sampleBtnPressed,
-                ]}
-              >
-                <SparklesIcon size={16} color={colors.inkInverse} />
-                <Text style={styles.sampleBtnText}>
-                  {loadingSample ? 'Loading…' : 'Try Sample SG Day'}
-                </Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => onOpenScan('type')}
-                style={({ pressed }) => [
-                  styles.logFirstBtn,
-                  pressed && styles.pressedSubtle,
-                ]}
-              >
-                <Text style={styles.logFirstBtnText}>Log First Meal</Text>
-              </Pressable>
-            </View>
-          </View>
-        ) : (
-          <View style={styles.mealsList}>
-            {todaySummary.meals.map((meal) => (
-              <MealCard
-                key={meal.id}
-                meal={meal}
-                onPress={(m) => {
-                  void Haptics.selectionAsync().catch(() => {});
-                  setEditingMeal(JSON.parse(JSON.stringify(m)) as MealLog);
-                }}
-              />
-            ))}
-          </View>
-        )}
       </ScrollView>
 
       {/* Meal Detail / Edit Modal */}
@@ -474,7 +693,6 @@ export function TodayScreen({ onOpenScan }: TodayScreenProps) {
                 })}
               </View>
 
-              {/* Totals strip */}
               <View style={styles.detailTotals}>
                 <View style={styles.detailTotalCell}>
                   <Text style={styles.detailTotalNum}>
@@ -604,7 +822,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.sm,
     paddingBottom: 118,
-    gap: spacing.md,
+    gap: spacing.lg,
   },
   header: {
     flexDirection: 'row',
@@ -618,127 +836,277 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   brandTitle: {
-    fontSize: 22,
-    lineHeight: 26,
-    fontWeight: '800',
+    fontSize: 21,
+    lineHeight: 25,
+    fontWeight: '700',
     letterSpacing: -0.5,
     color: colors.ink,
   },
-  dbPill: {
+  rankPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: colors.proteinSoft,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.proteinBorder,
+    borderColor: colors.border,
     borderRadius: radii.pill,
-    paddingHorizontal: 10,
+    paddingHorizontal: 11,
     paddingVertical: 5,
+    ...shadows.soft,
   },
-  dbPillText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: colors.protein,
+  rankPillActive: {
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primaryBorder,
+  },
+  rankPillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.inkSecondary,
     ...tabularNums,
   },
-  dateBar: {
+  rankPillTextActive: {
+    color: colors.primaryDark,
+    fontWeight: '700',
+  },
+  dateRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: colors.surface,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 6,
-    paddingVertical: 6,
-    ...shadows.soft,
+    paddingVertical: 2,
+    marginTop: -6,
   },
-  dateArrow: {
-    width: 34,
-    height: 34,
-    borderRadius: radii.md,
+  dateChevron: {
+    width: 30,
+    height: 30,
+    borderRadius: radii.pill,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.surfaceSubtle,
   },
   dateCenter: {
-    alignItems: 'center',
-    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 7,
   },
   dateLabel: {
-    fontSize: 15,
+    fontSize: 14.5,
     fontWeight: '700',
     color: colors.ink,
     letterSpacing: -0.2,
   },
   dateSub: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '500',
     color: colors.inkMuted,
     ...tabularNums,
   },
-  pressedSubtle: {
-    opacity: 0.72,
-  },
-  quickGrid: {
+  netStrip: {
     flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  quickBtn: {
-    flex: 1,
     alignItems: 'center',
     backgroundColor: colors.surface,
     borderRadius: radii.lg,
     borderWidth: 1,
     borderColor: colors.border,
     paddingVertical: 11,
-    paddingHorizontal: 4,
-    gap: 6,
+    marginTop: -6,
     ...shadows.soft,
   },
-  quickBtnPressed: {
-    backgroundColor: colors.surfacePressed,
-    transform: [{ scale: 0.97 }],
+  netCell: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 2,
   },
-  quickIconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    borderWidth: 1,
+  netPipe: {
+    width: 1,
+    height: 24,
+    backgroundColor: colors.divider,
+  },
+  netLabel: {
+    fontSize: 9.5,
+    fontWeight: '700',
+    letterSpacing: 0.7,
+    color: colors.inkMuted,
+  },
+  netValue: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.ink,
+    letterSpacing: -0.2,
+    ...tabularNums,
+  },
+  netUnit: {
+    fontSize: 11,
+    fontWeight: '500',
+    color: colors.inkMuted,
+  },
+  quickRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginTop: -4,
+  },
+  quickPill: {
+    flex: 1,
+    flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 5,
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingVertical: 11,
+    paddingHorizontal: 4,
+    ...shadows.soft,
+  },
+  quickPillAccent: {
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primaryBorder,
+  },
+  quickPillPressed: {
+    opacity: 0.75,
+    transform: [{ scale: 0.97 }],
   },
   quickLabel: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '600',
     color: colors.ink,
     letterSpacing: -0.1,
+  },
+  quickLabelAccent: {
+    color: colors.primaryDark,
+    fontWeight: '700',
+  },
+  nudgeBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.surfaceWarm,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 9,
+    marginTop: -4,
+  },
+  nudgeDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.primary,
+  },
+  nudgeText: {
+    flex: 1,
+    fontSize: 12.5,
+    color: colors.inkSecondary,
+  },
+  nudgeTitle: {
+    fontWeight: '700',
+    color: colors.primaryDark,
+  },
+  trainingCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 13,
+    ...shadows.soft,
+  },
+  pressedCard: {
+    backgroundColor: colors.surfaceSubtle,
+  },
+  trainingIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: colors.surfaceSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  trainingIconBoxActive: {
+    backgroundColor: colors.primarySoft,
+  },
+  trainingBody: {
+    flex: 1,
+    gap: 1,
+  },
+  trainingTitle: {
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: colors.ink,
+    letterSpacing: -0.2,
+  },
+  trainingSub: {
+    fontSize: 12.5,
+    color: colors.inkMuted,
+    ...tabularNums,
+  },
+  sectionBlock: {
+    gap: spacing.sm,
   },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 2,
+    paddingHorizontal: 2,
   },
   sectionTitle: {
-    fontSize: 17,
+    fontSize: 15.5,
     fontWeight: '700',
-    letterSpacing: -0.3,
+    letterSpacing: -0.25,
     color: colors.ink,
   },
-  countBadge: {
-    backgroundColor: colors.surfaceSubtle,
-    borderRadius: radii.pill,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
+  sectionMeta: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.inkMuted,
+    ...tabularNums,
+  },
+  habitsStrip: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  habitChip: {
+    flex: 1,
+    backgroundColor: colors.surface,
+    borderRadius: radii.md,
     borderWidth: 1,
     borderColor: colors.border,
+    paddingVertical: 10,
+    paddingHorizontal: 9,
+    gap: 6,
+    ...shadows.soft,
   },
-  countBadgeText: {
+  habitChipDone: {
+    backgroundColor: colors.proteinSoft,
+    borderColor: colors.proteinBorder,
+  },
+  habitTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  habitCount: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.inkMuted,
+    ...tabularNums,
+  },
+  habitCountDone: {
+    color: colors.protein,
+  },
+  habitName: {
     fontSize: 11.5,
     fontWeight: '600',
-    color: colors.inkSecondary,
-    ...tabularNums,
+    color: colors.ink,
+    letterSpacing: -0.1,
+  },
+  habitNameDone: {
+    color: colors.protein,
+    fontWeight: '700',
   },
   mealsList: {
     gap: spacing.sm,
@@ -748,16 +1116,14 @@ const styles = StyleSheet.create({
     borderRadius: radii.xl,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: spacing.xl,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.xxl,
     alignItems: 'center',
     gap: spacing.sm,
-    ...shadows.card,
-  },
-  emptyIconWrap: {
-    marginBottom: 2,
+    ...shadows.soft,
   },
   emptyTitle: {
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: '700',
     color: colors.ink,
     letterSpacing: -0.2,
@@ -768,6 +1134,7 @@ const styles = StyleSheet.create({
     color: colors.inkSecondary,
     textAlign: 'center',
     marginBottom: spacing.xs,
+    maxWidth: 280,
   },
   emptyActions: {
     width: '100%',
@@ -778,7 +1145,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 7,
     backgroundColor: colors.primary,
     borderRadius: radii.md,
     paddingVertical: 13,
@@ -789,23 +1156,22 @@ const styles = StyleSheet.create({
     transform: [{ scale: 0.985 }],
   },
   sampleBtnText: {
-    fontSize: 15,
+    fontSize: 14.5,
     fontWeight: '700',
     color: colors.inkInverse,
   },
   logFirstBtn: {
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radii.md,
-    paddingVertical: 11,
+    paddingVertical: 10,
   },
   logFirstBtnText: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '600',
-    color: colors.ink,
+    color: colors.inkSecondary,
+  },
+  pressedSubtle: {
+    opacity: 0.68,
   },
   modalContainer: {
     flex: 1,

@@ -18,6 +18,11 @@ import {
   type StorageAdapter,
 } from '../db/repository';
 import { DEFAULT_GOALS, DEFAULT_HABITS } from '../db/schema';
+import {
+  ExpoSqliteWorkoutRepo,
+  InMemoryWorkoutRepo,
+  type WorkoutRepo,
+} from '../db/workoutRepo';
 import { lookupBarcode } from '../services/barcode';
 import {
   exportAndShareFile,
@@ -28,22 +33,39 @@ import { getSgFoodStats, lookupChainMenu, searchSgFoodDb } from '../services/foo
 import { scheduleMealReminders } from '../services/notifications';
 import {
   clearAllSecureKeys,
+  DEFAULT_OPENROUTER_MONTHLY_SCAN_CAP,
   getDeepseekApiKey,
+  getDeveloperModeEnabled,
   getGeminiApiKey,
   getMcpApiToken,
+  getOpenRouterApiKey,
+  getOpenRouterByokAnalyzerFields,
+  getOpenRouterMonthlyScanCap,
+  getOpenRouterQuotaStatus,
   getPreferredProvider,
+  getSubscriptionPlan,
   getSupabaseConfig,
   getTrialScansUsed,
+  getUserBiometrics,
   getUserTier,
+  removeOpenRouterApiKey,
   setDeepseekApiKey,
+  setDeveloperModeEnabled,
   setGeminiApiKey,
   setMcpApiToken,
+  setOpenRouterApiKey,
+  setOpenRouterMonthlyScanCap,
   setPreferredProvider,
+  setSubscriptionPlan,
   setSupabaseConfig,
   setTrialScansUsed,
+  setUserBiometrics,
   setUserTier,
+  type OpenRouterByokAnalyzerFields,
+  type SubscriptionPlan,
   type UserTier,
 } from '../services/secureKeys';
+import { computeStrictDaySummary } from '../services/workoutEngine';
 import type {
   AiProviderMode,
   DailyGoals,
@@ -54,6 +76,9 @@ import type {
   MealLog,
   MealType,
   SgFoodItem,
+  StrictDaySummary,
+  UserBiometrics,
+  WorkoutSession,
 } from '../types';
 
 export interface ProviderSettingsState {
@@ -67,10 +92,21 @@ export interface ProviderSettingsState {
   trialScansUsed: number;
 }
 
+export interface DeveloperByokUpdates {
+  developerModeEnabled?: boolean;
+  geminiKey?: string;
+  deepseekKey?: string;
+  openRouterKey?: string;
+  openRouterMonthlyCap?: number;
+}
+
 export interface AppContextValue {
   repo: StorageAdapter;
   isLoading: boolean;
   hasOnboarded: boolean;
+  onboardingModalOpen: boolean;
+  openOnboardingModal: () => void;
+  closeOnboardingModal: () => void;
   todayDateKey: string;
   selectedDateKey: string;
   setSelectedDateKey: (dateKey: string) => void;
@@ -85,6 +121,24 @@ export interface AppContextValue {
   providerState: ProviderSettingsState;
   providerConfig: AnalyzerConfig;
   toolDeps: ToolDependencies;
+  /* v2.0 Biometrics, Training, Strict Day & Subscription/BYOK */
+  biometrics: UserBiometrics | null;
+  saveBiometrics: (b: UserBiometrics) => Promise<void>;
+  workoutsToday: WorkoutSession[];
+  recentWorkouts: WorkoutSession[];
+  totalWorkoutXp: number;
+  todayCaloriesBurned: number;
+  saveWorkout: (session: WorkoutSession) => Promise<void>;
+  deleteWorkout: (id: string) => Promise<void>;
+  strictDay: StrictDaySummary;
+  subscriptionPlan: SubscriptionPlan;
+  developerModeEnabled: boolean;
+  openRouterKey: string;
+  openRouterMonthlyCap: number;
+  openRouterScansUsed: number;
+  saveSubscriptionPlan: (plan: SubscriptionPlan) => Promise<void>;
+  saveDeveloperByok: (updates: DeveloperByokUpdates) => Promise<void>;
+  /* Existing actions */
   refreshData: (dateKey?: string) => Promise<void>;
   saveMeal: (meal: MealLog) => Promise<void>;
   updateMeal: (meal: MealLog) => Promise<void>;
@@ -368,6 +422,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         : new ExpoSqliteRepository('caloriekaki.db');
   }
 
+  const workoutRepoRef = useRef<WorkoutRepo | null>(null);
+  if (!workoutRepoRef.current) {
+    workoutRepoRef.current =
+      Platform.OS === 'web'
+        ? new InMemoryWorkoutRepo()
+        : new ExpoSqliteWorkoutRepo(undefined, 'caloriekaki.db');
+  }
+
   const todayDateKey = useMemo(() => getSgtDateKey(), []);
   const foodStats = useMemo(() => {
     try {
@@ -380,6 +442,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [selectedDateKey, setSelectedDateKey] = useState<string>(todayDateKey);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [hasOnboarded, setHasOnboarded] = useState<boolean>(true);
+  const [onboardingModalOpen, setOnboardingModalOpen] = useState<boolean>(false);
   const [goals, setGoals] = useState<DailyGoals>(DEFAULT_GOALS);
   const [todaySummary, setTodaySummary] = useState<DailySummary>(() =>
     emptySummary(todayDateKey, DEFAULT_GOALS),
@@ -399,12 +462,88 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     trialScansUsed: 0,
   });
 
+  // v2.0 State
+  const [biometrics, setBiometrics] = useState<UserBiometrics | null>(null);
+  const [workoutsToday, setWorkoutsToday] = useState<WorkoutSession[]>([]);
+  const [recentWorkouts, setRecentWorkouts] = useState<WorkoutSession[]>([]);
+  const [totalWorkoutXp, setTotalWorkoutXp] = useState<number>(0);
+  const [subscriptionPlan, setSubscriptionPlanState] = useState<SubscriptionPlan>('none');
+  const [developerModeEnabled, setDeveloperModeEnabledState] = useState<boolean>(false);
+  const [openRouterKey, setOpenRouterKeyState] = useState<string>('');
+  const [openRouterMonthlyCap, setOpenRouterMonthlyCapState] = useState<number>(
+    DEFAULT_OPENROUTER_MONTHLY_SCAN_CAP,
+  );
+  const [openRouterScansUsed, setOpenRouterScansUsedState] = useState<number>(0);
+  const [openRouterAnalyzerFields, setOpenRouterAnalyzerFields] =
+    useState<OpenRouterByokAnalyzerFields | null>(null);
+
   const activeDateRef = useRef(selectedDateKey);
   activeDateRef.current = selectedDateKey;
 
   const ensureRepo = useCallback((): StorageAdapter => {
     return repoRef.current!;
   }, []);
+
+  const ensureWorkoutRepo = useCallback((): WorkoutRepo => {
+    return workoutRepoRef.current!;
+  }, []);
+
+  const syncOpenRouterAnalyzerFields = useCallback(async () => {
+    try {
+      const fields = await getOpenRouterByokAnalyzerFields();
+      if (!fields) {
+        setOpenRouterAnalyzerFields(null);
+        return;
+      }
+      setOpenRouterAnalyzerFields({
+        ...fields,
+        onOpenRouterByokScan: async () => {
+          await fields.onOpenRouterByokScan();
+          const quota = await getOpenRouterQuotaStatus();
+          setOpenRouterScansUsedState(quota.used);
+          setOpenRouterMonthlyCapState(quota.cap);
+          setOpenRouterAnalyzerFields((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  openRouterScansUsed: quota.used,
+                  openRouterMonthlyCap: quota.cap,
+                }
+              : prev,
+          );
+        },
+      });
+    } catch {
+      setOpenRouterAnalyzerFields(null);
+    }
+  }, []);
+
+  const refreshWorkouts = useCallback(
+    async (dateKeyOverride?: string) => {
+      const targetDate = dateKeyOverride ?? activeDateRef.current;
+      let wRepo = ensureWorkoutRepo();
+      try {
+        const [todayList, recentList, totalXp] = await Promise.all([
+          wRepo.listWorkoutsByDate(targetDate),
+          wRepo.listRecentWorkouts(30),
+          wRepo.getTotalWorkoutXp(),
+        ]);
+        setWorkoutsToday(todayList);
+        setRecentWorkouts(recentList);
+        setTotalWorkoutXp(totalXp);
+      } catch {
+        // Fallback seamlessly to in-memory workout repo if SQLite is unavailable
+        if (!(wRepo instanceof InMemoryWorkoutRepo)) {
+          wRepo = new InMemoryWorkoutRepo();
+          workoutRepoRef.current = wRepo;
+          setWorkoutsToday([]);
+          setRecentWorkouts([]);
+          setTotalWorkoutXp(0);
+        }
+      }
+    },
+    [ensureWorkoutRepo],
+  );
 
   const refreshData = useCallback(
     async (dateKeyOverride?: string) => {
@@ -452,11 +591,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setStreakDays(0);
         }
       }
+
+      await refreshWorkouts(targetDate);
     },
-    [ensureRepo, todayDateKey],
+    [ensureRepo, refreshWorkouts, todayDateKey],
   );
 
-  // Initial load: SQLite + Keychain secure settings
+  // Initial load: SQLite + Keychain secure settings + v2.0 biometric & BYOK state
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -469,6 +610,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           mcpToken,
           userTier,
           trialScansUsed,
+          storedBiometrics,
+          storedPlan,
+          storedDevMode,
+          storedOpenRouterKey,
+          storedOpenRouterCap,
+          openRouterQuota,
         ] = await Promise.all([
           getPreferredProvider(),
           getGeminiApiKey(),
@@ -477,6 +624,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           getMcpApiToken(),
           getUserTier(),
           getTrialScansUsed(),
+          getUserBiometrics(),
+          getSubscriptionPlan(),
+          getDeveloperModeEnabled(),
+          getOpenRouterApiKey(),
+          getOpenRouterMonthlyScanCap(),
+          getOpenRouterQuotaStatus(),
         ]);
 
         if (!cancelled) {
@@ -498,9 +651,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             userTier,
             trialScansUsed,
           });
+          setBiometrics(storedBiometrics);
+          setSubscriptionPlanState(storedPlan);
+          setDeveloperModeEnabledState(storedDevMode);
+          setOpenRouterKeyState(storedOpenRouterKey ?? '');
+          setOpenRouterMonthlyCapState(storedOpenRouterCap);
+          setOpenRouterScansUsedState(openRouterQuota.used);
           setHasOnboarded(storedPreferred !== null);
         }
 
+        await syncOpenRouterAnalyzerFields();
         await refreshData(todayDateKey);
       } finally {
         if (!cancelled) {
@@ -512,7 +672,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [refreshData, todayDateKey]);
+  }, [refreshData, syncOpenRouterAnalyzerFields, todayDateKey]);
 
   // Refresh when date changes (after initial load)
   useEffect(() => {
@@ -524,6 +684,106 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const shiftSelectedDate = useCallback((deltaDays: number) => {
     setSelectedDateKey((prev) => addDaysToDateKey(prev, deltaDays));
   }, []);
+
+  const openOnboardingModal = useCallback(() => {
+    setOnboardingModalOpen(true);
+  }, []);
+
+  const closeOnboardingModal = useCallback(() => {
+    setOnboardingModalOpen(false);
+  }, []);
+
+  const saveBiometrics = useCallback(async (nextBiometrics: UserBiometrics) => {
+    await setUserBiometrics(nextBiometrics);
+    setBiometrics(nextBiometrics);
+  }, []);
+
+  const saveWorkout = useCallback(
+    async (session: WorkoutSession) => {
+      let wRepo = ensureWorkoutRepo();
+      try {
+        await wRepo.saveWorkoutSession(session);
+      } catch {
+        if (!(wRepo instanceof InMemoryWorkoutRepo)) {
+          wRepo = new InMemoryWorkoutRepo();
+          workoutRepoRef.current = wRepo;
+          await wRepo.saveWorkoutSession(session);
+        }
+      }
+      await refreshWorkouts(session.dateKey);
+      if (session.dateKey !== activeDateRef.current) {
+        setSelectedDateKey(session.dateKey);
+      }
+    },
+    [ensureWorkoutRepo, refreshWorkouts],
+  );
+
+  const deleteWorkout = useCallback(
+    async (id: string) => {
+      const wRepo = ensureWorkoutRepo();
+      try {
+        await wRepo.deleteWorkoutSession(id);
+      } catch {
+        // Ignore deletion error if fallback repo is empty
+      }
+      await refreshWorkouts(activeDateRef.current);
+    },
+    [ensureWorkoutRepo, refreshWorkouts],
+  );
+
+  const saveSubscriptionPlan = useCallback(async (plan: SubscriptionPlan) => {
+    await setSubscriptionPlan(plan);
+    setSubscriptionPlanState(plan);
+    const derivedTier: UserTier =
+      plan === 'trial' || plan === 'pro_monthly' || plan === 'pro_annual'
+        ? 'paid_pro'
+        : 'byok_free';
+    await setUserTier(derivedTier);
+    setProviderState((prev) => ({ ...prev, userTier: derivedTier }));
+  }, []);
+
+  const saveDeveloperByok = useCallback(
+    async (updates: DeveloperByokUpdates) => {
+      const tasks: Promise<void>[] = [];
+      if (updates.developerModeEnabled !== undefined) {
+        tasks.push(setDeveloperModeEnabled(updates.developerModeEnabled));
+      }
+      if (updates.geminiKey !== undefined) {
+        tasks.push(setGeminiApiKey(updates.geminiKey));
+      }
+      if (updates.deepseekKey !== undefined) {
+        tasks.push(setDeepseekApiKey(updates.deepseekKey));
+      }
+      if (updates.openRouterKey !== undefined) {
+        const trimmed = updates.openRouterKey.trim();
+        tasks.push(trimmed ? setOpenRouterApiKey(trimmed) : removeOpenRouterApiKey());
+      }
+      if (updates.openRouterMonthlyCap !== undefined) {
+        tasks.push(setOpenRouterMonthlyScanCap(updates.openRouterMonthlyCap));
+      }
+      await Promise.all(tasks);
+
+      if (updates.developerModeEnabled !== undefined) {
+        setDeveloperModeEnabledState(updates.developerModeEnabled);
+      }
+      if (updates.openRouterKey !== undefined) {
+        setOpenRouterKeyState(updates.openRouterKey.trim());
+      }
+      if (updates.geminiKey !== undefined || updates.deepseekKey !== undefined) {
+        setProviderState((prev) => ({
+          ...prev,
+          ...(updates.geminiKey !== undefined ? { geminiKey: updates.geminiKey.trim() } : {}),
+          ...(updates.deepseekKey !== undefined ? { deepseekKey: updates.deepseekKey.trim() } : {}),
+        }));
+      }
+
+      const quota = await getOpenRouterQuotaStatus();
+      setOpenRouterMonthlyCapState(quota.cap);
+      setOpenRouterScansUsedState(quota.used);
+      await syncOpenRouterAnalyzerFields();
+    },
+    [syncOpenRouterAnalyzerFields],
+  );
 
   const saveMeal = useCallback(
     async (meal: MealLog) => {
@@ -692,6 +952,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...(options?.geminiKey !== undefined ? { geminiKey: options.geminiKey } : {}),
       });
       setHasOnboarded(true);
+      setOnboardingModalOpen(false);
     },
     [saveGoals, saveProviderSettings],
   );
@@ -717,6 +978,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     for (const habit of DEFAULT_HABITS) {
       await repo.saveHabit(habit);
     }
+    const wRepo = ensureWorkoutRepo();
+    if (wRepo instanceof InMemoryWorkoutRepo) {
+      workoutRepoRef.current = new InMemoryWorkoutRepo();
+    } else {
+      try {
+        const recent = await wRepo.listRecentWorkouts(500);
+        await Promise.all(recent.map((w) => wRepo.deleteWorkoutSession(w.id)));
+      } catch {
+        // Ignore if workouts table isn't initialized yet
+      }
+    }
     await clearAllSecureKeys();
     setProviderState({
       preferredMode: 'local_heuristic',
@@ -728,19 +1000,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       userTier: 'byok_free',
       trialScansUsed: 0,
     });
+    setBiometrics(null);
+    setSubscriptionPlanState('none');
+    setDeveloperModeEnabledState(false);
+    setOpenRouterKeyState('');
+    setOpenRouterMonthlyCapState(DEFAULT_OPENROUTER_MONTHLY_SCAN_CAP);
+    setOpenRouterScansUsedState(0);
+    setOpenRouterAnalyzerFields(null);
+    setWorkoutsToday([]);
+    setRecentWorkouts([]);
+    setTotalWorkoutXp(0);
     setSelectedDateKey(todayDateKey);
     await refreshData(todayDateKey);
-  }, [ensureRepo, refreshData, todayDateKey]);
+  }, [ensureRepo, ensureWorkoutRepo, refreshData, todayDateKey]);
 
   const providerConfig = useMemo<AnalyzerConfig>(() => {
     const mode = providerState.preferredMode;
+    const hasOpenRouterByok = Boolean(openRouterAnalyzerFields?.openRouterByokKey);
     // Automatically fall back to local_heuristic when the selected BYOK key is missing
     const effectiveMode: AiProviderMode =
       mode === 'gemini_byok' && !providerState.geminiKey.trim()
         ? 'local_heuristic'
         : mode === 'deepseek_byok' && !providerState.deepseekKey.trim()
           ? 'local_heuristic'
-          : mode === 'openrouter_paid' && !providerState.supabaseUrl.trim()
+          : mode === 'openrouter_paid' && !providerState.supabaseUrl.trim() && !hasOpenRouterByok
             ? 'local_heuristic'
             : mode;
 
@@ -750,8 +1033,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deepseekApiKey: providerState.deepseekKey.trim() || undefined,
       supabaseUrl: providerState.supabaseUrl.trim() || undefined,
       supabaseAnonKey: providerState.supabaseAnonKey.trim() || undefined,
+      ...(openRouterAnalyzerFields ?? {}),
     };
-  }, [providerState]);
+  }, [openRouterAnalyzerFields, providerState]);
+
+  const todayCaloriesBurned = useMemo(
+    () => Math.round(workoutsToday.reduce((sum, w) => sum + Math.max(0, w.caloriesBurned || 0), 0)),
+    [workoutsToday],
+  );
+
+  const habitsRatio = useMemo(() => {
+    if (habits.length === 0) return 0;
+    const completed = habits.filter((h) => {
+      const log = habitLogs.find((l) => l.habitId === h.id);
+      return (log?.count ?? 0) >= Math.max(1, h.targetCount);
+    }).length;
+    return completed / habits.length;
+  }, [habits, habitLogs]);
+
+  const strictDay = useMemo<StrictDaySummary>(
+    () =>
+      computeStrictDaySummary({
+        dateKey: selectedDateKey,
+        mealsLogged: todaySummary.mealCount,
+        workouts: workoutsToday,
+        habitsRatio,
+        xpTotal: totalWorkoutXp,
+      }),
+    [selectedDateKey, todaySummary.mealCount, workoutsToday, habitsRatio, totalWorkoutXp],
+  );
 
   const toolDeps = useMemo<ToolDependencies>(
     () => ({
@@ -773,6 +1083,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       repo: ensureRepo(),
       isLoading,
       hasOnboarded,
+      onboardingModalOpen,
+      openOnboardingModal,
+      closeOnboardingModal,
       todayDateKey,
       selectedDateKey,
       setSelectedDateKey,
@@ -787,6 +1100,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       providerState,
       providerConfig,
       toolDeps,
+      biometrics,
+      saveBiometrics,
+      workoutsToday,
+      recentWorkouts,
+      totalWorkoutXp,
+      todayCaloriesBurned,
+      saveWorkout,
+      deleteWorkout,
+      strictDay,
+      subscriptionPlan,
+      developerModeEnabled,
+      openRouterKey,
+      openRouterMonthlyCap,
+      openRouterScansUsed,
+      saveSubscriptionPlan,
+      saveDeveloperByok,
       refreshData,
       saveMeal,
       updateMeal,
@@ -807,6 +1136,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ensureRepo,
       isLoading,
       hasOnboarded,
+      onboardingModalOpen,
+      openOnboardingModal,
+      closeOnboardingModal,
       todayDateKey,
       selectedDateKey,
       shiftSelectedDate,
@@ -820,6 +1152,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       providerState,
       providerConfig,
       toolDeps,
+      biometrics,
+      saveBiometrics,
+      workoutsToday,
+      recentWorkouts,
+      totalWorkoutXp,
+      todayCaloriesBurned,
+      saveWorkout,
+      deleteWorkout,
+      strictDay,
+      subscriptionPlan,
+      developerModeEnabled,
+      openRouterKey,
+      openRouterMonthlyCap,
+      openRouterScansUsed,
+      saveSubscriptionPlan,
+      saveDeveloperByok,
       refreshData,
       saveMeal,
       updateMeal,

@@ -6,6 +6,8 @@
  * available, then an in-memory map so the app never crashes on import.
  */
 
+import type { UserBiometrics } from '../types';
+
 export type SecureKey =
   | 'gemini_api_key'
   | 'deepseek_api_key'
@@ -14,9 +16,31 @@ export type SecureKey =
   | 'supabase_anon_key'
   | 'mcp_api_token'
   | 'user_tier'
-  | 'trial_scans_used';
+  | 'trial_scans_used'
+  | 'openrouter_api_key'
+  | 'openrouter_monthly_scan_cap'
+  | 'openrouter_scans_month_key'
+  | 'openrouter_scans_used'
+  | 'developer_mode_enabled'
+  | 'subscription_plan'
+  | 'user_biometrics_json';
 
 export type UserTier = 'byok_free' | 'paid_pro';
+
+export type SubscriptionPlan =
+  | 'none'
+  | 'trial'
+  | 'pro_monthly'
+  | 'pro_annual'
+  | 'byok_dev';
+
+export const SUBSCRIPTION_PLANS: readonly SubscriptionPlan[] = [
+  'none',
+  'trial',
+  'pro_monthly',
+  'pro_annual',
+  'byok_dev',
+] as const;
 
 export const SECURE_KEYS: readonly SecureKey[] = [
   'gemini_api_key',
@@ -27,6 +51,13 @@ export const SECURE_KEYS: readonly SecureKey[] = [
   'mcp_api_token',
   'user_tier',
   'trial_scans_used',
+  'openrouter_api_key',
+  'openrouter_monthly_scan_cap',
+  'openrouter_scans_month_key',
+  'openrouter_scans_used',
+  'developer_mode_enabled',
+  'subscription_plan',
+  'user_biometrics_json',
 ] as const;
 
 const memoryFallback = new Map<string, string>();
@@ -251,6 +282,237 @@ export async function testGeminiApiKey(
       if (body?.error?.message) {
         message = body.error.message;
       }
+    } catch {
+      // Keep generic message if body isn't JSON.
+    }
+    return { valid: false, status: response.status, error: message };
+  } catch (error) {
+    return {
+      valid: false,
+      error: error instanceof Error ? error.message : 'Network error',
+    };
+  }
+}
+
+/* ------------------- v2.0 developer BYOK (OpenRouter) --------------------- */
+
+/** Default number of OpenRouter BYOK scans allowed per calendar month (SGT). */
+export const DEFAULT_OPENROUTER_MONTHLY_SCAN_CAP = 150;
+
+const OPENROUTER_KEY_ENDPOINT = 'https://openrouter.ai/api/v1/key';
+const SGT_OFFSET_MS = 8 * 60 * 60 * 1000;
+
+/** `YYYY-MM` in Singapore time, so the quota rolls over at SGT midnight on the 1st. */
+export function getSgtMonthKey(date: Date = new Date()): string {
+  return new Date(date.getTime() + SGT_OFFSET_MS).toISOString().slice(0, 7);
+}
+
+function parseNonNegativeInt(stored: string | null): number | null {
+  if (stored === null) return null;
+  const parsed = Number.parseInt(stored, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+}
+
+export async function getOpenRouterApiKey(): Promise<string | null> {
+  const stored = await getSecureItem('openrouter_api_key');
+  return stored && stored.trim() ? stored : null;
+}
+
+export async function setOpenRouterApiKey(apiKey: string): Promise<void> {
+  await setSecureItem('openrouter_api_key', apiKey.trim());
+}
+
+export async function removeOpenRouterApiKey(): Promise<void> {
+  await removeSecureItem('openrouter_api_key');
+}
+
+export async function getOpenRouterMonthlyScanCap(): Promise<number> {
+  const parsed = parseNonNegativeInt(await getSecureItem('openrouter_monthly_scan_cap'));
+  return parsed ?? DEFAULT_OPENROUTER_MONTHLY_SCAN_CAP;
+}
+
+export async function setOpenRouterMonthlyScanCap(cap: number): Promise<void> {
+  const safe = Math.max(
+    0,
+    Math.floor(Number.isFinite(cap) ? cap : DEFAULT_OPENROUTER_MONTHLY_SCAN_CAP),
+  );
+  await setSecureItem('openrouter_monthly_scan_cap', String(safe));
+}
+
+export async function getDeveloperModeEnabled(): Promise<boolean> {
+  return (await getSecureItem('developer_mode_enabled')) === 'true';
+}
+
+export async function setDeveloperModeEnabled(enabled: boolean): Promise<void> {
+  await setSecureItem('developer_mode_enabled', enabled ? 'true' : 'false');
+}
+
+export async function getSubscriptionPlan(): Promise<SubscriptionPlan> {
+  const stored = await getSecureItem('subscription_plan');
+  return (SUBSCRIPTION_PLANS as readonly string[]).includes(stored ?? '')
+    ? (stored as SubscriptionPlan)
+    : 'none';
+}
+
+export async function setSubscriptionPlan(plan: SubscriptionPlan): Promise<void> {
+  await setSecureItem(
+    'subscription_plan',
+    (SUBSCRIPTION_PLANS as readonly string[]).includes(plan) ? plan : 'none',
+  );
+}
+
+/** Persists the biometric profile on-device only (Keychain / Keystore). */
+export async function getUserBiometrics(): Promise<UserBiometrics | null> {
+  const stored = await getSecureItem('user_biometrics_json');
+  if (!stored) return null;
+  try {
+    const parsed: unknown = JSON.parse(stored);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as UserBiometrics;
+    }
+  } catch {
+    // Corrupt payload: treat as absent.
+  }
+  return null;
+}
+
+export async function setUserBiometrics(biometrics: UserBiometrics): Promise<void> {
+  await setSecureItem('user_biometrics_json', JSON.stringify(biometrics));
+}
+
+export async function removeUserBiometrics(): Promise<void> {
+  await removeSecureItem('user_biometrics_json');
+}
+
+export interface OpenRouterQuotaStatus {
+  /** Month the counter applies to (`YYYY-MM`, SGT). */
+  monthKey: string;
+  cap: number;
+  used: number;
+  remaining: number;
+  /** True when no more BYOK scans are allowed this month. */
+  exceeded: boolean;
+}
+
+/**
+ * Reads the OpenRouter BYOK monthly quota. If the stored month differs from
+ * the current month the counter is reset to 0 and persisted (auto rollover).
+ */
+export async function getOpenRouterQuotaStatus(
+  now: Date = new Date(),
+): Promise<OpenRouterQuotaStatus> {
+  const monthKey = getSgtMonthKey(now);
+  const [cap, storedMonth, storedUsed] = await Promise.all([
+    getOpenRouterMonthlyScanCap(),
+    getSecureItem('openrouter_scans_month_key'),
+    getSecureItem('openrouter_scans_used'),
+  ]);
+
+  let used = parseNonNegativeInt(storedUsed) ?? 0;
+  if (storedMonth !== monthKey) {
+    used = 0;
+    await Promise.all([
+      setSecureItem('openrouter_scans_month_key', monthKey),
+      setSecureItem('openrouter_scans_used', '0'),
+    ]);
+  }
+
+  const remaining = Math.max(0, cap - used);
+  return { monthKey, cap, used, remaining, exceeded: used >= cap };
+}
+
+/**
+ * Records one completed OpenRouter BYOK scan. Rolls the month over first, and
+ * never increments past the cap (callers should check `exceeded` beforehand).
+ */
+export async function incrementOpenRouterByokScan(
+  now: Date = new Date(),
+): Promise<OpenRouterQuotaStatus> {
+  const status = await getOpenRouterQuotaStatus(now);
+  if (status.exceeded) return status;
+  const used = status.used + 1;
+  await setSecureItem('openrouter_scans_used', String(used));
+  const remaining = Math.max(0, status.cap - used);
+  return { ...status, used, remaining, exceeded: used >= status.cap };
+}
+
+/** Fields to spread into `AnalyzerConfig` for tucked-away developer BYOK. */
+export interface OpenRouterByokAnalyzerFields {
+  openRouterByokKey: string;
+  openRouterMonthlyCap: number;
+  openRouterScansUsed: number;
+  onOpenRouterByokScan: () => Promise<void>;
+}
+
+/**
+ * Returns the analyzer fields when developer mode is on and a key is stored,
+ * otherwise null. The analyzer enforces the cap and calls the callback after
+ * each successful scan, which bumps the persisted monthly counter.
+ */
+export async function getOpenRouterByokAnalyzerFields(
+  now: Date = new Date(),
+): Promise<OpenRouterByokAnalyzerFields | null> {
+  if (!(await getDeveloperModeEnabled())) return null;
+  const apiKey = await getOpenRouterApiKey();
+  if (!apiKey) return null;
+  const status = await getOpenRouterQuotaStatus(now);
+  return {
+    openRouterByokKey: apiKey,
+    openRouterMonthlyCap: status.cap,
+    openRouterScansUsed: status.used,
+    onOpenRouterByokScan: async () => {
+      await incrementOpenRouterByokScan();
+    },
+  };
+}
+
+export interface OpenRouterKeyTestResult {
+  valid: boolean;
+  status?: number;
+  error?: string;
+  /** Remaining credit on the key in USD, when OpenRouter reports one. */
+  limitRemaining?: number | null;
+}
+
+/**
+ * Pings OpenRouter's `/api/v1/key` endpoint to verify an API key.
+ * Never throws — failures resolve to `{ valid: false, error }`.
+ */
+export async function testOpenRouterApiKey(
+  apiKey: string,
+): Promise<OpenRouterKeyTestResult> {
+  const trimmed = apiKey.trim();
+  if (!trimmed) {
+    return { valid: false, error: 'API key is empty' };
+  }
+  try {
+    const response = await fetch(OPENROUTER_KEY_ENDPOINT, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${trimmed}`,
+        Accept: 'application/json',
+      },
+    });
+    if (response.ok) {
+      let limitRemaining: number | null | undefined;
+      try {
+        const body = (await response.json()) as {
+          data?: { limit_remaining?: number | null };
+        };
+        limitRemaining = body?.data?.limit_remaining;
+      } catch {
+        // Body is optional.
+      }
+      return {
+        valid: true,
+        status: response.status,
+        ...(limitRemaining !== undefined ? { limitRemaining } : {}),
+      };
+    }
+    let message = `OpenRouter rejected the key (HTTP ${response.status})`;
+    try {
+      const body = (await response.json()) as { error?: { message?: string } };
+      if (body?.error?.message) message = body.error.message;
     } catch {
       // Keep generic message if body isn't JSON.
     }

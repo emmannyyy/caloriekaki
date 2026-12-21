@@ -2,66 +2,67 @@ import type { TextStyle, ViewStyle } from 'react-native';
 import type { FoodSource, MealType } from '../types';
 
 export const colors = {
-  // Canvas & Surfaces — light-first warm kopitiam canvas
-  background: '#FAF8F5',
+  // Canvas & Surfaces — sleek, minimal warm alabaster
+  background: '#FCFAF7',
   surface: '#FFFFFF',
-  surfaceSubtle: '#F4EFE8',
-  surfaceWarm: '#FDF6EE',
-  surfacePressed: '#F1ECE4',
+  surfaceSubtle: '#F6F3EE',
+  surfaceWarm: '#FAF5EE',
+  surfacePressed: '#EFEAE2',
 
   // Hairline Borders & Dividers
-  border: '#ECE7DF',
-  borderStrong: '#DDD5C9',
-  divider: '#F1ECE4',
+  border: '#EAE5DC',
+  borderStrong: '#DBD4C8',
+  divider: '#F0ECE4',
 
-  // Ink / Typography
-  ink: '#1C1917',
+  // Ink / Typography — deep obsidian hierarchy
+  ink: '#141311',
   inkSecondary: '#57534E',
-  inkMuted: '#8A8279',
+  inkMuted: '#8A847C',
   inkInverse: '#FFFFFF',
 
-  // Brand & Singapore-inspired Accents
-  primary: '#E85D2A', // Chilli-terracotta
-  primaryDark: '#C94617',
-  primarySoft: '#FCECE5',
-  primaryBorder: '#F6CFC0',
+  // Brand & Restrained Terracotta Accent
+  primary: '#E05224',
+  primaryDark: '#B83B14',
+  primarySoft: '#FEF1EC',
+  primaryBorder: '#F6D2C5',
 
-  protein: '#15803D', // Pandan green
-  proteinSoft: '#E7F5EC',
-  proteinBorder: '#C1E4CD',
+  // Crisp Macro Tones with Whisper-Soft Surfaces
+  protein: '#16803C',
+  proteinSoft: '#EFF8F2',
+  proteinBorder: '#CBE6D4',
 
-  carbs: '#D97706', // Kaya amber
-  carbsDark: '#B45309',
-  carbsSoft: '#FEF3E1',
-  carbsBorder: '#F8DCA8',
+  carbs: '#B45309',
+  carbsDark: '#92400E',
+  carbsSoft: '#FDF6EC',
+  carbsBorder: '#F3DFBE',
 
-  fat: '#2563EB', // Water / fat blue
-  fatDark: '#1D4ED8',
-  fatSoft: '#EAF1FE',
-  fatBorder: '#C5D9FA',
+  fat: '#1D4ED8',
+  fatDark: '#1E40AF',
+  fatSoft: '#EFF4FE',
+  fatBorder: '#CBD9F9',
 
   // Semantic States
-  success: '#15803D',
-  successSoft: '#E7F5EC',
-  successBorder: '#C1E4CD',
+  success: '#16803C',
+  successSoft: '#EFF8F2',
+  successBorder: '#CBE6D4',
 
   warning: '#B45309',
-  warningSoft: '#FEF3E1',
-  warningBorder: '#F8DCA8',
+  warningSoft: '#FDF6EC',
+  warningBorder: '#F3DFBE',
 
   danger: '#DC2626',
-  dangerSoft: '#FEECEC',
-  dangerBorder: '#F8C4C4',
+  dangerSoft: '#FEF2F2',
+  dangerBorder: '#F9CACA',
 
-  overGoal: '#C2410C',
-  overGoalSoft: '#FDEEE6',
-  overGoalBorder: '#F4C6AE',
+  overGoal: '#B83B14',
+  overGoalSoft: '#FEF1EC',
+  overGoalBorder: '#F6D2C5',
 
   // Scrims & Photo Overlays
-  scrimDark: 'rgba(28, 25, 23, 0.72)',
-  scrimMedium: 'rgba(28, 25, 23, 0.45)',
-  scrimLight: 'rgba(255, 255, 255, 0.92)',
-  scrimGlass: 'rgba(250, 248, 245, 0.86)',
+  scrimDark: 'rgba(20, 19, 17, 0.72)',
+  scrimMedium: 'rgba(20, 19, 17, 0.44)',
+  scrimLight: 'rgba(255, 255, 255, 0.94)',
+  scrimGlass: 'rgba(252, 250, 247, 0.88)',
 } as const;
 
 export const spacing = {
@@ -91,32 +92,32 @@ export const tabularNums: TextStyle = {
 
 export const typography = {
   display: {
-    fontSize: 34,
-    lineHeight: 38,
+    fontSize: 36,
+    lineHeight: 40,
     fontWeight: '700',
-    letterSpacing: -0.9,
+    letterSpacing: -1.1,
     color: colors.ink,
     fontVariant: ['tabular-nums'],
   } satisfies TextStyle,
   hero: {
     fontSize: 28,
-    lineHeight: 32,
+    lineHeight: 33,
     fontWeight: '700',
-    letterSpacing: -0.6,
+    letterSpacing: -0.7,
     color: colors.ink,
     fontVariant: ['tabular-nums'],
   } satisfies TextStyle,
   title1: {
-    fontSize: 22,
-    lineHeight: 27,
+    fontSize: 23,
+    lineHeight: 28,
     fontWeight: '700',
-    letterSpacing: -0.4,
+    letterSpacing: -0.45,
     color: colors.ink,
   } satisfies TextStyle,
   title2: {
     fontSize: 18,
     lineHeight: 23,
-    fontWeight: '700',
+    fontWeight: '600',
     letterSpacing: -0.3,
     color: colors.ink,
   } satisfies TextStyle,
@@ -129,13 +130,13 @@ export const typography = {
   } satisfies TextStyle,
   body: {
     fontSize: 15,
-    lineHeight: 21,
+    lineHeight: 22,
     fontWeight: '400',
     color: colors.ink,
   } satisfies TextStyle,
   bodyMedium: {
     fontSize: 15,
-    lineHeight: 21,
+    lineHeight: 22,
     fontWeight: '500',
     color: colors.ink,
   } satisfies TextStyle,
@@ -169,41 +170,42 @@ export const typography = {
     fontSize: 10.5,
     lineHeight: 13,
     fontWeight: '700',
-    letterSpacing: 0.7,
+    letterSpacing: 0.85,
     textTransform: 'uppercase',
     color: colors.inkMuted,
   } satisfies TextStyle,
 } as const;
 
+// Minimalist hairline elevation — barely-there depth, zero chunky shadows
 export const shadows = {
   none: {} satisfies ViewStyle,
   soft: {
-    shadowColor: '#1C1917',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
+    shadowColor: '#141311',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.028,
+    shadowRadius: 4,
     elevation: 1,
   } satisfies ViewStyle,
   card: {
-    shadowColor: '#1C1917',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.045,
-    shadowRadius: 12,
-    elevation: 2,
+    shadowColor: '#141311',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.035,
+    shadowRadius: 10,
+    elevation: 1,
   } satisfies ViewStyle,
   elevated: {
-    shadowColor: '#1C1917',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.08,
-    shadowRadius: 20,
-    elevation: 5,
+    shadowColor: '#141311',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.055,
+    shadowRadius: 16,
+    elevation: 3,
   } satisfies ViewStyle,
   button: {
-    shadowColor: '#E85D2A',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.24,
-    shadowRadius: 10,
-    elevation: 3,
+    shadowColor: '#E05224',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.16,
+    shadowRadius: 8,
+    elevation: 2,
   } satisfies ViewStyle,
 } as const;
 
@@ -277,7 +279,7 @@ export const mealTypeMeta: Record<MealType, MealTypeMeta> = {
     textColor: colors.carbsDark,
     accentColor: colors.carbs,
     borderColor: colors.carbsBorder,
-    placeholderBg: '#FCEFD8',
+    placeholderBg: '#FBF2E4',
   },
   lunch: {
     label: 'Lunch',
@@ -286,16 +288,16 @@ export const mealTypeMeta: Record<MealType, MealTypeMeta> = {
     textColor: colors.primaryDark,
     accentColor: colors.primary,
     borderColor: colors.primaryBorder,
-    placeholderBg: '#F9E6DD',
+    placeholderBg: '#FCEEE8',
   },
   dinner: {
     label: 'Dinner',
     shortLabel: 'DI',
-    bgColor: '#EEF2F7',
+    bgColor: '#F1F3F6',
     textColor: '#334155',
     accentColor: '#475569',
-    borderColor: '#D6DFEB',
-    placeholderBg: '#E9EEF5',
+    borderColor: '#DDE2E9',
+    placeholderBg: '#ECEFF3',
   },
   snack: {
     label: 'Snack',
@@ -304,7 +306,7 @@ export const mealTypeMeta: Record<MealType, MealTypeMeta> = {
     textColor: colors.protein,
     accentColor: colors.protein,
     borderColor: colors.proteinBorder,
-    placeholderBg: '#E4F3E9',
+    placeholderBg: '#EAF5EE',
   },
 };
 
