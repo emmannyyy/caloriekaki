@@ -115,8 +115,8 @@ export function SettingsScreen() {
 
   const mcpSnippet = useMemo(() => {
     const endpoint = providerState.supabaseUrl
-      ? `${providerState.supabaseUrl.replace(/\/$/, '')}/functions/v1/mcp-server`
-      : 'https://<your-project>.supabase.co/functions/v1/mcp-server';
+      ? `${providerState.supabaseUrl.replace(/\/$/, '')}/mcp`
+      : 'https://pleasant-schnauzer-634.convex.site/mcp';
 
     if (mcpClient === 'hermes') {
       return JSON.stringify(
@@ -462,17 +462,17 @@ export function SettingsScreen() {
 
           {selectedMode === 'openrouter_paid' && (
             <View style={styles.keyBox}>
-              <Text style={styles.fieldLabel}>SUPABASE PROXY URL (OPTIONAL OVERRIDE)</Text>
+              <Text style={styles.fieldLabel}>CONVEX BACKEND URL (DEFAULT LIVE)</Text>
               <TextInput
                 value={supabaseUrlInput}
                 onChangeText={setSupabaseUrlInput}
-                placeholder="https://<project>.supabase.co"
+                placeholder="https://pleasant-schnauzer-634.convex.site"
                 placeholderTextColor={colors.inkMuted}
                 autoCapitalize="none"
                 autoCorrect={false}
                 style={styles.input}
               />
-              <Text style={styles.fieldLabel}>SUPABASE ANON KEY</Text>
+              <Text style={styles.fieldLabel}>BEARER TOKEN (OPTIONAL OVERRIDE)</Text>
               <TextInput
                 value={supabaseAnonInput}
                 onChangeText={setSupabaseAnonInput}
