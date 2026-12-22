@@ -172,6 +172,13 @@ function nameSimilarity(query: string, food: SgFoodItem): number {
   return best;
 }
 
+/** A few database rows contradict themselves (energy far from their macros); never anchor to those. */
+function isSelfConsistent(food: SgFoodItem): boolean {
+  if (food.calories < 60 || /alcohol|beer|wine|spirit/i.test(`${food.category} ${food.name}`)) return true;
+  const fromMacros = food.proteinG * 4 + food.carbsG * 4 + food.fatG * 9;
+  return Math.abs(fromMacros - food.calories) / food.calories <= 0.3;
+}
+
 export interface FoodMatch {
   food: SgFoodItem;
   similarity: number;
@@ -199,7 +206,7 @@ async function findMatch(
     for (const candidate of candidates) {
       if (!isRecord(candidate) || typeof candidate.name !== 'string') continue;
       const food = candidate as unknown as SgFoodItem;
-      if (!(food.servingGrams > 0) || !(food.calories >= 0)) continue;
+      if (!(food.servingGrams > 0) || !(food.calories >= 0) || !isSelfConsistent(food)) continue;
       const score = nameSimilarity(query, food);
       if (score < MIN_MATCH_SIMILARITY) continue;
       const density = (food.calories / food.servingGrams) * 100;
@@ -236,6 +243,10 @@ function describePortion(item: VisionItem, food: SgFoodItem | undefined, grams: 
     const count = Math.round((grams / food.servingGrams) * 4) / 4;
     if (count === 1) return unit;
     const single = /^1\s+(.+)$/.exec(unit);
+    if (single && count >= 1.75 && /^(whole|piece|stick|slice)$/i.test(single[1])) {
+      const noun = /whole/i.test(single[1]) ? 'piece' : single[1];
+      return `About ${Math.round(grams / food.servingGrams)} ${noun}s`;
+    }
     if (single && count >= 0.5 && count <= 12) return count < 1 ? `${count === 0.75 ? '¾' : '½'} ${single[1]}` : `${count} × ${single[1]}`;
   }
   if (item.portion <= 0.7) return 'Small portion';

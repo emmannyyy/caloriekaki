@@ -19,25 +19,28 @@ export interface ReviewTweak {
 }
 
 export interface MealReviewProps {
-  draft: MealDraft;
+  draft: Pick<
+    MealDraft,
+    'title' | 'mealType' | 'items' | 'totalCalories' | 'totalProteinG' | 'totalCarbsG' | 'totalFatG' | 'uncertaintyPct'
+  > & { reasoning?: string };
   photoUris: string[];
-  tweaks: ReviewTweak[];
-  canAddPhoto: boolean;
+  tweaks?: ReviewTweak[];
+  canAddPhoto?: boolean;
   /** Shown when the estimate can be redone from the original photo or text. */
-  canCorrect: boolean;
+  canCorrect?: boolean;
   onTitle: (title: string) => void;
   onMealType: (type: MealType) => void;
   onGrams: (itemId: string, grams: number) => void;
   onScale: (itemId: string, factor: number) => void;
-  onSwap: (itemId: string, name: string) => void;
+  onSwap?: (itemId: string, name: string) => void;
   onRemove: (itemId: string) => void;
-  onTweak: (id: string) => void;
-  onAddPhoto: () => void;
-  onAddSearch: () => void;
-  onCorrect: (words: string) => void;
+  onTweak?: (id: string) => void;
+  onAddPhoto?: () => void;
+  onAddSearch?: () => void;
+  onCorrect?: (words: string) => void;
   /** Fraction of what is in the photo that this person ate. */
-  share: number;
-  onShare: (share: number) => void;
+  share?: number;
+  onShare?: (share: number) => void;
   isTweak: (item: MealItem) => boolean;
 }
 
@@ -65,7 +68,7 @@ function ItemRow({
   removable: boolean;
   onGrams: (grams: number) => void;
   onScale: (factor: number) => void;
-  onSwap: (name: string) => void;
+  onSwap?: (name: string) => void;
   onRemove: () => void;
 }) {
   const [text, setText] = useState(String(Math.round(item.grams)));
@@ -74,6 +77,7 @@ function ItemRow({
     if (!editing) setText(String(Math.round(item.grams)));
   }, [editing, item.grams]);
 
+  const adjustable = item.calories >= 0 && !item.matchedFoodId?.startsWith('sg-mod-');
   const weighed = item.grams > 0;
   const step = gramStep(item.grams);
   const nudge = (direction: 1 | -1) =>
@@ -103,6 +107,7 @@ function ItemRow({
         <Text style={styles.itemSub} numberOfLines={2}>
           {item.portionLabel} · {Math.round(item.proteinG)}g protein
         </Text>
+        {adjustable ? (
         <View style={styles.stepper}>
           <Pressable onPress={() => nudge(-1)} style={styles.stepBtn} hitSlop={4} accessibilityRole="button" accessibilityLabel={`Less ${item.name}`}>
             <MinusIcon size={16} color={colors.ink} />
@@ -128,9 +133,10 @@ function ItemRow({
             <PlusIcon size={16} color={colors.ink} />
           </Pressable>
         </View>
+        ) : null}
       </View>
 
-      {item.alternatives && item.alternatives.length > 0 ? (
+      {onSwap && item.alternatives && item.alternatives.length > 0 ? (
         <View style={styles.altRow}>
           <Text style={styles.altLabel}>Or was it</Text>
           {item.alternatives.map((name) => (
@@ -151,7 +157,7 @@ function ItemRow({
 }
 
 export function MealReview(props: MealReviewProps) {
-  const { draft, photoUris, tweaks } = props;
+  const { draft, photoUris, tweaks = [], share, onShare, onAddSearch, onTweak, onCorrect, onSwap } = props;
   const [words, setWords] = useState('');
   const foods = draft.items.filter((item) => !props.isTweak(item));
   const range = estimateRange(draft.totalCalories, draft.uncertaintyPct);
@@ -233,15 +239,15 @@ export function MealReview(props: MealReviewProps) {
         })}
       </View>
 
-      {photoUris.length > 0 ? (
+      {photoUris.length > 0 && share !== undefined && onShare ? (
         <View style={styles.shareRow}>
           <Text style={styles.shareLabel}>You ate</Text>
           {SHARES.map((option) => {
-            const active = Math.abs(props.share - option.value) < 0.01;
+            const active = Math.abs(share - option.value) < 0.01;
             return (
               <Pressable
                 key={option.label}
-                onPress={() => props.onShare(option.value)}
+                onPress={() => onShare(option.value)}
                 style={({ pressed }) => [styles.tweak, active && styles.tweakActive, pressed && styles.pressed]}
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}
@@ -262,15 +268,17 @@ export function MealReview(props: MealReviewProps) {
               removable={foods.length > 1}
               onGrams={(grams) => props.onGrams(item.id, grams)}
               onScale={(factor) => props.onScale(item.id, factor)}
-              onSwap={(name) => props.onSwap(item.id, name)}
+              onSwap={onSwap ? (name) => onSwap(item.id, name) : undefined}
               onRemove={() => props.onRemove(item.id)}
             />
           </View>
         ))}
-        <Pressable onPress={props.onAddSearch} style={({ pressed }) => [styles.addItem, pressed && styles.pressed]} accessibilityRole="button">
-          <SearchIcon size={16} color={colors.primaryDark} />
-          <Text style={styles.addItemText}>Add something I missed</Text>
-        </Pressable>
+        {onAddSearch ? (
+          <Pressable onPress={onAddSearch} style={({ pressed }) => [styles.addItem, pressed && styles.pressed]} accessibilityRole="button">
+            <SearchIcon size={16} color={colors.primaryDark} />
+            <Text style={styles.addItemText}>Add something I missed</Text>
+          </Pressable>
+        ) : null}
       </View>
 
       {tweaks.length > 0 ? (
@@ -278,7 +286,7 @@ export function MealReview(props: MealReviewProps) {
           {tweaks.map((tweak) => (
             <Pressable
               key={tweak.id}
-              onPress={() => props.onTweak(tweak.id)}
+              onPress={() => onTweak?.(tweak.id)}
               style={({ pressed }) => [styles.tweak, tweak.active && styles.tweakActive, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityState={{ selected: tweak.active }}
@@ -295,7 +303,7 @@ export function MealReview(props: MealReviewProps) {
           <TextInput
             value={words}
             onChangeText={setWords}
-            onSubmitEditing={() => words.trim() && props.onCorrect(words.trim())}
+            onSubmitEditing={() => words.trim() && onCorrect?.(words.trim())}
             placeholder="Something off? “brown rice, no egg”"
             placeholderTextColor={colors.inkMuted}
             returnKeyType="send"
@@ -303,7 +311,7 @@ export function MealReview(props: MealReviewProps) {
             accessibilityLabel="Tell Kaki what to fix"
           />
           <Pressable
-            onPress={() => words.trim() && props.onCorrect(words.trim())}
+            onPress={() => words.trim() && onCorrect?.(words.trim())}
             disabled={!words.trim()}
             style={[styles.send, !words.trim() && styles.sendOff]}
             accessibilityRole="button"

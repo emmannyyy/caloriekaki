@@ -837,8 +837,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setHasOnboarded(storedPreferred !== null);
         }
 
-        // Non-blocking background cloud session bootstrap for free-trial / Pro users
-        void ensureCloudSession(DEFAULT_CONVEX_SITE_URL)
+        // Refresh an existing session in the background. Creating one starts the
+        // trial clock, so that waits until the person chooses to start it.
+        const hasStartedTrial =
+          Boolean(storedCloudSessionToken) || (storedPlan !== 'none' && storedPlan !== 'byok_dev');
+        void (hasStartedTrial ? ensureCloudSession(DEFAULT_CONVEX_SITE_URL) : Promise.resolve(null))
           .then(async (session) => {
             if (cancelled || !session?.token) return;
             setCloudSessionTokenState(session.token);
@@ -1016,11 +1019,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (meal.dateKey !== activeDateRef.current) {
         setSelectedDateKey(meal.dateKey);
       }
-      if (cloudSessionTokenRef.current.trim()) {
+      // Meals leave the phone only after the person sets up the AI agent connector.
+      if (providerState.mcpToken.trim() && cloudSessionTokenRef.current.trim()) {
         void syncMealToCloudMcp(meal);
       }
     },
-    [ensureRepo, refreshData, syncMealToCloudMcp],
+    [ensureRepo, providerState.mcpToken, refreshData, syncMealToCloudMcp],
   );
 
   const updateMeal = useCallback(

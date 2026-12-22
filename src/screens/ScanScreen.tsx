@@ -570,7 +570,19 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
   );
 
   const runAnalysis = useCallback(
-    async (input: AnalysisRequestInput, appendTo?: MealDraft, trialAccepted = false) => {
+    async (
+      input: AnalysisRequestInput,
+      {
+        appendTo,
+        trialAccepted = false,
+        fallback,
+      }: {
+        appendTo?: MealDraft;
+        trialAccepted?: boolean;
+        /** Put back on screen if the scan fails, so a correction never loses a meal. */
+        fallback?: MealDraft;
+      } = {},
+    ) => {
       const runId = (runIdRef.current += 1);
       const isCurrent = () => runIdRef.current === runId;
       if (!appendTo) {
@@ -636,6 +648,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
           setNeedsTrial(true);
           return;
         }
+        if (fallback) setFinalDraft(fallback);
         const quota = err instanceof AiEngineError && err.quotaExceeded;
         setFriendlyError(
           !quota
@@ -664,7 +677,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
           ...lastAnalysisInputRef.current,
           imageUris: [...photoUris, ...uris].slice(0, MAX_SNAP_PHOTOS),
         };
-        void runAnalysis({ imageUris: uris }, finalDraft);
+        void runAnalysis({ imageUris: uris }, { appendTo: finalDraft });
       } else {
         setPhotoUris(uris);
         void runAnalysis({ imageUris: uris });
@@ -677,7 +690,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     const last = lastAnalysisInputRef.current;
     if (!last) return;
     await saveSubscriptionPlan('trial');
-    await runAnalysis(last, undefined, true);
+    await runAnalysis(last, { trialAccepted: true });
   };
 
   const handleCorrect = (words: string) => {
@@ -688,13 +701,16 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       .filter((item) => !isHawkerModifierItem(item))
       .map((item) => `${item.name} ${Math.round(item.grams)}g`)
       .join('; ');
-    void runAnalysis({
+    void runAnalysis(
+      {
       ...last,
       text: [last.text, words].filter(Boolean).join('. '),
       notes: current
         ? `This is a correction to an earlier estimate: ${current}. Change only what the user mentions. Keep every other item with the same name and grams.`
         : undefined,
-    });
+      },
+      { fallback: finalDraft ?? undefined },
+    );
   };
 
   const handleSwap = async (itemId: string, name: string) => {
@@ -773,6 +789,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       setFriendlyError('Enter a valid 8–14 digit barcode (e.g. 8888021200010).');
       return;
     }
+    lastAnalysisInputRef.current = null;
     setBarcodeBusy(true);
     setAnalysisError(null);
     setDetectedDishNames([]);
@@ -818,6 +835,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       setAddingToReview(false);
     } else {
       itemBaseRef.current = {};
+      lastAnalysisInputRef.current = null;
       setFinalDraft(
         recalcDraft({
           title: food.name,

@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
-  Image,
   Modal,
   Pressable,
   RefreshControl,
@@ -35,7 +34,7 @@ import {
   MascotBannerCard,
   MascotEvolutionModal,
 } from '../components/KakiMascot';
-import { MacroRings, MealCard, UncertaintyBadge } from '../components';
+import { MacroRings, MealCard } from '../components';
 import { useApp, round1 } from '../context/AppContext';
 import { addDaysToDateKey } from '../db/repository';
 import {
@@ -43,18 +42,19 @@ import {
   playLogSuccess,
   playTap,
 } from '../services/feedback';
+import { MealReview } from '../components/MealReview';
 import { describeDay, suggestWhatFits } from '../services/dayCoach';
 import { getSgtClock } from '../db/repository';
 import type { FrequentMealSuggestion } from '../services/frequentMeals';
 import {
   colors,
-  mealTypeMeta,
   radii,
   shadows,
   spacing,
   tabularNums,
 } from '../theme/tokens';
-import type { Habit, MealItem, MealLog, MealType } from '../types';
+import { inferSgtMealType } from '../ai/prompts';
+import type { Habit, SgFoodItem, MealItem, MealLog } from '../types';
 
 export type ScanInitialMode = 'snap' | 'type' | 'barcode' | 'search';
 
@@ -67,8 +67,6 @@ export interface TodayScreenProps {
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const MULTIPLIERS = [0.5, 1, 1.5, 2] as const;
-const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 
 export function formatFriendlyDate(dateKey: string, todayDateKey: string): string {
   if (dateKey === todayDateKey) return 'Today';
@@ -90,7 +88,8 @@ function rescaleItem(item: MealItem, nextMultiplier: number): MealItem {
   const factor = nextMultiplier / prev;
   return {
     ...item,
-    portionMultiplier: nextMultiplier,
+    portionMultiplier: Math.round(nextMultiplier * 100) / 100,
+    portionLabel: Math.abs(factor - 1) < 0.02 ? item.portionLabel : 'Adjusted portion',
     grams: Math.round(item.grams * factor),
     calories: Math.round(item.calories * factor),
     proteinG: round1(item.proteinG * factor),
@@ -325,6 +324,7 @@ export function TodayScreen({
     quickRelogMeal,
     refreshData,
     toggleHabit,
+    saveMeal,
     updateMeal,
     deleteMeal,
   } = useApp();
@@ -549,6 +549,62 @@ export function TodayScreen({
     setEditingMeal(null);
     setEditingCostInput('');
   };
+
+  const handleLogIdea = (food: SgFoodItem) => {
+    playTap();
+    Alert.alert(`Log ${food.name}?`, `${Math.round(food.calories)} kcal, ${Math.round(food.proteinG)}g protein`, [
+      { text: 'Not yet', style: 'cancel' },
+      {
+        text: 'Log it',
+        onPress: () => {
+          const item: MealItem = {
+            id: `item_1_${food.id}`,
+            name: food.name,
+            matchedFoodId: food.id,
+            portionLabel: food.servingDesc || '1 serving',
+            portionMultiplier: 1,
+            grams: Math.round(food.servingGrams),
+            calories: Math.round(food.calories),
+            proteinG: round1(food.proteinG),
+            carbsG: round1(food.carbsG),
+            fatG: round1(food.fatG),
+            source: food.source,
+            sourceLabel: food.chainName ?? 'HPB',
+            confidence: 0.9,
+            uncertaintyPct: 15,
+          };
+          const now = new Date();
+          void saveMeal(
+            recomputeMealTotals({
+              id: `meal-${now.getTime()}`,
+              loggedAt: now.toISOString(),
+              dateKey: selectedDateKey,
+              mealType: inferSgtMealType(now),
+              title: food.name,
+              items: [item],
+              totalCalories: 0,
+              totalProteinG: 0,
+              totalCarbsG: 0,
+              totalFatG: 0,
+              uncertaintyPct: 15,
+              aiProvider: 'local_heuristic',
+              aiModel: 'sg-food-db',
+            }),
+          ).then(playLogSuccess);
+        },
+      },
+    ]);
+  };
+
+  const editItem = (itemId: string, change: (item: MealItem) => MealItem | null) =>
+    setEditingMeal((prev) =>
+      prev
+        ? recomputeMealTotals({
+            ...prev,
+            items: prev.items.flatMap((item) => (item.id === itemId ? change(item) ?? [] : [item])),
+          })
+        : null,
+    );
 
   const handleConfirmDelete = (meal: MealLog) => {
     Alert.alert('Delete meal?', `Remove "${meal.title}" from your log?`, [
@@ -811,7 +867,13 @@ export function TodayScreen({
             </View>
             <View style={styles.ideas}>
               {ideas.map(({ food, leftAfter }, index) => (
-                <View key={food.id} style={[styles.idea, index > 0 && styles.ideaDivider]}>
+                <Pressable
+                  key={food.id}
+                  onPress={() => handleLogIdea(food)}
+                  style={({ pressed }) => [styles.idea, index > 0 && styles.ideaDivider, pressed && styles.pressedSubtle]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${food.name}, ${Math.round(food.calories)} kcal. Log it`}
+                >
                   <View style={styles.ideaCopy}>
                     <Text style={styles.ideaName}>{food.name}</Text>
                     <Text style={styles.ideaSub}>
@@ -819,7 +881,7 @@ export function TodayScreen({
                     </Text>
                   </View>
                   <Text style={styles.ideaKcal}>{Math.round(food.calories)} kcal</Text>
-                </View>
+                </Pressable>
               ))}
             </View>
           </View>
@@ -1389,7 +1451,7 @@ export function TodayScreen({
               >
                 <XIcon size={20} color={colors.ink} />
               </Pressable>
-              <Text style={styles.modalTitle}>Edit Meal</Text>
+              <Text style={styles.modalTitle}>Edit meal</Text>
               <Pressable
                 onPress={() => handleConfirmDelete(editingMeal)}
                 style={[styles.modalIconBtn, styles.deleteIconBtn]}
@@ -1403,61 +1465,35 @@ export function TodayScreen({
               contentContainerStyle={styles.modalBody}
               showsVerticalScrollIndicator={false}
             >
-              {editingMeal.photoUri && (
-                <Image
-                  source={{ uri: editingMeal.photoUri }}
-                  style={styles.detailPhoto}
-                  resizeMode="cover"
-                />
-              )}
-
-              <Text style={styles.fieldLabel}>MEAL TITLE</Text>
-              <TextInput
-                value={editingMeal.title}
-                onChangeText={(text) =>
-                  setEditingMeal((prev) => (prev ? { ...prev, title: text } : null))
-                }
-                style={styles.titleInput}
-                placeholder="Meal title"
-                placeholderTextColor={colors.inkMuted}
+              <MealReview
+                draft={{ ...editingMeal, reasoning: undefined }}
+                photoUris={editingMeal.photoUris ?? (editingMeal.photoUri ? [editingMeal.photoUri] : [])}
+                isTweak={() => false}
+                onTitle={(title) => setEditingMeal((prev) => (prev ? { ...prev, title } : null))}
+                onMealType={(mealType) => {
+                  playTap();
+                  setEditingMeal((prev) => (prev ? { ...prev, mealType } : null));
+                }}
+                onGrams={(itemId, grams) => {
+                  playTap();
+                  editItem(itemId, (item) => ({
+                    ...rescaleItem(item, (item.portionMultiplier || 1) * (grams / Math.max(1, item.grams))),
+                    grams,
+                  }));
+                }}
+                onScale={(itemId, factor) => {
+                  playTap();
+                  editItem(itemId, (item) => rescaleItem(item, (item.portionMultiplier || 1) * factor));
+                }}
+                onRemove={(itemId) => {
+                  playTap();
+                  editItem(itemId, () => null);
+                }}
               />
-
-              <Text style={styles.fieldLabel}>MEAL TYPE</Text>
-              <View style={styles.mealTypeRow}>
-                {MEAL_TYPES.map((mt) => {
-                  const active = editingMeal.mealType === mt;
-                  const meta = mealTypeMeta[mt];
-                  return (
-                    <Pressable
-                      key={mt}
-                      onPress={() => {
-                        playTap();
-                        setEditingMeal((prev) => (prev ? { ...prev, mealType: mt } : null));
-                      }}
-                      style={[
-                        styles.mealTypeChip,
-                        active && {
-                          backgroundColor: meta.bgColor,
-                          borderColor: meta.accentColor,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.mealTypeChipText,
-                          active && { color: meta.textColor, fontWeight: '700' },
-                        ]}
-                      >
-                        {meta.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
 
               {expenseTrackingEnabled && (
                 <>
-                  <Text style={styles.fieldLabel}>COST (S$)</Text>
+                  <Text style={styles.fieldLabel}>Cost (optional)</Text>
                   <View style={styles.costInputRow}>
                     <Text style={styles.costCurrencyPrefix}>S$</Text>
                     <TextInput
@@ -1486,107 +1522,6 @@ export function TodayScreen({
                 </>
               )}
 
-              <View style={styles.detailTotals}>
-                <View style={styles.detailTotalCell}>
-                  <Text style={styles.detailTotalNum}>
-                    {Math.round(editingMeal.totalCalories)}
-                  </Text>
-                  <Text style={styles.detailTotalUnit}>kcal</Text>
-                </View>
-                <View style={styles.detailDivider} />
-                <View style={styles.detailTotalCell}>
-                  <Text style={[styles.detailTotalNum, { color: colors.protein }]}>
-                    {Math.round(editingMeal.totalProteinG)}g
-                  </Text>
-                  <Text style={styles.detailTotalUnit}>Protein</Text>
-                </View>
-                <View style={styles.detailDivider} />
-                <View style={styles.detailTotalCell}>
-                  <Text style={[styles.detailTotalNum, { color: colors.carbsDark }]}>
-                    {Math.round(editingMeal.totalCarbsG)}g
-                  </Text>
-                  <Text style={styles.detailTotalUnit}>Carbs</Text>
-                </View>
-                <View style={styles.detailDivider} />
-                <View style={styles.detailTotalCell}>
-                  <Text style={[styles.detailTotalNum, { color: colors.fatDark }]}>
-                    {Math.round(editingMeal.totalFatG)}g
-                  </Text>
-                  <Text style={styles.detailTotalUnit}>Fat</Text>
-                </View>
-              </View>
-
-              <Text style={styles.fieldLabel}>ITEMS ({editingMeal.items.length})</Text>
-              {editingMeal.items.map((item) => (
-                <View key={item.id} style={styles.detailItemCard}>
-                  <View style={styles.detailItemTop}>
-                    <View style={styles.detailItemInfo}>
-                      <Text style={styles.detailItemName}>{item.name}</Text>
-                      <Text style={styles.detailItemMeta}>
-                        {item.grams > 0 ? `${Math.round(item.grams)}g · ` : ''}
-                        {item.portionLabel}
-                      </Text>
-                    </View>
-                    <View style={styles.detailItemRight}>
-                      <Text style={styles.detailItemKcal}>{Math.round(item.calories)} kcal</Text>
-                      {editingMeal.items.length > 1 && (
-                        <Pressable
-                          onPress={() => {
-                            playTap();
-                            setEditingMeal((prev) => {
-                              if (!prev) return null;
-                              const nextItems = prev.items.filter((i) => i.id !== item.id);
-                              return recomputeMealTotals({ ...prev, items: nextItems });
-                            });
-                          }}
-                          hitSlop={8}
-                        >
-                          <TrashIcon size={15} color={colors.inkMuted} />
-                        </Pressable>
-                      )}
-                    </View>
-                  </View>
-
-                  <View style={styles.detailItemBottom}>
-                    <UncertaintyBadge
-                      source={item.source}
-                      sourceLabel={item.sourceLabel}
-                      uncertaintyPct={item.uncertaintyPct}
-                    />
-                    <Text style={styles.detailItemMacros}>
-                      Protein {Math.round(item.proteinG)}g · Carbs {Math.round(item.carbsG)}g · Fat {Math.round(item.fatG)}g
-                    </Text>
-                  </View>
-
-                  <View style={styles.multiplierRow}>
-                    {MULTIPLIERS.map((m) => {
-                      const active = Math.abs(item.portionMultiplier - m) < 0.05;
-                      return (
-                        <Pressable
-                          key={m}
-                          onPress={() => {
-                            playTap();
-                            setEditingMeal((prev) => {
-                              if (!prev) return null;
-                              const nextItems = prev.items.map((i) =>
-                                i.id === item.id ? rescaleItem(i, m) : i,
-                              );
-                              return recomputeMealTotals({ ...prev, items: nextItems });
-                            });
-                          }}
-                          style={[styles.multPill, active && styles.multPillActive]}
-                        >
-                          <Text
-                            style={[styles.multPillText, active && styles.multPillTextActive]}
-                          >
-                            {m}×
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </View>
-              ))}
             </ScrollView>
 
             <View style={styles.modalFooter}>
@@ -1603,7 +1538,7 @@ export function TodayScreen({
                 >
                   <RefreshIcon size={15} color={colors.primaryDark} strokeWidth={2.1} />
                   <Text style={styles.repeatMealBtnText}>
-                    {repeatingMeal ? 'Adding…' : 'Repeat Today'}
+                    {repeatingMeal ? 'Adding…' : 'Eat again today'}
                   </Text>
                 </Pressable>
 
@@ -1615,7 +1550,7 @@ export function TodayScreen({
                     pressed && styles.logFirstPrimaryBtnPressed,
                   ]}
                 >
-                  <Text style={styles.saveEditBtnText}>Save Changes</Text>
+                  <Text style={styles.saveEditBtnText}>Save changes</Text>
                 </Pressable>
               </View>
             </View>
@@ -2485,47 +2420,12 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     paddingBottom: 40,
   },
-  detailPhoto: {
-    width: '100%',
-    height: 200,
-    borderRadius: radii.lg,
-    backgroundColor: colors.surfaceSubtle,
-  },
   fieldLabel: {
     fontSize: 10.5,
     fontWeight: '700',
     letterSpacing: 0.8,
     color: colors.inkMuted,
     marginTop: 2,
-  },
-  titleInput: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radii.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 11,
-    fontSize: 15,
-    fontWeight: '600',
-    color: colors.ink,
-  },
-  mealTypeRow: {
-    flexDirection: 'row',
-    gap: spacing.xs,
-  },
-  mealTypeChip: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 9,
-    borderRadius: radii.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  mealTypeChipText: {
-    fontSize: 12.5,
-    fontWeight: '500',
-    color: colors.inkSecondary,
   },
   spendStrip: {
     flexDirection: 'row',
@@ -2579,111 +2479,6 @@ const styles = StyleSheet.create({
     color: colors.ink,
     paddingVertical: 0,
     ...tabularNums,
-  },
-  detailTotals: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingVertical: spacing.md,
-  },
-  detailTotalCell: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 2,
-  },
-  detailTotalNum: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: colors.ink,
-    ...tabularNums,
-  },
-  detailTotalUnit: {
-    fontSize: 11,
-    fontWeight: '500',
-    color: colors.inkMuted,
-  },
-  detailDivider: {
-    width: 1,
-    height: 24,
-    backgroundColor: colors.divider,
-  },
-  detailItemCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.md,
-    gap: spacing.sm,
-  },
-  detailItemTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  detailItemInfo: {
-    flex: 1,
-    gap: 2,
-  },
-  detailItemName: {
-    fontSize: 14.5,
-    fontWeight: '600',
-    color: colors.ink,
-  },
-  detailItemMeta: {
-    fontSize: 12,
-    color: colors.inkMuted,
-  },
-  detailItemRight: {
-    alignItems: 'flex-end',
-    gap: 6,
-  },
-  detailItemKcal: {
-    fontSize: 14.5,
-    fontWeight: '700',
-    color: colors.ink,
-    ...tabularNums,
-  },
-  detailItemBottom: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  detailItemMacros: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    color: colors.inkSecondary,
-    ...tabularNums,
-  },
-  multiplierRow: {
-    flexDirection: 'row',
-    gap: spacing.xs,
-  },
-  multPill: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 7,
-    borderRadius: radii.sm,
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  multPillActive: {
-    backgroundColor: colors.primarySoft,
-    borderColor: colors.primary,
-  },
-  multPillText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: colors.inkSecondary,
-    ...tabularNums,
-  },
-  multPillTextActive: {
-    color: colors.primaryDark,
-    fontWeight: '700',
   },
   modalFooter: {
     paddingHorizontal: spacing.lg,

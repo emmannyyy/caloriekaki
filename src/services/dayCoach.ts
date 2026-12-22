@@ -58,7 +58,7 @@ export function describeDay(day: DayState): { mood: DayMood; line: string } {
   }
   // Needing more than 1g of protein per 8 kcal left means protein has to lead.
   if (proteinLeft * 8 > left) {
-    return { mood: 'cheering', line: `${kcal(left)} kcal left and ${proteinLeft}g protein to go. Pick something meaty or eggy next.` };
+    return { mood: 'cheering', line: `${kcal(left)} kcal left and ${proteinLeft}g protein to go. Go for something high in protein next.` };
   }
   return { mood: 'cheering', line: `${kcal(left)} kcal and ${proteinLeft}g protein to go. You’re pacing well.` };
 }
@@ -76,7 +76,6 @@ const MEAL_IDEAS = [
   'hpb_F05060011', // Beef noodle soup
   'hpb_F05060106', // Prawn noodle soup
   'hpb_F05100147', // Tuna poke bowl
-  'hpb_F05020050', // Grilled chicken burger
   'hpb_F14080015', // Grilled chicken salad
   'chain_subway_roasted_chicken_6in',
   'chain_subway_chicken_teriyaki_6in',
