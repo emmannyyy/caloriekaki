@@ -1,5 +1,5 @@
 WHAT IT IS
-A food, habit and workout diary for Singapore. Native iPhone app, portrait only. No sign-in and no demo account needed. No ads. This version has no in-app purchases.
+A food, habit and workout diary for Singapore. Native iPhone app, portrait only. No sign-in and no demo account needed. No ads. CalorieKaki Pro is an optional auto-renewing subscription (monthly or yearly).
 
 HOW TO USE IT (about 2 minutes)
 1. Finish the short setup. Tap "Start 3-Day Free Trial" at the end. It is free, takes no payment details and nothing is charged when it ends. The trial includes 3 photo scans a day.
@@ -7,6 +7,12 @@ HOW TO USE IT (about 2 minutes)
 3. Without a camera: tap +, choose Search, and type "chicken rice".
 4. Train tab: tap "Push", fill in a weight, tick a set, then tap "Log Workout". The Progress tab shows charts.
 5. Coach tab: ask "What can I eat for dinner?"
+
+SUBSCRIPTION
+Profile > CalorieKaki Pro shows both plans, Restore Purchases and links to the terms and privacy policy. Pro adds AI photo scans after the trial. Logging by hand, search, barcodes, workouts and running routes stay free.
+
+RUNNING AND LOCATION
+Train tab > Run > Routes. The route library works without location. "Near me" sorts routes by distance. "Start run" records distance, pace and path, and asks for While Using the App permission only. The background location mode is used only while the person is recording a run they started, so it keeps measuring when the screen locks. iOS shows the blue location indicator, and it stops when they tap Finish. Run paths stay on the device. To test without going outside: open a route, tap "Start run", then set Features > Location > City Run in Simulator.
 
 APPLE HEALTH
 Train tab > "Connect your watch". We read workouts, steps, active energy, walking and running distance, heart rate, resting heart rate, sleep and weight, to show them on the Train tab, avoid counting a workout twice and keep the weight trend up to date. We write workouts logged in the app. Health data stays on the device. It is not sent to our server or to AI providers, and is not used for advertising.

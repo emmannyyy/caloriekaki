@@ -31,7 +31,6 @@ PHOTO_PLAN: Dict[str, List[str]] = {
     "botanic-gardens-loop": ["botanic-gardens-loop-1", "botanic-gardens-loop-2"],
     "macritchie-boardwalk-5k": ["macritchie-boardwalk-5k-1", "macritchie-boardwalk-5k-2"],
     "macritchie-perimeter-loop": ["macritchie-perimeter-loop-1", "macritchie-perimeter-loop-2"],
-    "bishan-amk-park-loop": ["bishan-amk-park-loop-1", "bishan-amk-park-loop-2"],
     # kallang-practice-track-1 removed (bridge)
     "kallang-practice-track": [],
     "southern-ridges": ["southern-ridges-10k-1", "southern-ridges-10k-2"],

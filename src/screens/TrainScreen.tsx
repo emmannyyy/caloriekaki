@@ -35,6 +35,7 @@ import { ProgressView } from '../components/train/ProgressView';
 import { RestTimer } from '../components/train/RestTimer';
 import { SessionSheet } from '../components/train/SessionSheet';
 import { useApp } from '../context/AppContext';
+import { RunningHub } from '../features/running';
 import { ACTIVITIES } from '../data/activities';
 import {
   BFT_CLASSES,
@@ -952,6 +953,15 @@ export function TrainScreen({
     },
     [onSaveWorkout, showToast],
   );
+
+  // A live run keeps its draft unless the save really worked, so a failure has to throw.
+  const saveLiveRun = useCallback(
+    async (session: WorkoutSession) => {
+      if (!(await persistWorkout(session))) throw new Error('Run was not saved');
+    },
+    [persistWorkout],
+  );
+  const [runView, setRunView] = useState<'routes' | 'manual'>('routes');
 
   /* ----------------------------- 1. GYM STATE ------------------------------ */
 
@@ -2154,6 +2164,34 @@ export function TrainScreen({
 
         {/* ---------------------------- RUN MODE ---------------------------- */}
         {discipline === 'running' && (
+          <View style={styles.viewSwitch} accessibilityRole="tablist">
+            {(['routes', 'manual'] as const).map((key) => (
+              <Pressable
+                key={key}
+                onPress={() => {
+                  playTap();
+                  setRunView(key);
+                }}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: runView === key }}
+                style={[styles.viewTab, runView === key && styles.viewTabActive]}
+              >
+                <Text style={[styles.viewTabText, runView === key && styles.viewTabTextActive]}>
+                  {key === 'routes' ? 'Routes' : 'Add a past run'}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+        {discipline === 'running' && runView === 'routes' && (
+          <RunningHub
+            recentWorkouts={allSessions}
+            userWeightKg={safeWeightKg}
+            dateKey={todayDateKey}
+            onSaveWorkout={saveLiveRun}
+          />
+        )}
+        {discipline === 'running' && runView === 'manual' && (
           <View style={styles.sectionStack}>
             <View style={styles.pillWrapRow}>
               {RUN_PRESETS.map((p) => {

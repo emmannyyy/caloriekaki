@@ -17,7 +17,6 @@ const REQUIRED_LANDMARK_IDS = [
   'bedok-reservoir-loop',
   'punggol-waterway-promenade',
   'rail-corridor-central',
-  'bishan-amk-park-loop',
   'southern-ridges',
   'labrador-keppel-waterfront',
 ];

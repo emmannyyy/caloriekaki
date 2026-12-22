@@ -16,6 +16,11 @@ TRAIN AND SEE PROGRESS
 - Rest timer, personal bests, and charts for strength, running and weekly workouts
 - Also covers runs, HYROX, BFT, Revel, IPPT and everyday sports
 
+FIND A RUN IN SINGAPORE
+- Free running routes with maps, photos, distance, surface, toilets and water points
+- See how much of a route is car-free, and whether the heat, rain and haze suit a run now
+- Record your run with live pace and distance. Your path stays on your phone
+
 WORKS WITH YOUR WATCH
 Connect Apple Health to bring in workouts, steps, sleep and weight from Apple Watch and other devices that save to Apple Health. A workout you log by hand and record on your watch is counted once. What the app reads from Apple Health stays on your phone.
 
@@ -25,3 +30,7 @@ No account and no ads. Your diary is stored on your phone, and you can export or
 CalorieKaki AI is free to try for 3 days, with 3 photo scans a day and no card needed. Searching, barcodes, logging by hand and workout tracking stay free.
 
 Calories are estimates, for general wellness only. CalorieKaki doesn't give medical advice. Talk to a doctor before changing your diet if you are pregnant, under 18, or have a health condition.
+
+CalorieKaki Pro is an optional subscription, monthly or yearly. It is charged to your Apple Account and renews automatically unless you cancel at least 24 hours before the period ends. Manage or cancel it in your Apple Account settings.
+Terms: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
+Privacy: https://caloriekaki.emmanbuilds.com/privacy

@@ -97,6 +97,7 @@ import {
 } from '../services/secureKeys';
 import { wipePhysiqueVault } from '../services/physiqueVault';
 import { clearTrainStore } from '../services/trainStore';
+import { clearLocalRunningData } from '../features/running/storage/runRecordings';
 import { computeStrictDaySummary } from '../services/workoutEngine';
 import { useHealth, type HealthState } from './useHealth';
 import { usePro, type ProState } from './usePro';
@@ -1319,6 +1320,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     await disconnectHealth();
     await clearTrainStore();
+    await clearLocalRunningData();
     await clearAllSecureKeys();
     try {
       const existingWeights = await listWeightLogs();

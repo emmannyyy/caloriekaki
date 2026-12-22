@@ -101,7 +101,7 @@
   },
   {
     "id": "kallang-basin-loop",
-    "name": "Kallang Basin Loop",
+    "name": "Kallang Basin & Marina Barrage Loop",
     "area": "central",
     "kind": "loop",
     "startName": "Singapore Sports Hub Promenade",
@@ -149,8 +149,8 @@
     "shadeNote": "Mostly open waterside paths with short tree-lined stretches at Kallang Riverside Park.",
     "crowdLevel": "moderate",
     "crowdNote": "Steady mix of runners and cyclists along the park connector.",
-    "description": "Flat waterside loop linking the Sports Hub, Tanjong Rhu, Marina Barrage, Marina Bay and Kallang Riverside Park.",
-    "whoItSuits": "Tempo runs and steady aerobic loops with almost zero road stops.",
+    "description": "Waterside loop from the Sports Hub around Kallang Basin, past Gardens by the Bay and over Marina Barrage.",
+    "whoItSuits": "Runners ready for a flat 11 km without much traffic to stop for.",
     "bestTimes": "Early morning or after sunset.",
     "commonsCategories": [
       "Category:Tanjong_Rhu"
@@ -360,48 +360,6 @@
     "whitelistedRestrictedPolys": [
       37586157
     ]
-  },
-  {
-    "id": "bishan-amk-park-loop",
-    "name": "Bishan–Ang Mo Kio Park Loop",
-    "area": "central",
-    "kind": "loop",
-    "startName": "River Plains / Bishan Rd",
-    "waypoints": [
-      [
-        1.3636,
-        103.8442
-      ],
-      [
-        1.3651,
-        103.8378
-      ],
-      [
-        1.3642,
-        103.8355
-      ],
-      [
-        1.3633,
-        103.8385
-      ],
-      [
-        1.3627,
-        103.8428
-      ]
-    ],
-    "litAtNightEstimate": true,
-    "litNote": "Well-lit paved paths along both banks of the Kallang River.",
-    "shadeEstimate": "moderate",
-    "shadeNote": "Partly shaded by mature trees alongside open river lawns.",
-    "crowdLevel": "busy",
-    "crowdNote": "Very lively every evening and weekend morning.",
-    "description": "Wide neighbourhood park loop tracing both banks of the naturalised Kallang River.",
-    "whoItSuits": "All paces, easy ~4 km loops and evening family-friendly jogs.",
-    "bestTimes": "Before 8 am or 6:30 pm to 9 pm.",
-    "commonsCategories": [
-      "Category:Bishan-Ang_Mo_Kio_Park"
-    ],
-    "elevationHint": "unknown"
   },
   {
     "id": "kallang-practice-track",

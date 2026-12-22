@@ -15,8 +15,6 @@ export const ROUTE_PHOTOS: Record<string, ImageSourcePropType> = {
   'macritchie-boardwalk-5k-2': require('../../../../assets/routes/macritchie-boardwalk-5k-2.webp'),
   'macritchie-perimeter-loop-1': require('../../../../assets/routes/macritchie-perimeter-loop-1.webp'),
   'macritchie-perimeter-loop-2': require('../../../../assets/routes/macritchie-perimeter-loop-2.webp'),
-  'bishan-amk-park-loop-1': require('../../../../assets/routes/bishan-amk-park-loop-1.webp'),
-  'bishan-amk-park-loop-2': require('../../../../assets/routes/bishan-amk-park-loop-2.webp'),
   'southern-ridges-1': require('../../../../assets/routes/southern-ridges-1.webp'),
   'southern-ridges-2': require('../../../../assets/routes/southern-ridges-2.webp'),
   'labrador-keppel-waterfront-1': require('../../../../assets/routes/labrador-keppel-waterfront-1.webp'),
