@@ -1011,6 +1011,13 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
                     )
                   : 8;
 
+              const costSgd =
+                typeof input.costSgd === 'number' &&
+                Number.isFinite(input.costSgd) &&
+                input.costSgd > 0
+                  ? Math.round(input.costSgd * 100) / 100
+                  : undefined;
+
               const meal: MealLog = {
                 id: mealId,
                 loggedAt: new Date().toISOString(),
@@ -1032,6 +1039,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
                       : 'openrouter_paid',
                 aiModel: 'kaki-coach',
                 items,
+                ...(costSgd !== undefined ? { costSgd } : {}),
               };
 
               await saveMeal(meal);

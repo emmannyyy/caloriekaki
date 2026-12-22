@@ -4,8 +4,10 @@ import type {
   MealDraft,
   MealItem,
   MealType,
+  SgFoodItem,
   StreamEvent,
 } from '../types';
+import { recordAiTrace } from '../services/aiTrace';
 import { prepareMealImage, type PreparedImage } from './imagePrep';
 import { runLocalHeuristic, LOCAL_HEURISTIC_MODEL, type HeuristicMealInput } from './localHeuristic';
 import {
@@ -127,6 +129,15 @@ export interface AnalyzerConfig {
   /** Injectable fetch for tests/evals; defaults to global fetch. */
   fetchImpl?: FetchLike;
   maxToolRounds?: number;
+  /**
+   * Enables the fast single-shot vision path for photo scans: one
+   * non-streaming JSON request (no tools) followed by instant on-device SG
+   * Food DB grounding. Defaults on in the app runtime and off under Jest so
+   * multi-turn tool-loop tests keep exercising the full loop.
+   */
+  fastVisionMode?: boolean;
+  /** Alias for `fastVisionMode`. */
+  fastSingleShot?: boolean;
   temperature?: number;
   maxOutputTokens?: number;
   requestTimeoutMs?: number;
@@ -913,19 +924,22 @@ async function postStreamingJson(request: StreamingRequest): Promise<StreamAccum
 
     const contentType = getHeader(response, 'content-type').toLowerCase();
     let accumulator: StreamAccumulator;
+    const responseBody = response.body as unknown;
+    const hasReadableBody =
+      Boolean(responseBody) &&
+      typeof (responseBody as { getReader?: unknown }).getReader === 'function';
 
-    if (contentType.includes('application/json') && response.body) {
+    if (contentType.includes('application/json') || !hasReadableBody) {
+      // React Native Hermes can expose a non-streaming `response.body` without
+      // `getReader`; reading the full body as text is always reliable there.
       const rawText = await response.text();
       accumulator = accumulatorFromRawText(rawText, request.onParsedEvent);
-    } else if (response.body) {
+    } else {
       accumulator = await parseSseStream(
-        response.body as unknown as SseStreamSource,
+        responseBody as unknown as SseStreamSource,
         request.onParsedEvent,
         { provider: 'auto' },
       );
-    } else {
-      const rawText = await response.text();
-      accumulator = accumulatorFromRawText(rawText, request.onParsedEvent);
     }
 
     if (accumulator.errors.length > 0) {
@@ -940,9 +954,100 @@ async function postStreamingJson(request: StreamingRequest): Promise<StreamAccum
   }
 }
 
+interface JsonRequest {
+  url: string;
+  headers: Record<string, string>;
+  body: unknown;
+  fetchFn: FetchLike;
+  providerLabel: string;
+  providerTag: string;
+  timeoutMs?: number;
+}
+
+/** Single non-streaming JSON POST with the same timeout/error mapping. */
+async function postJsonRequest(request: JsonRequest): Promise<{
+  payload: unknown;
+  status: number;
+}> {
+  const controller =
+    request.timeoutMs && request.timeoutMs > 0 && typeof AbortController !== 'undefined'
+      ? new AbortController()
+      : null;
+  const timer =
+    controller && request.timeoutMs
+      ? setTimeout(() => controller.abort(), request.timeoutMs)
+      : null;
+
+  try {
+    let response: Response;
+    try {
+      response = await request.fetchFn(request.url, {
+        method: 'POST',
+        headers: request.headers,
+        body: JSON.stringify(request.body),
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+    } catch (error) {
+      if (controller?.signal.aborted) {
+        throw new AiEngineError(
+          `${request.providerLabel} request timed out after ${request.timeoutMs} ms.`,
+          {
+            code: 'timeout',
+            provider: request.providerTag,
+            cause: error,
+          },
+        );
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      throw new AiEngineError(`${request.providerLabel} request failed: ${message}`, {
+        code: 'network_error',
+        provider: request.providerTag,
+        cause: error,
+      });
+    }
+
+    if (!response || typeof response !== 'object') {
+      throw new AiEngineError(`${request.providerLabel} returned an empty response.`, {
+        code: 'empty_response',
+        provider: request.providerTag,
+      });
+    }
+
+    if (!response.ok) {
+      throw await buildHttpError(response, request.providerLabel, request.providerTag);
+    }
+
+    const status = typeof response.status === 'number' ? response.status : 200;
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch (error) {
+      throw new AiEngineError(`${request.providerLabel} returned an invalid JSON response.`, {
+        code: 'invalid_model_output',
+        status,
+        provider: request.providerTag,
+        cause: error,
+      });
+    }
+    return { payload, status };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 /* Tool-calling loops                                                         */
 /* -------------------------------------------------------------------------- */
+
+interface MealScanTraceState {
+  provider: string;
+  model: string;
+  imageCount: number;
+  roundTrips: number;
+  httpStatus?: number;
+  fallbackUsed: boolean;
+  note?: string;
+}
 
 interface LoopBase {
   input: AnalyzeMealInput;
@@ -959,13 +1064,17 @@ interface LoopBase {
   temperature: number;
   maxOutputTokens?: number;
   timeoutMs?: number;
+  trace?: MealScanTraceState;
 }
 
 interface LoopResult {
   text: string;
   toolRoundsUsed: number;
-  /** Model that actually produced the answer (differs after BYOK fallback). */
+  /** Model that actually produced the answer (differs after fallback). */
   modelUsed?: string;
+  roundTrips: number;
+  httpStatus?: number;
+  fallbackUsed: boolean;
 }
 
 function parseToolArguments(raw: string): Record<string, unknown> {
@@ -1024,6 +1133,9 @@ async function runOpenAiCompatibleLoop(
       : [base.model];
   let modelIndex = 0;
   let activeModel = modelChain[0] ?? base.model;
+  let roundTrips = 0;
+  let httpStatus: number | undefined;
+  let fallbackUsed = false;
 
   for (let step = 0; step <= maxToolRounds; step += 1) {
     const allowTools = toolRoundsUsed < maxToolRounds;
@@ -1121,9 +1233,19 @@ async function runOpenAiCompatibleLoop(
 
     let accumulator: StreamAccumulator | null = null;
     while (accumulator === null) {
+      roundTrips += 1;
+      if (base.trace) {
+        base.trace.roundTrips = roundTrips;
+        base.trace.model = activeModel;
+      }
       try {
         accumulator = await sendRequest();
+        httpStatus = 200;
+        if (base.trace) base.trace.httpStatus = httpStatus;
       } catch (error) {
+        if (base.trace && error instanceof AiEngineError && error.status !== undefined) {
+          base.trace.httpStatus = error.status;
+        }
         if (
           (provider === 'openrouter_byok' || provider === 'openrouter_proxy') &&
           modelIndex + 1 < modelChain.length &&
@@ -1131,7 +1253,12 @@ async function runOpenAiCompatibleLoop(
         ) {
           modelIndex += 1;
           activeModel = modelChain[modelIndex];
+          fallbackUsed = true;
           requestBody.model = activeModel;
+          if (base.trace) {
+            base.trace.fallbackUsed = true;
+            base.trace.model = activeModel;
+          }
           base.onEvent({
             type: 'status',
             message: 'Switching to backup AI model...',
@@ -1191,10 +1318,24 @@ async function runOpenAiCompatibleLoop(
       continue;
     }
 
-    return { text: accumulator.text, toolRoundsUsed, modelUsed: activeModel };
+    return {
+      text: accumulator.text,
+      toolRoundsUsed,
+      modelUsed: activeModel,
+      roundTrips,
+      httpStatus,
+      fallbackUsed,
+    };
   }
 
-  return { text: '', toolRoundsUsed, modelUsed: activeModel };
+  return {
+    text: '',
+    toolRoundsUsed,
+    modelUsed: activeModel,
+    roundTrips,
+    httpStatus,
+    fallbackUsed,
+  };
 }
 
 function buildOpenRouterByokModelChain(
@@ -1313,6 +1454,21 @@ function buildFallbackGeminiModelParts(
   return parts;
 }
 
+function stripGeminiThoughtMetadata(contents: Array<Record<string, unknown>>): void {
+  for (const content of contents) {
+    if (content.role !== 'model') continue;
+    const parts = content.parts;
+    if (!Array.isArray(parts)) continue;
+    content.parts = parts.map((part) => {
+      if (!isRecord(part)) return part;
+      const clone: Record<string, unknown> = { ...part };
+      delete clone.thoughtSignature;
+      delete clone.thought;
+      return clone;
+    });
+  }
+}
+
 async function runGeminiLoop(base: LoopBase): Promise<LoopResult> {
   const apiKey = base.config.geminiApiKey?.trim() || base.config.geminiKey?.trim() || '';
   if (!apiKey) {
@@ -1338,6 +1494,9 @@ async function runGeminiLoop(base: LoopBase): Promise<LoopResult> {
   let modelIndex = 0;
   let currentModel = modelChain[0] ?? base.model;
   let toolRoundsUsed = 0;
+  let roundTrips = 0;
+  let httpStatus: number | undefined;
+  let fallbackUsed = false;
   const maxToolRounds = base.maxToolRounds;
 
   for (let step = 0; step <= maxToolRounds; step += 1) {
@@ -1372,6 +1531,11 @@ async function runGeminiLoop(base: LoopBase): Promise<LoopResult> {
         currentModel,
       );
       const tracker = new StreamingDraftTracker(base.ctx, base.onEvent);
+      roundTrips += 1;
+      if (base.trace) {
+        base.trace.roundTrips = roundTrips;
+        base.trace.model = currentModel;
+      }
       try {
         accumulator = await postStreamingJson({
           url,
@@ -1388,12 +1552,25 @@ async function runGeminiLoop(base: LoopBase): Promise<LoopResult> {
             }
           },
         });
+        httpStatus = 200;
+        if (base.trace) base.trace.httpStatus = httpStatus;
         tracker.finish();
       } catch (error) {
+        if (base.trace && error instanceof AiEngineError && error.status !== undefined) {
+          base.trace.httpStatus = error.status;
+        }
         if (shouldFallbackGeminiModel(error) && modelIndex + 1 < modelChain.length) {
           modelIndex += 1;
           const nextModel = modelChain[modelIndex];
           currentModel = nextModel;
+          fallbackUsed = true;
+          if (base.trace) {
+            base.trace.fallbackUsed = true;
+            base.trace.model = currentModel;
+          }
+          // Signatures/thoughts from the previous model can trigger HTTP 400
+          // when replayed onto the fallback model.
+          stripGeminiThoughtMetadata(contents);
           base.onEvent({
             type: 'status',
             message: 'Switching to backup AI model...',
@@ -1445,10 +1622,515 @@ async function runGeminiLoop(base: LoopBase): Promise<LoopResult> {
       continue;
     }
 
-    return { text: accumulator.text, toolRoundsUsed, modelUsed: currentModel };
+    return {
+      text: accumulator.text,
+      toolRoundsUsed,
+      modelUsed: currentModel,
+      roundTrips,
+      httpStatus,
+      fallbackUsed,
+    };
   }
 
-  return { text: '', toolRoundsUsed, modelUsed: currentModel };
+  return {
+    text: '',
+    toolRoundsUsed,
+    modelUsed: currentModel,
+    roundTrips,
+    httpStatus,
+    fallbackUsed,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Fast single-shot vision + instant on-device SG grounding                   */
+/* -------------------------------------------------------------------------- */
+
+const FAST_VISION_SYSTEM_SUFFIX =
+  '\n\nFAST PHOTO MODE: Do not call any tools. Identify every dish and drink in the photo(s) and return ONLY the JSON meal breakdown using your best Singapore portion estimates; the app grounds each item against the Singapore food database on-device.';
+
+function isFastVisionEnabled(config: AnalyzerConfig): boolean {
+  if (typeof config.fastVisionMode === 'boolean') return config.fastVisionMode;
+  if (typeof config.fastSingleShot === 'boolean') return config.fastSingleShot;
+  // Default on for the app runtime; off under Jest so the existing multi-turn
+  // tool-loop tests keep exercising the streamed tool path.
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } })
+    .process;
+  const isTestEnv = Boolean(
+    proc?.env && (proc.env.NODE_ENV === 'test' || proc.env.JEST_WORKER_ID !== undefined),
+  );
+  return !isTestEnv;
+}
+
+function supportsGeminiThinkingConfig(model: string): boolean {
+  return /gemini-(?:2\.5|3\.5)/i.test(model);
+}
+
+function extractGeminiResponseText(payload: unknown): string {
+  if (!isRecord(payload)) return '';
+  const candidates = Array.isArray(payload.candidates) ? payload.candidates : [];
+  const first = isRecord(candidates[0]) ? candidates[0] : {};
+  const content = isRecord(first.content) ? first.content : {};
+  const parts = Array.isArray(content.parts) ? content.parts.filter(isRecord) : [];
+  return parts
+    .filter((part) => part.thought !== true)
+    .map((part) => (typeof part.text === 'string' ? part.text : ''))
+    .join('');
+}
+
+function extractOpenAiCompletionText(payload: unknown): string {
+  if (!isRecord(payload)) return '';
+  const choices = Array.isArray(payload.choices) ? payload.choices : [];
+  const first = isRecord(choices[0]) ? choices[0] : {};
+  const message = isRecord(first.message) ? first.message : {};
+  if (typeof message.content === 'string') return message.content;
+  if (Array.isArray(message.content)) {
+    return message.content
+      .map((part) => {
+        if (typeof part === 'string') return part;
+        if (isRecord(part) && typeof part.text === 'string') return part.text;
+        return '';
+      })
+      .join('');
+  }
+  return '';
+}
+
+async function runGeminiFastVision(base: LoopBase): Promise<LoopResult> {
+  const apiKey = base.config.geminiApiKey?.trim() || base.config.geminiKey?.trim() || '';
+  if (!apiKey) {
+    throw new AiEngineError(
+      'Gemini API key is missing. Add your Google AI Studio key in Settings or choose another provider.',
+      { code: 'missing_api_key', provider: 'gemini' },
+    );
+  }
+
+  const userParts: Array<Record<string, unknown>> = [{ text: base.userPrompt }];
+  for (const image of base.images) {
+    if (!image.base64) continue;
+    userParts.push({
+      inlineData: {
+        mimeType: image.mimeType || 'image/jpeg',
+        data: image.base64,
+      },
+    });
+  }
+
+  const modelChain = buildGeminiModelChain(base.model);
+  let modelIndex = 0;
+  let currentModel = modelChain[0] ?? base.model;
+  let includeThinkingConfig = supportsGeminiThinkingConfig(currentModel);
+  let roundTrips = 0;
+  let httpStatus: number | undefined;
+  let fallbackUsed = false;
+
+  while (true) {
+    const generationConfig: Record<string, unknown> = {
+      temperature: base.temperature,
+      maxOutputTokens: base.maxOutputTokens ?? 2048,
+      responseMimeType: 'application/json',
+      ...(includeThinkingConfig ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+    };
+    const requestBody: Record<string, unknown> = {
+      systemInstruction: {
+        role: 'system',
+        parts: [{ text: `${base.systemPrompt}${FAST_VISION_SYSTEM_SUFFIX}` }],
+      },
+      contents: [{ role: 'user', parts: userParts }],
+      generationConfig,
+    };
+    const url = resolveGeminiGenerateUrl(
+      base.config.geminiBaseUrl ?? DEFAULT_GEMINI_BASE_URL,
+      currentModel,
+    );
+
+    roundTrips += 1;
+    if (base.trace) {
+      base.trace.roundTrips = roundTrips;
+      base.trace.model = currentModel;
+    }
+
+    try {
+      const { payload, status } = await postJsonRequest({
+        url,
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: requestBody,
+        fetchFn: base.fetchFn,
+        providerLabel: 'Gemini',
+        providerTag: 'gemini',
+        timeoutMs: base.timeoutMs,
+      });
+      httpStatus = status;
+      if (base.trace) base.trace.httpStatus = status;
+      const text = extractGeminiResponseText(payload);
+      if (!text.trim()) {
+        throw new AiEngineError('Gemini returned an empty meal breakdown.', {
+          code: 'empty_model_output',
+          status,
+          provider: 'gemini',
+        });
+      }
+      return {
+        text,
+        toolRoundsUsed: 0,
+        modelUsed: currentModel,
+        roundTrips,
+        httpStatus,
+        fallbackUsed,
+      };
+    } catch (error) {
+      if (base.trace && error instanceof AiEngineError && error.status !== undefined) {
+        base.trace.httpStatus = error.status;
+      }
+      // Older/newer Gemini models without thinking support reject the field
+      // with HTTP 400; retry the same model immediately without it.
+      if (
+        includeThinkingConfig &&
+        error instanceof AiEngineError &&
+        error.status === 400 &&
+        /thinking(?:config|budget)/i.test(error.message)
+      ) {
+        includeThinkingConfig = false;
+        if (base.trace) base.trace.note = 'fast_single_shot;thinkingConfig omitted';
+        continue;
+      }
+      if (shouldFallbackGeminiModel(error) && modelIndex + 1 < modelChain.length) {
+        modelIndex += 1;
+        currentModel = modelChain[modelIndex];
+        fallbackUsed = true;
+        includeThinkingConfig = supportsGeminiThinkingConfig(currentModel);
+        if (base.trace) {
+          base.trace.fallbackUsed = true;
+          base.trace.model = currentModel;
+        }
+        base.onEvent({
+          type: 'status',
+          message: 'Switching to backup AI model...',
+        });
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
+async function runOpenAiFastVision(
+  base: LoopBase,
+  provider: 'openrouter_proxy' | 'openrouter_byok',
+): Promise<LoopResult> {
+  const hasImages = base.images.length > 0;
+  let url: string;
+  let headers: Record<string, string>;
+  let providerLabel: string;
+  let providerTag: 'openrouter_proxy' | 'openrouter_byok';
+
+  if (provider === 'openrouter_byok') {
+    const apiKey = base.config.openRouterByokKey?.trim() ?? '';
+    if (!apiKey) {
+      throw new AiEngineError(
+        'OpenRouter API key is missing. Add your OpenRouter key in Developer settings.',
+        { code: 'missing_api_key', provider: 'openrouter_byok' },
+      );
+    }
+    url = OPENROUTER_CHAT_COMPLETIONS_URL;
+    headers = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+      'HTTP-Referer': 'https://caloriekaki.app',
+      'X-Title': 'CalorieKaki',
+    };
+    providerLabel = 'OpenRouter';
+    providerTag = 'openrouter_byok';
+  } else {
+    url = resolveProxyUrl(base.config);
+    headers = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    };
+    const bearer =
+      base.config.authToken ?? base.config.accessToken ?? base.config.supabaseAnonKey;
+    if (bearer) headers.Authorization = `Bearer ${bearer}`;
+    if (base.config.supabaseAnonKey) headers.apikey = base.config.supabaseAnonKey;
+    providerLabel = 'CalorieKaki AI proxy';
+    providerTag = 'openrouter_proxy';
+  }
+
+  const modelChain =
+    provider === 'openrouter_byok'
+      ? buildOpenRouterByokModelChain(
+          base.model,
+          hasImages,
+          Boolean(base.config.openRouterModel?.trim()),
+        )
+      : [base.model];
+  let modelIndex = 0;
+  let activeModel = modelChain[0] ?? base.model;
+  let roundTrips = 0;
+  let httpStatus: number | undefined;
+  let fallbackUsed = false;
+
+  const messages: Array<Record<string, unknown>> = [
+    { role: 'system', content: `${base.systemPrompt}${FAST_VISION_SYSTEM_SUFFIX}` },
+    { role: 'user', content: buildOpenAiUserContent(base.userPrompt, base.images) },
+  ];
+
+  while (true) {
+    const requestBody: Record<string, unknown> = {
+      model: activeModel,
+      messages,
+      stream: false,
+      temperature: base.temperature,
+      max_tokens: base.maxOutputTokens ?? 2048,
+      response_format: { type: 'json_object' },
+    };
+    if (provider === 'openrouter_proxy') {
+      requestBody.mode = 'openrouter_paid';
+      requestBody.fallbackModel = hasImages
+        ? OPENROUTER_VISION_FALLBACK_MODELS[0]
+        : DEFAULT_OPENROUTER_FALLBACK_MODEL;
+      requestBody.mealType = base.ctx.mealType;
+      requestBody.dateKey = formatSgtClock(base.ctx.now).dateKey;
+    }
+
+    roundTrips += 1;
+    if (base.trace) {
+      base.trace.roundTrips = roundTrips;
+      base.trace.model = activeModel;
+    }
+
+    try {
+      const { payload, status } = await postJsonRequest({
+        url,
+        headers,
+        body: requestBody,
+        fetchFn: base.fetchFn,
+        providerLabel,
+        providerTag,
+        timeoutMs: base.timeoutMs,
+      });
+      httpStatus = status;
+      if (base.trace) base.trace.httpStatus = status;
+      const text = extractOpenAiCompletionText(payload);
+      if (!text.trim()) {
+        throw new AiEngineError(`${providerLabel} returned an empty meal breakdown.`, {
+          code: 'empty_model_output',
+          status,
+          provider: providerTag,
+        });
+      }
+      return {
+        text,
+        toolRoundsUsed: 0,
+        modelUsed: activeModel,
+        roundTrips,
+        httpStatus,
+        fallbackUsed,
+      };
+    } catch (error) {
+      if (base.trace && error instanceof AiEngineError && error.status !== undefined) {
+        base.trace.httpStatus = error.status;
+      }
+      if (
+        provider === 'openrouter_byok' &&
+        modelIndex + 1 < modelChain.length &&
+        shouldFallbackModel(error)
+      ) {
+        modelIndex += 1;
+        activeModel = modelChain[modelIndex];
+        fallbackUsed = true;
+        if (base.trace) {
+          base.trace.fallbackUsed = true;
+          base.trace.model = activeModel;
+        }
+        base.onEvent({
+          type: 'status',
+          message: 'Switching to backup AI model...',
+        });
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
+const GROUNDING_STOP_WORDS = new Set([
+  'a',
+  'an',
+  'the',
+  'with',
+  'and',
+  'of',
+  'in',
+  'on',
+  'or',
+  'for',
+  'plate',
+  'bowl',
+  'cup',
+  'glass',
+  'portion',
+  'serving',
+  'servings',
+  'small',
+  'medium',
+  'large',
+  'regular',
+  'extra',
+  'one',
+  'two',
+  'half',
+  'pcs',
+  'piece',
+  'pieces',
+  'slice',
+  'slices',
+]);
+
+function groundingTokens(value: string): string[] {
+  const raw = value
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
+    .split(' ')
+    .filter((token) => token && !GROUNDING_STOP_WORDS.has(token));
+  return raw.map((token) => {
+    if (token.length > 4 && token.endsWith('ed')) return token.slice(0, -2);
+    if (token.length > 3 && token.endsWith('s') && !token.endsWith('ss')) {
+      return token.slice(0, -1);
+    }
+    return token;
+  });
+}
+
+function groundingSimilarity(aTokens: string[], bTokens: string[]): number {
+  if (aTokens.length === 0 || bTokens.length === 0) return 0;
+  const aUnique = new Set(aTokens);
+  const bUnique = new Set(bTokens);
+  let intersection = 0;
+  for (const token of aUnique) {
+    if (bUnique.has(token)) intersection += 1;
+  }
+  return (2 * intersection) / (aUnique.size + bUnique.size);
+}
+
+function similarityToFood(itemTokens: string[], food: SgFoodItem): number {
+  let best = groundingSimilarity(itemTokens, groundingTokens(food.name ?? ''));
+  for (const alias of food.aliases ?? []) {
+    best = Math.max(best, groundingSimilarity(itemTokens, groundingTokens(alias)));
+  }
+  return best;
+}
+
+function isSensibleCalorieMatch(item: MealItem, food: SgFoodItem, multiplier: number): boolean {
+  const expected = (food.calories ?? 0) * multiplier;
+  if (!Number.isFinite(expected) || expected <= 0) return true;
+  if (!Number.isFinite(item.calories) || item.calories <= 0) return true;
+  const ratio = item.calories / expected;
+  return ratio >= 0.55 && ratio <= 1.8;
+}
+
+/**
+ * Instant on-device grounding of AI-estimated photo items against the local
+ * Singapore food database. Anchors strong token matches (>= 0.65 Dice
+ * similarity) with sensible calorie proximity to HPB / SG chain entries and
+ * emits status events with `detectedItem` for the UI chips.
+ */
+export async function groundItemsLocally(
+  items: MealItem[],
+  toolDeps: ToolDependencies,
+  onEvent?: (event: StreamEvent) => void,
+): Promise<MealItem[]> {
+  if (!toolDeps.searchSgFoodDb || items.length === 0) return items;
+  const grounded: MealItem[] = [];
+
+  for (const item of items) {
+    onEvent?.({
+      type: 'status',
+      message: `Matching "${item.name}" with the Singapore food database…`,
+      detectedItem: item.name,
+    });
+
+    let matches: SgFoodItem[] = [];
+    try {
+      const result = await toolDeps.searchSgFoodDb(item.name, 3);
+      if (Array.isArray(result)) {
+        matches = result.filter(
+          (entry): entry is SgFoodItem =>
+            isRecord(entry) && typeof (entry as { name?: unknown }).name === 'string',
+        );
+      }
+    } catch {
+      matches = [];
+    }
+
+    if (matches.length === 0) {
+      grounded.push(item);
+      continue;
+    }
+
+    const itemTokens = groundingTokens(item.name);
+    const multiplier = item.portionMultiplier > 0 ? item.portionMultiplier : 1;
+    let bestFood: SgFoodItem | null = null;
+    let bestSimilarity = 0;
+    for (const food of matches.slice(0, 3)) {
+      const similarity = similarityToFood(itemTokens, food);
+      if (similarity > bestSimilarity) {
+        bestFood = food;
+        bestSimilarity = similarity;
+      }
+    }
+
+    if (
+      !bestFood ||
+      bestSimilarity < 0.65 ||
+      !isSensibleCalorieMatch(item, bestFood, multiplier)
+    ) {
+      grounded.push(item);
+      continue;
+    }
+
+    const safeMultiplier = round2(multiplier);
+    const scale = (value: number | undefined): number => round1((value ?? 0) * safeMultiplier);
+    const anchored: MealItemWithReasoning = {
+      ...item,
+      matchedFoodId: bestFood.id,
+      source: bestFood.source,
+      sourceLabel: formatSourceLabel(bestFood.source, bestFood.chainName),
+      portionLabel: item.portionLabel || bestFood.servingDesc || '1 serving',
+      portionMultiplier: safeMultiplier,
+      grams:
+        item.grams > 0
+          ? item.grams
+          : Math.round((bestFood.servingGrams ?? 0) * safeMultiplier),
+      calories: Math.round((bestFood.calories ?? 0) * safeMultiplier),
+      proteinG: scale(bestFood.proteinG),
+      carbsG: scale(bestFood.carbsG),
+      fatG: scale(bestFood.fatG),
+      ...(typeof bestFood.fiberG === 'number' ? { fiberG: scale(bestFood.fiberG) } : {}),
+      ...(typeof bestFood.sodiumMg === 'number'
+        ? { sodiumMg: Math.round(bestFood.sodiumMg * safeMultiplier) }
+        : {}),
+      uncertaintyPct: bestSimilarity >= 0.9 ? 6 : 8,
+      confidence: bestSimilarity >= 0.9 ? 0.9 : 0.82,
+      reasoning: `Locally grounded to ${formatSourceLabel(bestFood.source, bestFood.chainName)} "${bestFood.name}" (${bestFood.id}); macros scaled ×${safeMultiplier}.`,
+    };
+    if (typeof bestFood.fiberG !== 'number') delete anchored.fiberG;
+    if (typeof bestFood.sodiumMg !== 'number') delete anchored.sodiumMg;
+    grounded.push(anchored);
+
+    onEvent?.({
+      type: 'status',
+      message: `Grounded ${bestFood.name} (${anchored.calories} kcal)`,
+      detectedItem: bestFood.name,
+    });
+  }
+
+  return grounded;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1465,6 +2147,12 @@ function resolveGeminiStreamUrl(baseUrl: string, model: string): string {
   const trimmed = baseUrl.trim().replace(/\/+$/, '');
   if (trimmed.includes(':streamGenerateContent')) return trimmed;
   return `${trimmed}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+}
+
+function resolveGeminiGenerateUrl(baseUrl: string, model: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  if (trimmed.includes(':generateContent')) return trimmed;
+  return `${trimmed}/models/${encodeURIComponent(model)}:generateContent`;
 }
 
 export function resolveProxyUrl(config: AnalyzerConfig): string {
@@ -1608,11 +2296,36 @@ async function resolvePreparedImages(
 /* Main entry point                                                           */
 /* -------------------------------------------------------------------------- */
 
+function countInputImages(input: AnalyzeMealInput): number {
+  if (input.preparedImage && (input.preparedImage.base64 || input.preparedImage.dataUrl)) {
+    return 1;
+  }
+  if (Array.isArray(input.imageUris) && input.imageUris.length > 0) {
+    return Math.min(
+      MAX_MEAL_PHOTOS,
+      input.imageUris.filter((uri) => typeof uri === 'string' && uri.trim()).length,
+    );
+  }
+  if (Array.isArray(input.imagesBase64) && input.imagesBase64.length > 0) {
+    return Math.min(
+      MAX_MEAL_PHOTOS,
+      input.imagesBase64.filter(
+        (entry) => entry && typeof entry.base64 === 'string' && entry.base64.trim(),
+      ).length,
+    );
+  }
+  if (input.imageDataUrl?.trim() || input.imageBase64?.trim() || input.imageUri?.trim()) {
+    return 1;
+  }
+  return 0;
+}
+
 async function analyzeMealStreamInternal(
   input: AnalyzeMealInput,
   config: AnalyzerConfig,
   toolDeps: ToolDependencies,
   onEvent: (event: StreamEvent) => void,
+  trace: MealScanTraceState,
 ): Promise<MealDraft> {
   const now = parseNow(config.now ?? input.now);
   const explicitMealType: MealType | undefined =
@@ -1624,6 +2337,8 @@ async function analyzeMealStreamInternal(
   const mode = config.mode;
 
   if (mode === 'local_heuristic') {
+    trace.model = LOCAL_HEURISTIC_MODEL;
+    trace.imageCount = countInputImages(input);
     const firstImageUri = input.imageUri ?? input.imageUris?.[0];
     const firstImageBase64 = input.imageBase64 ?? input.imagesBase64?.[0]?.base64;
     const firstImageMimeType =
@@ -1698,6 +2413,7 @@ async function analyzeMealStreamInternal(
       : undefined;
 
   const images = await resolvePreparedImages(input, onEvent);
+  trace.imageCount = images.length;
   const hasText = Boolean(input.text && input.text.trim());
   const hasBarcode = Boolean(input.barcode && input.barcode.trim());
   if (!hasText && !hasBarcode && images.length === 0) {
@@ -1726,6 +2442,15 @@ async function analyzeMealStreamInternal(
     now,
   };
 
+  const hasImages = images.length > 0;
+  const fastVisionActive =
+    hasImages &&
+    (mode === 'gemini_byok' || mode === 'openrouter_paid') &&
+    isFastVisionEnabled(config);
+  if (fastVisionActive) {
+    trace.note = 'fast_single_shot';
+  }
+
   const base: LoopBase = {
     input,
     config,
@@ -1743,9 +2468,9 @@ async function analyzeMealStreamInternal(
     ...(typeof config.requestTimeoutMs === 'number'
       ? { timeoutMs: config.requestTimeoutMs }
       : {}),
+    trace,
   };
 
-  const hasImages = images.length > 0;
   const photoNoun = images.length > 1 ? `${images.length} meal photos` : 'your meal photo';
   if (mode === 'gemini_byok') {
     onEvent({
@@ -1778,7 +2503,14 @@ async function analyzeMealStreamInternal(
   }
 
   let result: LoopResult;
-  if (mode === 'gemini_byok') {
+  if (fastVisionActive && mode === 'gemini_byok') {
+    result = await runGeminiFastVision(base);
+  } else if (fastVisionActive && mode === 'openrouter_paid') {
+    result = await runOpenAiFastVision(
+      base,
+      useOpenRouterByok ? 'openrouter_byok' : 'openrouter_proxy',
+    );
+  } else if (mode === 'gemini_byok') {
     result = await runGeminiLoop(base);
   } else if (mode === 'deepseek_byok') {
     result = await runOpenAiCompatibleLoop(base, 'deepseek');
@@ -1799,6 +2531,17 @@ async function analyzeMealStreamInternal(
   // Ensure provider/model metadata always reflects the actual engine used.
   draft.aiProvider = mode;
   draft.aiModel = result.modelUsed ?? model;
+
+  if (fastVisionActive) {
+    const groundedItems = await groundItemsLocally(draft.items, toolDeps, onEvent);
+    draft.items = groundedItems;
+    const totals = computeItemTotals(groundedItems);
+    draft.totalCalories = totals.totalCalories;
+    draft.totalProteinG = totals.totalProteinG;
+    draft.totalCarbsG = totals.totalCarbsG;
+    draft.totalFatG = totals.totalFatG;
+    draft.uncertaintyPct = totals.uncertaintyPct;
+  }
 
   if (useOpenRouterByok && config.onOpenRouterByokScan) {
     try {
@@ -1826,10 +2569,45 @@ export async function analyzeMealStream(
   toolDeps: ToolDependencies,
   onEvent: (event: StreamEvent) => void,
 ): Promise<MealDraft> {
+  const startedAt = Date.now();
+  const trace: MealScanTraceState = {
+    provider: config.mode,
+    model: resolveModelForMode(config),
+    imageCount: countInputImages(input),
+    roundTrips: 0,
+    fallbackUsed: false,
+  };
   try {
-    return await analyzeMealStreamInternal(input, config, toolDeps, onEvent);
+    const draft = await analyzeMealStreamInternal(input, config, toolDeps, onEvent, trace);
+    recordAiTrace({
+      operation: 'meal_scan',
+      provider: trace.provider,
+      model: draft.aiModel || trace.model,
+      status: trace.fallbackUsed ? 'fallback' : 'ok',
+      ...(trace.httpStatus !== undefined ? { httpStatus: trace.httpStatus } : {}),
+      durationMs: Math.max(0, Date.now() - startedAt),
+      roundTrips: trace.roundTrips,
+      imageCount: trace.imageCount,
+      ...(trace.note ? { note: trace.note } : {}),
+    });
+    return draft;
   } catch (error) {
     const err = error instanceof Error ? error : new Error(String(error));
+    const engineError = error instanceof AiEngineError ? error : undefined;
+    const httpStatus = engineError?.status ?? trace.httpStatus;
+    recordAiTrace({
+      operation: 'meal_scan',
+      provider: trace.provider,
+      model: trace.model,
+      status: 'error',
+      ...(httpStatus !== undefined ? { httpStatus } : {}),
+      durationMs: Math.max(0, Date.now() - startedAt),
+      roundTrips: trace.roundTrips,
+      imageCount: trace.imageCount,
+      ...(engineError?.code ? { errorCode: engineError.code } : {}),
+      errorMessage: err.message,
+      ...(trace.note ? { note: trace.note } : {}),
+    });
     try {
       onEvent({ type: 'error', message: err.message });
     } catch {

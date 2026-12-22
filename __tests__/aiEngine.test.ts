@@ -53,6 +53,7 @@ import {
   lookupChainMenu as searchChainMenu,
   searchSgFoodDb as searchBundledSgFoodDb,
 } from '../src/services/foodSearch';
+import { clearAiTraces, getAiTraces } from '../src/services/aiTrace';
 import type {
   MealDraft,
   MealType,
@@ -1593,6 +1594,296 @@ describe('gemini_byok streaming engine', () => {
         .some((event) => event.message === 'Switching to backup AI model...'),
     ).toBe(true);
     expect(collector.ofType('error')).toHaveLength(0);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* 4b. Fast single-shot vision + local SG grounding + trace                   */
+/* -------------------------------------------------------------------------- */
+
+describe('gemini_byok fast single-shot vision mode', () => {
+  beforeEach(() => {
+    clearAiTraces();
+  });
+
+  it('does one non-streaming generateContent round-trip and grounds items locally with a trace entry', async () => {
+    const searchSgFoodDb = jest.fn(async (query: string) => {
+      if (query.toLowerCase().includes('roasted chicken rice')) {
+        return [HPB_ROASTED_CHICKEN_RICE];
+      }
+      return [];
+    });
+    const rawItem = {
+      name: 'Roasted Chicken Rice',
+      portionLabel: '1 plate',
+      portionMultiplier: 1,
+      grams: 420,
+      calories: 620,
+      proteinG: 30,
+      carbsG: 74,
+      fatG: 18,
+      source: 'ai_estimate',
+      uncertaintyPct: 15,
+      reasoning: 'Photo shows a plate of roasted chicken rice.',
+    };
+    const payload = {
+      candidates: [
+        {
+          index: 0,
+          finishReason: 'STOP',
+          content: {
+            role: 'model',
+            parts: [
+              {
+                text: JSON.stringify(
+                  buildFinalMealJson([rawItem], {
+                    title: 'Roasted Chicken Rice',
+                    uncertaintyPct: 15,
+                  }),
+                ),
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const fetchMock = jest.fn(
+      async (_url: string, _init?: RequestInit): Promise<Response> =>
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    );
+    const collector = collectEvents();
+
+    const draft = await analyzeMealStream(
+      {
+        imagesBase64: [{ base64: btoa('fast-vision-photo'), mimeType: 'image/jpeg' }],
+        mealType: 'lunch',
+        now: '2026-12-21T12:30:00+08:00',
+      },
+      {
+        mode: 'gemini_byok',
+        geminiApiKey: 'test-gemini-key',
+        geminiModel: 'gemini-3.5-flash-lite',
+        fastVisionMode: true,
+        fetchImpl: fetchMock,
+      },
+      { searchSgFoodDb },
+      collector.handler,
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
+    );
+    const body = parseRequestBody(fetchMock.mock.calls[0][1]);
+    expect(body.tools).toBeUndefined();
+    const generationConfig = body.generationConfig as {
+      responseMimeType?: string;
+      thinkingConfig?: { thinkingBudget?: number };
+    };
+    expect(generationConfig.responseMimeType).toBe('application/json');
+    expect(generationConfig.thinkingConfig).toEqual({ thinkingBudget: 0 });
+
+    expect(searchSgFoodDb).toHaveBeenCalledWith('Roasted Chicken Rice', 3);
+    expect(draft.items).toHaveLength(1);
+    expect(draft.items[0].matchedFoodId).toBe(HPB_ROASTED_CHICKEN_RICE.id);
+    expect(draft.items[0].source).toBe('hpb_sg_foodid');
+    expect(draft.items[0].sourceLabel).toContain('HPB');
+    expect(draft.items[0].calories).toBe(607);
+    expect(draft.items[0].proteinG).toBe(32);
+    expect(draft.items[0].uncertaintyPct).toBe(6);
+    expect(draft.totalCalories).toBe(607);
+    expect(draft.uncertaintyPct).toBe(6);
+    expect(
+      collector
+        .ofType('status')
+        .some((event) => event.detectedItem?.toLowerCase().includes('chicken rice')),
+    ).toBe(true);
+    expect(collector.ofType('error')).toHaveLength(0);
+
+    const traces = getAiTraces();
+    expect(traces).toHaveLength(1);
+    expect(traces[0]).toMatchObject({
+      operation: 'meal_scan',
+      provider: 'gemini_byok',
+      model: 'gemini-3.5-flash-lite',
+      status: 'ok',
+      httpStatus: 200,
+      roundTrips: 1,
+      imageCount: 1,
+    });
+    expect(traces[0].durationMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it('retries without thinkingConfig when Gemini returns HTTP 400 for it', async () => {
+    const fetchMock = jest.fn(
+      async (_url: string, _init?: RequestInit): Promise<Response> => {
+        if (fetchMock.mock.calls.length === 1) {
+          return new Response(
+            JSON.stringify({
+              error: { code: 400, message: 'Unknown field: thinkingConfig in generationConfig' },
+            }),
+            { status: 400, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                index: 0,
+                content: {
+                  role: 'model',
+                  parts: [
+                    {
+                      text: JSON.stringify(
+                        buildFinalMealJson([
+                          {
+                            name: 'Something Unknown',
+                            portionMultiplier: 1,
+                            grams: 200,
+                            calories: 300,
+                            proteinG: 10,
+                            carbsG: 30,
+                            fatG: 10,
+                          },
+                        ]),
+                      ),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      },
+    );
+
+    await analyzeMealStream(
+      {
+        imagesBase64: [{ base64: btoa('retry-photo'), mimeType: 'image/jpeg' }],
+        mealType: 'lunch',
+        now: '2026-12-21T12:30:00+08:00',
+      },
+      {
+        mode: 'gemini_byok',
+        geminiApiKey: 'test-gemini-key',
+        geminiModel: 'gemini-3.5-flash-lite',
+        fastVisionMode: true,
+        fetchImpl: fetchMock,
+      },
+      { searchSgFoodDb: async () => [] },
+      () => undefined,
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const retryBody = parseRequestBody(fetchMock.mock.calls[1][1]);
+    const retryConfig = retryBody.generationConfig as {
+      thinkingConfig?: unknown;
+      responseMimeType?: string;
+    };
+    expect(retryConfig.thinkingConfig).toBeUndefined();
+    expect(retryConfig.responseMimeType).toBe('application/json');
+  });
+
+  it('strips thoughtSignature/thought from prior Gemini model parts when falling back to another model', async () => {
+    const searchSgFoodDb = jest.fn(async () => [HPB_ROASTED_CHICKEN_RICE]);
+    const finalJson = JSON.stringify(
+      buildFinalMealJson([ROASTED_CHICKEN_RICE_ITEM], {
+        title: 'Roasted Chicken Rice',
+        uncertaintyPct: 6,
+        reasoning: 'HPB match for one plate.',
+      }),
+    );
+    const toolSse = geminiEvent({
+      candidates: [
+        {
+          index: 0,
+          finishReason: 'STOP',
+          content: {
+            role: 'model',
+            parts: [
+              { thought: true, text: 'Let me search the SG food database first.' },
+              {
+                thoughtSignature: 'sig_from_lite',
+                functionCall: {
+                  name: 'search_sg_food_db',
+                  args: { query: 'roasted chicken rice', limit: 5 },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const fetchMock = jest.fn(
+      async (_url: string, _init?: RequestInit): Promise<Response> => {
+        const call = fetchMock.mock.calls.length;
+        if (call === 1) return sseResponse([toolSse]);
+        if (call === 2) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: 503,
+                message:
+                  'This model is currently experiencing high demand. Please try again later.',
+              },
+            }),
+            { status: 503, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return sseResponse([buildGeminiTextSse(finalJson, 41)]);
+      },
+    );
+    const collector = collectEvents();
+
+    const draft = await analyzeMealStream(
+      {
+        text: 'roasted chicken rice',
+        mealType: 'lunch',
+        now: '2026-12-21T12:30:00+08:00',
+      },
+      {
+        mode: 'gemini_byok',
+        geminiApiKey: 'test-key',
+        geminiModel: 'gemini-3.5-flash-lite',
+        fastVisionMode: false,
+        fetchImpl: fetchMock,
+      },
+      { searchSgFoodDb },
+      collector.handler,
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(String(fetchMock.mock.calls[2][0])).toContain(
+      '/models/gemini-3.5-flash:streamGenerateContent',
+    );
+    const thirdBody = parseRequestBody(fetchMock.mock.calls[2][1]);
+    const thirdContents = thirdBody.contents as Array<{
+      role: string;
+      parts: Array<Record<string, unknown>>;
+    }>;
+    const modelTurn = thirdContents.find((content) => content.role === 'model');
+    expect(modelTurn).toBeDefined();
+    expect(modelTurn?.parts.some((part) => part.functionCall)).toBe(true);
+    for (const part of modelTurn?.parts ?? []) {
+      expect(part.thoughtSignature).toBeUndefined();
+      expect(part.thought).toBeUndefined();
+    }
+
+    expect(draft.aiModel).toBe('gemini-3.5-flash');
+    expect(draft.totalCalories).toBe(607);
+    const traces = getAiTraces();
+    expect(traces[0]).toMatchObject({
+      operation: 'meal_scan',
+      provider: 'gemini_byok',
+      model: 'gemini-3.5-flash',
+      status: 'fallback',
+      roundTrips: 3,
+      httpStatus: 200,
+    });
   });
 });
 

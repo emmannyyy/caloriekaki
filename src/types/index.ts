@@ -70,6 +70,8 @@ export interface MealLog {
   aiProvider: AiProviderMode;
   aiModel: string;
   items: MealItem[];
+  /** Optional meal expense in SGD (used by optional expense tracking). */
+  costSgd?: number;
   syncedAt?: string;
 }
 

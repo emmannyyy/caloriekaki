@@ -35,6 +35,7 @@ import { UncertaintyBadge } from '../components';
 import { useApp, round1 } from '../context/AppContext';
 import { getSgtClock } from '../db/repository';
 import { lookupBarcode } from '../services/barcode';
+import { playTap } from '../services/feedback';
 import { lookupChainMenu, searchSgFoodDb } from '../services/foodSearch';
 import {
   colors,
@@ -84,10 +85,25 @@ const CHAIN_FILTERS = [
 
 const MULTIPLIERS = [0.5, 1, 1.5, 2] as const;
 const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
+const QUICK_COST_CHIPS: ReadonlyArray<{ label: string; value: string }> = [
+  { label: '$4', value: '4.00' },
+  { label: '$5', value: '5.00' },
+  { label: '$6.50', value: '6.50' },
+  { label: '$8', value: '8.00' },
+  { label: '$12', value: '12.00' },
+];
 const SEARCH_DEBOUNCE_MS = 140;
 const GRAM_STEP = 25;
 const MAX_SNAP_PHOTOS = 4;
 const MAX_DETECTED_DISH_PILLS = 8;
+
+function parsePositiveCost(raw: string): number | undefined {
+  const cleaned = raw.trim().replace(/[^\d.,]/g, '').replace(',', '.');
+  if (!cleaned) return undefined;
+  const parsed = Number(cleaned);
+  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
+  return Math.round(parsed * 100) / 100;
+}
 
 const SCAN_STEPS: readonly string[] = [
   'Spotting items on your plate',
@@ -375,6 +391,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     providerConfig,
     toolDeps,
     selectedDateKey,
+    expenseTrackingEnabled,
     saveMeal,
     recordProScanUsed,
     refreshCloudUsage,
@@ -404,6 +421,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
   // Inline gram editor state inside Review Sheet
   const [editingGramId, setEditingGramId] = useState<string | null>(null);
   const [editingGramText, setEditingGramText] = useState('');
+  const [costInput, setCostInput] = useState('');
   const itemBaseRef = useRef<Record<string, MealItem>>({});
   const lastAnalysisInputRef = useRef<AnalysisRequestInput | null>(null);
 
@@ -472,6 +490,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       setCustomFormError(null);
       setEditingGramId(null);
       setEditingGramText('');
+      setCostInput('');
       itemBaseRef.current = {};
       lastAnalysisInputRef.current = null;
       progressAnim.setValue(0);
@@ -541,6 +560,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       setDetectedDishNames([]);
       setFinalDraft(null);
       setEditingGramId(null);
+      setCostInput('');
       setScanStep(0);
       setScanProgress(12);
       itemBaseRef.current = {};
@@ -556,7 +576,17 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       const handleEvent = (event: StreamEvent) => {
         switch (event.type) {
           case 'status':
-            setScanProgress((prev) => Math.max(prev, 35));
+            if (typeof event.detectedItem === 'string' && event.detectedItem.trim()) {
+              registerDetectedDish(toDisplayDishName(event.detectedItem));
+            }
+            setScanProgress((prev) =>
+              Math.max(
+                prev,
+                typeof event.progressPct === 'number' && Number.isFinite(event.progressPct)
+                  ? Math.min(95, Math.max(0, event.progressPct))
+                  : 35,
+              ),
+            );
             setScanStep((prev) => (prev < 1 ? 1 : prev));
             break;
           case 'tool_call': {
@@ -982,6 +1012,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     if (!finalDraft || finalDraft.items.length === 0) return;
     setIsSaving(true);
     try {
+      const parsedCost = expenseTrackingEnabled ? parsePositiveCost(costInput) : undefined;
       const meal: ExtendedMealLog = {
         id: `meal-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         loggedAt: new Date().toISOString(),
@@ -999,6 +1030,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
         aiProvider: finalDraft.aiProvider,
         aiModel: finalDraft.aiModel,
         items: finalDraft.items,
+        ...(parsedCost !== undefined ? { costSgd: parsedCost } : {}),
       };
       await saveMeal(meal);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -1439,6 +1471,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                         setScanStep(0);
                         setEditingGramId(null);
                         setEditingGramText('');
+                        setCostInput('');
                         itemBaseRef.current = {};
                       }}
                     >
@@ -1446,6 +1479,69 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                     </Pressable>
                   </View>
                 </View>
+
+                {/* Optional Meal Cost (only when expense tracking is enabled) */}
+                {expenseTrackingEnabled && (
+                  <View style={styles.costSection}>
+                    <Text style={styles.fieldLabel}>MEAL COST (OPTIONAL)</Text>
+                    <View style={styles.costInputRow}>
+                      <Text style={styles.costCurrencyPrefix}>S$</Text>
+                      <TextInput
+                        value={costInput}
+                        onChangeText={setCostInput}
+                        placeholder="0.00"
+                        placeholderTextColor={colors.inkMuted}
+                        keyboardType="decimal-pad"
+                        style={styles.costInput}
+                        accessibilityLabel="Optional meal cost in Singapore dollars"
+                      />
+                      {costInput.trim().length > 0 && (
+                        <Pressable
+                          onPress={() => {
+                            playTap();
+                            setCostInput('');
+                          }}
+                          hitSlop={8}
+                          accessibilityRole="button"
+                          accessibilityLabel="Clear meal cost"
+                        >
+                          <XIcon size={15} color={colors.inkMuted} />
+                        </Pressable>
+                      )}
+                    </View>
+                    <View style={styles.costChipsRow}>
+                      {QUICK_COST_CHIPS.map((chip) => {
+                        const active =
+                          parsePositiveCost(costInput) === Number(chip.value);
+                        return (
+                          <Pressable
+                            key={chip.value}
+                            onPress={() => {
+                              playTap();
+                              setCostInput(chip.value);
+                            }}
+                            style={({ pressed }) => [
+                              styles.costChip,
+                              active && styles.costChipActive,
+                              pressed && styles.pressedSubtle,
+                            ]}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: active }}
+                          >
+                            <Text
+                              style={[
+                                styles.costChipText,
+                                active && styles.costChipTextActive,
+                              ]}
+                            >
+                              {chip.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+                )}
 
                 {/* 1-Tap SG Hawker Modifiers */}
                 <View style={styles.modifierSection}>
@@ -3143,6 +3239,65 @@ const styles = StyleSheet.create({
     ...tabularNums,
   },
   multTextActive: {
+    color: colors.primaryDark,
+    fontWeight: '700',
+  },
+  costSection: {
+    backgroundColor: colors.surfaceWarm,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    gap: 8,
+  },
+  costInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 9,
+  },
+  costCurrencyPrefix: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.inkSecondary,
+  },
+  costInput: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '600',
+    color: colors.ink,
+    paddingVertical: 0,
+    ...tabularNums,
+  },
+  costChipsRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  costChip: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 7,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+  },
+  costChipActive: {
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primaryBorder,
+  },
+  costChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.inkSecondary,
+    ...tabularNums,
+  },
+  costChipTextActive: {
     color: colors.primaryDark,
     fontWeight: '700',
   },

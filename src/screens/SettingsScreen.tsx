@@ -40,6 +40,12 @@ import {
   MascotEvolutionModal,
 } from '../components/KakiMascot';
 import { useApp } from '../context/AppContext';
+import {
+  clearAiTraces,
+  formatAiTracesForCopy,
+  getAiTraces,
+  type AiTraceEntry,
+} from '../services/aiTrace';
 import { buildAppleHealthPayload } from '../services/exportData';
 import {
   getSoundEnabled,
@@ -183,6 +189,79 @@ function SoundIcon({
   );
 }
 
+function WalletIcon({
+  size = 16,
+  color = colors.ink,
+  strokeWidth = 1.9,
+}: {
+  size?: number;
+  color?: string;
+  strokeWidth?: number;
+}) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect
+        x={3}
+        y={6}
+        width={18}
+        height={13}
+        rx={2.5}
+        stroke={color}
+        strokeWidth={strokeWidth}
+      />
+      <Path
+        d="M16 12.5H21V15.5H16C15.17 15.5 14.5 14.83 14.5 14C14.5 13.17 15.17 12.5 16 12.5Z"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M6 6V5.5C6 4.67 6.67 4 7.5 4H17"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
+function ActivityPulseIcon({
+  size = 15,
+  color = colors.ink,
+  strokeWidth = 1.9,
+}: {
+  size?: number;
+  color?: string;
+  strokeWidth?: number;
+}) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M3 12H7L9.5 6L14 18L16.5 12H21"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+function formatTraceTime(timestampIso: string): string {
+  const dt = new Date(timestampIso);
+  if (Number.isNaN(dt.getTime())) return '--:--:--';
+  const hh = String(dt.getHours()).padStart(2, '0');
+  const mm = String(dt.getMinutes()).padStart(2, '0');
+  const ss = String(dt.getSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
+function formatTraceDuration(durationMs: number): string {
+  if (!Number.isFinite(durationMs) || durationMs < 0) return '0.0s';
+  if (durationMs < 100) return `${Math.round(durationMs)}ms`;
+  return `${(durationMs / 1000).toFixed(1)}s`;
+}
+
 async function copyOrShareText(text: string, label: string): Promise<void> {
   try {
     const nav = (
@@ -235,6 +314,8 @@ export function SettingsScreen({
     setMascotStyle,
     mascotUpgrade,
     setMascotUpgrade,
+    expenseTrackingEnabled,
+    setExpenseTrackingEnabled,
     saveGoals,
     saveProviderSettings,
     saveSubscriptionPlan,
@@ -272,6 +353,7 @@ export function SettingsScreen({
 
   // Collapsed-by-default single Developer & Advanced accordion
   const [devExpanded, setDevExpanded] = useState(false);
+  const [traceEntries, setTraceEntries] = useState<AiTraceEntry[]>([]);
   const [mcpClient, setMcpClient] = useState<McpClientTab>('claude');
   const [healthPreviewOpen, setHealthPreviewOpen] = useState(false);
   const [exportBusy, setExportBusy] = useState<'json' | 'csv' | null>(null);
@@ -314,6 +396,13 @@ export function SettingsScreen({
   useEffect(() => {
     void refreshCloudUsage();
   }, [refreshCloudUsage, subscriptionPlan]);
+
+  // Refresh AI diagnostic traces when developer accordion opens
+  useEffect(() => {
+    if (devExpanded) {
+      setTraceEntries(getAiTraces());
+    }
+  }, [devExpanded]);
 
   const activeToken = providerState.mcpToken || 'ck_live_GENERATE_TOKEN_ABOVE';
 
@@ -452,6 +541,27 @@ export function SettingsScreen({
     if (nextEnabled) {
       playGoalComplete();
     }
+  };
+
+  const handleToggleExpenseTracking = async (nextEnabled: boolean) => {
+    playTap();
+    await setExpenseTrackingEnabled(nextEnabled);
+  };
+
+  const handleRefreshTraces = () => {
+    playTap();
+    setTraceEntries(getAiTraces());
+  };
+
+  const handleCopyTraces = () => {
+    playTap();
+    void copyOrShareText(formatAiTracesForCopy(), 'AI Diagnostic Trace');
+  };
+
+  const handleClearTraces = () => {
+    playTap();
+    clearAiTraces();
+    setTraceEntries([]);
   };
 
   const handleExport = async (kind: 'json' | 'csv') => {
@@ -1046,6 +1156,28 @@ export function SettingsScreen({
               thumbColor="#FFFFFF"
             />
           </View>
+
+          <View style={styles.divider} />
+
+          <View style={styles.switchRow}>
+            <View style={styles.soundLabelWrap}>
+              <View style={styles.soundIconBadge}>
+                <WalletIcon size={15} color={colors.ink} />
+              </View>
+              <View style={styles.flex}>
+                <Text style={styles.switchTitle}>Track Meal Expenses (S$)</Text>
+                <Text style={styles.switchSub}>
+                  Optional — log what each meal costs alongside calories
+                </Text>
+              </View>
+            </View>
+            <Switch
+              value={expenseTrackingEnabled}
+              onValueChange={(v) => void handleToggleExpenseTracking(v)}
+              trackColor={{ false: colors.borderStrong, true: colors.primary }}
+              thumbColor="#FFFFFF"
+            />
+          </View>
         </View>
 
         {/* 6. Your Privacy & Data Card (Simple, Reassuring, Zero Jargon) */}
@@ -1480,6 +1612,101 @@ export function SettingsScreen({
                   <TrashIcon size={14} color={colors.danger} />
                   <Text style={styles.resetBtnText}>Reset Local Data</Text>
                 </Pressable>
+              </View>
+
+              <View style={styles.divider} />
+
+              {/* Sub-section D: AI Diagnostics Trace (hidden from normal users) */}
+              <View style={styles.devSubsection}>
+                <View style={styles.devSubHead}>
+                  <ActivityPulseIcon size={15} color={colors.ink} />
+                  <View style={styles.flex}>
+                    <Text style={styles.devSubTitle}>AI Diagnostics Trace</Text>
+                    <Text style={styles.devSubCaption}>
+                      Last {Math.min(6, traceEntries.length)} of {traceEntries.length} recorded calls (keys &amp; images redacted)
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.traceActionsRow}>
+                  <Pressable onPress={handleRefreshTraces} style={styles.smallBtn}>
+                    <RefreshIcon size={13} color={colors.ink} />
+                    <Text style={styles.smallBtnText}>Refresh</Text>
+                  </Pressable>
+                  <Pressable onPress={handleCopyTraces} style={styles.smallBtn}>
+                    <CopyIcon size={13} color={colors.primaryDark} />
+                    <Text style={[styles.smallBtnText, { color: colors.primaryDark }]}>
+                      Copy Trace
+                    </Text>
+                  </Pressable>
+                  <Pressable onPress={handleClearTraces} style={styles.smallBtn}>
+                    <TrashIcon size={13} color={colors.danger} />
+                    <Text style={[styles.smallBtnText, { color: colors.danger }]}>Clear</Text>
+                  </Pressable>
+                </View>
+
+                {traceEntries.length === 0 ? (
+                  <View style={styles.traceEmptyBox}>
+                    <Text style={styles.traceEmptyText}>
+                      No traces yet. Run a meal scan or coach message, then tap Refresh.
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={styles.traceList}>
+                    {traceEntries.slice(0, 6).map((entry) => {
+                      const statusLabel =
+                        entry.status === 'ok'
+                          ? 'OK'
+                          : entry.status === 'fallback'
+                            ? 'FALLBACK'
+                            : 'ERR';
+                      const pillStyle =
+                        entry.status === 'ok'
+                          ? styles.tracePillOk
+                          : entry.status === 'fallback'
+                            ? styles.tracePillFallback
+                            : styles.tracePillErr;
+                      const pillTextStyle =
+                        entry.status === 'ok'
+                          ? styles.tracePillTextOk
+                          : entry.status === 'fallback'
+                            ? styles.tracePillTextFallback
+                            : styles.tracePillTextErr;
+                      return (
+                        <View key={entry.id} style={styles.traceCard}>
+                          <View style={styles.traceTopRow}>
+                            <Text style={styles.traceOpText}>
+                              {formatTraceTime(entry.timestampIso)} · {entry.operation}
+                            </Text>
+                            <View style={[styles.tracePill, pillStyle]}>
+                              <Text style={[styles.tracePillText, pillTextStyle]}>
+                                {statusLabel}
+                              </Text>
+                            </View>
+                          </View>
+                          <View style={styles.traceMetaRow}>
+                            <Text style={styles.traceModelText} numberOfLines={1}>
+                              {entry.model}
+                            </Text>
+                            <Text style={styles.traceDurationText}>
+                              {formatTraceDuration(entry.durationMs)}
+                              {entry.httpStatus !== undefined ? ` · HTTP ${entry.httpStatus}` : ''}
+                            </Text>
+                          </View>
+                          {entry.errorMessage ? (
+                            <Text style={styles.traceErrText} numberOfLines={2}>
+                              {entry.errorMessage}
+                            </Text>
+                          ) : entry.note ? (
+                            <Text style={styles.traceNoteText} numberOfLines={1}>
+                              {entry.note}
+                            </Text>
+                          ) : null}
+                        </View>
+                      );
+                    })}
+                  </View>
+                )}
               </View>
             </View>
           )}
@@ -2502,6 +2729,109 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     fontWeight: '700',
     color: colors.danger,
+  },
+  traceActionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  traceEmptyBox: {
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.md,
+    padding: spacing.md,
+  },
+  traceEmptyText: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.inkMuted,
+  },
+  traceList: {
+    gap: 6,
+  },
+  traceCard: {
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 9,
+    gap: 3,
+  },
+  traceTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  traceOpText: {
+    fontSize: 11,
+    fontWeight: '600',
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    color: colors.inkSecondary,
+    flexShrink: 1,
+  },
+  tracePill: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  tracePillOk: {
+    backgroundColor: colors.proteinSoft,
+    borderColor: colors.proteinBorder,
+  },
+  tracePillFallback: {
+    backgroundColor: colors.warningSoft,
+    borderColor: colors.warningBorder,
+  },
+  tracePillErr: {
+    backgroundColor: colors.dangerSoft,
+    borderColor: colors.dangerBorder,
+  },
+  tracePillText: {
+    fontSize: 9.5,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+  },
+  tracePillTextOk: {
+    color: colors.protein,
+  },
+  tracePillTextFallback: {
+    color: colors.warning,
+  },
+  tracePillTextErr: {
+    color: colors.danger,
+  },
+  traceMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  traceModelText: {
+    flex: 1,
+    fontSize: 11.5,
+    fontWeight: '600',
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    color: colors.ink,
+  },
+  traceDurationText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.inkMuted,
+    ...tabularNums,
+  },
+  traceErrText: {
+    fontSize: 11,
+    lineHeight: 15,
+    color: colors.danger,
+  },
+  traceNoteText: {
+    fontSize: 11,
+    lineHeight: 15,
+    color: colors.inkMuted,
   },
 
   /* Bottom Sheet Explainer Modals */

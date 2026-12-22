@@ -57,6 +57,7 @@ import {
   getCloudUserKey,
   getDeepseekApiKey,
   getDeveloperModeEnabled,
+  getExpenseTrackingEnabled,
   getGeminiApiKey,
   getMascotAccessory,
   getMascotStyle,
@@ -75,6 +76,7 @@ import {
   removeOpenRouterApiKey,
   setDeepseekApiKey,
   setDeveloperModeEnabled,
+  setExpenseTrackingEnabled as persistExpenseTrackingEnabled,
   setGeminiApiKey,
   setMascotAccessory,
   setMascotStyle as persistMascotStyle,
@@ -181,6 +183,11 @@ export interface AppContextValue {
   setMascotStyle: (style: MascotStyle) => Promise<void>;
   mascotUpgrade: MascotUpgradeId;
   setMascotUpgrade: (upgrade: MascotUpgradeId) => Promise<void>;
+  /* v5.0 Optional meal expense tracking */
+  expenseTrackingEnabled: boolean;
+  setExpenseTrackingEnabled: (enabled: boolean) => Promise<void>;
+  todaySpendSgd: number;
+  monthSpendSgd: number;
   /* Adaptive TDEE & Quick Re-Log */
   weightLogs: WeightLogEntry[];
   adaptiveTdee: AdaptiveTdeeEstimate;
@@ -534,6 +541,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // v4.0 Mascot customisation state
   const [mascotStyleOverride, setMascotStyleOverride] = useState<MascotStyle | null>(null);
   const [mascotUpgrade, setMascotUpgradeState] = useState<MascotUpgradeId>('none');
+  // v5.0 Optional meal expense tracking state
+  const [expenseTrackingEnabled, setExpenseTrackingEnabledState] = useState<boolean>(false);
 
   const activeDateRef = useRef(selectedDateKey);
   activeDateRef.current = selectedDateKey;
@@ -768,6 +777,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           storedCloudSessionToken,
           storedMascotStyle,
           storedMascotAccessory,
+          storedExpenseTracking,
         ] = await Promise.all([
           getPreferredProvider(),
           getGeminiApiKey(),
@@ -785,6 +795,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           getCloudSessionToken(),
           getMascotStyle(),
           getMascotAccessory(),
+          getExpenseTrackingEnabled(),
         ]);
 
         if (!cancelled) {
@@ -821,6 +832,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 ? storedBiometrics.mascotAccessory
                 : 'none',
           );
+          setExpenseTrackingEnabledState(storedExpenseTracking);
           setHasOnboarded(storedPreferred !== null);
         }
 
@@ -893,6 +905,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } else {
         await setMascotAccessory(nextUpgrade);
       }
+    } catch {
+      // Keep local state even if secure storage is temporarily unavailable
+    }
+  }, []);
+
+  const setExpenseTrackingEnabled = useCallback(async (enabled: boolean) => {
+    setExpenseTrackingEnabledState(enabled);
+    try {
+      await persistExpenseTrackingEnabled(enabled);
     } catch {
       // Keep local state even if secure storage is temporarily unavailable
     }
@@ -1325,6 +1346,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setCloudUsage(null);
     setMascotStyleOverride(null);
     setMascotUpgradeState('none');
+    setExpenseTrackingEnabledState(false);
     setWorkoutsToday([]);
     setRecentWorkouts([]);
     setTotalWorkoutXp(0);
@@ -1359,6 +1381,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         supabaseAnonKey: providerState.supabaseAnonKey.trim() || undefined,
         proxyUrl: `${DEFAULT_CONVEX_SITE_URL}/ai/analyze`,
         authToken: cloudSessionToken.trim(),
+        fastVisionMode: true,
         ...(openRouterAnalyzerFields ?? {}),
       };
     }
@@ -1379,6 +1402,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deepseekApiKey: providerState.deepseekKey.trim() || undefined,
       supabaseUrl: providerState.supabaseUrl.trim() || undefined,
       supabaseAnonKey: providerState.supabaseAnonKey.trim() || undefined,
+      fastVisionMode: true,
       ...(openRouterAnalyzerFields ?? {}),
     };
   }, [cloudSessionToken, openRouterAnalyzerFields, providerState, subscriptionPlan]);
@@ -1387,6 +1411,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     () => Math.round(workoutsToday.reduce((sum, w) => sum + Math.max(0, w.caloriesBurned || 0), 0)),
     [workoutsToday],
   );
+
+  const todaySpendSgd = useMemo(() => {
+    const sum = todaySummary.meals.reduce((acc, m) => {
+      const cost =
+        typeof m.costSgd === 'number' && Number.isFinite(m.costSgd) && m.costSgd > 0
+          ? m.costSgd
+          : 0;
+      return acc + cost;
+    }, 0);
+    return Math.round(sum * 100) / 100;
+  }, [todaySummary.meals]);
+
+  const monthSpendSgd = useMemo(() => {
+    const monthPrefix = selectedDateKey.slice(0, 7);
+    const sum = recentMeals.reduce((acc, m) => {
+      if (!m.dateKey.startsWith(monthPrefix)) return acc;
+      const cost =
+        typeof m.costSgd === 'number' && Number.isFinite(m.costSgd) && m.costSgd > 0
+          ? m.costSgd
+          : 0;
+      return acc + cost;
+    }, 0);
+    return Math.round(sum * 100) / 100;
+  }, [recentMeals, selectedDateKey]);
 
   const habitsRatio = useMemo(() => {
     if (habits.length === 0) return 0;
@@ -1513,6 +1561,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setMascotStyle,
       mascotUpgrade,
       setMascotUpgrade,
+      expenseTrackingEnabled,
+      setExpenseTrackingEnabled,
+      todaySpendSgd,
+      monthSpendSgd,
       weightLogs,
       adaptiveTdee,
       logWeight,
@@ -1580,6 +1632,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setMascotStyle,
       mascotUpgrade,
       setMascotUpgrade,
+      expenseTrackingEnabled,
+      setExpenseTrackingEnabled,
+      todaySpendSgd,
+      monthSpendSgd,
       weightLogs,
       adaptiveTdee,
       logWeight,

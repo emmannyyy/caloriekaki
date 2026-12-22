@@ -38,7 +38,13 @@ export const MEALS_CSV_HEADER = [
  * date, meal_type, title, items, calories, protein, carbs, fat, uncertainty_pct, source
  */
 export function exportMealsToCsv(meals: MealLog[]): string {
-  const header = MEALS_CSV_HEADER.join(',');
+  const hasCostColumn = meals.some(
+    (meal) => typeof meal.costSgd === 'number' && Number.isFinite(meal.costSgd),
+  );
+  const header = [
+    ...MEALS_CSV_HEADER,
+    ...(hasCostColumn ? ['cost_sgd'] : []),
+  ].join(',');
   const rows = meals.map((meal) => {
     const items = (meal.items ?? []).map((item) => item.name).join('; ');
     return [
@@ -52,6 +58,7 @@ export function exportMealsToCsv(meals: MealLog[]): string {
       meal.totalFatG,
       meal.uncertaintyPct,
       meal.aiProvider,
+      ...(hasCostColumn ? [meal.costSgd] : []),
     ]
       .map(escapeCsvField)
       .join(',');

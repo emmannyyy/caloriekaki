@@ -31,7 +31,8 @@ export type SecureKey =
   | 'trial_started_at'
   | 'onboarding_plan_json'
   | 'mascot_style'
-  | 'mascot_accessory';
+  | 'mascot_accessory'
+  | 'expense_tracking_enabled';
 
 export type UserTier = 'byok_free' | 'paid_pro';
 
@@ -74,6 +75,7 @@ export const SECURE_KEYS: readonly SecureKey[] = [
   'onboarding_plan_json',
   'mascot_style',
   'mascot_accessory',
+  'expense_tracking_enabled',
 ] as const;
 
 const memoryFallback = new Map<string, string>();
@@ -458,6 +460,16 @@ export async function setMascotAccessory(accessory: string): Promise<void> {
 
 export async function removeMascotAccessory(): Promise<void> {
   await removeSecureItem('mascot_accessory');
+}
+
+/* --------------------- v5.0 optional expense tracking -------------------- */
+
+export async function getExpenseTrackingEnabled(): Promise<boolean> {
+  return (await getSecureItem('expense_tracking_enabled')) === 'true';
+}
+
+export async function setExpenseTrackingEnabled(enabled: boolean): Promise<void> {
+  await setSecureItem('expense_tracking_enabled', enabled ? 'true' : 'false');
 }
 
 /* ------------------- v2.0 developer BYOK (OpenRouter) --------------------- */

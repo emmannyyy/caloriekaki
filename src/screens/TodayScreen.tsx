@@ -310,6 +310,9 @@ export function TodayScreen({
     habitLogs,
     workoutsToday,
     todayCaloriesBurned,
+    expenseTrackingEnabled,
+    todaySpendSgd,
+    monthSpendSgd,
     strictDay,
     streakDays,
     mascotStyle,
@@ -331,6 +334,7 @@ export function TodayScreen({
 
   const [refreshing, setRefreshing] = useState(false);
   const [editingMeal, setEditingMeal] = useState<MealLog | null>(null);
+  const [editingCostInput, setEditingCostInput] = useState('');
   const [weightDraft, setWeightDraft] = useState<number | null>(null);
   const [savingWeight, setSavingWeight] = useState(false);
   const [weightSaved, setWeightSaved] = useState(false);
@@ -570,10 +574,21 @@ export function TodayScreen({
 
   const handleSaveEdit = async () => {
     if (!editingMeal) return;
-    const finalized = recomputeMealTotals(editingMeal);
+    let nextMeal: MealLog = editingMeal;
+    if (expenseTrackingEnabled) {
+      const cleaned = editingCostInput.trim().replace(/[^\d.,]/g, '').replace(',', '.');
+      const parsed = cleaned ? Number(cleaned) : Number.NaN;
+      const validCost =
+        Number.isFinite(parsed) && parsed > 0
+          ? Math.round(parsed * 100) / 100
+          : undefined;
+      nextMeal = { ...editingMeal, costSgd: validCost };
+    }
+    const finalized = recomputeMealTotals(nextMeal);
     await updateMeal(finalized);
     playLogSuccess();
     setEditingMeal(null);
+    setEditingCostInput('');
   };
 
   const handleConfirmDelete = (meal: MealLog) => {
@@ -1300,6 +1315,18 @@ export function TodayScreen({
 
         {/* Today's Meals Section */}
         <View style={styles.sectionBlock}>
+          {expenseTrackingEnabled && (
+            <View style={styles.spendStrip} accessibilityLabel={`Food spend today S$${todaySpendSgd.toFixed(2)}, this month S$${monthSpendSgd.toFixed(2)}`}>
+              <Text style={styles.spendLabel}>
+                Today · <Text style={styles.spendAmount}>S${todaySpendSgd.toFixed(2)}</Text>
+              </Text>
+              <View style={styles.spendDivider} />
+              <Text style={styles.spendLabel}>
+                This Month · <Text style={styles.spendAmount}>S${monthSpendSgd.toFixed(2)}</Text>
+              </Text>
+            </View>
+          )}
+
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>
               {isToday ? "Today's Meals" : `Meals · ${dateLabel}`}
@@ -1346,9 +1373,15 @@ export function TodayScreen({
                 <MealCard
                   key={meal.id}
                   meal={meal}
+                  showCost={expenseTrackingEnabled}
                   onPress={(m) => {
                     playTap();
                     setEditingMeal(JSON.parse(JSON.stringify(m)) as MealLog);
+                    setEditingCostInput(
+                      typeof m.costSgd === 'number' && Number.isFinite(m.costSgd) && m.costSgd > 0
+                        ? m.costSgd.toFixed(2)
+                        : '',
+                    );
                   }}
                 />
               ))}
@@ -1533,6 +1566,37 @@ export function TodayScreen({
                   );
                 })}
               </View>
+
+              {expenseTrackingEnabled && (
+                <>
+                  <Text style={styles.fieldLabel}>COST (S$)</Text>
+                  <View style={styles.costInputRow}>
+                    <Text style={styles.costCurrencyPrefix}>S$</Text>
+                    <TextInput
+                      value={editingCostInput}
+                      onChangeText={setEditingCostInput}
+                      placeholder="0.00"
+                      placeholderTextColor={colors.inkMuted}
+                      keyboardType="decimal-pad"
+                      style={styles.costInput}
+                      accessibilityLabel="Meal cost in Singapore dollars"
+                    />
+                    {editingCostInput.trim().length > 0 && (
+                      <Pressable
+                        onPress={() => {
+                          playTap();
+                          setEditingCostInput('');
+                        }}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel="Clear meal cost"
+                      >
+                        <XIcon size={15} color={colors.inkMuted} />
+                      </Pressable>
+                    )}
+                  </View>
+                </>
+              )}
 
               <View style={styles.detailTotals}>
                 <View style={styles.detailTotalCell}>
@@ -2649,6 +2713,59 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '500',
     color: colors.inkSecondary,
+  },
+  spendStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.md,
+    backgroundColor: colors.surfaceWarm,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
+    ...shadows.soft,
+  },
+  spendLabel: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: colors.inkSecondary,
+  },
+  spendAmount: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: colors.ink,
+    ...tabularNums,
+  },
+  spendDivider: {
+    width: 1,
+    height: 14,
+    backgroundColor: colors.borderStrong,
+  },
+  costInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 9,
+  },
+  costCurrencyPrefix: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.inkSecondary,
+  },
+  costInput: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '600',
+    color: colors.ink,
+    paddingVertical: 0,
+    ...tabularNums,
   },
   detailTotals: {
     flexDirection: 'row',

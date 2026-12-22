@@ -12,6 +12,10 @@ import {
   exportMealsToCsv,
 } from '../src/services/exportData';
 import { getCurrentMealNudge } from '../src/services/notifications';
+import {
+  getExpenseTrackingEnabled,
+  setExpenseTrackingEnabled,
+} from '../src/services/secureKeys';
 import type { ExportBundle, MealLog } from '../src/types';
 
 function makeMeal(overrides: Partial<MealLog> = {}): MealLog {
@@ -357,6 +361,66 @@ describe('CSV export', () => {
     expect(exportMealsToCsv([])).toBe(
       'date,meal_type,title,items,calories,protein,carbs,fat,uncertainty_pct,source',
     );
+  });
+});
+
+describe('Meal expense tracking (costSgd)', () => {
+  it('round-trips costSgd through InMemoryRepository and JSON export/import', async () => {
+    const repo = new InMemoryRepository();
+    await repo.saveMeal(makeMeal({ id: 'cost-meal', costSgd: 5.5 }));
+
+    const stored = await repo.getMealsByDate('2026-05-01');
+    expect(stored[0].costSgd).toBe(5.5);
+
+    const exported = await repo.exportAllData();
+    expect(exported.meals[0].costSgd).toBe(5.5);
+    const json = exportBundleToJson(exported);
+    expect(json).toContain('"costSgd": 5.5');
+    const parsed = JSON.parse(json) as ExportBundle;
+    expect(parsed.meals[0].costSgd).toBe(5.5);
+
+    await repo.wipeAllLocalData();
+    expect(await repo.getMealsByDate('2026-05-01')).toHaveLength(0);
+    await repo.importBundle(parsed);
+    expect((await repo.getMealsByDate('2026-05-01'))[0].costSgd).toBe(5.5);
+
+    const updated = (await repo.getMealsByDate('2026-05-01'))[0];
+    await repo.updateMeal({ ...updated, costSgd: 7.2 });
+    expect((await repo.getMealsByDate('2026-05-01'))[0].costSgd).toBe(7.2);
+  });
+
+  it('includes cost_sgd in CSV export when any meal has a cost, blank when undefined', () => {
+    const meals: MealLog[] = [
+      makeMeal({ id: 'm-cost', title: 'Chicken Rice', costSgd: 5.5 }),
+      makeMeal({
+        id: 'm-free',
+        dateKey: '2026-05-02',
+        loggedAt: '2026-05-02T04:30:00.000Z',
+        title: 'Kaya Toast Set',
+      }),
+    ];
+    const csv = exportMealsToCsv(meals);
+    const lines = csv.split('\r\n');
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toBe(
+      'date,meal_type,title,items,calories,protein,carbs,fat,uncertainty_pct,source,cost_sgd',
+    );
+    expect(lines[1].endsWith(',gemini_byok,5.5')).toBe(true);
+    expect(lines[2].endsWith(',gemini_byok,')).toBe(true);
+
+    // Backwards-compatible: no cost_sgd column when no meal tracks a cost.
+    const noCostCsv = exportMealsToCsv([meals[1]]);
+    expect(noCostCsv.split('\r\n')[0]).toBe(
+      'date,meal_type,title,items,calories,protein,carbs,fat,uncertainty_pct,source',
+    );
+  });
+
+  it('stores the optional expense tracking preference flag (default off)', async () => {
+    expect(await getExpenseTrackingEnabled()).toBe(false);
+    await setExpenseTrackingEnabled(true);
+    expect(await getExpenseTrackingEnabled()).toBe(true);
+    await setExpenseTrackingEnabled(false);
+    expect(await getExpenseTrackingEnabled()).toBe(false);
   });
 });
 

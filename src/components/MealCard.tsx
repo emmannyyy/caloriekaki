@@ -23,6 +23,7 @@ import { UncertaintyBadge } from './UncertaintyBadge';
 
 export interface MealCardProps {
   meal: MealLog;
+  showCost?: boolean;
   onPress?: (meal: MealLog) => void;
   onLongPress?: (meal: MealLog) => void;
   style?: StyleProp<ViewStyle>;
@@ -161,6 +162,7 @@ function PlaceholderFoodIcon({ mealType }: { mealType: MealType }) {
 
 export const MealCard = React.memo(function MealCard({
   meal,
+  showCost = false,
   onPress,
   onLongPress,
   style,
@@ -172,6 +174,13 @@ export const MealCard = React.memo(function MealCard({
   const protein = Math.round(Math.max(0, meal.totalProteinG));
   const carbs = Math.round(Math.max(0, meal.totalCarbsG));
   const fat = Math.round(Math.max(0, meal.totalFatG));
+  const costSgd =
+    showCost &&
+    typeof meal.costSgd === 'number' &&
+    Number.isFinite(meal.costSgd) &&
+    meal.costSgd > 0
+      ? meal.costSgd
+      : null;
 
   return (
     <Pressable
@@ -179,7 +188,7 @@ export const MealCard = React.memo(function MealCard({
       onLongPress={onLongPress ? () => onLongPress(meal) : undefined}
       disabled={!onPress && !onLongPress}
       accessibilityRole={onPress ? 'button' : undefined}
-      accessibilityLabel={`${meal.title}, ${meta.label}, ${kcal} kilocalories, ${protein}g protein, ${carbs}g carbs, ${fat}g fat`}
+      accessibilityLabel={`${meal.title}, ${meta.label}, ${kcal} kilocalories, ${protein}g protein, ${carbs}g carbs, ${fat}g fat${costSgd !== null ? `, S$${costSgd.toFixed(2)}` : ''}`}
       style={({ pressed }) => [
         styles.card,
         pressed && onPress && styles.cardPressed,
@@ -236,6 +245,13 @@ export const MealCard = React.memo(function MealCard({
             <View style={[styles.macroPill, styles.fatPill]}>
               <Text style={[styles.macroPillText, styles.fatText]}>F {fat}g</Text>
             </View>
+            {costSgd !== null && (
+              <View style={[styles.macroPill, styles.costPill]}>
+                <Text style={[styles.macroPillText, styles.costText]}>
+                  S${costSgd.toFixed(2)}
+                </Text>
+              </View>
+            )}
           </View>
 
           <UncertaintyBadge
@@ -393,5 +409,13 @@ const styles = StyleSheet.create({
   },
   fatText: {
     color: colors.fatDark,
+  },
+  costPill: {
+    backgroundColor: colors.surfaceWarm,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+  },
+  costText: {
+    color: colors.inkSecondary,
   },
 });

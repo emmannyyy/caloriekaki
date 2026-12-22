@@ -45,6 +45,7 @@ import {
   getOpenRouterQuotaStatus,
   incrementOpenRouterByokScan,
 } from '../services/secureKeys';
+import { recordAiTrace } from '../services/aiTrace';
 
 /* -------------------------------------------------------------------------- */
 /* Public types + constants                                                   */
@@ -89,6 +90,8 @@ export interface CoachLogMealInput {
   items: Array<Record<string, unknown>>;
   notes?: string;
   dateKey?: string;
+  /** Optional meal cost in SGD (expense tracking). */
+  costSgd?: number;
 }
 
 export interface CoachLogWorkoutInput {
@@ -259,6 +262,11 @@ export const COACH_TOOL_DEFINITIONS: OpenAiCoachTool[] = [
           },
           date_key: { type: 'string', description: 'Optional YYYY-MM-DD (SGT); defaults to today.' },
           notes: { type: 'string' },
+          cost_sgd: {
+            type: 'number',
+            description:
+              'Optional meal cost in Singapore dollars (SGD), e.g. 5.5 for "$5.50" or "five fifty".',
+          },
           items: {
             type: 'array',
             description: 'Meal components with calories and macros.',
@@ -782,6 +790,18 @@ async function executeCoachTool(
         const items = normalizeMealItems(args.items ?? args.foods ?? args.meals);
         if (!items) return toolFailure(name, 'Argument items must be a non-empty array.');
         const notes = readString(args, ['notes', 'note']);
+        const costRaw = readNumber(args, [
+          'cost_sgd',
+          'costSgd',
+          'cost',
+          'price_sgd',
+          'priceSgd',
+          'price',
+        ]);
+        const costSgd =
+          costRaw !== undefined && Number.isFinite(costRaw) && costRaw >= 0
+            ? Math.round(costRaw * 100) / 100
+            : undefined;
         if (!ctx.deps.logMeal) {
           return toolFailure(name, 'log_meal is not configured in this environment.');
         }
@@ -792,6 +812,7 @@ async function executeCoachTool(
           items,
           dateKey,
           ...(notes ? { notes } : {}),
+          ...(costSgd !== undefined ? { costSgd } : {}),
         });
         const totalCalories = Math.round(
           items.reduce((sum, item) => sum + (Number(item.calories) || 0), 0),
@@ -811,6 +832,7 @@ async function executeCoachTool(
             meal_type: mealType,
             date_key: dateKey,
             ...(notes ? { notes } : {}),
+            ...(costSgd !== undefined ? { cost_sgd: costSgd } : {}),
             items,
           });
         }
@@ -818,7 +840,7 @@ async function executeCoachTool(
           name,
           ok: true,
           data,
-          summary: `Logged "${title}" as ${mealType} (${items.length} item${items.length === 1 ? '' : 's'}, ${totalCalories} kcal, ${totalProtein}g protein).`,
+          summary: `Logged "${title}" as ${mealType} (${items.length} item${items.length === 1 ? '' : 's'}, ${totalCalories} kcal, ${totalProtein}g protein${costSgd !== undefined ? `, S$${costSgd.toFixed(2)}` : ''}).`,
         };
       }
 
@@ -1349,6 +1371,21 @@ function buildGeminiPartsFromPayload(payload: unknown): Array<Record<string, unk
   return parts as Array<Record<string, unknown>>;
 }
 
+function stripGeminiThoughtParts(contents: Array<Record<string, unknown>>): void {
+  for (const content of contents) {
+    if (content.role !== 'model') continue;
+    const parts = content.parts;
+    if (!Array.isArray(parts)) continue;
+    content.parts = parts.map((part) => {
+      if (!isRecord(part)) return part;
+      const copy: Record<string, unknown> = { ...part };
+      delete copy.thoughtSignature;
+      delete copy.thought;
+      return copy;
+    });
+  }
+}
+
 function getGeminiPartText(parts: Array<Record<string, unknown>>): string {
   return parts
     .filter((part) => part.thought !== true)
@@ -1667,6 +1704,28 @@ async function runLocalCoachFallback(
       return "Tell me what you ate — for example 'log chicken rice for lunch'.";
     }
 
+    // Optional expense: pull "$5.50", "S$5.50", "SGD 6" or "5 dollars" out
+    // of the description so it doesn't pollute the food search query.
+    let costSgd: number | undefined;
+    const priceMatch =
+      /(?:\bsgd\s*|\bs\$|\$)\s*(\d+(?:\.\d{1,2})?)\b|\b(\d+(?:\.\d{1,2})?)\s*(?:dollars?|bucks?|sgd)\b/i.exec(
+        description,
+      );
+    if (priceMatch) {
+      const parsedCost = Number(priceMatch[1] ?? priceMatch[2]);
+      if (Number.isFinite(parsedCost) && parsedCost >= 0 && parsedCost < 10000) {
+        costSgd = Math.round(parsedCost * 100) / 100;
+      }
+      description = description
+        .replace(priceMatch[0], ' ')
+        .replace(/(?:^|\s)(?:for|at|costs?|costed|is)\s*$/i, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+    if (!description) {
+      return "Tell me what you ate — for example 'log chicken rice for $5.50'.";
+    }
+
     const components = splitSingaporeMealText(description);
     const searchFn =
       ctx.deps.searchSgFoodDb ?? ((query: string, limit?: number) => bundledSearchSgFoodDb(query, limit ?? 5));
@@ -1744,6 +1803,7 @@ async function runLocalCoachFallback(
       title,
       meal_type: mealType,
       date_key: dateKey,
+      ...(costSgd !== undefined ? { cost_sgd: costSgd } : {}),
       items: foods,
     });
     if (!result.ok) {
@@ -1754,12 +1814,13 @@ async function runLocalCoachFallback(
       return message;
     }
     const names = foods.map((item) => String(item.name)).join(' + ');
+    const costNote = costSgd !== undefined ? ` · S$${costSgd.toFixed(2)}` : '';
     return `Logged ${names} (${mealType}) — ${formatMacros(
       totalCalories,
       totalProtein,
       totalCarbs,
       totalFat,
-    )}. Tap Today to see your updated remaining budget — or ask "how am I doing?" for a check-in.`;
+    )}${costNote}. Tap Today to see your updated remaining budget — or ask "how am I doing?" for a check-in.`;
   }
 
   // Food suggestions / generic coaching.
@@ -1787,6 +1848,12 @@ async function runLocalCoachFallback(
 /* Provider mode runners                                                      */
 /* -------------------------------------------------------------------------- */
 
+interface CoachTraceStats {
+  roundTrips: number;
+  httpStatus?: number;
+  model: string;
+}
+
 interface ModeRunContext {
   params: SendCoachMessageParams;
   text: string;
@@ -1805,6 +1872,7 @@ interface ModeRunContext {
   maxOutputTokens?: number;
   deps: CoachToolDependencies;
   resolveFetch: () => CoachFetchLike;
+  trace: CoachTraceStats;
 }
 
 async function runCloudProxyMode(ctx: ModeRunContext): Promise<{ reply: string; providerUsed: string }> {
@@ -1861,6 +1929,8 @@ async function runCloudProxyMode(ctx: ModeRunContext): Promise<{ reply: string; 
           ? { tools: COACH_TOOL_DEFINITIONS, tool_choice: 'auto' }
           : {}),
       };
+      ctx.trace.roundTrips += 1;
+      ctx.trace.model = 'cloud-proxy';
       const response = await fetchWithTimeout(
         fetchFn,
         `${base}/ai/chat`,
@@ -1875,6 +1945,7 @@ async function runCloudProxyMode(ctx: ModeRunContext): Promise<{ reply: string; 
         },
         params.timeoutMs ?? 25000,
       );
+      ctx.trace.httpStatus = response.status;
       if (!response.ok) {
         let rawText = '';
         try {
@@ -1972,6 +2043,8 @@ async function runGeminiByokMode(ctx: ModeRunContext): Promise<{ reply: string; 
     while (true) {
       const url = `${baseUrl}/models/${encodeURIComponent(currentModel)}:generateContent`;
       let response: Response;
+      ctx.trace.roundTrips += 1;
+      ctx.trace.model = currentModel;
       try {
         response = await fetchWithTimeout(
           fetchFn,
@@ -1991,6 +2064,8 @@ async function runGeminiByokMode(ctx: ModeRunContext): Promise<{ reply: string; 
         if (modelIndex + 1 < models.length) {
           modelIndex += 1;
           currentModel = models[modelIndex];
+          ctx.trace.model = currentModel;
+          stripGeminiThoughtParts(contents);
           params.onStatus?.('Switching to backup AI model...');
           continue;
         }
@@ -2001,6 +2076,7 @@ async function runGeminiByokMode(ctx: ModeRunContext): Promise<{ reply: string; 
           { reason: 'network_error', model: currentModel },
         );
       }
+      ctx.trace.httpStatus = response.status;
       if (!response.ok) {
         let rawText = '';
         try {
@@ -2012,6 +2088,8 @@ async function runGeminiByokMode(ctx: ModeRunContext): Promise<{ reply: string; 
         if (retryable && modelIndex + 1 < models.length) {
           modelIndex += 1;
           currentModel = models[modelIndex];
+          ctx.trace.model = currentModel;
+          stripGeminiThoughtParts(contents);
           params.onStatus?.('Switching to backup AI model...');
           continue;
         }
@@ -2026,6 +2104,8 @@ async function runGeminiByokMode(ctx: ModeRunContext): Promise<{ reply: string; 
       if (isRetryableCoachPayloadError(payload) && modelIndex + 1 < models.length) {
         modelIndex += 1;
         currentModel = models[modelIndex];
+        ctx.trace.model = currentModel;
+        stripGeminiThoughtParts(contents);
         params.onStatus?.('Switching to backup AI model...');
         continue;
       }
@@ -2141,6 +2221,8 @@ async function runOpenRouterByokMode(ctx: ModeRunContext): Promise<{ reply: stri
     send: async (outgoingMessages, allowTools) => {
       while (true) {
         let response: Response;
+        ctx.trace.roundTrips += 1;
+        ctx.trace.model = activeOpenRouterModel;
         try {
           response = await fetchWithTimeout(
             fetchFn,
@@ -2171,6 +2253,7 @@ async function runOpenRouterByokMode(ctx: ModeRunContext): Promise<{ reply: stri
           if (openRouterModelIndex + 1 < modelChain.length) {
             openRouterModelIndex += 1;
             activeOpenRouterModel = modelChain[openRouterModelIndex];
+            ctx.trace.model = activeOpenRouterModel;
             params.onStatus?.('Switching to backup AI model...');
             continue;
           }
@@ -2181,6 +2264,7 @@ async function runOpenRouterByokMode(ctx: ModeRunContext): Promise<{ reply: stri
             { reason: 'network_error' },
           );
         }
+        ctx.trace.httpStatus = response.status;
         if (!response.ok) {
           let rawText = '';
           try {
@@ -2310,6 +2394,7 @@ function cloneMemory(state: CoachMemoryState): CoachMemoryState {
 export async function sendCoachMessage(
   params: SendCoachMessageParams,
 ): Promise<SendCoachMessageResult> {
+  const traceStartedAt = Date.now();
   const now = parseNow(params.now);
   const text = (
     params.text ??
@@ -2412,6 +2497,25 @@ export async function sendCoachMessage(
   const mode: CoachMode =
     params.mode && params.mode !== 'auto' ? params.mode : 'cloud_proxy';
 
+  const traceStats: CoachTraceStats = {
+    roundTrips: 0,
+    model:
+      mode === 'gemini_byok'
+        ? params.geminiModel?.trim() || COACH_GEMINI_FALLBACK_MODELS[0]
+        : mode === 'openrouter_byok'
+          ? params.openRouterModel?.trim() ||
+            params.openrouterModel?.trim() ||
+            COACH_DEFAULT_OPENROUTER_MODEL
+          : mode === 'cloud_proxy'
+            ? 'cloud-proxy'
+            : 'local-fallback',
+  };
+  let traceStatus: 'ok' | 'fallback' | 'error' = 'ok';
+  let traceErrorCode: string | undefined;
+  let traceErrorMessage: string | undefined;
+  let traceHttpStatus: number | undefined;
+  let traceNote: string | undefined;
+
   const photoPromptText = text || COACH_DEFAULT_PHOTO_PROMPT;
   let userContent: unknown;
   if (audioBase64 || hasImages) {
@@ -2463,6 +2567,7 @@ export async function sendCoachMessage(
     temperature,
     maxOutputTokens,
     deps,
+    trace: traceStats,
     resolveFetch: () => {
       const fetchFn = resolveFetch(params.fetchImpl);
       if (!fetchFn) {
@@ -2509,6 +2614,15 @@ export async function sendCoachMessage(
         await runLocal();
       }
     } catch (error) {
+      traceStatus = 'fallback';
+      if (error instanceof CoachUpstreamError) {
+        traceHttpStatus = error.status;
+        traceErrorCode = error.reason;
+        traceErrorMessage = error.message;
+        if (error.model) traceStats.model = error.model;
+      } else {
+        traceErrorMessage = error instanceof Error ? error.message : String(error);
+      }
       spendWarning = spendWarningForError(error);
       // If a mutating tool already succeeded mid-turn, never replay the turn
       // through local fallback (that would double-log meals/workouts/habits and
@@ -2517,6 +2631,7 @@ export async function sendCoachMessage(
       if (alreadySavedSummary) {
         reply = alreadySavedSummary;
         providerUsed = mode;
+        traceNote = 'answered_with_saved_actions';
       } else {
         const localActions: CoachToolAction[] = [];
         const localReply = await runLocalCoachFallback(
@@ -2531,6 +2646,7 @@ export async function sendCoachMessage(
         toolActions.push(...localActions);
         reply = localReply;
         providerUsed = 'local_fallback';
+        traceNote = spendWarning ? 'answered_offline_with_warning' : 'answered_offline';
       }
     }
   }
@@ -2569,6 +2685,21 @@ export async function sendCoachMessage(
   } catch {
     // In-memory state is still returned even if storage write fails.
   }
+
+  const resolvedHttpStatus = traceHttpStatus ?? traceStats.httpStatus;
+  recordAiTrace({
+    operation: 'coach_chat',
+    provider: providerUsed,
+    model: traceStats.model || providerUsed,
+    status: traceStatus,
+    ...(resolvedHttpStatus !== undefined ? { httpStatus: resolvedHttpStatus } : {}),
+    durationMs: Math.max(0, Date.now() - traceStartedAt),
+    roundTrips: traceStats.roundTrips,
+    imageCount: images.length,
+    ...(traceErrorCode ? { errorCode: traceErrorCode } : {}),
+    ...(traceErrorMessage ? { errorMessage: traceErrorMessage } : {}),
+    ...(traceNote ? { note: traceNote } : {}),
+  });
 
   return {
     reply,

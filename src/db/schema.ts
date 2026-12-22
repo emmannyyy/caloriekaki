@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS meals (
   ai_provider TEXT NOT NULL,
   ai_model TEXT NOT NULL DEFAULT '',
   items_json TEXT NOT NULL DEFAULT '[]',
+  cost_sgd REAL,
   synced_at TEXT
 );
 

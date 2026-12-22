@@ -332,6 +332,7 @@ interface MealRow {
   ai_provider: AiProviderMode;
   ai_model: string;
   items_json: string;
+  cost_sgd: number | null;
   synced_at: string | null;
 }
 
@@ -399,6 +400,9 @@ function rowToMeal(row: MealRow): MealLog {
     aiProvider: row.ai_provider,
     aiModel: row.ai_model,
     items,
+    ...(typeof row.cost_sgd === 'number' && Number.isFinite(row.cost_sgd)
+      ? { costSgd: row.cost_sgd }
+      : {}),
     syncedAt: row.synced_at ?? undefined,
   };
 }
@@ -449,6 +453,13 @@ export class ExpoSqliteRepository implements StorageAdapter {
     const SQLite = await import('expo-sqlite');
     const db = await SQLite.openDatabaseAsync(this.databaseName);
     await db.execAsync(SCHEMA_SQL);
+    // Migration for pre-existing installs that created `meals` before the
+    // optional expense-tracking `cost_sgd` column existed.
+    try {
+      await db.execAsync('ALTER TABLE meals ADD COLUMN cost_sgd REAL');
+    } catch {
+      // Column already exists (new install) or migration is a no-op.
+    }
     const seeded = await db.getFirstAsync<{ value: string }>(
       "SELECT value FROM app_meta WHERE key = 'seeded'",
     );
@@ -534,8 +545,8 @@ export class ExpoSqliteRepository implements StorageAdapter {
       `INSERT INTO meals
         (id, logged_at, date_key, meal_type, title, photo_uri, notes,
          total_calories, total_protein_g, total_carbs_g, total_fat_g,
-         uncertainty_pct, ai_provider, ai_model, items_json, synced_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         uncertainty_pct, ai_provider, ai_model, items_json, cost_sgd, synced_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          logged_at = excluded.logged_at,
          date_key = excluded.date_key,
@@ -551,6 +562,7 @@ export class ExpoSqliteRepository implements StorageAdapter {
          ai_provider = excluded.ai_provider,
          ai_model = excluded.ai_model,
          items_json = excluded.items_json,
+         cost_sgd = excluded.cost_sgd,
          synced_at = excluded.synced_at`,
       [
         meal.id,
@@ -568,6 +580,7 @@ export class ExpoSqliteRepository implements StorageAdapter {
         meal.aiProvider,
         meal.aiModel,
         JSON.stringify(meal.items ?? []),
+        meal.costSgd ?? null,
         meal.syncedAt ?? null,
       ],
     );
