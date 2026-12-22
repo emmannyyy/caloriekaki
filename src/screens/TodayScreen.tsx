@@ -23,17 +23,12 @@ import {
   FlameIcon,
   MinusIcon,
   PlusIcon,
-  RefreshIcon,
   TargetIcon,
   TrashIcon,
   UtensilsIcon,
   XIcon,
 } from '../components/AppIcons';
-import {
-  KakiMascot,
-  MascotBannerCard,
-  MascotEvolutionModal,
-} from '../components/KakiMascot';
+import { KakiMascot } from '../components/KakiMascot';
 import { MacroRings, MealCard } from '../components';
 import { useApp, round1 } from '../context/AppContext';
 import { addDaysToDateKey } from '../db/repository';
@@ -63,6 +58,9 @@ export interface TodayScreenProps {
   onOpenCollage?: () => void;
   onOpenTrain?: () => void;
   onOpenPhysique?: () => void;
+  onOpenCoach?: () => void;
+  /** Shows a confirmation with Undo. */
+  onLogged?: (meal: MealLog) => void;
 }
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -294,6 +292,8 @@ export function TodayScreen({
   onOpenCollage,
   onOpenTrain,
   onOpenPhysique,
+  onOpenCoach,
+  onLogged,
 }: TodayScreenProps) {
   const {
     todayDateKey,
@@ -311,10 +311,6 @@ export function TodayScreen({
     monthSpendSgd,
     strictDay,
     streakDays,
-    mascotStyle,
-    setMascotStyle,
-    mascotUpgrade,
-    setMascotUpgrade,
     biometrics,
     weightLogs,
     adaptiveTdee,
@@ -338,7 +334,6 @@ export function TodayScreen({
   const [applyingTarget, setApplyingTarget] = useState(false);
   const [reloggingKey, setReloggingKey] = useState<string | null>(null);
   const [repeatingMeal, setRepeatingMeal] = useState(false);
-  const [evolutionOpen, setEvolutionOpen] = useState(false);
   const [smartTargetInfoOpen, setSmartTargetInfoOpen] = useState(false);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -511,12 +506,16 @@ export function TodayScreen({
     setReloggingKey(suggestion.key);
     try {
       playTap();
-      await quickRelogMeal(suggestion);
-      playLogSuccess();
+      onLogged?.(await quickRelogMeal(suggestion));
     } finally {
       setReloggingKey(null);
     }
   };
+
+  const usuals = useMemo(() => {
+    const now = inferSgtMealType(new Date());
+    return [...frequentMeals].sort((a, b) => Number(b.mealType === now) - Number(a.mealType === now));
+  }, [frequentMeals]);
 
   const handleRepeatEditingMeal = async () => {
     if (!editingMeal || repeatingMeal) return;
@@ -661,24 +660,16 @@ export function TodayScreen({
               </Pressable>
             ) : null}
 
-            <Pressable
-              onPress={() => {
-                playTap();
-                setEvolutionOpen(true);
-              }}
-              style={({ pressed }) => [
-                styles.rankPill,
-                hasActiveStreak && styles.rankPillActive,
-                pressed && styles.pressedSubtle,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel={`${streakDays} day streak. Tap to view Kaki evolution.`}
+            <View
+              style={[styles.rankPill, hasActiveStreak && styles.rankPillActive]}
+              accessible
+              accessibilityLabel={`${streakDays} day streak`}
             >
               <FlameIcon size={12} color={hasActiveStreak ? colors.primary : colors.inkMuted} />
               <Text maxFontSizeMultiplier={1.15} style={[styles.rankPillText, hasActiveStreak && styles.rankPillTextActive]}>
                 {streakDays}d
               </Text>
-            </Pressable>
+            </View>
           </View>
         </View>
 
@@ -739,18 +730,22 @@ export function TodayScreen({
           fatGoalG={goals.fatG}
         />
 
-        {/* Kaki Mascot Companion Card */}
-        <MascotBannerCard
-          streakDays={streakDays}
-          style={mascotStyle}
-          upgrade={mascotUpgrade}
-          mood={kaki.mood}
-          speechLine={kaki.line}
+        {/* Kaki's read on the day; opens the coach */}
+        <Pressable
           onPress={() => {
             playTap();
-            setEvolutionOpen(true);
+            onOpenCoach?.();
           }}
-        />
+          style={({ pressed }) => [styles.kakiCard, pressed && styles.pressedSubtle]}
+          accessibilityRole="button"
+          accessibilityLabel={`Kaki says: ${kaki.line} Open coach`}
+        >
+          <KakiMascot size={64} />
+          <View style={styles.kakiCopy}>
+            <Text style={styles.kakiLine}>{kaki.line}</Text>
+            <Text style={styles.kakiAsk}>Ask Kaki</Text>
+          </View>
+        </Pressable>
 
         {/* Sleek Net Energy Strip (only shown when workouts burned calories to avoid duplicating Eaten) */}
         {caloriesBurned > 0 ? (
@@ -887,18 +882,19 @@ export function TodayScreen({
           </View>
         )}
 
-        {/* 1-Tap Have it again Rail */}
+        {/* Meals this person logs often */}
         {frequentMeals.length > 0 && (
           <View style={styles.relogSection}>
             <View style={styles.sectionHeader}>
-              <Text maxFontSizeMultiplier={1.5} style={styles.sectionTitle}>Have it again</Text>
+              <Text maxFontSizeMultiplier={1.5} style={styles.sectionTitle}>Your usuals</Text>
+              <Text style={styles.sectionHint}>Tap to add</Text>
             </View>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.relogRail}
             >
-              {frequentMeals.map((suggestion) => {
+              {usuals.map((suggestion) => {
                 const busy = reloggingKey === suggestion.key;
                 return (
                   <Pressable
@@ -911,7 +907,7 @@ export function TodayScreen({
                       pressed && styles.quickPillPressed,
                     ]}
                     accessibilityRole="button"
-                    accessibilityLabel={`Re-log ${suggestion.title}, ${Math.round(suggestion.totalCalories)} kcal`}
+                    accessibilityLabel={`Add ${suggestion.title}, ${Math.round(suggestion.totalCalories)} kcal`}
                   >
                     <View style={styles.relogPillTextWrap}>
                       <Text style={styles.relogPillTitle} numberOfLines={1}>
@@ -948,15 +944,9 @@ export function TodayScreen({
 
             {allHabitsDone && (
               <View style={styles.habitsCelebrationRow}>
-                <KakiMascot
-                  streakDays={streakDays}
-                  style={mascotStyle}
-                  upgrade={mascotUpgrade}
-                  mood="cheering"
-                  size={28}
-                />
+                <KakiMascot size={32} face />
                 <Text style={styles.habitsCelebrationText}>
-                  All daily habits done! Kaki is super proud of you today.
+                  All habits done today. Nice work!
                 </Text>
               </View>
             )}
@@ -1340,25 +1330,6 @@ export function TodayScreen({
 
       </ScrollView>
 
-      {/* Kaki Evolution Showcase Modal */}
-      <MascotEvolutionModal
-        visible={evolutionOpen}
-        streakDays={streakDays}
-        style={mascotStyle}
-        upgrade={mascotUpgrade}
-        onSelectStyle={(next) => {
-          playTap();
-          void setMascotStyle(next);
-        }}
-        onSelectUpgrade={(next) => {
-          playTap();
-          void setMascotUpgrade(next);
-        }}
-        onClose={() => {
-          playTap();
-          setEvolutionOpen(false);
-        }}
-      />
 
       {/* Weight & Smart Target Info Modal */}
       <Modal
@@ -1522,26 +1493,21 @@ export function TodayScreen({
                 </>
               )}
 
+              <Pressable
+                onPress={() => void handleRepeatEditingMeal()}
+                disabled={repeatingMeal}
+                style={({ pressed }) => [styles.addAgain, pressed && styles.pressedSubtle]}
+                accessibilityRole="button"
+              >
+                <PlusIcon size={16} color={colors.primaryDark} strokeWidth={2.4} />
+                <Text style={styles.addAgainText}>
+                  {editingMeal.dateKey === todayDateKey ? 'Had this again? Add another' : 'Add this to today'}
+                </Text>
+              </Pressable>
             </ScrollView>
 
             <View style={styles.modalFooter}>
               <View style={styles.modalFooterRow}>
-                <Pressable
-                  onPress={() => void handleRepeatEditingMeal()}
-                  disabled={repeatingMeal}
-                  style={({ pressed }) => [
-                    styles.repeatMealBtn,
-                    pressed && styles.pressedSubtle,
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Repeat this meal today"
-                >
-                  <RefreshIcon size={15} color={colors.primaryDark} strokeWidth={2.1} />
-                  <Text style={styles.repeatMealBtnText}>
-                    {repeatingMeal ? 'Adding…' : 'Eat again today'}
-                  </Text>
-                </Pressable>
-
                 <Pressable
                   onPress={() => void handleSaveEdit()}
                   style={({ pressed }) => [
@@ -1562,6 +1528,13 @@ export function TodayScreen({
 }
 
 const styles = StyleSheet.create({
+  kakiCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.xs, paddingHorizontal: spacing.xs },
+  kakiCopy: { flex: 1, gap: 2 },
+  kakiLine: { fontSize: 16, lineHeight: 22, fontWeight: '600', color: colors.ink },
+  kakiAsk: { fontSize: 14, lineHeight: 20, fontWeight: '600', color: colors.primaryDark },
+  sectionHint: { fontSize: 13, color: colors.inkSecondary },
+  addAgain: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48 },
+  addAgainText: { fontSize: 15, fontWeight: '600', color: colors.primaryDark },
   typeInstead: { minHeight: 44, justifyContent: 'center' },
   typeInsteadText: { fontSize: 15, fontWeight: '600', color: colors.inkSecondary },
   sectionLink: { fontSize: 14, fontWeight: '600', color: colors.primaryDark },
@@ -2492,23 +2465,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-  },
-  repeatMealBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-    borderRadius: radii.md,
-    backgroundColor: colors.primarySoft,
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
-  },
-  repeatMealBtnText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: colors.primaryDark,
   },
   saveEditBtn: {
     backgroundColor: colors.primary,

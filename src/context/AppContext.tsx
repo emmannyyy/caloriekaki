@@ -11,6 +11,7 @@ import { Platform } from 'react-native';
 import type { AnalyzerConfig } from '../ai/analyzer';
 import type { ToolDependencies } from '../ai/tools';
 import { deleteAllMealPhotos, initMealPhotos, keepMealPhoto } from '../services/mealPhotos';
+import { inferSgtMealType } from '../ai/prompts';
 import {
   addDaysToDateKey,
   ExpoSqliteRepository,
@@ -60,8 +61,6 @@ import {
   getDeveloperModeEnabled,
   getExpenseTrackingEnabled,
   getGeminiApiKey,
-  getMascotAccessory,
-  getMascotStyle,
   getMcpApiToken,
   getOpenRouterApiKey,
   getOpenRouterByokAnalyzerFields,
@@ -73,14 +72,11 @@ import {
   getTrialScansUsed,
   getUserBiometrics,
   getUserTier,
-  removeMascotAccessory,
   removeOpenRouterApiKey,
   setDeepseekApiKey,
   setDeveloperModeEnabled,
   setExpenseTrackingEnabled as persistExpenseTrackingEnabled,
   setGeminiApiKey,
-  setMascotAccessory,
-  setMascotStyle as persistMascotStyle,
   setMcpApiToken,
   setOpenRouterApiKey,
   setOpenRouterMonthlyScanCap,
@@ -94,11 +90,6 @@ import {
   type SubscriptionPlan,
   type UserTier,
 } from '../services/secureKeys';
-import {
-  isMascotUpgradeId,
-  resolveMascotStyleFromSex,
-  type MascotUpgradeId,
-} from '../components/KakiMascot';
 import { computeStrictDaySummary } from '../services/workoutEngine';
 import type {
   AiProviderMode,
@@ -106,7 +97,6 @@ import type {
   DailySummary,
   Habit,
   HabitLog,
-  MascotStyle,
   MealItem,
   MealLog,
   MealType,
@@ -179,11 +169,6 @@ export interface AppContextValue {
   ensureAndSyncCloudSession: () => Promise<string | null>;
   refreshCloudUsage: () => Promise<CloudUsage | null>;
   syncMealToCloudMcp: (meal: MealLog) => Promise<void>;
-  /* v4.0 3D Otter Mascot customisation */
-  mascotStyle: MascotStyle;
-  setMascotStyle: (style: MascotStyle) => Promise<void>;
-  mascotUpgrade: MascotUpgradeId;
-  setMascotUpgrade: (upgrade: MascotUpgradeId) => Promise<void>;
   /* v5.0 Optional meal expense tracking */
   expenseTrackingEnabled: boolean;
   setExpenseTrackingEnabled: (enabled: boolean) => Promise<void>;
@@ -195,7 +180,8 @@ export interface AppContextValue {
   logWeight: (weightKg: number, dateKey?: string) => Promise<void>;
   applyAdaptiveTarget: () => Promise<void>;
   frequentMeals: FrequentMealSuggestion[];
-  quickRelogMeal: (mealOrSuggestion: FrequentMealSuggestion | MealLog) => Promise<void>;
+  /** Copies a past meal into a day (the open day by default) and returns the copy. */
+  quickRelogMeal: (mealOrSuggestion: FrequentMealSuggestion | MealLog, dateKey?: string) => Promise<MealLog>;
   /* Existing actions */
   refreshData: (dateKey?: string) => Promise<void>;
   saveMeal: (meal: MealLog) => Promise<void>;
@@ -539,9 +525,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // v3.0 Cloud session & allowance state
   const [cloudSessionToken, setCloudSessionTokenState] = useState<string>('');
   const [cloudUsage, setCloudUsage] = useState<CloudUsage | null>(null);
-  // v4.0 Mascot customisation state
-  const [mascotStyleOverride, setMascotStyleOverride] = useState<MascotStyle | null>(null);
-  const [mascotUpgrade, setMascotUpgradeState] = useState<MascotUpgradeId>('none');
   // v5.0 Optional meal expense tracking state
   const [expenseTrackingEnabled, setExpenseTrackingEnabledState] = useState<boolean>(false);
 
@@ -776,8 +759,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           storedOpenRouterCap,
           openRouterQuota,
           storedCloudSessionToken,
-          storedMascotStyle,
-          storedMascotAccessory,
           storedExpenseTracking,
         ] = await Promise.all([
           getPreferredProvider(),
@@ -794,8 +775,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           getOpenRouterMonthlyScanCap(),
           getOpenRouterQuotaStatus(),
           getCloudSessionToken(),
-          getMascotStyle(),
-          getMascotAccessory(),
           getExpenseTrackingEnabled(),
         ]);
 
@@ -825,14 +804,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setOpenRouterMonthlyCapState(storedOpenRouterCap);
           setOpenRouterScansUsedState(openRouterQuota.used);
           setCloudSessionTokenState(storedCloudSessionToken ?? '');
-          setMascotStyleOverride(storedMascotStyle ?? storedBiometrics?.mascotStyle ?? null);
-          setMascotUpgradeState(
-            isMascotUpgradeId(storedMascotAccessory)
-              ? storedMascotAccessory
-              : isMascotUpgradeId(storedBiometrics?.mascotAccessory)
-                ? storedBiometrics.mascotAccessory
-                : 'none',
-          );
           setExpenseTrackingEnabledState(storedExpenseTracking);
           setHasOnboarded(storedPreferred !== null);
         }
@@ -891,28 +862,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const saveBiometrics = useCallback(async (nextBiometrics: UserBiometrics) => {
     await setUserBiometrics(nextBiometrics);
     setBiometrics(nextBiometrics);
-  }, []);
-
-  const setMascotStyle = useCallback(async (nextStyle: MascotStyle) => {
-    setMascotStyleOverride(nextStyle);
-    try {
-      await persistMascotStyle(nextStyle);
-    } catch {
-      // Keep local state even if secure storage is temporarily unavailable
-    }
-  }, []);
-
-  const setMascotUpgrade = useCallback(async (nextUpgrade: MascotUpgradeId) => {
-    setMascotUpgradeState(nextUpgrade);
-    try {
-      if (nextUpgrade === 'none') {
-        await removeMascotAccessory();
-      } else {
-        await setMascotAccessory(nextUpgrade);
-      }
-    } catch {
-      // Keep local state even if secure storage is temporarily unavailable
-    }
   }, []);
 
   const setExpenseTrackingEnabled = useCallback(async (enabled: boolean) => {
@@ -1089,8 +1038,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const quickRelogMeal = useCallback(
-    async (mealOrSuggestion: FrequentMealSuggestion | MealLog) => {
-      const targetDate = activeDateRef.current;
+    async (mealOrSuggestion: FrequentMealSuggestion | MealLog, dateKey?: string) => {
+      const targetDate = dateKey ?? activeDateRef.current;
       const now = new Date();
       const clock = getSgtClock(now);
       const pad2 = (n: number) => (n < 10 ? `0${n}` : String(n));
@@ -1122,7 +1071,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         id: mealId,
         loggedAt,
         dateKey: targetDate,
-        mealType: mealOrSuggestion.mealType,
+        mealType: targetDate === todayDateKey ? inferSgtMealType(now) : mealOrSuggestion.mealType,
         title: mealOrSuggestion.title,
         photoUri: isMealLog ? mealOrSuggestion.photoUri : undefined,
         notes: isMealLog ? mealOrSuggestion.notes : undefined,
@@ -1143,6 +1092,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       };
 
       await saveMeal(copy);
+      return copy;
     },
     [saveMeal, todayDateKey],
   );
@@ -1352,8 +1302,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setOpenRouterAnalyzerFields(null);
     setCloudSessionTokenState('');
     setCloudUsage(null);
-    setMascotStyleOverride(null);
-    setMascotUpgradeState('none');
     setExpenseTrackingEnabledState(false);
     setWorkoutsToday([]);
     setRecentWorkouts([]);
@@ -1517,10 +1465,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await saveGoals({ ...goals, caloriesKcal: Math.round(target) });
   }, [adaptiveTdee.suggestedDailyKcal, goals, saveGoals]);
 
-  const mascotStyle = useMemo<MascotStyle>(
-    () => mascotStyleOverride ?? resolveMascotStyleFromSex(biometrics?.sex),
-    [biometrics?.sex, mascotStyleOverride],
-  );
 
   const value = useMemo<AppContextValue>(
     () => ({
@@ -1565,10 +1509,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ensureAndSyncCloudSession,
       refreshCloudUsage,
       syncMealToCloudMcp,
-      mascotStyle,
-      setMascotStyle,
-      mascotUpgrade,
-      setMascotUpgrade,
       expenseTrackingEnabled,
       setExpenseTrackingEnabled,
       todaySpendSgd,
@@ -1636,10 +1576,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ensureAndSyncCloudSession,
       refreshCloudUsage,
       syncMealToCloudMcp,
-      mascotStyle,
-      setMascotStyle,
-      mascotUpgrade,
-      setMascotUpgrade,
       expenseTrackingEnabled,
       setExpenseTrackingEnabled,
       todaySpendSgd,

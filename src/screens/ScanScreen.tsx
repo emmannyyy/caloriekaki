@@ -28,6 +28,7 @@ import {
   SparklesIcon,
   XIcon,
 } from '../components/AppIcons';
+import { AccuracyInfo } from '../components/AccuracyInfo';
 import { CaptureView } from '../components/CaptureView';
 import { MealReview } from '../components/MealReview';
 import { useApp, round1 } from '../context/AppContext';
@@ -393,6 +394,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     ensureAndSyncCloudSession,
     subscriptionPlan,
     saveSubscriptionPlan,
+    frequentMeals,
   } = useApp();
 
   const [mode, setMode] = useState<ScanInitialMode>(initialMode);
@@ -402,6 +404,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
   const [barcodeBusy, setBarcodeBusy] = useState(false);
   const [manualBarcode, setManualBarcode] = useState(false);
   const [addingPhoto, setAddingPhoto] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
   const [share, setShare] = useState(1);
   const [needsTrial, setNeedsTrial] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -463,6 +466,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       setManualBarcode(false);
       setAddingPhoto(false);
       setNeedsTrial(false);
+      setInfoOpen(false);
       setAnalysisError(null);
       setAddingToReview(false);
     } else {
@@ -693,6 +697,20 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     await runAnalysis(last, { trialAccepted: true });
   };
 
+  /** From the accuracy sheet: start this meal again a more reliable way. */
+  const switchMethod = (next: 'barcode' | 'search') => {
+    setInfoOpen(false);
+    runIdRef.current += 1;
+    if (next === 'search' && finalDraft) setSearchQuery(finalDraft.items[0]?.name ?? '');
+    setFinalDraft(null);
+    setAddingPhoto(false);
+    setAddingToReview(false);
+    setAnalysisError(null);
+    setPhotoUris([]);
+    setManualBarcode(false);
+    setMode(next);
+  };
+
   const handleCorrect = (words: string) => {
     const last = lastAnalysisInputRef.current;
     if (!last) return;
@@ -852,6 +870,33 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
         }),
       );
     }
+  };
+
+  const handlePickUsual = (meal: (typeof frequentMeals)[number]) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    const items = meal.items.map((item, index) => ({ ...item, id: `usual_${Date.now()}_${index}` }));
+    itemBaseRef.current = {};
+    if (finalDraft) {
+      setFinalDraft(recalcDraft({ ...finalDraft, items: [...finalDraft.items, ...items] }));
+      setAddingToReview(false);
+      return;
+    }
+    lastAnalysisInputRef.current = null;
+    setFinalDraft(
+      recalcDraft({
+        title: meal.title,
+        mealType: inferDefaultMealType(),
+        items,
+        totalCalories: meal.totalCalories,
+        totalProteinG: meal.proteinG,
+        totalCarbsG: meal.carbsG,
+        totalFatG: meal.fatG,
+        uncertaintyPct: 0,
+        reasoning: 'Same as the last time you logged it.',
+        aiProvider: 'local_heuristic',
+        aiModel: 'usual',
+      }),
+    );
   };
 
   const handleRescaleItemMultiplier = (itemId: string, nextMult: number) => {
@@ -1077,6 +1122,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
               setMode('search');
             }}
             onEnterBarcode={() => setManualBarcode(true)}
+            onInfo={() => setInfoOpen(true)}
             onClose={addingPhoto ? () => setAddingPhoto(false) : onClose}
           />
         </>
@@ -1092,6 +1138,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
             <Pressable
               onPress={addingToReview ? () => setAddingToReview(false) : onClose}
               style={styles.closeBtn}
+              accessibilityRole="button"
               accessibilityLabel="Close scanner"
             >
               <XIcon size={20} color={colors.ink} />
@@ -1380,6 +1427,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                     setAddingToReview(true);
                   }}
                   onCorrect={handleCorrect}
+                  onInfo={() => setInfoOpen(true)}
                   share={share}
                   onShare={handleShare}
                 />
@@ -1724,6 +1772,24 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                       </View>
                     )}
 
+                    {!searchQuery.trim() && chainFilter === 'All' && frequentMeals.length > 0 ? (
+                      <View style={styles.usuals}>
+                        <Text style={styles.usualsTitle}>Your usuals</Text>
+                        {frequentMeals.slice(0, 5).map((meal) => (
+                          <Pressable
+                            key={meal.key}
+                            onPress={() => handlePickUsual(meal)}
+                            style={({ pressed }) => [styles.usual, pressed && styles.pressedSubtle]}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Add ${meal.title}, ${Math.round(meal.totalCalories)} kcal`}
+                          >
+                            <Text style={styles.usualName} numberOfLines={2}>{meal.title}</Text>
+                            <Text style={styles.usualKcal}>{Math.round(meal.totalCalories)} kcal</Text>
+                            <PlusIcon size={16} color={colors.primaryDark} strokeWidth={2.4} />
+                          </Pressable>
+                        ))}
+                      </View>
+                    ) : null}
                     {searchResults.length === 0 ? (
                       <View style={styles.emptySearch}>
                         <Text style={styles.emptySearchText}>
@@ -1780,11 +1846,22 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
         </KeyboardAvoidingView>
       </SafeAreaView>
       )}
+      <AccuracyInfo
+        visible={infoOpen}
+        onClose={() => setInfoOpen(false)}
+        onBarcode={() => switchMethod('barcode')}
+        onSearch={() => switchMethod('search')}
+      />
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  usuals: { backgroundColor: colors.surface, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, paddingHorizontal: spacing.lg, paddingTop: spacing.md },
+  usualsTitle: { fontSize: 15, fontWeight: '700', color: colors.ink },
+  usual: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 52, paddingVertical: spacing.sm },
+  usualName: { flex: 1, fontSize: 15, lineHeight: 20, color: colors.ink },
+  usualKcal: { fontSize: 14, color: colors.inkSecondary, ...tabularNums },
   trialCard: { gap: spacing.md, paddingVertical: spacing.sm },
   trialTitle: { fontSize: 22, lineHeight: 28, fontWeight: '700', letterSpacing: -0.4, color: colors.ink },
   trialText: { fontSize: 15, lineHeight: 22, color: colors.inkSecondary },

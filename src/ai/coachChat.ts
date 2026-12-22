@@ -106,6 +106,14 @@ export interface CoachLogWorkoutInput {
 
 type MaybePromise<T> = T | Promise<T>;
 
+export interface CoachMealChanges {
+  title?: string;
+  mealType?: MealType;
+  dateKey?: string;
+  /** Replaces the whole item list. */
+  items?: Array<Record<string, unknown>>;
+}
+
 export interface CoachToolDependencies {
   searchSgFoodDb?: (query: string, limit?: number) => MaybePromise<SgFoodItem[]>;
   lookupChainMenu?: (chainName: string, itemQuery: string) => MaybePromise<SgFoodItem[]>;
@@ -114,6 +122,10 @@ export interface CoachToolDependencies {
   logHabit?: (habit: string, delta?: number, dateKey?: string) => MaybePromise<unknown>;
   logWorkout?: (input: CoachLogWorkoutInput) => MaybePromise<unknown>;
   updateGoals?: (updates: Record<string, unknown>) => MaybePromise<unknown>;
+  /** Resolve to null when no meal or workout has that id. */
+  updateMeal?: (mealId: string, changes: CoachMealChanges) => MaybePromise<unknown>;
+  deleteMeal?: (mealId: string) => MaybePromise<unknown>;
+  deleteWorkout?: (workoutId: string) => MaybePromise<unknown>;
   saveMemory?: (category: string, content: string) => MaybePromise<unknown>;
   forgetMemory?: (id: string) => MaybePromise<unknown>;
 }
@@ -296,9 +308,71 @@ export const COACH_TOOL_DEFINITIONS: OpenAiCoachTool[] = [
   {
     type: 'function',
     function: {
+      name: 'update_meal',
+      description:
+        'Change a meal that is already in the diary: rename it, move it to another meal type or date, or replace its items. Get meal_id from get_daily_summary first. When changing one item, send the full item list.',
+      parameters: {
+        type: 'object',
+        properties: {
+          meal_id: { type: 'string', description: 'The id of the meal from get_daily_summary.' },
+          title: { type: 'string' },
+          meal_type: { type: 'string', enum: [...VALID_MEAL_TYPES] },
+          date_key: { type: 'string', description: 'YYYY-MM-DD (SGT).' },
+          items: {
+            type: 'array',
+            description: 'Complete replacement item list.',
+            items: {
+              type: 'object',
+              properties: {
+                name: { type: 'string' },
+                grams: { type: 'number' },
+                calories: { type: 'number' },
+                proteinG: { type: 'number' },
+                carbsG: { type: 'number' },
+                fatG: { type: 'number' },
+              },
+              required: ['name', 'calories'],
+            },
+          },
+        },
+        required: ['meal_id'],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_meal',
+      description:
+        'Remove a meal from the diary. Use when the user says a log was wrong, unwanted or a duplicate. Get meal_id from get_daily_summary first.',
+      parameters: {
+        type: 'object',
+        properties: { meal_id: { type: 'string', description: 'The id of the meal from get_daily_summary.' } },
+        required: ['meal_id'],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_workout',
+      description: 'Remove a logged workout. Get workout_id from get_daily_summary first.',
+      parameters: {
+        type: 'object',
+        properties: { workout_id: { type: 'string' } },
+        required: ['workout_id'],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'get_daily_summary',
       description:
-        "Get today's (or a given SGT date's) logged calories, macros, remaining budget and meals.",
+        "Get today's (or a given SGT date's) logged calories, macros, remaining budget, and each meal and workout with its id.",
       parameters: {
         type: 'object',
         properties: {
@@ -312,12 +386,12 @@ export const COACH_TOOL_DEFINITIONS: OpenAiCoachTool[] = [
     type: 'function',
     function: {
       name: 'log_habit',
-      description: 'Increment a daily habit count such as water glasses, protein or kosong drinks.',
+      description: 'Change a daily habit count such as water glasses, protein or kosong drinks. Use a negative delta to undo.',
       parameters: {
         type: 'object',
         properties: {
           habit: { type: 'string', description: 'Habit name or id, e.g. "water", "protein", "kosong".' },
-          delta: { type: 'number', description: 'Amount to add (default 1).' },
+          delta: { type: 'number', description: 'Amount to add (default 1); negative to take away.' },
           date_key: { type: 'string', description: 'Optional YYYY-MM-DD (SGT).' },
         },
         required: ['habit'],
@@ -641,6 +715,8 @@ interface CoachToolContext {
   deps: CoachToolDependencies;
   now: Date;
   cloudSync?: CoachCloudSyncConfig | null;
+  /** The user only asked something, so nothing may be added to the diary. */
+  questionOnly?: boolean;
 }
 
 function toolFailure(name: string, error: string): CoachToolExecutionResult {
@@ -728,12 +804,45 @@ function normalizeMealItems(raw: unknown): Array<Record<string, unknown>> | null
   return items.length > 0 ? items : null;
 }
 
+/** What the model needs to talk about or edit a meal, without photo paths and provenance. */
+function slimMeal(meal: Record<string, unknown>): Record<string, unknown> {
+  const items = Array.isArray(meal.items) ? meal.items.filter(isRecord) : [];
+  return {
+    id: meal.id,
+    title: meal.title,
+    mealType: meal.mealType,
+    loggedAt: meal.loggedAt,
+    totalCalories: meal.totalCalories,
+    totalProteinG: meal.totalProteinG,
+    items: items.map(({ name, grams, calories, proteinG, carbsG, fatG }) => ({ name, grams, calories, proteinG, carbsG, fatG })),
+  };
+}
+
+/** True for a plain question with no sign that the user ate it or wants it logged. */
+export function isQuestionOnly(text: string): boolean {
+  const said = text.trim().toLowerCase();
+  if (!said) return false;
+  if (/\b(log|add|track|record|save|ate|eaten|eating|had|having|drank|drinking|finished|ordered|did|ran|trained|yes|yeah|ok|okay|sure)\b/.test(said)) return false;
+  return /\?/.test(said) || /^(how|what|whats|what's|which|is|are|does|do|can|could|should|would|will|why|when|any)\b/.test(said);
+}
+
+const CLAIMS_CHANGE = /\b(?:i|i've|i’ve|i have|kaki)\s+(?:have\s+|has\s+|just\s+|already\s+|now\s+|also\s+)*(?:removed|deleted|erased|cleared|undone|undid|updated|changed|edited|corrected|fixed|moved|renamed)\b|\b(?:is|has been|it's|it’s)\s+(?:now\s+)?(?:removed|deleted|gone from your diary)\b/i;
+const CHANGE_TOOLS = new Set(['update_meal', 'delete_meal', 'delete_workout', 'log_habit', 'update_goals', 'save_memory', 'forget_memory']);
+
+/** The reply says something was changed or removed, but no tool did that this turn. */
+export function claimsUnmadeChange(reply: string, actions: CoachToolAction[]): boolean {
+  return CLAIMS_CHANGE.test(reply) && !actions.some((action) => action.ok && CHANGE_TOOLS.has(action.tool));
+}
+
 async function executeCoachTool(
   name: string,
   rawArgs: unknown,
   ctx: CoachToolContext,
 ): Promise<CoachToolExecutionResult> {
   const args = parseArgsInput(rawArgs);
+  if (ctx.questionOnly && (name === 'log_meal' || name === 'log_workout' || name === 'log_habit')) {
+    return toolFailure(name, 'Not logged: the user only asked a question. Answer it, then offer to log it.');
+  }
   try {
     switch (name) {
       case 'search_sg_food_db': {
@@ -844,6 +953,58 @@ async function executeCoachTool(
         };
       }
 
+      case 'update_meal': {
+        const mealId = readString(args, ['meal_id', 'mealId', 'id']);
+        if (!mealId) return toolFailure(name, 'Missing meal_id. Call get_daily_summary to find it.');
+        if (!ctx.deps.updateMeal) return toolFailure(name, 'Editing meals is not available here.');
+        const changes: CoachMealChanges = {};
+        const title = readString(args, ['title', 'name']);
+        if (title) changes.title = title.slice(0, 90);
+        const type = readString(args, ['meal_type', 'mealType']);
+        if (type) changes.mealType = normalizeMealType(type, formatSgtClock(ctx.now).mealType);
+        const date = readString(args, ['date_key', 'dateKey', 'date']);
+        if (date) {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return toolFailure(name, `Invalid date_key "${date}". Use YYYY-MM-DD.`);
+          changes.dateKey = date;
+        }
+        if (args.items !== undefined) {
+          const items = normalizeMealItems(args.items);
+          if (!items) return toolFailure(name, 'items must be a non-empty array. To remove the whole meal use delete_meal.');
+          changes.items = items;
+        }
+        if (Object.keys(changes).length === 0) return toolFailure(name, 'Nothing to change.');
+        const data = await ctx.deps.updateMeal(mealId, changes);
+        if (!isRecord(data)) return toolFailure(name, `No meal with id "${mealId}". Call get_daily_summary for current ids.`);
+        return {
+          name,
+          ok: true,
+          data: slimMeal(data),
+          summary: `Updated "${String(data.title)}" · ${Math.round(Number(data.totalCalories) || 0)} kcal`,
+        };
+      }
+
+      case 'delete_meal': {
+        const mealId = readString(args, ['meal_id', 'mealId', 'id']);
+        if (!mealId) return toolFailure(name, 'Missing meal_id. Call get_daily_summary to find it.');
+        if (!ctx.deps.deleteMeal) return toolFailure(name, 'Deleting meals is not available here.');
+        const data = await ctx.deps.deleteMeal(mealId);
+        if (!isRecord(data)) return toolFailure(name, `No meal with id "${mealId}". Call get_daily_summary for current ids.`);
+        return {
+          name,
+          ok: true,
+          summary: `Removed "${String(data.title)}" · ${Math.round(Number(data.totalCalories) || 0)} kcal`,
+        };
+      }
+
+      case 'delete_workout': {
+        const workoutId = readString(args, ['workout_id', 'workoutId', 'id']);
+        if (!workoutId) return toolFailure(name, 'Missing workout_id. Call get_daily_summary to find it.');
+        if (!ctx.deps.deleteWorkout) return toolFailure(name, 'Deleting workouts is not available here.');
+        const data = await ctx.deps.deleteWorkout(workoutId);
+        if (!isRecord(data)) return toolFailure(name, `No workout with id "${workoutId}". Call get_daily_summary for current ids.`);
+        return { name, ok: true, summary: `Removed "${String(data.title)}"` };
+      }
+
       case 'get_daily_summary': {
         const rawDate = readString(args, ['date_key', 'dateKey', 'date']);
         if (rawDate && !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
@@ -877,12 +1038,19 @@ async function executeCoachTool(
           parts.length > 0
             ? `Daily summary for ${dateLabel}: ${parts.join(', ')}${goalText}.`
             : `Daily summary for ${dateLabel}: no meals logged yet.`;
-        return { name, ok: true, data, summary };
+        return {
+          name,
+          ok: true,
+          data: Array.isArray(record.meals)
+            ? { ...record, meals: record.meals.filter(isRecord).map(slimMeal) }
+            : data,
+          summary,
+        };
       }
 
       case 'log_habit': {
         const habit = readString(args, ['habit', 'habit_name', 'habitId', 'name', 'id']) ?? 'water';
-        const delta = clamp(readNumber(args, ['delta', 'count', 'amount']) ?? 1, 0, 50);
+        const delta = clamp(readNumber(args, ['delta', 'count', 'amount']) ?? 1, -50, 50);
         const rawDate = readString(args, ['date_key', 'dateKey', 'date']);
         if (rawDate && !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
           return toolFailure(name, `Invalid date_key "${rawDate}". Use YYYY-MM-DD.`);
@@ -903,7 +1071,7 @@ async function executeCoachTool(
           name,
           ok: true,
           data,
-          summary: `Logged ${formatNumber(delta)} × ${habit}${rawDate ? ` on ${dateKey}` : ''}.${progress}`,
+          summary: `${delta < 0 ? 'Removed' : 'Logged'} ${formatNumber(Math.abs(delta))} × ${habit}${rawDate ? ` on ${dateKey}` : ''}.${progress}`,
         };
       }
 
@@ -2321,6 +2489,9 @@ async function runOpenRouterByokMode(ctx: ModeRunContext): Promise<{ reply: stri
 /* -------------------------------------------------------------------------- */
 
 const MUTATING_COACH_TOOLS = new Set<string>([
+  'update_meal',
+  'delete_meal',
+  'delete_workout',
   'log_meal',
   'log_habit',
   'log_workout',
@@ -2377,6 +2548,9 @@ function resolveDeps(params: SendCoachMessageParams): CoachToolDependencies {
       provided.getDailySummary ?? params.getDailySummary ?? params.onGetDailySummary,
     logHabit: provided.logHabit ?? params.logHabit ?? params.onLogHabit,
     logWorkout: provided.logWorkout ?? params.logWorkout ?? params.onLogWorkout,
+    updateMeal: provided.updateMeal,
+    deleteMeal: provided.deleteMeal,
+    deleteWorkout: provided.deleteWorkout,
     updateGoals: provided.updateGoals ?? params.updateGoals ?? params.onUpdateGoals,
     saveMemory: provided.saveMemory ?? params.saveMemory ?? params.onSaveMemory,
     forgetMemory: provided.forgetMemory ?? params.forgetMemory ?? params.onForgetMemory,
@@ -2492,6 +2666,7 @@ export async function sendCoachMessage(
     deps,
     now,
     cloudSync,
+    questionOnly: !audioBase64 && isQuestionOnly(text),
   };
 
   const mode: CoachMode =
@@ -2597,21 +2772,31 @@ export async function sendCoachMessage(
   if (mode === 'local_fallback') {
     await runLocal();
   } else {
+    const runMode = async (context: ModeRunContext): Promise<{ reply: string; providerUsed: string }> => {
+      if (mode === 'cloud_proxy') return runCloudProxyMode(context);
+      if (mode === 'gemini_byok') return runGeminiByokMode(context);
+      return runOpenRouterByokMode(context);
+    };
     try {
-      if (mode === 'cloud_proxy') {
-        const result = await runCloudProxyMode(buildModeContext());
-        reply = result.reply;
-        providerUsed = result.providerUsed;
-      } else if (mode === 'gemini_byok') {
-        const result = await runGeminiByokMode(buildModeContext());
-        reply = result.reply;
-        providerUsed = result.providerUsed;
-      } else if (mode === 'openrouter_byok') {
-        const result = await runOpenRouterByokMode(buildModeContext());
-        reply = result.reply;
-        providerUsed = result.providerUsed;
-      } else {
-        await runLocal();
+      const result = await runMode(buildModeContext());
+      reply = result.reply;
+      providerUsed = result.providerUsed;
+      if (claimsUnmadeChange(reply, toolActions)) {
+        // Never let Kaki say something was changed when it wasn't: ask it to really do it, once.
+        traceNote = 'claimed_change_without_tool';
+        const check =
+          `${text}\n\n[App check: nothing in the diary has changed yet. If the user wants something changed or removed, ` +
+          'call get_daily_summary for the id, then the right tool. If you cannot tell which entry they mean, ask. Never say it is done unless a tool succeeded.]';
+        try {
+          const retry = await runMode({ ...buildModeContext(), text: check, userContent: check });
+          reply = retry.reply;
+        } catch {
+          reply = '';
+        }
+        if (!reply.trim() || claimsUnmadeChange(reply, toolActions)) {
+          reply =
+            'I haven’t changed anything yet. Tell me which entry you mean, or tap the meal on Today to edit or delete it.';
+        }
       }
     } catch (error) {
       traceStatus = 'fallback';

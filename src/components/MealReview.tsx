@@ -42,6 +42,8 @@ export interface MealReviewProps {
   share?: number;
   onShare?: (share: number) => void;
   isTweak: (item: MealItem) => boolean;
+  /** Explains how far to trust the estimate. */
+  onInfo?: () => void;
 }
 
 /** Rounded so the range reads as an estimate, not a measurement. */
@@ -200,9 +202,23 @@ export function MealReview(props: MealReviewProps) {
           <Text style={styles.kcalUnit}> kcal</Text>
         </Text>
         {range ? (
-          <Text style={styles.range}>
-            Likely {range[0].toLocaleString('en-SG')} to {range[1].toLocaleString('en-SG')}
-          </Text>
+          <Pressable
+            onPress={props.onInfo}
+            disabled={!props.onInfo}
+            hitSlop={10}
+            style={styles.rangeRow}
+            accessibilityRole="button"
+            accessibilityHint="Explains how accurate this is"
+          >
+            <Text style={styles.range}>
+              Likely {range[0].toLocaleString('en-SG')} to {range[1].toLocaleString('en-SG')}
+            </Text>
+            {props.onInfo ? (
+              <View style={styles.info}>
+                <Text maxFontSizeMultiplier={1.2} style={styles.infoText}>i</Text>
+              </View>
+            ) : null}
+          </Pressable>
         ) : null}
 
         <View style={styles.bar}>
@@ -348,6 +364,9 @@ const styles = StyleSheet.create({
   title: { fontSize: 20, lineHeight: 26, fontWeight: '700', letterSpacing: -0.4, color: colors.ink, padding: 0 },
   kcal: { fontSize: 54, lineHeight: 60, fontWeight: '800', letterSpacing: -2, color: colors.ink, ...tabularNums },
   kcalUnit: { fontSize: 20, fontWeight: '600', letterSpacing: -0.3, color: colors.inkSecondary },
+  rangeRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: spacing.sm },
+  info: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, borderColor: colors.inkMuted, alignItems: 'center', justifyContent: 'center' },
+  infoText: { fontSize: 13, lineHeight: 16, fontWeight: '700', color: colors.inkSecondary },
   range: { fontSize: 15, lineHeight: 20, color: colors.inkSecondary, ...tabularNums },
   bar: { flexDirection: 'row', gap: 3, height: 8, borderRadius: 4, overflow: 'hidden', marginTop: spacing.md },
   macros: { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.lg, rowGap: spacing.xs, marginTop: spacing.sm },

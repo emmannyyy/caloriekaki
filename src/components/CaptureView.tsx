@@ -17,6 +17,7 @@ export interface CaptureViewProps {
   onType: () => void;
   onSearch: () => void;
   onEnterBarcode: () => void;
+  onInfo: () => void;
   onClose: () => void;
 }
 
@@ -30,6 +31,7 @@ export function CaptureView({
   onType,
   onSearch,
   onEnterBarcode,
+  onInfo,
   onClose,
 }: CaptureViewProps) {
   const insets = useSafeAreaInsets();
@@ -95,6 +97,7 @@ export function CaptureView({
         <Pressable onPress={onClose} style={styles.roundBtn} accessibilityRole="button" accessibilityLabel="Close camera">
           <XIcon size={20} color="#FFFFFF" />
         </Pressable>
+        <View style={styles.topActions}>
         {live ? (
           <Pressable
             onPress={() => setTorch((on) => !on)}
@@ -106,6 +109,10 @@ export function CaptureView({
             <Text maxFontSizeMultiplier={1.2} style={[styles.torchText, torch && styles.torchTextOn]}>{torch ? 'Light on' : 'Light'}</Text>
           </Pressable>
         ) : null}
+          <Pressable onPress={onInfo} style={styles.roundBtn} accessibilityRole="button" accessibilityLabel="How accurate are photos?">
+            <Text maxFontSizeMultiplier={1.2} style={styles.infoText}>i</Text>
+          </Pressable>
+        </View>
       </View>
 
       <View style={styles.middle} pointerEvents="box-none">
@@ -224,6 +231,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  topActions: { flexDirection: 'row', gap: spacing.sm },
+  infoText: { color: '#FFFFFF', fontSize: 18, fontWeight: '700' },
   torchBtn: {
     height: 44,
     paddingHorizontal: spacing.lg,

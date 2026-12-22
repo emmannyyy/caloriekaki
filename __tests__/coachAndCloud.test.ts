@@ -333,26 +333,6 @@ describe('Gemini 3.5-flash-lite defaults and key testing', () => {
     await setOnboardingPlanJson('{"headline":"Hi"}');
     expect(await getOnboardingPlanJson()).toBe('{"headline":"Hi"}');
   });
-
-  it('persists mascot style and accessory preferences with typed getters/setters', async () => {
-    const {
-      getMascotStyle,
-      setMascotStyle,
-      getMascotAccessory,
-      setMascotAccessory,
-    } = await import('../src/services/secureKeys');
-    expect(await getMascotStyle()).toBeNull();
-    await setMascotStyle('majestic');
-    expect(await getMascotStyle()).toBe('majestic');
-    await setMascotStyle('female');
-    expect(await getMascotStyle()).toBe('female');
-    expect(await getMascotAccessory()).toBeNull();
-    await setMascotAccessory('  chef-hat  ');
-    expect(await getMascotAccessory()).toBe('chef-hat');
-    await clearAllSecureKeys();
-    expect(await getMascotStyle()).toBeNull();
-    expect(await getMascotAccessory()).toBeNull();
-  });
 });
 
 /* -------------------------------------------------------------------------- */

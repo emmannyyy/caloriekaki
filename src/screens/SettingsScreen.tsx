@@ -24,7 +24,6 @@ import {
   DownloadIcon,
   ExternalLinkIcon,
   EyeIcon,
-  FlameIcon,
   HeartIcon,
   KeyIcon,
   MinusIcon,
@@ -36,11 +35,6 @@ import {
   TrashIcon,
   XIcon,
 } from '../components/AppIcons';
-import {
-  getMascotEvolution,
-  KakiMascot,
-  MascotEvolutionModal,
-} from '../components/KakiMascot';
 import { useApp } from '../context/AppContext';
 import {
   clearAiTraces,
@@ -76,7 +70,6 @@ export interface SettingsScreenProps {
 }
 
 type McpClientTab = 'claude' | 'cursor' | 'hermes';
-type BillingChoice = 'annual' | 'monthly';
 type ReminderMealKey = 'breakfast' | 'lunch' | 'dinner';
 
 const REMINDER_MEAL_ORDER: readonly ReminderMealKey[] = [
@@ -401,10 +394,6 @@ export function SettingsScreen({
     cloudUsage,
     ensureAndSyncCloudSession,
     refreshCloudUsage,
-    mascotStyle,
-    setMascotStyle,
-    mascotUpgrade,
-    setMascotUpgrade,
     expenseTrackingEnabled,
     setExpenseTrackingEnabled,
     saveGoals,
@@ -418,8 +407,6 @@ export function SettingsScreen({
     resetAllLocalData,
   } = useApp();
 
-  // Mascot evolution modal
-  const [evolutionModalOpen, setEvolutionModalOpen] = useState(false);
 
   // Plain-English info modals
   const [planInfoModalOpen, setPlanInfoModalOpen] = useState(false);
@@ -458,10 +445,6 @@ export function SettingsScreen({
   const [testingKey, setTestingKey] = useState<'gemini' | 'openrouter' | 'deepseek' | null>(null);
   const [keyStatus, setKeyStatus] = useState<{ ok: boolean; msg: string } | null>(null);
 
-  const evolution = useMemo(
-    () => getMascotEvolution(streakDays, mascotStyle),
-    [streakDays, mascotStyle],
-  );
 
   useEffect(() => {
     setSelectedMode(providerState.preferredMode);
@@ -809,7 +792,7 @@ export function SettingsScreen({
           <View>
             <Text style={styles.title}>Profile</Text>
             <Text style={styles.subtitle}>
-              {evolution.current.name} · {streakDays} day streak
+              {streakDays} day streak
             </Text>
           </View>
           <View style={[styles.planBadge, (isProActive || cloudUsage?.trialActive) && styles.planBadgeActive]}>
@@ -819,67 +802,6 @@ export function SettingsScreen({
                 : PLAN_BADGE_LABELS[subscriptionPlan]}
             </Text>
           </View>
-        </View>
-
-        {/* 1. Kaki Companion Card */}
-        <View style={styles.card}>
-          <View style={styles.companionTopRow}>
-            <View
-              style={[
-                styles.companionAvatarBox,
-                {
-                  backgroundColor: evolution.current.badgeBg,
-                  borderColor: `${evolution.current.accentColor}40`,
-                },
-              ]}
-            >
-              <KakiMascot
-                streakDays={streakDays}
-                style={mascotStyle}
-                upgrade={mascotUpgrade}
-                mood="happy"
-                size={56}
-              />
-            </View>
-
-            <View style={styles.companionInfo}>
-              <View style={styles.companionTitleRow}>
-                <Text style={styles.companionName}>{evolution.current.name}</Text>
-                <View style={styles.streakPill}>
-                  <FlameIcon size={12} color={colors.primary} />
-                  <Text style={styles.streakPillText}>{streakDays}d</Text>
-                </View>
-              </View>
-              <Text style={styles.companionSub}>
-                Stage {evolution.current.stage} of 5 ·{' '}
-                {evolution.next
-                  ? `${evolution.daysToNext} ${evolution.daysToNext === 1 ? 'day' : 'days'} to ${evolution.next.name}`
-                  : 'Max evolution reached'}
-              </Text>
-              <View style={styles.companionBarTrack}>
-                <View
-                  style={[
-                    styles.companionBarFill,
-                    {
-                      width: `${evolution.progressPct}%`,
-                      backgroundColor: evolution.current.accentColor,
-                    },
-                  ]}
-                />
-              </View>
-            </View>
-          </View>
-
-          <Pressable
-            onPress={() => {
-              playTap();
-              setEvolutionModalOpen(true);
-            }}
-            style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedSubtle]}
-          >
-            <SparklesIcon size={14} color={colors.ink} />
-            <Text style={styles.secondaryBtnText}>View Evolutions</Text>
-          </Pressable>
         </View>
 
         {/* 2. CalorieKaki Pro / 3-Day Free Trial Card */}
@@ -1941,22 +1863,6 @@ export function SettingsScreen({
         </View>
       </ScrollView>
 
-      {/* Mascot Evolution Showcase Modal */}
-      <MascotEvolutionModal
-        visible={evolutionModalOpen}
-        streakDays={streakDays}
-        style={mascotStyle}
-        upgrade={mascotUpgrade}
-        onSelectStyle={(next) => {
-          playTap();
-          void setMascotStyle(next);
-        }}
-        onSelectUpgrade={(next) => {
-          playTap();
-          void setMascotUpgrade(next);
-        }}
-        onClose={() => setEvolutionModalOpen(false)}
-      />
 
       {/* Plan Science Explainer Modal (only when user taps "How it works") */}
       <Modal
@@ -2169,67 +2075,6 @@ const styles = StyleSheet.create({
   },
 
   /* Kaki Companion Card */
-  companionTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-  },
-  companionAvatarBox: {
-    width: 68,
-    height: 68,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  companionInfo: {
-    flex: 1,
-    gap: 5,
-  },
-  companionTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.xs,
-  },
-  companionName: {
-    fontSize: 16.5,
-    fontWeight: '700',
-    color: colors.ink,
-    letterSpacing: -0.25,
-  },
-  streakPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    backgroundColor: colors.primarySoft,
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
-    borderRadius: radii.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 2.5,
-  },
-  streakPillText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: colors.primaryDark,
-    ...tabularNums,
-  },
-  companionSub: {
-    fontSize: 12,
-    color: colors.inkSecondary,
-    ...tabularNums,
-  },
-  companionBarTrack: {
-    height: 6,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surfaceSubtle,
-    overflow: 'hidden',
-  },
-  companionBarFill: {
-    height: '100%',
-    borderRadius: radii.pill,
-  },
 
   /* Fair-use allowance bar */
   allowanceBox: {

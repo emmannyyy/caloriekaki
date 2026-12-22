@@ -183,7 +183,6 @@ export interface ExportBundle {
 
 export type BiologicalSex = 'male' | 'female' | 'unspecified';
 
-export type MascotStyle = 'male' | 'female' | 'majestic';
 
 export type ActivityLevel =
   | 'sedentary'
@@ -221,10 +220,6 @@ export interface UserBiometrics {
   tdeeKcal: number;
   projectedWeeks?: number;
   projectedDate?: string;
-  /** Chosen Kaki mascot style. */
-  mascotStyle?: MascotStyle;
-  /** Chosen Kaki mascot accessory id/label. */
-  mascotAccessory?: string;
 }
 
 export type EquipmentType =

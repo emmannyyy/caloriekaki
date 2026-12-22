@@ -29,7 +29,7 @@ import {
   UtensilsIcon,
   XIcon,
 } from '../components/AppIcons';
-import { KakiMascot, resolveMascotStyleFromSex } from '../components/KakiMascot';
+import { KakiMascot } from '../components/KakiMascot';
 import { useApp } from '../context/AppContext';
 import {
   buildFallbackOnboardingPlan,
@@ -534,9 +534,6 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
   const {
     goals,
     biometrics,
-    mascotStyle,
-    mascotUpgrade,
-    setMascotStyle,
     saveGoals,
     saveBiometrics,
     saveSubscriptionPlan,
@@ -696,7 +693,6 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
     [customReminders, goals, plan],
   );
 
-  const previewMascotStyle = useMemo(() => resolveMascotStyleFromSex(sex), [sex]);
 
   const builtBiometrics: UserBiometrics = useMemo(
     () => ({
@@ -719,7 +715,6 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
       tdeeKcal: plan.tdeeKcal,
       projectedWeeks: plan.projectedWeeks,
       projectedDate: plan.projectedDate,
-      mascotStyle: previewMascotStyle,
     }),
     [
       activityLevel,
@@ -732,7 +727,6 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
       plan.projectedWeeks,
       plan.tdeeKcal,
       plan.weeklyRateKg,
-      previewMascotStyle,
       sex,
       targetWeightKg,
       trainingStyles,
@@ -965,7 +959,6 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
     try {
       const finalGoals: DailyGoals = { ...builtGoals, reminders: customReminders };
       await saveBiometrics(builtBiometrics);
-      await setMascotStyle(previewMascotStyle);
       await saveGoals(finalGoals, { syncReminders: false });
       void scheduleMealReminders(customReminders);
       if (options.subscriptionPlan) {
@@ -1087,17 +1080,11 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                 <View style={styles.welcomeHero}>
                   <View style={styles.mascotWelcomeStage}>
                     <View style={styles.mascotWelcomeHalo}>
-                      <KakiMascot
-                        streakDays={0}
-                        style={mascotStyle}
-                        upgrade={mascotUpgrade}
-                        mood="happy"
-                        size={108}
-                      />
+                      <KakiMascot size={132} />
                     </View>
                     <View style={styles.welcomeSpeechPill}>
                       <Text style={styles.welcomeSpeechText}>
-                        Hi! I&apos;m Kaki — let&apos;s build your plan together.
+                        Hi, I&apos;m Kaki! I&apos;ll be your coach.
                       </Text>
                     </View>
                   </View>
@@ -1183,7 +1170,6 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                           onPress={() => {
                             playTap();
                             setSex(opt.id);
-                            void setMascotStyle(resolveMascotStyleFromSex(opt.id));
                           }}
                           style={({ pressed }) => [
                             styles.selectCard,
@@ -1837,13 +1823,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
             {step === 5 && analysisPhase === 'analyzing' && (
               <View style={styles.analysisWrap}>
                 <View style={styles.analysisMascotBox}>
-                  <KakiMascot
-                    streakDays={0}
-                    style={previewMascotStyle}
-                    upgrade={mascotUpgrade}
-                    mood="cheering"
-                    size={88}
-                  />
+                  <KakiMascot size={112} />
                 </View>
 
                 <View style={styles.analysisHeader}>
@@ -2050,13 +2030,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                 <View style={styles.insightCard}>
                   <View style={styles.kakiNoteHeader}>
                     <View style={styles.kakiNoteAvatar}>
-                      <KakiMascot
-                        streakDays={0}
-                        style={previewMascotStyle}
-                        upgrade={mascotUpgrade}
-                        mood="proud"
-                        size={44}
-                      />
+                      <KakiMascot size={44} face />
                     </View>
                     <View style={styles.flex}>
                       <Text style={styles.insightEyebrow}>KAKI&apos;S NOTE</Text>
@@ -2410,12 +2384,6 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xs,
   },
   mascotWelcomeHalo: {
-    width: 118,
-    height: 118,
-    borderRadius: 32,
-    backgroundColor: colors.primarySoft,
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2629,14 +2597,6 @@ const styles = StyleSheet.create({
     padding: 0,
     ...tabularNums,
   },
-  stepperDisplay: {
-    fontSize: 40,
-    lineHeight: 46,
-    fontWeight: '700',
-    letterSpacing: -1.1,
-    color: colors.ink,
-    ...tabularNums,
-  },
   stepperUnit: {
     fontSize: 12.5,
     fontWeight: '600',
@@ -2692,12 +2652,6 @@ const styles = StyleSheet.create({
   inlineStepCenter: {
     alignItems: 'center',
     gap: 1,
-  },
-  inlineStepVal: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: colors.ink,
-    ...tabularNums,
   },
   inlineWeightInputRow: {
     flexDirection: 'row',
@@ -2970,12 +2924,6 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xxl,
   },
   analysisMascotBox: {
-    width: 116,
-    height: 116,
-    borderRadius: 34,
-    backgroundColor: colors.primarySoft,
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3471,71 +3419,6 @@ const styles = StyleSheet.create({
     lineHeight: 19,
     color: colors.ink,
   },
-  planStack: {
-    gap: 10,
-  },
-  planCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    backgroundColor: colors.surface,
-    borderRadius: radii.xl,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: 16,
-    ...shadows.soft,
-  },
-  planCardActive: {
-    backgroundColor: colors.primarySoft,
-    borderColor: colors.primary,
-  },
-  planLeft: {
-    flex: 1,
-    gap: 3,
-  },
-  planTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  planTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  planTitleActive: {
-    color: colors.primaryDark,
-  },
-  saveBadge: {
-    backgroundColor: colors.primary,
-    borderRadius: radii.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-  },
-  saveBadgeText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: colors.inkInverse,
-  },
-  planSub: {
-    fontSize: 12,
-    color: colors.inkSecondary,
-  },
-  planRight: {
-    alignItems: 'flex-end',
-  },
-  planPrice: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: colors.ink,
-    ...tabularNums,
-  },
-  planCycle: {
-    fontSize: 11.5,
-    color: colors.inkMuted,
-  },
   ctaGroup: {
     gap: 8,
   },
@@ -3557,151 +3440,6 @@ const styles = StyleSheet.create({
   },
 
   /* Tucked-away Developer Key Drawer */
-  byokFooter: {
-    alignItems: 'flex-end',
-    marginTop: spacing.xs,
-  },
-  devLink: {
-    paddingVertical: 4,
-    paddingHorizontal: 2,
-  },
-  devLinkText: {
-    fontSize: 11,
-    fontWeight: '500',
-    color: colors.inkMuted,
-    textDecorationLine: 'underline',
-  },
-  byokDrawer: {
-    backgroundColor: colors.surfaceSubtle,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    padding: spacing.md,
-    gap: spacing.sm + 2,
-  },
-  byokHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  byokTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  byokDesc: {
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.inkSecondary,
-  },
-  providerSwitch: {
-    flexDirection: 'row',
-    backgroundColor: colors.surface,
-    borderRadius: radii.sm,
-    padding: 3,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  providerTab: {
-    flex: 1,
-    paddingVertical: 7,
-    borderRadius: radii.xs,
-    alignItems: 'center',
-  },
-  providerTabActive: {
-    backgroundColor: colors.ink,
-  },
-  providerTabText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: colors.inkSecondary,
-  },
-  providerTabTextActive: {
-    color: colors.inkInverse,
-  },
-  keyInputWrap: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radii.sm,
-    paddingHorizontal: 12,
-  },
-  keyInput: {
-    paddingVertical: 10,
-    fontSize: 13.5,
-    color: colors.ink,
-  },
-  capRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  capLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.inkSecondary,
-  },
-  capChips: {
-    flexDirection: 'row',
-    gap: 5,
-  },
-  capChip: {
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: radii.xs,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  capChipActive: {
-    backgroundColor: colors.ink,
-    borderColor: colors.ink,
-  },
-  capChipText: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    color: colors.inkSecondary,
-    ...tabularNums,
-  },
-  capChipTextActive: {
-    color: colors.inkInverse,
-  },
-  byokLinkRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  byokLinkText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.primaryDark,
-  },
-  msgBox: {
-    backgroundColor: colors.proteinSoft,
-    borderRadius: radii.sm,
-    padding: spacing.sm,
-  },
-  msgErr: {
-    backgroundColor: colors.dangerSoft,
-  },
-  msgText: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: colors.protein,
-  },
-  byokSubmitBtn: {
-    backgroundColor: colors.ink,
-    borderRadius: radii.sm,
-    paddingVertical: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  byokSubmitText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.inkInverse,
-  },
 
   /* Science Modal Sheet */
   sheetBackdrop: {

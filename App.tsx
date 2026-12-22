@@ -30,6 +30,7 @@ import { SettingsScreen } from './src/screens/SettingsScreen';
 import { TodayScreen, type ScanInitialMode } from './src/screens/TodayScreen';
 import { TrainScreen } from './src/screens/TrainScreen';
 import { playLogSuccess, playTap } from './src/services/feedback';
+import type { MealLog } from './src/types';
 import { colors, radii, shadows, spacing } from './src/theme/tokens';
 
 type TabKey = 'today' | 'train' | 'coach' | 'profile';
@@ -126,6 +127,7 @@ function MainShell() {
     totalWorkoutXp,
     strictDay,
     saveWorkout,
+    deleteMeal,
     deleteWorkout,
   } = useApp();
 
@@ -148,7 +150,12 @@ function MainShell() {
   const [scanMode, setScanMode] = useState<ScanInitialMode>('snap');
   const [collageOpen, setCollageOpen] = useState(false);
   const [physiqueOpen, setPhysiqueOpen] = useState(false);
-  const [justLogged, setJustLogged] = useState<{ title: string; calories: number } | null>(null);
+  const [justLogged, setJustLogged] = useState<MealLog | null>(null);
+  const showLogged = useCallback((meal: MealLog) => {
+    setActiveTab('today');
+    setJustLogged(meal);
+    playLogSuccess();
+  }, []);
   const clearJustLogged = useCallback(() => setJustLogged(null), []);
   const caloriesLeft = Math.round(goals.caloriesKcal - todaySummary.totalCalories);
 
@@ -226,6 +233,8 @@ function MainShell() {
             onOpenCollage={() => setCollageOpen(true)}
             onOpenTrain={() => setActiveTab('train')}
             onOpenPhysique={() => setPhysiqueOpen(true)}
+            onOpenCoach={() => setActiveTab('coach')}
+            onLogged={showLogged}
           />,
         )}
         {tabPane(
@@ -265,11 +274,7 @@ function MainShell() {
         visible={scanOpen}
         initialMode={scanMode}
         onClose={() => setScanOpen(false)}
-        onSaved={(meal) => {
-          setActiveTab('today');
-          setJustLogged({ title: meal.title, calories: meal.totalCalories });
-          playLogSuccess();
-        }}
+        onSaved={showLogged}
       />
 
       <Modal
@@ -310,12 +315,17 @@ function MainShell() {
 
       {justLogged && !scanOpen ? (
         <LoggedToast
+          key={justLogged.id}
           title={justLogged.title}
-          detail={`${Math.round(justLogged.calories).toLocaleString('en-SG')} kcal logged · ${
+          detail={`${Math.round(justLogged.totalCalories).toLocaleString('en-SG')} kcal logged · ${
             caloriesLeft >= 0
               ? `${caloriesLeft.toLocaleString('en-SG')} left`
               : `${(-caloriesLeft).toLocaleString('en-SG')} over`
           }`}
+          onUndo={() => {
+            void deleteMeal(justLogged.id);
+            clearJustLogged();
+          }}
           onDone={clearJustLogged}
         />
       ) : null}
