@@ -4,6 +4,7 @@ export type RouteArea = 'central' | 'east' | 'west' | 'north' | 'south';
 export type RouteKind = 'loop' | 'out_and_back' | 'one_way' | 'track';
 export type SurfaceKind = 'paved' | 'trail' | 'track' | 'boardwalk';
 export type DataBasis = 'data' | 'estimate';
+export type ElevationDisplay = 'flat' | 'hilly' | 'unknown';
 export type MapStyleMode = 'standard' | 'satellite' | 'hybrid';
 
 export interface LatLng {
@@ -30,6 +31,10 @@ export interface RoutePhoto {
 
 export interface RouteSuitability {
   carFreePct: number;
+  /** Share of the route on footways/pavements beside a motorized road. */
+  roadsidePct?: number;
+  /** Share of the route on streets or crossings. */
+  roadPct?: number;
   carFreeBasis: DataBasis;
   roadCrossings: number;
   roadCrossingsBasis: DataBasis;
@@ -87,6 +92,10 @@ export interface RunningRoute {
   elevationLossM: number;
   elevationProfileM: number[];
   elevationBasis: DataBasis;
+  /** Controls climb label & chart: 'flat' -> "Mostly flat", 'hilly' -> "About +Xm", 'unknown' -> hidden. */
+  elevationDisplay?: ElevationDisplay;
+  /** True on flat waterfront, park or track routes where satellite DSM noise hides real grade. */
+  isFlat?: boolean;
   primarySurface: SurfaceKind;
   suitability: RouteSuitability;
   description: string;
