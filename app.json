@@ -139,6 +139,19 @@
           "NSHealthUpdateUsageDescription": "CalorieKaki adds the workouts you log to Apple Health.",
           "background": false
         }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "CalorieKaki uses your location to sort Singapore running routes near you and record your distance, pace and path during a run. Your location stays on your phone.",
+          "locationAlwaysAndWhenInUsePermission": false,
+          "locationAlwaysPermission": false,
+          "motionUsagePermission": false,
+          "locationFullAccuracyPermission": "CalorieKaki uses precise location so your running distance, pace and route stay accurate.",
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": false,
+          "isAndroidForegroundServiceEnabled": true
+        }
       ]
     ]
   }
