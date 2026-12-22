@@ -2154,8 +2154,8 @@ describe('openrouter_paid proxy engine', () => {
     const models = fetchMock.mock.calls.map(
       (call) => (parseRequestBody(call[1]).model as string),
     );
-    expect(models).toEqual(['google/gemini-3.5-flash-lite', 'google/gemini-2.5-flash']);
-    expect(draft.aiModel).toBe('google/gemini-2.5-flash');
+    expect(models).toEqual(['google/gemini-3.5-flash-lite', 'openai/gpt-4o-mini']);
+    expect(draft.aiModel).toBe('openai/gpt-4o-mini');
     expect(draft.totalCalories).toBe(607);
     expect(
       collector

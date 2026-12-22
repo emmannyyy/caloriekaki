@@ -24,6 +24,18 @@ Paired difference: -7.5 points (95% bootstrap interval -14.6 to -1.1).
 
 16 Wikimedia Commons photos compared with HPB's standard serving: 15.5% mean error. The plates were never weighed, and the app itself uses HPB servings, so this mainly shows that dishes are recognised. It does not measure portion accuracy. These photos were also used for tuning.
 
+## Models available on customers' own plans
+
+Same prompt and code, 22 Dec 2026. Token Pass and OpenCode Go include these two but not Gemini Flash-Lite.
+
+| Model | 60 weighed meals | 16 local dishes vs HPB servings | Median time |
+|---|---:|---:|---:|
+| Gemini 3.5 Flash-Lite (our default) | 26.0% | 18.9% | 2.1 s |
+| GLM-5.3-Flash (first choice on both plans) | 29.1% | 43.6% | 3.3 s |
+| DeepSeek V4.1 Flash (backup) | 34.0% | 38.1% | 3.1 s |
+
+`scripts/photo-eval/replay.mjs` re-scores saved results after a matching change, with no API calls.
+
 ## Known limits
 
 - Nutrition5k is Californian cafeteria food. There is no weighed Singapore set yet; this is the most useful thing to build next.
@@ -33,7 +45,7 @@ Paired difference: -7.5 points (95% bootstrap interval -14.6 to -1.1).
 
 ## What was tried and not kept
 
-- DeepSeek V4.1 Flash and GLM-5.3 Flash for photos: slower and less accurate than Gemini 3.5 Flash Lite.
+- DeepSeek V4.1 Flash and GLM-5.3 Flash for photos: slower and less accurate than Gemini 3.5 Flash Lite as our default.
 - Averaging two or three models: no gain.
 - Asking for low-effort reasoning: the provider reported 0 reasoning tokens, so it had no effect. The scores above are from the pipeline alone.
 - A flat correction for hidden oil: made errors worse.

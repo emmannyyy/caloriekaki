@@ -10,6 +10,7 @@
  * Every mode runs the same tool-calling loop and persists smart memory.
  */
 
+import { AiPlanError, requestOnPlan, type AiPlanKey } from './aiPlans';
 import type { DailyGoals, MealType, SgFoodItem } from '../types';
 import {
   buildCoachSystemPrompt,
@@ -55,6 +56,7 @@ export type CoachMode =
   | 'cloud_proxy'
   | 'gemini_byok'
   | 'openrouter_byok'
+  | 'own_plan'
   | 'local_fallback';
 
 export type CoachFetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -68,7 +70,6 @@ export const COACH_GEMINI_FALLBACK_MODELS: readonly string[] = [
 export const COACH_DEFAULT_OPENROUTER_MODEL = 'deepseek/deepseek-v4.1-flash';
 export const COACH_VISION_FALLBACK_MODELS: readonly string[] = [
   'google/gemini-3.5-flash-lite',
-  'google/gemini-2.5-flash',
   'openai/gpt-4o-mini',
   'deepseek/deepseek-v4.1-flash',
 ];
@@ -169,6 +170,9 @@ export interface SendCoachMessageParams {
   openRouterMonthlyCap?: number;
   openRouterScansUsed?: number;
   onOpenRouterByokScan?: () => MaybePromise<void>;
+
+  /** The person's own AI plans, in order of preference (own_plan). */
+  aiPlans?: AiPlanKey[];
 
   // Network / model options
   fetchImpl?: CoachFetchLike;
@@ -2327,6 +2331,52 @@ async function runGeminiByokMode(ctx: ModeRunContext): Promise<{ reply: string; 
   throw new CoachUpstreamError('Gemini did not finish the reply.', { reason: 'empty_reply' });
 }
 
+async function runOwnPlanMode(ctx: ModeRunContext): Promise<{ reply: string; providerUsed: string }> {
+  const fetchFn = ctx.resolveFetch();
+  const hasPhotos = ctx.images.length > 0;
+  let plans = ctx.params.aiPlans ?? [];
+  const result = await runOpenAiStyleConversation({
+    messages: [
+      { role: 'system', content: ctx.systemPrompt },
+      ...ctx.history.map((message) => ({ role: message.role, content: message.content })),
+      { role: 'user', content: ctx.userContent },
+    ],
+    maxToolRounds: ctx.maxToolRounds,
+    toolCtx: ctx.toolCtx,
+    toolActions: ctx.toolActions,
+    send: async (messages, allowTools) => {
+      try {
+        const response = await requestOnPlan({
+          plans,
+          hasPhotos,
+          body: {
+            messages,
+            stream: false,
+            temperature: ctx.temperature,
+            max_tokens: ctx.maxOutputTokens ?? 1024,
+            ...(allowTools ? { tools: COACH_TOOL_DEFINITIONS, tool_choice: 'auto' } : {}),
+          },
+          fetchFn,
+          timeoutMs: ctx.params.timeoutMs ?? 30_000,
+          onSwitch: ctx.params.onStatus,
+        });
+        ctx.trace.roundTrips += response.attempts;
+        ctx.trace.model = `${response.plan}:${response.model}`;
+        ctx.trace.httpStatus = 200;
+        // Stay on the plan that answered for the rest of this conversation turn.
+        plans = [...plans].sort((a, b) => Number(b.id === response.plan) - Number(a.id === response.plan));
+        return extractOpenAiAssistant(response.payload);
+      } catch (error) {
+        if (!(error instanceof AiPlanError)) throw error;
+        ctx.trace.httpStatus = error.status;
+        throw new CoachUpstreamError(error.message, { status: error.status, reason: `plan_${error.problem}` });
+      }
+    },
+  });
+  if (!result.reply) throw new CoachUpstreamError('Your AI plan returned an empty reply.', { reason: 'plan_busy' });
+  return { reply: result.reply, providerUsed: 'own_plan' };
+}
+
 async function runOpenRouterByokMode(ctx: ModeRunContext): Promise<{ reply: string; providerUsed: string }> {
   const { params } = ctx;
   const fetchFn = ctx.resolveFetch();
@@ -2514,6 +2564,7 @@ function summarizeExecutedMutations(actions: CoachToolAction[]): string {
 
 function spendWarningForError(error: unknown): string | undefined {
   if (!(error instanceof CoachUpstreamError)) return undefined;
+  if (error.reason?.startsWith('plan_')) return `${error.message} I answered offline for now.`;
   switch (error.reason) {
     case 'trial_expired':
       return 'Your 3-day free trial has ended — I answered offline instead. Upgrade to Pro or add your own key in Settings.';
@@ -2622,7 +2673,13 @@ export async function sendCoachMessage(
   const memoryState = params.memory
     ? cloneMemory(params.memory)
     : await loadCoachMemory();
-  const memoryPrompt = buildCoachMemoryPrompt(memoryState);
+  // Vercel asks people not to send health information, and saved notes can hold
+  // allergies or conditions, so they stay on the phone when Token Pass answers.
+  const keepNotesPrivate =
+    params.mode === 'own_plan' && Boolean(params.aiPlans?.some((plan) => plan.id === 'token_pass'));
+  const memoryPrompt = keepNotesPrivate
+    ? 'Saved notes about this user are not available here. Before suggesting specific food, ask once about allergies or foods they avoid, unless they already said.'
+    : buildCoachMemoryPrompt(memoryState);
   const systemPrompt =
     buildCoachSystemPrompt(memoryPrompt, now) +
     (params.systemPromptExtra?.trim() ? `\n\n${params.systemPromptExtra.trim()}` : '');
@@ -2775,6 +2832,7 @@ export async function sendCoachMessage(
     const runMode = async (context: ModeRunContext): Promise<{ reply: string; providerUsed: string }> => {
       if (mode === 'cloud_proxy') return runCloudProxyMode(context);
       if (mode === 'gemini_byok') return runGeminiByokMode(context);
+      if (mode === 'own_plan') return runOwnPlanMode(context);
       return runOpenRouterByokMode(context);
     };
     try {

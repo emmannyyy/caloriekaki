@@ -6,6 +6,7 @@
  * available, then an in-memory map so the app never crashes on import.
  */
 
+import type { AiPlanId } from '../ai/aiPlans';
 import type { UserBiometrics } from '../types';
 
 export type SecureKey =
@@ -32,7 +33,10 @@ export type SecureKey =
   | 'onboarding_plan_json'
   | 'mascot_style'
   | 'mascot_accessory'
-  | 'expense_tracking_enabled';
+  | 'expense_tracking_enabled'
+  | 'ai_plan_token_pass_key'
+  | 'ai_plan_opencode_go_key'
+  | 'ai_plan_active';
 
 export type UserTier = 'byok_free' | 'paid_pro';
 
@@ -76,6 +80,9 @@ export const SECURE_KEYS: readonly SecureKey[] = [
   'mascot_style',
   'mascot_accessory',
   'expense_tracking_enabled',
+  'ai_plan_token_pass_key',
+  'ai_plan_opencode_go_key',
+  'ai_plan_active',
 ] as const;
 
 const memoryFallback = new Map<string, string>();
@@ -670,4 +677,41 @@ export async function testOpenRouterApiKey(
       error: error instanceof Error ? error.message : 'Network error',
     };
   }
+}
+
+/* ------------------------------ Own AI plans ----------------------------- */
+
+export interface AiPlanSettings {
+  keys: Partial<Record<AiPlanId, string>>;
+  /** The plan in use, or null to use CalorieKaki AI. */
+  active: AiPlanId | null;
+}
+
+const AI_PLAN_KEY_NAMES = {
+  token_pass: 'ai_plan_token_pass_key',
+  opencode_go: 'ai_plan_opencode_go_key',
+} as const satisfies Record<AiPlanId, SecureKey>;
+
+export async function getAiPlanSettings(): Promise<AiPlanSettings> {
+  const [tokenPass, openCodeGo, active] = await Promise.all([
+    getSecureItem('ai_plan_token_pass_key'),
+    getSecureItem('ai_plan_opencode_go_key'),
+    getSecureItem('ai_plan_active'),
+  ]);
+  const keys: AiPlanSettings['keys'] = {
+    ...(tokenPass?.trim() ? { token_pass: tokenPass.trim() } : {}),
+    ...(openCodeGo?.trim() ? { opencode_go: openCodeGo.trim() } : {}),
+  };
+  const chosen = active === 'token_pass' || active === 'opencode_go' ? active : null;
+  return { keys, active: chosen && keys[chosen] ? chosen : null };
+}
+
+export async function saveAiPlanSettings(settings: AiPlanSettings): Promise<void> {
+  await Promise.all([
+    ...(Object.keys(AI_PLAN_KEY_NAMES) as AiPlanId[]).map((id) => {
+      const key = settings.keys[id]?.trim();
+      return key ? setSecureItem(AI_PLAN_KEY_NAMES[id], key) : removeSecureItem(AI_PLAN_KEY_NAMES[id]);
+    }),
+    settings.active ? setSecureItem('ai_plan_active', settings.active) : removeSecureItem('ai_plan_active'),
+  ]);
 }

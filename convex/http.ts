@@ -174,7 +174,6 @@ const OPENROUTER_MODELS = [
 ] as const;
 const OPENROUTER_VISION_MODELS = [
   'google/gemini-3.5-flash-lite',
-  'google/gemini-2.5-flash',
   'openai/gpt-4o-mini',
   'deepseek/deepseek-v4.1-flash',
 ] as const;
@@ -482,7 +481,7 @@ export async function callUpstreamLlm(
   const goModel = hasVision && !hasAudio ? GO_VISION_ROUTES[request.visionRoute ?? ''] : OPENCODE_GO_MODEL;
   if (!hasAudio && goModel && openCodeKey) {
     attempted = true;
-    const base = (process.env.OPENCODE_GO_BASE_URL?.trim() || 'https://opencode.ai/zen/go/v1').replace(
+    const base = (process.env.OPENCODE_GO_BASE_URL?.trim() || 'https://opencode.ai/inference/go/openai/v1').replace(
       /\/+$/,
       '',
     );
@@ -533,6 +532,8 @@ export async function callUpstreamLlm(
   }
 
   if (!attempted) throw new UpstreamConfigError();
+  // Keys are redacted before failures are recorded.
+  console.error('AI providers failed', redactUpstreamText(failures.join(' | ')));
   throw new Error(
     redactUpstreamText(
       `All upstream AI providers failed${failures.length ? `: ${failures.join('; ')}` : ''}`,
@@ -579,7 +580,7 @@ function streamResponseFromUpstream(
   upstream: UpstreamLlmResult,
 ): Response {
   if (!upstream.response.body) {
-    return jsonResponse({ error: 'Upstream AI provider returned an empty stream' }, 502);
+    return jsonResponse({ error: 'Upstream AI provider returned an empty stream' }, 503);
   }
   const upstreamType = upstream.response.headers.get('content-type') || '';
   const contentType = upstreamType.includes('text/event-stream')
@@ -1568,7 +1569,7 @@ http.route({
       if (stream) return streamResponseFromUpstream(upstream);
       const payload = await readUpstreamJsonBody(upstream);
       if (payload === null) {
-        return jsonResponse({ error: 'Upstream returned an invalid response' }, 502);
+        return jsonResponse({ error: 'Upstream returned an invalid response' }, 503);
       }
       return jsonResponse(payload, 200, {
         'x-caloriekaki-provider': upstream.provider,
@@ -1578,8 +1579,7 @@ http.route({
       if (error instanceof UpstreamConfigError) {
         return jsonResponse({ error: 'No upstream AI provider configured' }, 503);
       }
-      const message = error instanceof Error ? error.message : String(error);
-      return jsonResponse({ error: redactUpstreamText(message) }, 502);
+      return jsonResponse({ error: 'AI is temporarily unavailable. Please try again later.' }, 503);
     }
   }),
 });
@@ -1669,7 +1669,7 @@ http.route({
       if (stream) return streamResponseFromUpstream(upstream);
       const payload = await readUpstreamJsonBody(upstream);
       if (payload === null) {
-        return jsonResponse({ error: 'Upstream returned an invalid response' }, 502);
+        return jsonResponse({ error: 'Upstream returned an invalid response' }, 503);
       }
       return jsonResponse(payload, 200, {
         'x-caloriekaki-provider': upstream.provider,
@@ -1679,8 +1679,7 @@ http.route({
       if (error instanceof UpstreamConfigError) {
         return jsonResponse({ error: 'No upstream AI provider configured' }, 503);
       }
-      const message = error instanceof Error ? error.message : String(error);
-      return jsonResponse({ error: redactUpstreamText(message) }, 502);
+      return jsonResponse({ error: 'AI is temporarily unavailable. Please try again later.' }, 503);
     }
   }),
 });

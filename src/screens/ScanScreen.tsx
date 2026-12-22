@@ -657,6 +657,10 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
           return;
         }
         if (fallback) setFinalDraft(fallback);
+        if (err instanceof AiEngineError && err.code?.startsWith('plan_')) {
+          setAnalysisError({ title: 'Your AI plan needs a look', message: err.message, isRetryable: true });
+          return;
+        }
         const quota = err instanceof AiEngineError && err.quotaExceeded;
         setFriendlyError(
           !quota

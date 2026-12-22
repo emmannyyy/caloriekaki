@@ -6,6 +6,7 @@ import type {
   MealType,
   StreamEvent,
 } from '../types';
+import { AI_PLANS, AiPlanError, requestOnPlan, type AiPlanKey } from './aiPlans';
 import { recordAiTrace } from '../services/aiTrace';
 import { prepareMealImage, type PreparedImage } from './imagePrep';
 import { runLocalHeuristic, LOCAL_HEURISTIC_MODEL, type HeuristicMealInput } from './localHeuristic';
@@ -57,7 +58,6 @@ export const DEFAULT_OPENROUTER_FALLBACK_MODEL = 'google/gemini-3.5-flash-lite';
 /** Rock-solid vision fallback chain used on OpenRouter for meal photos. */
 export const OPENROUTER_VISION_FALLBACK_MODELS: readonly string[] = [
   'google/gemini-3.5-flash-lite',
-  'google/gemini-2.5-flash',
   'openai/gpt-4o-mini',
   'deepseek/deepseek-v4.1-flash',
 ];
@@ -96,6 +96,8 @@ export interface AnalyzeMealInput {
 
 export interface AnalyzerConfig {
   mode: AiProviderMode;
+  /** Connected AI plans in order of preference (own_plan). */
+  aiPlans?: AiPlanKey[];
 
   /** Google AI Studio BYOK settings (gemini_byok). */
   geminiApiKey?: string;
@@ -251,6 +253,8 @@ export function resolveModelForMode(config: AnalyzerConfig): string {
       return config.deepseekModel?.trim() || DEFAULT_DEEPSEEK_MODEL;
     case 'openrouter_paid':
       return config.openRouterModel?.trim() || DEFAULT_OPENROUTER_MODEL;
+    case 'own_plan':
+      return config.aiPlans?.[0] ? AI_PLANS[config.aiPlans[0].id].photoModels[0] : '';
     case 'local_heuristic':
       return LOCAL_HEURISTIC_MODEL;
     default:
@@ -1979,6 +1983,53 @@ async function runOpenAiFastVision(
   }
 }
 
+/** One request on the person's own Token Pass or OpenCode Go plan. */
+async function runOwnPlan(base: LoopBase): Promise<LoopResult> {
+  const hasPhotos = base.images.length > 0;
+  try {
+    const result = await requestOnPlan({
+      plans: base.config.aiPlans ?? [],
+      hasPhotos,
+      body: {
+        messages: [
+          { role: 'system', content: base.systemPrompt },
+          { role: 'user', content: buildOpenAiUserContent(base.userPrompt, base.images) },
+        ],
+        stream: false,
+        temperature: base.temperature,
+        max_tokens: base.maxOutputTokens ?? 2048,
+        response_format: hasPhotos
+          ? { type: 'json_schema', json_schema: VISION_REPLY_SCHEMA }
+          : { type: 'json_object' },
+      },
+      fetchFn: base.fetchFn,
+      ...(base.timeoutMs ? { timeoutMs: base.timeoutMs } : {}),
+      onSwitch: (message) => base.onEvent({ type: 'status', message }),
+    });
+    if (base.trace) {
+      base.trace.model = `${result.plan}:${result.model}`;
+      base.trace.roundTrips += result.attempts;
+      base.trace.fallbackUsed = result.attempts > 1;
+      base.trace.httpStatus = 200;
+    }
+    return {
+      text: extractOpenAiCompletionText(result.payload),
+      toolRoundsUsed: 0,
+      modelUsed: result.model,
+      roundTrips: result.attempts,
+      httpStatus: 200,
+      fallbackUsed: result.attempts > 1,
+    };
+  } catch (error) {
+    if (!(error instanceof AiPlanError)) throw error;
+    throw new AiEngineError(error.message, {
+      code: `plan_${error.problem}`,
+      provider: error.plan,
+      ...(error.status !== undefined ? { status: error.status } : {}),
+    });
+  }
+}
+
 /** Turns the vision model's measurements into a grounded draft. */
 async function buildVisionDraft(
   text: string,
@@ -2254,7 +2305,7 @@ async function analyzeMealStreamInternal(
     return runLocalHeuristic(heuristicInput, toolDeps, onEvent);
   }
 
-  if (mode !== 'gemini_byok' && mode !== 'deepseek_byok' && mode !== 'openrouter_paid') {
+  if (mode !== 'gemini_byok' && mode !== 'deepseek_byok' && mode !== 'openrouter_paid' && mode !== 'own_plan') {
     throw new AiEngineError(`Unsupported AI provider mode: ${String(mode)}`, {
       code: 'unsupported_mode',
       provider: mode,
@@ -2315,9 +2366,10 @@ async function analyzeMealStreamInternal(
   }
 
   const fastVisionActive =
-    !hasBarcode &&
-    (mode === 'gemini_byok' || mode === 'openrouter_paid') &&
-    isFastVisionEnabled(config);
+    mode === 'own_plan' ||
+    (!hasBarcode &&
+      (mode === 'gemini_byok' || mode === 'openrouter_paid') &&
+      isFastVisionEnabled(config));
   const temperature = clamp(
     Number.isFinite(config.temperature)
       ? (config.temperature as number)
@@ -2425,6 +2477,7 @@ async function analyzeMealStreamInternal(
   }
 
   const requestReply = async (): Promise<LoopResult> => {
+    if (mode === 'own_plan') return runOwnPlan(base);
     if (fastVisionActive && mode === 'gemini_byok') return runGeminiFastVision(base);
     if (fastVisionActive && mode === 'openrouter_paid') {
       return runOpenAiFastVision(base, useOpenRouterByok ? 'openrouter_byok' : 'openrouter_proxy');

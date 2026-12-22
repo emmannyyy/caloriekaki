@@ -22,6 +22,7 @@
    - Streams SSE tokens directly into an editable review sheet for zero perceived latency.
    - Calls `search_sg_food_db`, `lookup_chain_menu`, and `lookup_barcode` tools to anchor every plate component to official nutrition sources instead of raw pixel guesses.
    - Downscales meal photos (~896px JPEG) to stay well within Google AI Studio's free-tier TPM/RPD limits.
+   - **Own AI plans:** Vercel Token Pass and OpenCode Go keys, called directly from the phone (`src/ai/aiPlans.ts`).
    - **Measured photo accuracy:** 26.4% mean calorie error on 60 weighed, unseen meals ([docs/PHOTO_ACCURACY.md](docs/PHOTO_ACCURACY.md)).
 3. **Hybrid Athlete Training Hub (`125` exercises) & Official Singapore IPPT Trainer:**
    - **Weightlifting / Gym:** 83 exercises, Push/Pull/Legs templates, Sets × Reps × kg, Epley 1RM, PR detection, and active calorie burn.

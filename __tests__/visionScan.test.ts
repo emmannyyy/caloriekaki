@@ -29,6 +29,12 @@ describe('photo fusion', () => {
     expect(meal.calories).toBeLessThan(570);
   });
 
+  it('trusts an exact dish name over a high energy guess', async () => {
+    const [popiah] = await fuseVisionItems([item({ name: 'Popiah', search: ['Fresh spring roll'], kind: 'dish', grams: 200, kcal100: 200 })], tools);
+    expect(popiah.matchedFoodId).toBe(searchSgFoodDb('Popiah', 1)[0].id);
+    expect(popiah.calories).toBeLessThan(300);
+  });
+
   it('never matches cooked food to a raw or uncooked entry', async () => {
     const [rice] = await fuseVisionItems([item({ name: 'Brown rice', kcal100: 120, grams: 150 })], tools);
     expect(rice.calories).toBeLessThan(260);

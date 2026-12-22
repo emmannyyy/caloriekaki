@@ -13,6 +13,8 @@ export type AiProviderMode =
   | 'gemini_byok'
   | 'deepseek_byok'
   | 'openrouter_paid'
+  /** The person's own Token Pass or OpenCode Go key. */
+  | 'own_plan'
   | 'local_heuristic';
 
 export interface SgFoodItem {

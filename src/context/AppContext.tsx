@@ -12,6 +12,7 @@ import type { AnalyzerConfig } from '../ai/analyzer';
 import type { ToolDependencies } from '../ai/tools';
 import { deleteAllMealPhotos, initMealPhotos, keepMealPhoto } from '../services/mealPhotos';
 import { inferSgtMealType } from '../ai/prompts';
+import { AI_PLAN_IDS, type AiPlanKey } from '../ai/aiPlans';
 import {
   addDaysToDateKey,
   ExpoSqliteRepository,
@@ -61,6 +62,7 @@ import {
   getDeveloperModeEnabled,
   getExpenseTrackingEnabled,
   getGeminiApiKey,
+  getAiPlanSettings,
   getMcpApiToken,
   getOpenRouterApiKey,
   getOpenRouterByokAnalyzerFields,
@@ -77,7 +79,9 @@ import {
   setDeveloperModeEnabled,
   setExpenseTrackingEnabled as persistExpenseTrackingEnabled,
   setGeminiApiKey,
+  saveAiPlanSettings,
   setMcpApiToken,
+  type AiPlanSettings,
   setOpenRouterApiKey,
   setOpenRouterMonthlyScanCap,
   setPreferredProvider,
@@ -180,6 +184,9 @@ export interface AppContextValue {
   logWeight: (weightKg: number, dateKey?: string) => Promise<void>;
   applyAdaptiveTarget: () => Promise<void>;
   frequentMeals: FrequentMealSuggestion[];
+  /** The person's own Token Pass / OpenCode Go keys. */
+  aiPlans: AiPlanSettings;
+  setAiPlans: (settings: AiPlanSettings) => Promise<void>;
   /** Copies a past meal into a day (the open day by default) and returns the copy. */
   quickRelogMeal: (mealOrSuggestion: FrequentMealSuggestion | MealLog, dateKey?: string) => Promise<MealLog>;
   /* Existing actions */
@@ -213,6 +220,13 @@ const VALID_MODES: readonly AiProviderMode[] = [
   'openrouter_paid',
   'local_heuristic',
 ];
+
+/** The chosen plan first, then the other connected one as backup. */
+export function orderedPlanKeys({ keys, active }: AiPlanSettings): AiPlanKey[] {
+  return AI_PLAN_IDS.flatMap((id) => (keys[id] ? [{ id, key: keys[id] }] : [])).sort(
+    (a, b) => Number(b.id === active) - Number(a.id === active),
+  );
+}
 
 function isAiProviderMode(value: string | null | undefined): value is AiProviderMode {
   return typeof value === 'string' && (VALID_MODES as readonly string[]).includes(value);
@@ -523,6 +537,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [weightLogs, setWeightLogs] = useState<WeightLogEntry[]>([]);
   const [recentMeals, setRecentMeals] = useState<MealLog[]>([]);
   // v3.0 Cloud session & allowance state
+  const [aiPlans, setAiPlansState] = useState<AiPlanSettings>({ keys: {}, active: null });
   const [cloudSessionToken, setCloudSessionTokenState] = useState<string>('');
   const [cloudUsage, setCloudUsage] = useState<CloudUsage | null>(null);
   // v5.0 Optional meal expense tracking state
@@ -826,6 +841,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           });
 
         await initMealPhotos();
+        const storedPlans = await getAiPlanSettings();
+        if (!cancelled) setAiPlansState(storedPlans);
         await syncOpenRouterAnalyzerFields();
         await refreshData(todayDateKey);
       } finally {
@@ -1294,6 +1311,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       trialScansUsed: 0,
     });
     setBiometrics(null);
+    setAiPlansState({ keys: {}, active: null });
     setSubscriptionPlanState('none');
     setDeveloperModeEnabledState(false);
     setOpenRouterKeyState('');
@@ -1310,7 +1328,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await refreshData(todayDateKey);
   }, [ensureRepo, ensureWorkoutRepo, refreshData, todayDateKey]);
 
+  const setAiPlans = useCallback(async (settings: AiPlanSettings) => {
+    await saveAiPlanSettings(settings);
+    setAiPlansState(settings);
+  }, []);
+
   const providerConfig = useMemo<AnalyzerConfig>(() => {
+    if (aiPlans.active) return { mode: 'own_plan', aiPlans: orderedPlanKeys(aiPlans) };
     const mode = providerState.preferredMode;
     const hasOpenRouterByok = Boolean(openRouterAnalyzerFields?.openRouterByokKey);
     const hasGeminiByok = Boolean(providerState.geminiKey.trim());
@@ -1361,7 +1385,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       fastVisionMode: true,
       ...(openRouterAnalyzerFields ?? {}),
     };
-  }, [cloudSessionToken, openRouterAnalyzerFields, providerState, subscriptionPlan]);
+  }, [aiPlans, cloudSessionToken, openRouterAnalyzerFields, providerState, subscriptionPlan]);
 
   const todayCaloriesBurned = useMemo(
     () => Math.round(workoutsToday.reduce((sum, w) => sum + Math.max(0, w.caloriesBurned || 0), 0)),
@@ -1519,6 +1543,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       applyAdaptiveTarget,
       frequentMeals,
       quickRelogMeal,
+      aiPlans,
+      setAiPlans,
       refreshData,
       saveMeal,
       updateMeal,
@@ -1586,6 +1612,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       applyAdaptiveTarget,
       frequentMeals,
       quickRelogMeal,
+      aiPlans,
+      setAiPlans,
       refreshData,
       saveMeal,
       updateMeal,

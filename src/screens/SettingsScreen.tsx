@@ -15,6 +15,7 @@ import {
   View,
 } from 'react-native';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
+import { AiPlanCard } from '../components/AiPlanCard';
 import {
   BellIcon,
   CheckIcon,
@@ -879,6 +880,8 @@ export function SettingsScreen({
             </>
           )}
         </View>
+
+        <AiPlanCard />
 
         {/* 3. Private Physique Vault Card */}
         {onOpenPhysique && (

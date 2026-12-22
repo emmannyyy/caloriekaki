@@ -225,6 +225,8 @@ export interface FoodMatch {
 export const MIN_MATCH_SIMILARITY = 0.6;
 /** Database and visual energy density must roughly agree, or it is a different food. */
 const MAX_DENSITY_RATIO = 1.7;
+/** An exact dish name outweighs a poor energy guess, unless the two are wildly apart. */
+const MAX_DENSITY_RATIO_EXACT = 3;
 
 async function findMatch(
   item: Pick<VisionItem, 'name' | 'search' | 'kcal100'>,
@@ -253,7 +255,8 @@ async function findMatch(
         const ratio = Math.max(density, 5) / Math.max(item.kcal100, 5);
         const gap = Math.max(ratio, 1 / ratio);
         const tinyDifference = Math.abs(density - item.kcal100) <= 25;
-        if (gap > MAX_DENSITY_RATIO && !tinyDifference) continue;
+        const exactName = query === item.name.trim() && score >= 0.99;
+        if (gap > (exactName ? MAX_DENSITY_RATIO_EXACT : MAX_DENSITY_RATIO) && !tinyDifference) continue;
         rank -= 0.15 * Math.log2(gap);
       }
       if (rank > bestRank) {

@@ -32,7 +32,7 @@ import {
 import { applyMealChanges } from '../services/mealEdits';
 import { addDaysToDateKey } from '../db/repository';
 import { KakiMascot } from '../components/KakiMascot';
-import { useApp, round1 } from '../context/AppContext';
+import { orderedPlanKeys, useApp, round1 } from '../context/AppContext';
 import {
   sendCoachMessage,
   type CoachLogMealInput,
@@ -185,6 +185,7 @@ function formatTimer(seconds: number): string {
 }
 
 function formatFriendlyWarning(rawWarning: string): string {
+  if (/^(You’ve reached your|Your (Token Pass|OpenCode Go)|Vercel refused|OpenCode refused|Token Pass isn’t|OpenCode Go isn’t)/.test(rawWarning)) return rawWarning;
   const lower = rawWarning.toLowerCase();
   if (lower.includes('trial') || lower.includes('spend cap') || lower.includes('allowance')) {
     return "You've used your free trial allowance. Upgrade to Pro to keep chatting!";
@@ -691,6 +692,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
     todayDateKey,
     saveGoals,
     toggleHabit,
+    aiPlans,
   } = useApp();
 
   /** Reverses everything Kaki changed in its latest reply. */
@@ -862,6 +864,8 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
 
   const resolveCoachMode = useCallback(
     (isVoice: boolean): CoachMode => {
+      // Neither plan takes voice notes, so those keep their usual route.
+      if (aiPlans.active && !isVoice) return 'own_plan';
       if (developerModeEnabled && openRouterKey.trim() && !isVoice) {
         return 'openrouter_byok';
       }
@@ -882,6 +886,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       return 'cloud_proxy';
     },
     [
+      aiPlans,
       cloudSessionToken,
       developerModeEnabled,
       openRouterKey,
@@ -986,6 +991,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
               : undefined,
           openRouterMonthlyCap,
           openRouterScansUsed,
+          aiPlans: orderedPlanKeys(aiPlans),
           memory: baseMemory,
           syncToMcp: false,
           toolDeps: {
@@ -1281,6 +1287,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       biometrics?.currentWeightKg,
       cloudSessionToken,
       developerModeEnabled,
+      aiPlans,
       deleteMeal,
       deleteWorkout,
       findMeal,

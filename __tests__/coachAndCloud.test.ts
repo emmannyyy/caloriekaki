@@ -1535,7 +1535,7 @@ describe('convex callUpstreamLlm routing and key redaction', () => {
       callUpstreamLlm(request()),
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][0]).toBe('https://opencode.ai/zen/go/v1/chat/completions');
+    expect(fetchMock.mock.calls[0][0]).toBe('https://opencode.ai/inference/go/openai/v1/chat/completions');
     const headers = (fetchMock.mock.calls[0][1] as RequestInit).headers as Record<string, string>;
     expect(headers.Authorization).toBe('Bearer ocg-secret');
     expect(headers['User-Agent']).toBe('caloriekaki/1.0');
@@ -1548,7 +1548,7 @@ describe('convex callUpstreamLlm routing and key redaction', () => {
     expect(result.model).toBe('deepseek-v4.1-flash');
   });
 
-  it('uses OpenRouter for vision and falls back through the 4-model vision chain', async () => {
+  it('uses OpenRouter for vision and falls back through the vision chain', async () => {
     process.env.OPENCODE_GO_API_KEY = 'ocg-secret';
     process.env.OPENROUTER_API_KEY = 'or-secret';
     const fetchMock = jest.fn(async (_url: string, init?: RequestInit): Promise<Response> => {
@@ -1573,7 +1573,7 @@ describe('convex callUpstreamLlm routing and key redaction', () => {
     const result = await withMockFetch(fetchMock as never, () =>
       callUpstreamLlm(visionRequest),
     );
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(fetchMock.mock.calls[0][0]).toBe('https://openrouter.ai/api/v1/chat/completions');
     const models = fetchMock.mock.calls.map(
       (call) =>
@@ -1581,7 +1581,6 @@ describe('convex callUpstreamLlm routing and key redaction', () => {
     );
     expect(models).toEqual([
       'google/gemini-3.5-flash-lite',
-      'google/gemini-2.5-flash',
       'openai/gpt-4o-mini',
       'deepseek/deepseek-v4.1-flash',
     ]);
@@ -1745,7 +1744,7 @@ describe('convex callUpstreamLlm routing and key redaction', () => {
       callUpstreamLlm(visionRequest),
     );
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(result.model).toBe('google/gemini-2.5-flash');
+    expect(result.model).toBe('openai/gpt-4o-mini');
     const payload = (await result.response.json()) as {
       choices: Array<{ message: { content: string } }>;
     };
