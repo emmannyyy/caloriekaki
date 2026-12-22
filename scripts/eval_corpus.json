@@ -1,0 +1,732 @@
+[
+  {
+    "id": "case_01",
+    "name": "Hainanese steamed chicken rice",
+    "mealType": "lunch",
+    "description": "Plate of Hainanese steamed chicken rice with sliced steamed chicken, fragrant rice, cucumber and chilli sauce.",
+    "components": [
+      {
+        "foodId": "hpb_F05100133",
+        "name": "Steamed chicken rice",
+        "query": "steamed chicken rice",
+        "portionLabel": "1 plate",
+        "portionMultiplier": 1,
+        "grams": 323,
+        "calories": 474.8,
+        "proteinG": 19.2,
+        "carbsG": 70.7,
+        "fatG": 11.6,
+        "source": "hpb_sg_foodid"
+      }
+    ],
+    "groundTruth": {
+      "calories": 474.8,
+      "proteinG": 19.2,
+      "carbsG": 70.7,
+      "fatG": 11.6,
+      "source": "hpb_sg_foodid",
+      "sources": [
+        "hpb_sg_foodid"
+      ],
+      "foodIds": [
+        "hpb_F05100133"
+      ],
+      "fiberG": 5.1,
+      "sodiumMg": 1227.4
+    }
+  },
+  {
+    "id": "case_02",
+    "name": "Nasi lemak chicken wing set",
+    "mealType": "lunch",
+    "description": "Nasi lemak set with coconut rice, fried chicken wing, fried egg, ikan bilis, peanuts, cucumber and sambal chilli.",
+    "components": [
+      {
+        "foodId": "hpb_F05100087",
+        "name": "Nasi lemak (chicken wing set)",
+        "query": "nasi lemak",
+        "portionLabel": "1 plate",
+        "portionMultiplier": 1,
+        "grams": 381,
+        "calories": 815.3,
+        "proteinG": 36.5,
+        "carbsG": 79.6,
+        "fatG": 37.4,
+        "source": "hpb_sg_foodid"
+      }
+    ],
+    "groundTruth": {
+      "calories": 815.3,
+      "proteinG": 36.5,
+      "carbsG": 79.6,
+      "fatG": 37.4,
+      "source": "hpb_sg_foodid",
+      "sources": [
+        "hpb_sg_foodid"
+      ],
+      "foodIds": [
+        "hpb_F05100087"
+      ],
+      "fiberG": 7.5,
+      "sodiumMg": 1581.2,
+      "sugarG": 7.8
+    }
+  },
+  {
+    "id": "case_03",
+    "name": "Laksa",
+    "mealType": "lunch",
+    "description": "Bowl of Singapore laksa with thick rice noodles, prawns, fish cake, bean sprouts and spicy coconut gravy.",
+    "components": [
+      {
+        "foodId": "hpb_F05060073",
+        "name": "Laksa",
+        "query": "laksa",
+        "portionLabel": "1 bowl",
+        "portionMultiplier": 1,
+        "grams": 604,
+        "calories": 416.8,
+        "proteinG": 20,
+        "carbsG": 41.9,
+        "fatG": 17.8,
+        "source": "hpb_sg_foodid"
+      }
+    ],
+    "groundTruth": {
+      "calories": 416.8,
+      "proteinG": 20,
+      "carbsG": 41.9,
+      "fatG": 17.8,
+      "source": "hpb_sg_foodid",
+      "sources": [
+        "hpb_sg_foodid"
+      ],
+      "foodIds": [
+        "hpb_F05060073"
+      ],
+      "fiberG": 5.5,
+      "sodiumMg": 3086.4,
+      "sugarG": 0.6
+    }
+  },
+  {
+    "id": "case_04",
+    "name": "Bak chor mee (dry)",
+    "mealType": "lunch",
+    "description": "Dry bak chor mee with mee pok, minced pork, sliced pork, fishball, liver, mushroom, chilli, vinegar and ikan bilis.",
+    "components": [
+      {
+        "foodId": "hpb_F05060002",
+        "name": "Bak chor mee (dry)",
+        "query": "bak chor mee",
+        "portionLabel": "1 bowl",
+        "portionMultiplier": 1,
+        "grams": 430,
+        "calories": 537.5,
+        "proteinG": 21.7,
+        "carbsG": 73,
+        "fatG": 15.5,
+        "source": "hpb_sg_foodid"
+      }
+    ],
+    "groundTruth": {
+      "calories": 537.5,
+      "proteinG": 21.7,
+      "carbsG": 73,
+      "fatG": 15.5,
+      "source": "hpb_sg_foodid",
+      "sources": [
+        "hpb_sg_foodid"
+      ],
+      "foodIds": [
+        "hpb_F05060002"
+      ],
+      "fiberG": 10.9,
+      "sodiumMg": 1621.1,
+      "sugarG": 4.3
+    }
+  },
+  {
+    "id": "case_05",
+    "name": "Char kway teow",
+    "mealType": "dinner",
+    "description": "Plate of char kway teow fried with flat rice noodles, cockles, prawns, Chinese sausage, egg, bean sprouts and chives.",
+    "components": [
+      {
+        "foodId": "hpb_F05060020",
+        "name": "Char kway teow",
+        "query": "char kway teow",
+        "portionLabel": "1 plate",
+        "portionMultiplier": 1,
+        "grams": 480,
+        "calories": 974.4,
+        "proteinG": 25.7,
+        "carbsG": 119.5,
+        "fatG": 42.7,
+        "source": "hpb_sg_foodid"
+      }
+    ],
+    "groundTruth": {
+      "calories": 974.4,
+      "proteinG": 25.7,
+      "carbsG": 119.5,
+      "fatG": 42.7,
+      "source": "hpb_sg_foodid",
+      "sources": [
+        "hpb_sg_foodid"
+      ],
+      "foodIds": [
+        "hpb_F05060020"
+      ],
+      "fiberG": 5.5,
+      "sodiumMg": 2107.2,
+      "sugarG": 11.3
+    }
+  },
+  {
+    "id": "case_06",
+    "name": "Roti prata with curry",
+    "mealType": "breakfast",
+    "description": "Two pieces of plain roti prata served with a bowl of fish or mutton curry for dipping.",
+    "components": [
+      {
+        "foodId": "hpb_F05020082",
+        "name": "Plain prata (2 pc, with curry)",
+        "query": "roti prata",
+        "portionLabel": "1 set",
+        "portionMultiplier": 1,
+        "grams": 535,
+        "calories": 989.7,
+        "proteinG": 25.1,
+        "carbsG": 117.7,
+        "fatG": 43.4,
+        "source": "hpb_sg_foodid"
+      }
+    ],
+    "groundTruth": {
+      "calories": 989.7,
+      "proteinG": 25.1,
+      "carbsG": 117.7,
+      "fatG": 43.4,
+      "source": "hpb_sg_foodid",
+      "sources": [
+        "hpb_sg_foodid"
+      ],
+      "foodIds": [
+        "hpb_F05020082"
+      ],
+      "fiberG": 13.3,
+      "sodiumMg": 3498.9,
+      "sugarG": 7.5
+    }
+  },
+  {
+    "id": "case_07",
+    "name": "Yong tau foo (clear soup)",
+    "mealType": "lunch",
+    "description": "Bowl of yong tau foo in clear soup with seven mixed stuffed fish paste, tofu and vegetable pieces.",
+    "components": [
+      {
+        "foodId": "hpb_F08010063",
+        "name": "Yong tau foo (clear soup, 7 pieces, mixed)",
+        "query": "yong tau foo",
+        "portionLabel": "1 bowl",
+        "portionMultiplier": 1,
+        "grams": 771,
+        "calories": 578.3,
+        "proteinG": 22.7,
+        "carbsG": 34.2,
+        "fatG": 37.5,
+        "source": "hpb_sg_foodid"
+      }
+    ],
+    "groundTruth": {
+      "calories": 578.3,
+      "proteinG": 22.7,
+      "carbsG": 34.2,
+      "fatG": 37.5,
+      "source": "hpb_sg_foodid",
+      "sources": [
+        "hpb_sg_foodid"
+      ],
+      "foodIds": [
+        "hpb_F08010063"
+      ],
+      "fiberG": 7.2,
+      "sodiumMg": 2767.9,
+      "sugarG": 8.3
+    }
+  },
+  {
+    "id": "case_08",
+    "name": "Bak kut teh (soup)",
+    "mealType": "dinner",
+    "description": "Bowl of peppery Teochew bak kut teh pork rib soup with garlic, mushrooms and herbal broth.",
+    "components": [
+      {
+        "foodId": "hpb_F06100003",
+        "name": "Bak kut teh (soup)",
+        "query": "bak kut teh",
+        "portionLabel": "1 bowl",
+        "portionMultiplier": 1,
+        "grams": 482,
+        "calories": 216.9,
+        "proteinG": 19.6,
+        "carbsG": 0,
+        "fatG": 15.2,
+        "source": "hpb_sg_foodid"
+      }
+    ],
+    "groundTruth": {
+      "calories": 216.9,
+      "proteinG": 19.6,
+      "carbsG": 0,
+      "fatG": 15.2,
+      "source": "hpb_sg_foodid",
+      "sources": [
+        "hpb_sg_foodid"
+      ],
+      "foodIds": [
+        "hpb_F06100003"
+      ],
+      "sodiumMg": 1788.2
+    }
+  },
+  {
+    "id": "case_09",
+    "name": "Cai fan (economic rice)",
+    "mealType": "lunch",
+    "description": "Plate of economic rice (cai fan) with one vegetable and two meat dishes chosen from the mixed rice stall.",
+    "components": [
+      {
+        "foodId": "hpb_F05100035",
+        "name": "Economic rice (1 vegetable, 2 meats)",
+        "query": "cai fan",
+        "portionLabel": "1 plate",
+        "portionMultiplier": 1,
+        "grams": 716,
+        "calories": 930.8,
+        "proteinG": 58.6,
+        "carbsG": 74,
+        "fatG": 41.2,
+        "source": "hpb_sg_foodid"
+      }
+    ],
+    "groundTruth": {
+      "calories": 930.8,
+      "proteinG": 58.6,
+      "carbsG": 74,
+      "fatG": 41.2,
+      "source": "hpb_sg_foodid",
+      "sources": [
+        "hpb_sg_foodid"
+      ],
+      "foodIds": [
+        "hpb_F05100035"
+      ],
+      "fiberG": 10.2,
+      "sodiumMg": 2233.9,
+      "sugarG": 8.1
+    }
+  },
+  {
+    "id": "case_10",
+    "name": "Kopi (hot, with condensed milk)",
+    "mealType": "breakfast",
+    "description": "Regular cup of hot Nanyang kopi brewed with condensed milk and sugar.",
+    "components": [
+      {
+        "foodId": "hpb_D09010035",
+        "name": "Kopi",
+        "query": "kopi",
+        "portionLabel": "1 regular cup",
+        "portionMultiplier": 1,
+        "grams": 250,
+        "calories": 192.5,
+        "proteinG": 1.6,
+        "carbsG": 34.3,
+        "fatG": 5.5,
+        "source": "hpb_sg_foodid"
+      }
+    ],
+    "groundTruth": {
+      "calories": 192.5,
+      "proteinG": 1.6,
+      "carbsG": 34.3,
+      "fatG": 5.5,
+      "source": "hpb_sg_foodid",
+      "sources": [
+        "hpb_sg_foodid"
+      ],
+      "foodIds": [
+        "hpb_D09010035"
+      ],
+      "sugarG": 19.1
+    }
+  },
+  {
+    "id": "case_11",
+    "name": "Kopi O kosong",
+    "mealType": "breakfast",
+    "description": "Regular cup of hot black kopi with no condensed milk and no sugar.",
+    "components": [
+      {
+        "foodId": "hpb_D09010040",
+        "name": "Kopi O kosong",
+        "query": "kopi o kosong",
+        "portionLabel": "1 regular cup",
+        "portionMultiplier": 1,
+        "grams": 250,
+        "calories": 32.5,
+        "proteinG": 0.7,
+        "carbsG": 7.3,
+        "fatG": 0,
+        "source": "hpb_sg_foodid"
+      }
+    ],
+    "groundTruth": {
+      "calories": 32.5,
+      "proteinG": 0.7,
+      "carbsG": 7.3,
+      "fatG": 0,
+      "source": "hpb_sg_foodid",
+      "sources": [
+        "hpb_sg_foodid"
+      ],
+      "foodIds": [
+        "hpb_D09010040"
+      ],
+      "sugarG": 0
+    }
+  },
+  {
+    "id": "case_12",
+    "name": "Teh C siu dai",
+    "mealType": "snack",
+    "description": "Regular cup of hot teh C (tea with evaporated milk) ordered siu dai, with less sugar.",
+    "components": [
+      {
+        "foodId": "hpb_D09020069",
+        "name": "Teh C siu dai",
+        "query": "teh c siu dai",
+        "portionLabel": "1 regular cup",
+        "portionMultiplier": 1,
+        "grams": 250,
+        "calories": 62.5,
+        "proteinG": 1.5,
+        "carbsG": 9.5,
+        "fatG": 2.2,
+        "source": "hpb_sg_foodid"
+      }
+    ],
+    "groundTruth": {
+      "calories": 62.5,
+      "proteinG": 1.5,
+      "carbsG": 9.5,
+      "fatG": 2.2,
+      "source": "hpb_sg_foodid",
+      "sources": [
+        "hpb_sg_foodid"
+      ],
+      "foodIds": [
+        "hpb_D09020069"
+      ],
+      "sugarG": 8.1
+    }
+  },
+  {
+    "id": "case_13",
+    "name": "Bubble tea (LiHO milk tea 50% sugar)",
+    "mealType": "snack",
+    "description": "Medium cup of LiHO classic milk tea ordered at 50% sugar with less ice.",
+    "components": [
+      {
+        "foodId": "chain_liho_classic_milk_tea_50",
+        "name": "LiHO Classic Milk Tea (50% Sugar)",
+        "query": "liho classic milk tea 50% sugar",
+        "portionLabel": "1 medium cup",
+        "portionMultiplier": 1,
+        "grams": 480,
+        "calories": 232,
+        "proteinG": 6.5,
+        "carbsG": 28,
+        "fatG": 10,
+        "source": "sg_chain",
+        "chainName": "LiHO"
+      }
+    ],
+    "groundTruth": {
+      "calories": 232,
+      "proteinG": 6.5,
+      "carbsG": 28,
+      "fatG": 10,
+      "source": "sg_chain",
+      "sources": [
+        "sg_chain"
+      ],
+      "foodIds": [
+        "chain_liho_classic_milk_tea_50"
+      ],
+      "sugarG": 20
+    }
+  },
+  {
+    "id": "case_14",
+    "name": "McDonald's McSpicy meal",
+    "mealType": "lunch",
+    "description": "McDonald's Singapore McSpicy burger with a medium French fries and a medium Coca-Cola Zero Sugar.",
+    "components": [
+      {
+        "foodId": "chain_mcd_mcspicy",
+        "name": "McSpicy",
+        "query": "mcspicy",
+        "portionLabel": "1 burger",
+        "portionMultiplier": 1,
+        "grams": 224,
+        "calories": 541,
+        "proteinG": 23,
+        "carbsG": 50,
+        "fatG": 28,
+        "source": "sg_chain",
+        "chainName": "McDonald's"
+      },
+      {
+        "foodId": "chain_mcd_fries_m",
+        "name": "French Fries (Medium)",
+        "query": "medium fries",
+        "portionLabel": "1 medium pack",
+        "portionMultiplier": 1,
+        "grams": 114,
+        "calories": 384,
+        "proteinG": 5,
+        "carbsG": 46,
+        "fatG": 20,
+        "source": "sg_chain",
+        "chainName": "McDonald's"
+      },
+      {
+        "foodId": "chain_mcd_coke_zero_m",
+        "name": "Coca-Cola Zero Sugar (Medium)",
+        "query": "coke zero",
+        "portionLabel": "1 medium cup",
+        "portionMultiplier": 1,
+        "grams": 450,
+        "calories": 0,
+        "proteinG": 0,
+        "carbsG": 0,
+        "fatG": 0,
+        "source": "sg_chain",
+        "chainName": "McDonald's"
+      }
+    ],
+    "groundTruth": {
+      "calories": 925,
+      "proteinG": 28,
+      "carbsG": 96,
+      "fatG": 48,
+      "source": "sg_chain",
+      "sources": [
+        "sg_chain"
+      ],
+      "foodIds": [
+        "chain_mcd_mcspicy",
+        "chain_mcd_fries_m",
+        "chain_mcd_coke_zero_m"
+      ],
+      "fiberG": 9,
+      "sodiumMg": 1545
+    }
+  },
+  {
+    "id": "case_15",
+    "name": "McDonald's Big Mac",
+    "mealType": "dinner",
+    "description": "McDonald's Singapore Big Mac with two beef patties, cheese, lettuce, pickles, onions and Big Mac sauce.",
+    "components": [
+      {
+        "foodId": "chain_mcd_big_mac",
+        "name": "Big Mac",
+        "query": "big mac",
+        "portionLabel": "1 burger",
+        "portionMultiplier": 1,
+        "grams": 214,
+        "calories": 558,
+        "proteinG": 28,
+        "carbsG": 48,
+        "fatG": 28,
+        "source": "sg_chain",
+        "chainName": "McDonald's"
+      }
+    ],
+    "groundTruth": {
+      "calories": 558,
+      "proteinG": 28,
+      "carbsG": 48,
+      "fatG": 28,
+      "source": "sg_chain",
+      "sources": [
+        "sg_chain"
+      ],
+      "foodIds": [
+        "chain_mcd_big_mac"
+      ],
+      "fiberG": 4,
+      "sodiumMg": 1321
+    }
+  },
+  {
+    "id": "case_16",
+    "name": "KFC 2pc Original Recipe chicken with sides",
+    "mealType": "dinner",
+    "description": "KFC Singapore two pieces of Original Recipe chicken (drumstick and thigh) with regular Whipped Potato and regular Coleslaw.",
+    "components": [
+      {
+        "foodId": "chain_kfc_or_drumstick",
+        "name": "KFC Original Recipe Chicken Drumstick (1 pc)",
+        "query": "kfc original recipe drumstick",
+        "portionLabel": "1 piece",
+        "portionMultiplier": 1,
+        "grams": 67,
+        "calories": 168,
+        "proteinG": 14.1,
+        "carbsG": 6,
+        "fatG": 9.8,
+        "source": "sg_chain",
+        "chainName": "KFC"
+      },
+      {
+        "foodId": "chain_kfc_or_thigh",
+        "name": "KFC Original Recipe Chicken Thigh (1 pc)",
+        "query": "kfc original recipe thigh",
+        "portionLabel": "1 piece",
+        "portionMultiplier": 1,
+        "grams": 123,
+        "calories": 309,
+        "proteinG": 25.8,
+        "carbsG": 11.1,
+        "fatG": 18.1,
+        "source": "sg_chain",
+        "chainName": "KFC"
+      },
+      {
+        "foodId": "chain_kfc_whipped_potato_reg",
+        "name": "KFC Whipped Potato (Regular)",
+        "query": "kfc whipped potato regular",
+        "portionLabel": "1 regular",
+        "portionMultiplier": 1,
+        "grams": 95,
+        "calories": 51,
+        "proteinG": 2,
+        "carbsG": 10,
+        "fatG": 0.3,
+        "source": "sg_chain",
+        "chainName": "KFC"
+      },
+      {
+        "foodId": "chain_kfc_coleslaw_reg",
+        "name": "KFC Coleslaw (Regular)",
+        "query": "kfc coleslaw regular",
+        "portionLabel": "1 regular",
+        "portionMultiplier": 1,
+        "grams": 80,
+        "calories": 98,
+        "proteinG": 1,
+        "carbsG": 8,
+        "fatG": 7,
+        "source": "sg_chain",
+        "chainName": "KFC"
+      }
+    ],
+    "groundTruth": {
+      "calories": 626,
+      "proteinG": 42.9,
+      "carbsG": 35.1,
+      "fatG": 35.2,
+      "source": "sg_chain",
+      "sources": [
+        "sg_chain"
+      ],
+      "foodIds": [
+        "chain_kfc_or_drumstick",
+        "chain_kfc_or_thigh",
+        "chain_kfc_whipped_potato_reg",
+        "chain_kfc_coleslaw_reg"
+      ]
+    }
+  },
+  {
+    "id": "case_17",
+    "name": "Subway 6-inch Roasted Chicken",
+    "mealType": "lunch",
+    "description": "Subway Singapore 6-inch Roasted Chicken Breast sub on wheat bread with lettuce, tomato, cucumber, onion, green pepper and cheese.",
+    "components": [
+      {
+        "foodId": "chain_subway_roasted_chicken_6in",
+        "name": "Subway Roasted Chicken Breast (6-inch)",
+        "query": "subway roasted chicken 6-inch",
+        "portionLabel": "1 6-inch sub",
+        "portionMultiplier": 1,
+        "grams": 246,
+        "calories": 330,
+        "proteinG": 28,
+        "carbsG": 38.8,
+        "fatG": 6.9,
+        "source": "sg_chain",
+        "chainName": "Subway"
+      }
+    ],
+    "groundTruth": {
+      "calories": 330,
+      "proteinG": 28,
+      "carbsG": 38.8,
+      "fatG": 6.9,
+      "source": "sg_chain",
+      "sources": [
+        "sg_chain"
+      ],
+      "foodIds": [
+        "chain_subway_roasted_chicken_6in"
+      ],
+      "fiberG": 3,
+      "sodiumMg": 844
+    }
+  },
+  {
+    "id": "case_18",
+    "name": "Ya Kun Kaya Butter Toast Set",
+    "mealType": "breakfast",
+    "description": "Ya Kun Kaya Toast breakfast set with two slices of kaya butter toast, two soft-boiled eggs and a hot kopi.",
+    "components": [
+      {
+        "foodId": "chain_yakun_kaya_butter_toast_set",
+        "name": "Ya Kun Kaya Butter Toast Set",
+        "query": "ya kun kaya butter toast set",
+        "portionLabel": "1 set",
+        "portionMultiplier": 1,
+        "grams": 432,
+        "calories": 607.7,
+        "proteinG": 21.2,
+        "carbsG": 61.9,
+        "fatG": 31.3,
+        "source": "sg_chain",
+        "chainName": "Ya Kun Kaya Toast"
+      }
+    ],
+    "groundTruth": {
+      "calories": 607.7,
+      "proteinG": 21.2,
+      "carbsG": 61.9,
+      "fatG": 31.3,
+      "source": "sg_chain",
+      "sources": [
+        "sg_chain"
+      ],
+      "foodIds": [
+        "chain_yakun_kaya_butter_toast_set"
+      ],
+      "fiberG": 1.5,
+      "sodiumMg": 490,
+      "sugarG": 31
+    }
+  }
+]

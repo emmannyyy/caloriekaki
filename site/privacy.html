@@ -1,0 +1,651 @@
+<!doctype html>
+<html lang="en-SG">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Privacy Policy — CalorieKaki</title>
+  <meta name="description" content="Plain-English privacy policy for CalorieKaki: local-first SQLite storage, Keychain BYOK API keys, optional Supabase cloud sync / MCP, and 1-tap export &amp; deletion." />
+  <meta name="theme-color" content="#E85D2A" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23161311'/%3E%3Cpath d='M16 32h32c0 10.5-7.2 18-16 18s-16-7.5-16-18Z' fill='%23E85D2A'/%3E%3Cpath d='M24 24c0-4 3-6 3-10M32 23c0-4 3-6 3-10M40 24c0-3 2-5 2-8' stroke='%23FAF5EE' stroke-width='3' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='46' cy='18' r='5' fill='%2315803D'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #FAF5EE;
+      --bg-warm: #F3ECE2;
+      --surface: #FFFFFF;
+      --charcoal: #161311;
+      --ink: #1C1815;
+      --ink-muted: #5A4F46;
+      --ink-soft: #73665B;
+      --line: #E5DACB;
+      --terracotta: #E85D2A;
+      --terracotta-ink: #BD4114;
+      --terracotta-soft: #FDECE5;
+      --pandan: #15803D;
+      --pandan-soft: #E8F5EC;
+      --pandan-border: #BCE0C8;
+      --radius-md: 16px;
+      --radius-lg: 22px;
+      --shadow-card: 0 10px 28px -12px rgba(22, 19, 17, 0.08), 0 2px 6px rgba(22, 19, 17, 0.03);
+      --max-w: 1160px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      overflow-x: clip;
+      -webkit-text-size-adjust: 100%;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      max-width: 100%;
+      overflow-x: clip;
+      background-color: var(--bg);
+      background-image: radial-gradient(800px 380px at 82% -60px, rgba(21, 128, 61, 0.08), transparent 65%);
+      color: var(--ink);
+      font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 16px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    h1, h2, h3 {
+      margin: 0;
+      font-family: 'Bricolage Grotesque', system-ui, sans-serif;
+      letter-spacing: -0.025em;
+      line-height: 1.15;
+      color: var(--charcoal);
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    code, .mono {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.9em;
+    }
+
+    p code, li code, td code {
+      background: var(--bg-warm);
+      border: 1px solid var(--line);
+      padding: 1px 6px;
+      border-radius: 6px;
+      color: var(--charcoal);
+    }
+
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 12px;
+      z-index: 100;
+      background: var(--charcoal);
+      color: #FFFFFF;
+      padding: 10px 16px;
+      border-radius: 999px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .skip-link:focus {
+      left: 12px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: var(--max-w);
+      margin-inline: auto;
+      padding-inline: 24px;
+    }
+
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(250, 245, 238, 0.88);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid rgba(229, 218, 203, 0.85);
+    }
+
+    .nav-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      height: 68px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-family: 'Bricolage Grotesque', system-ui, sans-serif;
+      font-weight: 700;
+      font-size: 19px;
+      letter-spacing: -0.03em;
+      color: var(--charcoal);
+      flex-shrink: 0;
+    }
+
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      display: block;
+      flex-shrink: 0;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--ink-muted);
+    }
+
+    .nav-links a {
+      white-space: nowrap;
+    }
+
+    .nav-links a:hover,
+    .nav-links a:focus-visible {
+      color: var(--charcoal);
+    }
+
+    .doc-wrap {
+      max-width: 820px;
+      margin-inline: auto;
+      padding: 56px 24px 80px;
+    }
+
+    .doc-kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: var(--pandan-soft);
+      border: 1px solid var(--pandan-border);
+      color: var(--pandan);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 18px;
+    }
+
+    .doc-header h1 {
+      font-size: clamp(2.2rem, 4.6vw, 3.2rem);
+      font-weight: 800;
+      letter-spacing: -0.035em;
+      margin-bottom: 14px;
+    }
+
+    .doc-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 20px;
+      font-size: 13.5px;
+      color: var(--ink-muted);
+      margin-bottom: 24px;
+    }
+
+    .doc-intro {
+      font-size: 1.08rem;
+      color: var(--ink-muted);
+      line-height: 1.65;
+      margin-bottom: 32px;
+    }
+
+    /* At a Glance grid */
+    .glance-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      margin-bottom: 44px;
+    }
+
+    .glance-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      padding: 20px;
+      box-shadow: var(--shadow-card);
+      min-width: 0;
+    }
+
+    .glance-card strong {
+      display: block;
+      font-family: 'Bricolage Grotesque', system-ui, sans-serif;
+      font-size: 1.05rem;
+      color: var(--charcoal);
+      margin-bottom: 6px;
+    }
+
+    .glance-card p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--ink-muted);
+      line-height: 1.55;
+    }
+
+    /* Policy Body */
+    .policy-body {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-lg);
+      padding: 36px 40px;
+      box-shadow: var(--shadow-card);
+    }
+
+    .policy-section {
+      padding: 28px 0;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .policy-section:first-child {
+      padding-top: 0;
+    }
+
+    .policy-section:last-child {
+      padding-bottom: 0;
+      border-bottom: 0;
+    }
+
+    .policy-section h2 {
+      font-size: 1.4rem;
+      font-weight: 700;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+
+    .sec-num {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.85rem;
+      color: var(--terracotta-ink);
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+
+    .policy-section p {
+      margin: 0 0 12px;
+      font-size: 15px;
+      color: var(--ink);
+    }
+
+    .policy-section p:last-child {
+      margin-bottom: 0;
+    }
+
+    .policy-section ul {
+      margin: 10px 0 12px;
+      padding-left: 20px;
+    }
+
+    .policy-section li {
+      margin-bottom: 8px;
+      font-size: 15px;
+      color: var(--ink);
+    }
+
+    .policy-section a {
+      color: var(--terracotta-ink);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      font-weight: 500;
+    }
+
+    .policy-section a:hover {
+      color: var(--charcoal);
+    }
+
+    .table-scroll {
+      overflow-x: auto;
+      max-width: 100%;
+      margin-top: 14px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 540px;
+      font-size: 13.5px;
+    }
+
+    thead th {
+      text-align: left;
+      padding: 11px 14px;
+      background: var(--bg-warm);
+      color: var(--charcoal);
+      font-weight: 600;
+      border-bottom: 1px solid var(--line);
+    }
+
+    tbody td {
+      padding: 11px 14px;
+      border-bottom: 1px solid rgba(229, 218, 203, 0.7);
+      vertical-align: top;
+      color: var(--ink);
+    }
+
+    tbody tr:last-child td {
+      border-bottom: 0;
+    }
+
+    .badge-never {
+      display: inline-flex;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--pandan-soft);
+      color: var(--pandan);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .callout-box {
+      margin-top: 14px;
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: var(--bg);
+      border-left: 3px solid var(--terracotta);
+      font-size: 14px;
+      color: var(--ink-muted);
+    }
+
+    .site-footer {
+      border-top: 1px solid var(--line);
+      padding: 32px 0 44px;
+      background: var(--bg-warm);
+    }
+
+    .footer-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+
+    .footer-links {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 18px 24px;
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--ink-muted);
+    }
+
+    .footer-links a:hover,
+    .footer-links a:focus-visible {
+      color: var(--charcoal);
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+
+    .footer-bottom {
+      margin-top: 20px;
+      padding-top: 16px;
+      border-top: 1px solid rgba(212, 197, 178, 0.7);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 12.5px;
+      color: var(--ink-soft);
+    }
+
+    @media (max-width: 640px) {
+      .container {
+        padding-inline: 16px;
+      }
+      .nav-inner {
+        height: 60px;
+      }
+      .brand {
+        font-size: 17px;
+      }
+      .brand-mark {
+        width: 30px;
+        height: 30px;
+      }
+      .doc-wrap {
+        padding: 36px 16px 60px;
+      }
+      .glance-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .policy-body {
+        padding: 22px 20px;
+      }
+      .policy-section h2 {
+        font-size: 1.22rem;
+      }
+      .nav-hide-mobile {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand" href="/" aria-label="Back to CalorieKaki home">
+        <svg class="brand-mark" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <rect width="64" height="64" rx="16" fill="#161311" />
+          <path d="M16 32h32c0 10.5-7.2 18-16 18s-16-7.5-16-18Z" fill="#E85D2A" />
+          <path d="M24 24c0-4 3-6 3-10M32 23c0-4 3-6 3-10M40 24c0-3 2-5 2-8" stroke="#FAF5EE" stroke-width="3" stroke-linecap="round" />
+          <circle cx="46" cy="18" r="5" fill="#15803D" />
+        </svg>
+        <span>CalorieKaki</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="/">&larr; Home</a>
+        <a href="https://emmanbuilds.com" class="nav-hide-mobile" rel="noopener noreferrer">emmanbuilds.com</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc-wrap">
+    <header class="doc-header">
+      <div class="doc-kicker">App Store Privacy Policy</div>
+      <h1>Privacy Policy</h1>
+      <div class="doc-meta">
+        <span><strong>Effective date:</strong> 21 December 2026</span>
+        <span><strong>App:</strong> CalorieKaki (<code class="mono">com.emmannyyy.caloriekaki</code>)</span>
+      </div>
+      <p class="doc-intro">
+        CalorieKaki is built to be local-first and honest. This policy explains what stays on your phone, where AI requests go when you snap a meal, how optional cloud sync and Hosted MCP work, and how to export or delete everything in one tap.
+      </p>
+    </header>
+
+    <section class="glance-grid" aria-label="Privacy at a glance">
+      <div class="glance-card">
+        <strong>Local-First Storage</strong>
+        <p>Your meals, nutrition goals, habits, streaks, and workout stubs are stored locally in on-device SQLite by default.</p>
+      </div>
+      <div class="glance-card">
+        <strong>Keychain BYOK Keys</strong>
+        <p>Your Gemini or DeepSeek API key lives in iOS Keychain / Android Keystore and calls Google or DeepSeek directly from your phone.</p>
+      </div>
+      <div class="glance-card">
+        <strong>Opt-In Cloud Sync &amp; MCP</strong>
+        <p>Supabase cloud sync and Hosted MCP are off by default. Turn them on only if you want cross-device backup or AI agent access.</p>
+      </div>
+      <div class="glance-card">
+        <strong>1-Tap Export &amp; Deletion</strong>
+        <p>Export a complete JSON or CSV copy of your diary anytime, and wipe local or synced records directly from Settings.</p>
+      </div>
+    </section>
+
+    <article class="policy-body">
+      <section class="policy-section">
+        <h2><span class="sec-num">01</span> What We Collect (and Don't Collect)</h2>
+        <p>
+          In the default local-only mode, <strong>CalorieKaki does not create an account and does not upload your meal diary, photos, habits, or health goals to our servers.</strong>
+        </p>
+        <ul>
+          <li><strong>No advertising SDKs</strong> and no cross-app tracking.</li>
+          <li><strong>No sale or brokerage</strong> of personal, dietary, or health-related data.</li>
+          <li><strong>No background location</strong> collection.</li>
+          <li><strong>On-device database:</strong> All meal logs (<code>MealLog</code>), goals (<code>DailyGoals</code>), habits (<code>Habit</code>, <code>HabitLog</code>), and workout stubs (<code>WorkoutLogStub</code>) are saved locally via <code>expo-sqlite</code>.</li>
+          <li><strong>Nutrition lookup catalog:</strong> Grounding against HPB SG FoodID and SG chain reference entries runs locally against the bundled food database.</li>
+        </ul>
+      </section>
+
+      <section class="policy-section">
+        <h2><span class="sec-num">02</span> BYOK API Keys &amp; AI Meal Scanning</h2>
+        <p>
+          When you scan a meal photo, label, or text description, CalorieKaki supports three modes so you stay in control of where data travels:
+        </p>
+        <ul>
+          <li>
+            <strong>Bring Your Own Key (<code>gemini_byok</code> / <code>deepseek_byok</code>):</strong> Your API key is stored encrypted inside your device's secure enclave/keychain using <code>expo-secure-store</code>. When you run a scan, your device sends the meal photo or text <strong>directly over HTTPS to Google (Gemini API) or DeepSeek API</strong> under your own API key. CalorieKaki never receives, proxies, logs, or stores your API key or BYOK prompts.
+          </li>
+          <li>
+            <strong>Optional Managed Pro Tier (<code>openrouter_paid</code>):</strong> If you choose the optional 10/day Pro tier instead of managing your own key, the meal image or text you submit for estimation is routed through our managed inference provider (OpenRouter) solely to return your nutrition breakdown. We do not use your meal photos to train our own models.
+          </li>
+          <li>
+            <strong>Local Offline Mode (<code>local_heuristic</code>):</strong> You can search the bundled SG food catalog, log meals manually, and track habits with zero network requests.
+          </li>
+        </ul>
+        <div class="callout-box">
+          Third-party AI providers handle API requests according to their own privacy terms: Google Gemini API and DeepSeek API (when using BYOK), or OpenRouter and the selected upstream model provider (when using the optional Pro tier).
+        </div>
+      </section>
+
+      <section class="policy-section">
+        <h2><span class="sec-num">03</span> Optional Supabase Cloud Sync &amp; Hosted MCP</h2>
+        <p>
+          Cloud sync and Hosted MCP are <strong>strictly optional and disabled unless you explicitly turn them on.</strong>
+        </p>
+        <ul>
+          <li><strong>Cloud Sync (Supabase):</strong> When enabled, your structured diary records (goals, meal logs, macro totals, habits, and habit logs) sync to a user-scoped database hosted on Supabase so you can back up or restore across devices.</li>
+          <li><strong>Hosted MCP Endpoint:</strong> When you enable Hosted MCP, you receive a personal scoped bearer token so AI agents you configure (such as Claude or Cursor) can read daily summaries, search SG food records, or log meals on your behalf. Anyone holding your token can access the synced scope, so treat it like a password — you can rotate or revoke it anytime.</li>
+          <li><strong>Photos:</strong> Daily meal photo collages stay on your device unless you explicitly share or save them.</li>
+        </ul>
+      </section>
+
+      <section class="policy-section">
+        <h2><span class="sec-num">04</span> Device Permissions</h2>
+        <p>CalorieKaki requests only the operating system permissions needed for features you actively use:</p>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Permission</th>
+                <th>Purpose</th>
+                <th>Sent to CalorieKaki servers?</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Camera</strong></td>
+                <td>Snap meals, nutrition labels, and barcodes for calorie estimates.</td>
+                <td><span class="badge-never">No · local / AI only</span></td>
+              </tr>
+              <tr>
+                <td><strong>Photo Library (Read)</strong></td>
+                <td>Analyze a meal photo you explicitly pick from your library.</td>
+                <td><span class="badge-never">No · local / AI only</span></td>
+              </tr>
+              <tr>
+                <td><strong>Photo Library (Add)</strong></td>
+                <td>Save your daily meal photo collage when you tap Save.</td>
+                <td><span class="badge-never">No · device only</span></td>
+              </tr>
+              <tr>
+                <td><strong>Notifications</strong></td>
+                <td>Local breakfast, lunch, and dinner reminders configured by you.</td>
+                <td><span class="badge-never">No · scheduled locally</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="policy-section">
+        <h2><span class="sec-num">05</span> 1-Tap Full Data Export &amp; Deletion</h2>
+        <p>You can take or erase your data at any time without emailing support:</p>
+        <ul>
+          <li><strong>Export:</strong> Use the 1-tap export tool in Settings to save a portable JSON file (<code>ExportBundle</code> schema <code>1.0.0</code>) or CSV spreadsheet containing your goals, meals, habits, habit logs, and workout stubs.</li>
+          <li><strong>Local Deletion:</strong> Tap Delete Local Data in Settings to permanently erase your on-device SQLite database and remove saved BYOK API keys from Keychain / Keystore — or simply uninstall the app.</li>
+          <li><strong>Cloud &amp; MCP Deletion:</strong> If you opted into Supabase cloud sync or Hosted MCP, you can revoke your MCP token and permanently delete your synced cloud records directly from Settings.</li>
+        </ul>
+      </section>
+
+      <section class="policy-section">
+        <h2><span class="sec-num">06</span> Medical &amp; Nutrition Disclaimer</h2>
+        <p>
+          Calorie and macronutrient estimates (including HPB SG FoodID and chain matches with &plusmn;5–10% typical variance) are provided for informational and habit-tracking purposes only. They are not medical advice and should not replace guidance from a qualified healthcare professional or registered dietitian.
+        </p>
+      </section>
+
+      <section class="policy-section">
+        <h2><span class="sec-num">07</span> Children's Privacy</h2>
+        <p>
+          CalorieKaki is not directed at children under 13, and we do not knowingly collect personal information from children under 13.
+        </p>
+      </section>
+
+      <section class="policy-section">
+        <h2><span class="sec-num">08</span> Changes &amp; Contact</h2>
+        <p>
+          If we materially update how CalorieKaki handles data (for example, adding a new optional sync or backup feature), we will update this page and its effective date above.
+        </p>
+        <p>
+          CalorieKaki is built by Emmanuel Er in Singapore. For privacy questions, feedback, or deletion help, reach out via <a href="https://emmanbuilds.com" rel="noopener noreferrer">emmanbuilds.com</a>.
+        </p>
+      </section>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-inner">
+        <a class="brand" href="/" aria-label="CalorieKaki home">
+          <svg class="brand-mark" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <rect width="64" height="64" rx="16" fill="#161311" />
+            <path d="M16 32h32c0 10.5-7.2 18-16 18s-16-7.5-16-18Z" fill="#E85D2A" />
+            <path d="M24 24c0-4 3-6 3-10M32 23c0-4 3-6 3-10M40 24c0-3 2-5 2-8" stroke="#FAF5EE" stroke-width="3" stroke-linecap="round" />
+            <circle cx="46" cy="18" r="5" fill="#15803D" />
+          </svg>
+          <span>CalorieKaki</span>
+        </a>
+
+        <nav class="footer-links" aria-label="Footer navigation">
+          <a href="/">Home</a>
+          <a href="/#features">Features</a>
+          <a href="/#mcp">Hosted MCP</a>
+          <a href="/privacy.html">Privacy Policy</a>
+          <a href="https://emmanbuilds.com" rel="noopener noreferrer">emmanbuilds.com</a>
+        </nav>
+      </div>
+
+      <div class="footer-bottom">
+        <span>&copy; 2026 CalorieKaki · Bundle ID <code class="mono">com.emmannyyy.caloriekaki</code></span>
+        <span>Built by Emmanuel Er · Singapore</span>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

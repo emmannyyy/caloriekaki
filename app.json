@@ -9,9 +9,11 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.emmannyyy.caloriekaki",
-      "supportsTablet": true,
+      "supportsTablet": false,
       "infoPlist": {
-        "NSCameraUsageDescription": "CalorieKaki uses your camera to snap meals, nutrition labels, and barcodes for instant Singapore calorie estimates.",
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSFaceIDUsageDescription": "CalorieKaki uses Face ID to lock your private on-device Physique Progress Vault.",
+        "NSCameraUsageDescription": "CalorieKaki uses your camera to snap meals, nutrition labels, barcodes, and private on-device physique check-ins.",
         "NSPhotoLibraryUsageDescription": "CalorieKaki reads meal photos you choose and saves your daily meal photo collage.",
         "NSPhotoLibraryAddUsageDescription": "CalorieKaki saves your daily meal photo collage to your photo library when you tap Save."
       }
@@ -44,7 +46,8 @@
         {
           "color": "#E85D2A"
         }
-      ]
+      ],
+      "expo-audio"
     ]
   }
 }

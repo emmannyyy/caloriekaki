@@ -3,12 +3,15 @@
   "version": "1.0.0",
   "main": "index.ts",
   "dependencies": {
+    "convex": "^1.52.0",
     "expo": "~58.1.4",
+    "expo-audio": "~58.0.12",
     "expo-camera": "~58.0.15",
     "expo-file-system": "~58.0.18",
     "expo-haptics": "~58.0.8",
     "expo-image-manipulator": "~58.0.16",
     "expo-image-picker": "~58.0.10",
+    "expo-local-authentication": "~58.0.3",
     "expo-notifications": "~58.1.12",
     "expo-secure-store": "~58.0.4",
     "expo-sharing": "~58.0.24",
@@ -29,12 +32,13 @@
   },
   "scripts": {
     "start": "expo start",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
     "web": "expo start --web",
     "test": "jest",
     "typecheck": "tsc --noEmit",
     "build:sg-db": "npx ts-node --transpile-only scripts/build_sg_food_db.ts"
   },
-  "private": true
+  "private": true,
+  "packageManager": "yarn@1.22.22+sha512.a6b2f7906b721bba3d67d4aff083df04dad64c399707841b7acf00f6b133b7ac24255f2652fa22ae3534329dc6180534e98d17432037ff6fd140556e2bb3137e"
 }

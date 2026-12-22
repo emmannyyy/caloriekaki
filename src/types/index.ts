@@ -57,7 +57,10 @@ export interface MealLog {
   dateKey: string; // YYYY-MM-DD (SGT)
   mealType: MealType;
   title: string;
+  /** Primary cover photo (kept for backwards compatibility). */
   photoUri?: string;
+  /** All photos attached to this meal (up to 4), with photoUri as the cover. */
+  photoUris?: string[];
   notes?: string;
   totalCalories: number;
   totalProteinG: number;
@@ -67,6 +70,8 @@ export interface MealLog {
   aiProvider: AiProviderMode;
   aiModel: string;
   items: MealItem[];
+  /** Optional meal expense in SGD (used by optional expense tracking). */
+  costSgd?: number;
   syncedAt?: string;
 }
 
@@ -131,7 +136,13 @@ export interface DailySummary {
 }
 
 export type StreamEvent =
-  | { type: 'status'; message: string }
+  | {
+      type: 'status';
+      message: string;
+      detectedItem?: string;
+      progressPct?: number;
+      imageUris?: string[];
+    }
   | { type: 'token'; text: string }
   | { type: 'tool_call'; name: string; args: Record<string, unknown> }
   | { type: 'tool_result'; name: string; summary: string }
@@ -163,3 +174,208 @@ export interface ExportBundle {
   habitLogs: HabitLog[];
   workouts: WorkoutLogStub[];
 }
+
+/* -------------------------------------------------------------------------- */
+/*  v2.0 Biometric Profile, Training & Hybrid Athlete, IPPT, Physique Vault   */
+/* -------------------------------------------------------------------------- */
+
+export type BiologicalSex = 'male' | 'female' | 'unspecified';
+
+export type MascotStyle = 'male' | 'female' | 'majestic';
+
+export type ActivityLevel =
+  | 'sedentary'
+  | 'light'
+  | 'moderate'
+  | 'very_active'
+  | 'athlete';
+
+export type FitnessGoalType =
+  | 'lose_fat'
+  | 'recomp'
+  | 'maintain'
+  | 'lean_bulk'
+  | 'race_performance';
+
+export type TrainingStyle = 'gym' | 'running' | 'hyrox' | 'bft' | 'revel' | 'ippt';
+
+export interface UserBiometrics {
+  sex: BiologicalSex;
+  age: number;
+  heightCm: number;
+  currentWeightKg: number;
+  targetWeightKg: number;
+  activityLevel: ActivityLevel;
+  goalType: FitnessGoalType;
+  weeklyRateKg: number; // e.g. -0.5 for cut, 0 for maintain, +0.25 for lean bulk
+  trainingStyles: TrainingStyle[];
+  sgPrefs: {
+    hawkerRegular: boolean;
+    highProtein: boolean;
+    kosongDrinks: boolean;
+  };
+  eatBackWorkouts: boolean;
+  bmrKcal: number;
+  tdeeKcal: number;
+  projectedWeeks?: number;
+  projectedDate?: string;
+  /** Chosen Kaki mascot style. */
+  mascotStyle?: MascotStyle;
+  /** Chosen Kaki mascot accessory id/label. */
+  mascotAccessory?: string;
+}
+
+export type EquipmentType =
+  | 'barbell'
+  | 'dumbbell'
+  | 'cable'
+  | 'machine'
+  | 'kettlebell'
+  | 'bodyweight'
+  | 'erg'
+  | 'sled'
+  | 'sandbag'
+  | 'cardio';
+
+export type ExerciseTrackingType =
+  | 'weight_reps'
+  | 'bodyweight_reps'
+  | 'distance_time'
+  | 'time_only'
+  | 'hyrox_station';
+
+export interface ExerciseDefinition {
+  id: string;
+  name: string;
+  category: TrainingStyle;
+  muscleGroup: string;
+  equipment: EquipmentType;
+  trackingType: ExerciseTrackingType;
+  metValue: number;
+  defaultTarget?: string;
+  cues?: string;
+}
+
+export interface WorkoutSet {
+  setNumber: number;
+  reps?: number;
+  weightKg?: number;
+  distanceM?: number;
+  durationSec?: number;
+  rpe?: number;
+  completed: boolean;
+  isPr?: boolean;
+}
+
+export interface WorkoutExerciseLog {
+  exerciseId: string;
+  name: string;
+  equipment: EquipmentType;
+  sets: WorkoutSet[];
+}
+
+export interface RunMetrics {
+  distanceKm: number;
+  durationSec: number;
+  paceSecPerKm: number;
+  runType: 'easy' | 'tempo' | 'intervals' | 'long' | '5k' | '10k' | 'half_marathon' | 'marathon';
+  avgHr?: number;
+  route?: string;
+}
+
+export interface HyroxSplit {
+  station: string;
+  target: string;
+  durationSec: number;
+  completed: boolean;
+}
+
+export interface BftSessionMetrics {
+  classType:
+    | 'Cardio U'
+    | 'Cardio Summit'
+    | 'Strength'
+    | 'Pump'
+    | 'Hyper'
+    | 'Shred'
+    | 'Power'
+    | 'Balanced'
+    | '8WL';
+  avgHrPct?: number;
+  medal?: 'Gold' | 'Silver' | 'Bronze';
+}
+
+export interface RevelSessionMetrics {
+  classType: 'Spin' | 'HIIT' | 'Rhythm Ride' | 'Strength & Sweat';
+  avgOutputW?: number;
+  avgCadenceRpm?: number;
+  rounds?: number;
+}
+
+export type IpptVocation = 'standard' | 'commando_diver_guards';
+export type IpptAward = 'Gold' | 'Silver' | 'Pass (Incentive)' | 'Pass' | 'Fail';
+
+export interface IpptResult {
+  age: number;
+  ageGroup: number; // 1..14
+  ageBracketLabel: string;
+  vocation: IpptVocation;
+  pushUps: number;
+  sitUps: number;
+  runTimeSec: number;
+  pushUpPts: number;
+  sitUpPts: number;
+  runPts: number;
+  totalPts: number;
+  award: IpptAward;
+  cashAwardSgd: number;
+  nextTierTip: string;
+}
+
+export interface WorkoutSession {
+  id: string;
+  loggedAt: string;
+  dateKey: string;
+  category: TrainingStyle;
+  title: string;
+  durationMin: number;
+  caloriesBurned: number;
+  totalVolumeKg?: number;
+  xpEarned: number;
+  notes?: string;
+  exercises: WorkoutExerciseLog[];
+  runMetrics?: RunMetrics;
+  hyroxDivision?: 'men_open' | 'men_pro' | 'women_open' | 'women_pro';
+  hyroxSplits?: HyroxSplit[];
+  bftMetrics?: BftSessionMetrics;
+  revelMetrics?: RevelSessionMetrics;
+  ipptResult?: IpptResult;
+}
+
+export type PhysiqueAngle = 'front' | 'side' | 'back';
+
+/** Strictly local-only encrypted-metadata vault record. NEVER uploaded or exported. */
+export interface PhysiqueEntry {
+  id: string;
+  takenAt: string;
+  dateKey: string;
+  monthKey: string; // YYYY-MM
+  angle: PhysiqueAngle;
+  localFilePath: string;
+  weightKg?: number;
+  waistCm?: number;
+  note?: string;
+}
+
+export interface StrictDaySummary {
+  dateKey: string;
+  mealsLogged: number;
+  workoutDone: boolean;
+  habitsRatio: number;
+  isStrictComplete: boolean;
+  strictStreakDays: number;
+  xpTotal: number;
+  rankTitle: string;
+  rankProgress: number; // 0..1
+}
+
