@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  Image,
   Pressable,
   StyleSheet,
   Text,
@@ -9,6 +8,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
+import { MealPhoto } from './MealPhoto';
 import type { MealLog, MealType } from '../types';
 import {
   colors,
@@ -165,15 +165,7 @@ export const MealCard = React.memo(function MealCard({
       ]}
     >
       <View style={styles.thumbContainer}>
-        {meal.photoUri ? (
-          <Image
-            source={{ uri: meal.photoUri }}
-            style={styles.thumbImage}
-            resizeMode="cover"
-          />
-        ) : (
-          <PlaceholderFoodIcon mealType={meal.mealType} />
-        )}
+        <MealPhoto uri={meal.photoUri} style={styles.thumbImage} fallback={<PlaceholderFoodIcon mealType={meal.mealType} />} />
         <View style={styles.thumbBorderOverlay} pointerEvents="none" />
       </View>
 

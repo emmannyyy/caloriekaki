@@ -112,3 +112,15 @@ Open Food Facts database contents are made available under the
 **Open Database License (ODbL)** — https://opendatacommons.org/licenses/odbl/1-0/ —
 with individual images/content under CC-BY-SA. Open Food Facts does not
 guarantee accuracy or completeness of product data.
+
+## Regional dish estimates
+
+`src/data/regionalDishes.json` is calculated by `scripts/build_regional_dishes.mjs` from typical ingredient
+weights written for CalorieKaki. Nutrition per 100 g of each ingredient comes from:
+
+- **USDA FoodData Central, FNDDS (survey foods), October 2024.** U.S. Department of Agriculture, Agricultural
+  Research Service. Public domain. https://fdc.nal.usda.gov
+- **HPB SG FoodID**, under the terms and attribution above.
+
+These are estimates, shown as such in the app. On dishes that HPB also publishes, the method was about 20% off on
+average (`scripts/food-data/method-check.txt`).

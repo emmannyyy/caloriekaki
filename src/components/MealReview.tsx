@@ -1,14 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { MealDraft, MealItem, MealType } from '../types';
 import { colors, mealTypeMeta, radii, spacing, tabularNums } from '../theme/tokens';
+import { commonShare, formatShare, shareOf } from '../services/sharing';
+import { MealPhoto } from './MealPhoto';
+import { ShareSheet } from './ShareSheet';
 import { CameraIcon, CheckIcon, MinusIcon, PlusIcon, SearchIcon, SendIcon, TrashIcon } from './AppIcons';
 
-const SHARES: Array<{ value: number; label: string }> = [
-  { value: 1, label: 'All of it' },
-  { value: 0.75, label: '¾' },
-  { value: 0.5, label: 'Half' },
-  { value: 1 / 3, label: '⅓' },
+const SHARES = [
+  { value: 1, label: 'All of it', spoken: 'all of it' },
+  { value: 0.5, label: 'Half', spoken: 'half' },
+  { value: 1 / 3, label: '⅓', spoken: 'a third' },
 ];
 const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 
@@ -38,9 +40,8 @@ export interface MealReviewProps {
   onAddPhoto?: () => void;
   onAddSearch?: () => void;
   onCorrect?: (words: string) => void;
-  /** Fraction of what is in the photo that this person ate. */
-  share?: number;
-  onShare?: (share: number) => void;
+  /** Sets how much of each dish this person ate, by item id. */
+  onShares?: (shares: Record<string, number>) => void;
   isTweak: (item: MealItem) => boolean;
   /** Explains how far to trust the estimate. */
   onInfo?: () => void;
@@ -79,7 +80,7 @@ function ItemRow({
     if (!editing) setText(String(Math.round(item.grams)));
   }, [editing, item.grams]);
 
-  const adjustable = item.calories >= 0 && !item.matchedFoodId?.startsWith('sg-mod-');
+  const adjustable = shareOf(item) > 0 && item.calories >= 0 && !item.matchedFoodId?.startsWith('sg-mod-');
   const weighed = item.grams > 0;
   const step = gramStep(item.grams);
   const nudge = (direction: 1 | -1) =>
@@ -107,7 +108,12 @@ function ItemRow({
 
       <View style={styles.itemBottom}>
         <Text style={styles.itemSub} numberOfLines={2}>
-          {item.portionLabel} · {Math.round(item.proteinG)}g protein
+          {item.whole
+            ? shareOf(item) === 0
+              ? 'Didn’t have any'
+              : `${formatShare(shareOf(item))} of ${item.whole.grams}g`
+            : item.portionLabel}{' '}
+          · {Math.round(item.proteinG)}g protein
         </Text>
         {adjustable ? (
         <View style={styles.stepper}>
@@ -159,9 +165,12 @@ function ItemRow({
 }
 
 export function MealReview(props: MealReviewProps) {
-  const { draft, photoUris, tweaks = [], share, onShare, onAddSearch, onTweak, onCorrect, onSwap } = props;
+  const { draft, photoUris, tweaks = [], onShares, onAddSearch, onTweak, onCorrect, onSwap } = props;
   const [words, setWords] = useState('');
   const foods = draft.items.filter((item) => !props.isTweak(item));
+  const [splitOpen, setSplitOpen] = useState(false);
+  const share = commonShare(foods);
+  const customShare = share === null || !SHARES.some((option) => Math.abs(option.value - share) < 0.005);
   const range = estimateRange(draft.totalCalories, draft.uncertaintyPct);
   const macros = [
     { label: 'Protein', grams: draft.totalProteinG, kcal: draft.totalProteinG * 4, color: colors.protein },
@@ -174,7 +183,7 @@ export function MealReview(props: MealReviewProps) {
       {photoUris.length > 0 ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.photos}>
           {photoUris.map((uri) => (
-            <Image key={uri} source={{ uri }} style={[styles.photo, photoUris.length === 1 && styles.photoSingle]} resizeMode="cover" />
+            <MealPhoto key={uri} uri={uri} style={[styles.photo, photoUris.length === 1 && styles.photoSingle]} />
           ))}
           {props.canAddPhoto ? (
             <Pressable onPress={props.onAddPhoto} style={({ pressed }) => [styles.addPhoto, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel="Add a photo of another dish or drink">
@@ -255,24 +264,44 @@ export function MealReview(props: MealReviewProps) {
         })}
       </View>
 
-      {photoUris.length > 0 && share !== undefined && onShare ? (
+      {onShares ? (
         <View style={styles.shareRow}>
           <Text style={styles.shareLabel}>You ate</Text>
           {SHARES.map((option) => {
-            const active = Math.abs(share - option.value) < 0.01;
+            const active = share !== null && Math.abs(share - option.value) < 0.005;
             return (
               <Pressable
                 key={option.label}
-                onPress={() => onShare(option.value)}
+                onPress={() => onShares(Object.fromEntries(draft.items.map((item) => [item.id, option.value])))}
                 style={({ pressed }) => [styles.tweak, active && styles.tweakActive, pressed && styles.pressed]}
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}
-                accessibilityLabel={`I ate ${option.label === '¾' ? 'three quarters' : option.label === '⅓' ? 'a third' : option.label.toLowerCase()}`}
+                accessibilityLabel={`I ate ${option.spoken}`}
               >
                 <Text style={[styles.tweakText, active && styles.tweakTextActive]}>{option.label}</Text>
               </Pressable>
             );
           })}
+          <Pressable
+            onPress={() => setSplitOpen(true)}
+            style={({ pressed }) => [styles.tweak, customShare && styles.tweakActive, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityState={{ selected: customShare }}
+            accessibilityLabel="Split with others"
+          >
+            <Text style={[styles.tweakText, customShare && styles.tweakTextActive]}>
+              {customShare ? `Split · ${share === null ? 'by dish' : formatShare(share)}` : 'Split…'}
+            </Text>
+          </Pressable>
+          <ShareSheet
+            visible={splitOpen}
+            items={foods}
+            onClose={() => setSplitOpen(false)}
+            onApply={(shares) => {
+              setSplitOpen(false);
+              onShares(shares);
+            }}
+          />
         </View>
       ) : null}
 

@@ -259,6 +259,14 @@ export const sourceBadgeMeta: Record<FoodSource, SourceBadgeMeta> = {
     borderColor: colors.borderStrong,
     dotColor: colors.inkMuted,
   },
+  recipe_estimate: {
+    label: 'Recipe estimate',
+    description: 'Calculated from typical ingredients',
+    bgColor: colors.surfaceSubtle,
+    textColor: colors.inkSecondary,
+    borderColor: colors.borderStrong,
+    dotColor: colors.inkMuted,
+  },
 };
 
 export interface MealTypeMeta {

@@ -14,6 +14,8 @@ Measured 22 Dec 2026 with `scripts/photo-eval/run.mjs`: the app's real analyzer,
 | True value inside the range shown | 25% | 68% |
 | Median scan time | 2.7 s | 2.3 s |
 
+Re-run after the 130 regional dishes were added: 26.0% on the same 60 meals (a regression check, no longer unseen).
+
 Paired difference: -7.5 points (95% bootstrap interval -14.6 to -1.1).
 
 "Before" is commit `14991ce` against the updated backend.

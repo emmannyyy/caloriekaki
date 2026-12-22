@@ -16,7 +16,7 @@ describe('SG food database size & integrity', () => {
     const stats = getSgFoodStats();
     expect(stats.hpbCount).toBeGreaterThan(2000);
     expect(stats.chainCount).toBeGreaterThanOrEqual(60);
-    expect(stats.totalItems).toBe(stats.hpbCount + stats.chainCount);
+    expect(stats.totalItems).toBe(stats.hpbCount + stats.chainCount + stats.regionalCount);
   });
 
   it('every chain item has source sg_chain and covers all required chains', () => {

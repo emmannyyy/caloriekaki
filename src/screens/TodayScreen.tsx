@@ -37,6 +37,7 @@ import {
   playLogSuccess,
   playTap,
 } from '../services/feedback';
+import { rescaleWhole, shareOf, withShare } from '../services/sharing';
 import { MealReview } from '../components/MealReview';
 import { describeDay, suggestWhatFits } from '../services/dayCoach';
 import { getSgtClock } from '../db/repository';
@@ -85,7 +86,7 @@ function rescaleItem(item: MealItem, nextMultiplier: number): MealItem {
   const prev = item.portionMultiplier > 0 ? item.portionMultiplier : 1;
   const factor = nextMultiplier / prev;
   return {
-    ...item,
+    ...rescaleWhole(item, factor),
     portionMultiplier: Math.round(nextMultiplier * 100) / 100,
     portionLabel: Math.abs(factor - 1) < 0.02 ? item.portionLabel : 'Adjusted portion',
     grams: Math.round(item.grams * factor),
@@ -699,7 +700,7 @@ export function TodayScreen({
           >
             <Text maxFontSizeMultiplier={1.4} style={styles.dateLabel}>{dateLabel}</Text>
             <Text maxFontSizeMultiplier={1.4} style={styles.dateSub}>
-              {formatCompactDate(selectedDateKey)}
+              {isToday || dateLabel === 'Yesterday' || dateLabel === 'Tomorrow' ? formatCompactDate(selectedDateKey) : ''}
               {!isToday ? ' · tap for today' : ''}
             </Text>
           </Pressable>
@@ -1455,6 +1456,17 @@ export function TodayScreen({
                 onScale={(itemId, factor) => {
                   playTap();
                   editItem(itemId, (item) => rescaleItem(item, (item.portionMultiplier || 1) * factor));
+                }}
+                onShares={(shares) => {
+                  playTap();
+                  setEditingMeal((prev) =>
+                    prev
+                      ? recomputeMealTotals({
+                          ...prev,
+                          items: prev.items.map((item) => withShare(item, shares[item.id] ?? shareOf(item))),
+                        })
+                      : null,
+                  );
                 }}
                 onRemove={(itemId) => {
                   playTap();
@@ -2259,6 +2271,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
     borderRadius: radii.md,
     paddingVertical: 14,
+    paddingHorizontal: spacing.xl,
+    alignSelf: 'stretch',
     ...shadows.button,
   },
   logFirstPrimaryBtnPressed: {

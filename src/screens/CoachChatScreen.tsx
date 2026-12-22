@@ -36,7 +36,6 @@ import { useApp, round1 } from '../context/AppContext';
 import {
   sendCoachMessage,
   type CoachLogMealInput,
-  type CoachMealChanges,
   type CoachLogWorkoutInput,
   type CoachMode,
   type SendCoachMessageParams,
@@ -1014,6 +1013,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
                   rawSource === 'hpb_sg_foodid' ||
                   rawSource === 'sg_chain' ||
                   rawSource === 'open_food_facts' ||
+                  rawSource === 'recipe_estimate' ||
                   rawSource === 'user_custom'
                     ? rawSource
                     : 'ai_estimate';

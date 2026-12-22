@@ -1108,7 +1108,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                         Hawker and restaurant food, counted
                       </Text>
                       <Text style={styles.valueSub}>
-                        2,782 Singapore favourites ready anytime
+                        2,900+ local and regional dishes
                       </Text>
                     </View>
                   </View>

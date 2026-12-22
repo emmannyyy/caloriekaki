@@ -34,6 +34,7 @@ import { MealReview } from '../components/MealReview';
 import { useApp, round1 } from '../context/AppContext';
 import { getSgtClock } from '../db/repository';
 import { lookupBarcode } from '../services/barcode';
+import { commonShare, rescaleWhole, shareOf, wholeOf, withShare } from '../services/sharing';
 import { DEFAULT_CONVEX_SITE_URL } from '../services/cloudSession';
 import { playTap } from '../services/feedback';
 import { lookupChainMenu, searchSgFoodDb } from '../services/foodSearch';
@@ -309,7 +310,9 @@ function sgFoodToDraftItem(food: SgFoodItem): MealItem {
       ? 5
       : food.source === 'hpb_sg_foodid'
         ? 6
-        : 10;
+        : food.source === 'recipe_estimate'
+          ? 30
+          : 10;
   const sourceLabel = food.chainName
     ? `${food.chainName} SG`
     : sourceBadgeMeta[food.source]?.label ?? 'SG Food';
@@ -364,7 +367,7 @@ function rescaleFromBase(base: MealItem, nextMult: number, nextGrams?: number): 
     nextGrams !== undefined && base.grams > 0 ? nextGrams / base.grams : nextMult / baseMult;
   const clampedMult = Math.max(0.05, Math.round(baseMult * factor * 100) / 100);
   return {
-    ...base,
+    ...rescaleWhole(base, factor),
     portionMultiplier: clampedMult,
     // The original label ("2 eggs") no longer describes a resized portion.
     portionLabel: Math.abs(factor - 1) < 0.02 ? base.portionLabel : 'Adjusted portion',
@@ -405,7 +408,6 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
   const [manualBarcode, setManualBarcode] = useState(false);
   const [addingPhoto, setAddingPhoto] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
-  const [share, setShare] = useState(1);
   const [needsTrial, setNeedsTrial] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
@@ -580,11 +582,14 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
         appendTo,
         trialAccepted = false,
         fallback,
+        share = 1,
       }: {
         appendTo?: MealDraft;
         trialAccepted?: boolean;
         /** Put back on screen if the scan fails, so a correction never loses a meal. */
         fallback?: MealDraft;
+        /** The split already chosen for this meal. */
+        share?: number;
       } = {},
     ) => {
       const runId = (runIdRef.current += 1);
@@ -592,7 +597,6 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       if (!appendTo) {
         lastAnalysisInputRef.current = input;
         setFinalDraft(null);
-        setShare(1);
         setCostInput('');
         itemBaseRef.current = {};
       }
@@ -635,10 +639,10 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                   ...appendTo,
                   items: [
                     ...appendTo.items,
-                    ...draft.items.map((item) => ({ ...item, id: `${item.id}_${runId}` })),
+                    ...draft.items.map((item) => withShare({ ...item, id: `${item.id}_${runId}` }, share)),
                   ],
                 }
-              : draft,
+              : { ...draft, items: draft.items.map((item) => withShare(item, share)) },
           ),
         );
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -681,7 +685,10 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
           ...lastAnalysisInputRef.current,
           imageUris: [...photoUris, ...uris].slice(0, MAX_SNAP_PHOTOS),
         };
-        void runAnalysis({ imageUris: uris }, { appendTo: finalDraft });
+        void runAnalysis(
+          { imageUris: uris },
+          { appendTo: finalDraft, share: commonShare(finalDraft.items.filter((item) => !isHawkerModifierItem(item))) ?? 1 },
+        );
       } else {
         setPhotoUris(uris);
         void runAnalysis({ imageUris: uris });
@@ -717,7 +724,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     // Send what is on screen so only the corrected part moves.
     const current = (finalDraft?.items ?? [])
       .filter((item) => !isHawkerModifierItem(item))
-      .map((item) => `${item.name} ${Math.round(item.grams)}g`)
+      .map((item) => `${item.name} ${Math.round(wholeOf(item).grams)}g`)
       .join('; ');
     void runAnalysis(
       {
@@ -727,15 +734,20 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
         ? `This is a correction to an earlier estimate: ${current}. Change only what the user mentions. Keep every other item with the same name and grams.`
         : undefined,
       },
-      { fallback: finalDraft ?? undefined },
+      {
+        fallback: finalDraft ?? undefined,
+        share: commonShare((finalDraft?.items ?? []).filter((item) => !isHawkerModifierItem(item))) ?? 1,
+      },
     );
   };
 
   const handleSwap = async (itemId: string, name: string) => {
     const current = finalDraft?.items.find((item) => item.id === itemId);
     if (!current) return;
-    const swapped = await swapIdentity(current, name, toolDeps);
-    if (!swapped) return;
+    const share = shareOf(current);
+    const whole = await swapIdentity(withShare(current, 1), name, toolDeps);
+    if (!whole) return;
+    const swapped = withShare(whole, share);
     void Haptics.selectionAsync().catch(() => {});
     delete itemBaseRef.current[itemId];
     setFinalDraft((prev) =>
@@ -749,33 +761,20 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     );
   };
 
-  const handleShare = (next: number) => {
+  const handleShares = (shares: Record<string, number>) => {
     void Haptics.selectionAsync().catch(() => {});
-    const factor = next / share;
-    setShare(next);
     itemBaseRef.current = {};
-    setFinalDraft((prev) =>
-      prev
-        ? recalcDraft({
-            ...prev,
-            items: prev.items.map((item) =>
-              isHawkerModifierItem(item)
-                ? {
-                    // Tweaks can be negative, which rescaleFromBase clamps away.
-                    ...item,
-                    calories: Math.round(item.calories * factor),
-                    proteinG: round1(item.proteinG * factor),
-                    carbsG: round1(item.carbsG * factor),
-                    fatG: round1(item.fatG * factor),
-                  }
-                : {
-                    ...rescaleFromBase(item, item.portionMultiplier * factor),
-                    portionMultiplier: item.portionMultiplier,
-                  },
-            ),
-          })
-        : null,
-    );
+    setFinalDraft((prev) => {
+      if (!prev) return null;
+      // Tweaks like "less rice" follow the overall split.
+      const overall = commonShare(
+        prev.items.filter((item) => item.id in shares).map((item) => withShare(item, shares[item.id])),
+      );
+      return recalcDraft({
+        ...prev,
+        items: prev.items.map((item) => withShare(item, shares[item.id] ?? overall ?? shareOf(item))),
+      });
+    });
   };
 
   const handleRemoveItem = (itemId: string) => {
@@ -864,7 +863,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
           totalCarbsG: newItem.carbsG,
           totalFatG: newItem.fatG,
           uncertaintyPct: newItem.uncertaintyPct,
-          reasoning: food.chainName ? `Published by ${food.chainName}.` : 'From the HPB Singapore food database.',
+          reasoning: food.source === 'recipe_estimate' ? 'No published figure exists, so this is worked out from typical ingredients.' : food.chainName ? `Published by ${food.chainName}.` : 'From the HPB Singapore food database.',
           aiProvider: 'local_heuristic',
           aiModel: 'sg-food-db',
         }),
@@ -1061,7 +1060,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
         uncertaintyPct: finalDraft.uncertaintyPct,
         aiProvider: finalDraft.aiProvider,
         aiModel: finalDraft.aiModel,
-        items: finalDraft.items,
+        items: finalDraft.items.filter((item) => shareOf(item) > 0),
         ...(parsedCost !== undefined ? { costSgd: parsedCost } : {}),
       };
       await saveMeal(meal);
@@ -1428,8 +1427,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                   }}
                   onCorrect={handleCorrect}
                   onInfo={() => setInfoOpen(true)}
-                  share={share}
-                  onShare={handleShare}
+                  onShares={handleShares}
                 />
 
                 {/* Optional Meal Cost (only when expense tracking is enabled) */}
@@ -1633,7 +1631,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                       <Text style={styles.fieldLabel}>
                         {searchQuery !== debouncedSearchQuery
                           ? `${searchResults.length} matches…`
-                          : `${searchResults.length} matches`}
+                          : `${searchResults.length} ${searchResults.length === 1 ? 'match' : 'matches'}`}
                       </Text>
                       <Pressable
                         onPress={() => {
@@ -1813,7 +1811,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                             </View>
                           </View>
                           <Text style={styles.resultMacros}>
-                            {[item.chainName, item.servingDesc, `${Math.round(item.proteinG)}g protein`]
+                            {[item.chainName, item.source === 'recipe_estimate' ? 'Estimate' : '', item.servingDesc, `${Math.round(item.proteinG)}g protein`]
                               .filter(Boolean)
                               .join(' · ')}
                           </Text>

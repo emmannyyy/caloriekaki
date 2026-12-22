@@ -207,7 +207,7 @@ export function CaptureView({
           accessibilityLabel="Search Singapore food"
         >
           <SearchIcon size={16} color="rgba(255,255,255,0.8)" />
-          <Text maxFontSizeMultiplier={1.3} style={styles.searchText}>Search 2,700+ Singapore foods</Text>
+          <Text maxFontSizeMultiplier={1.3} style={styles.searchText}>Search 2,900+ local and Asian foods</Text>
         </Pressable>
       </View>
     </View>

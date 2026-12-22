@@ -32,7 +32,7 @@ export function AccuracyInfo({ visible, onClose, onBarcode, onSearch }: Accuracy
     {
       title: 'Search for the dish',
       tag: 'Very good',
-      text: 'Uses published HPB and restaurant numbers. Your serving may still be bigger or smaller.',
+      text: 'Uses published HPB and restaurant numbers. Dishes marked “Estimate” are worked out from typical ingredients.',
       icon: <SearchIcon size={22} color={colors.protein} />,
       onPress: onSearch,
     },

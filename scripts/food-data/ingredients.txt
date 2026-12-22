@@ -1,0 +1,84 @@
+rice | hpb | Cooked white rice
+noodle | hpb | Cooked egg noodles
+ricenoodle | usda | Rice noodles, cooked
+glassnoodle | usda | Vermicelli, made from soybeans
+stickyrice | hpb | Cooked white glutinous rice
+oil | usda | Vegetable oil, NFS
+sugar | usda | Sugar, white, granulated or lump
+palmsugar | hpb | Brown sugar
+soy | usda | Soy sauce
+fishsauce | usda | Fish sauce
+oyster | usda | Oyster sauce
+broth | usda | Soup, broth
+peanut | usda | Peanuts, roasted, unsalted
+satay | hpb | Satay sauce
+sesameoil | usda | Sesame oil
+prawn | usda | Shrimp, steamed or boiled
+fish | usda | Fish, NS as to type, steamed
+fishfried | usda | Fish, NS as to type, fried
+squid | hpb | Squid, raw
+clam | usda | Clams, steamed or boiled
+crab | usda | Crab, canned
+fishcake | hpb | Fishcake
+minced | usda | Pork, ground
+pork | usda | Pork, roast
+porkbelly | hpb | Braised pork belly
+crackling | usda | Pork, belly
+sausage | hpb | Taiwanese sausage
+chicken | hpb | Braised chicken breast, without skin
+chickenthigh | hpb | Braised chicken thigh, with skin
+chickenlean | hpb | Braised chicken thigh, without skin
+friedchicken | usda | Chicken, NS as to part, fried, coated, skin / coating eaten
+beef | usda | Beef, stew meat
+brisket | usda | Beef, brisket
+goat | usda | Goat
+liver | usda | Liver, chicken
+tripe | usda | Tripe
+duck | usda | Duck, roasted, skin not eaten
+tofu | hpb | Plain tofu
+taukwa | hpb | Fried tau kwa
+taupok | hpb | Braised taupok
+tempeh | hpb | Fried tempeh
+egg | usda | Egg, whole, boiled or poached
+friedegg | usda | Egg, whole, fried with oil
+saltedyolk | hpb | Salted egg yolk
+sprouts | hpb | Boiled mung beansprouts
+cabbage | hpb | Boiled cabbage
+greens | hpb | Boiled spinach
+cucumber | usda | Cucumber, raw
+lettuce | usda | Lettuce, raw
+tomato | usda | Tomatoes, raw
+onion | usda | Onions, cooked, no added fat
+longbean | hpb | Long bean, raw
+eggplant | usda | Eggplant, cooked, no added fat
+sweetpotato | usda | Sweet potato, boiled, no added fat
+yam | usda | Taro, cooked
+papaya | hpb | Papaya
+mango | usda | Mango, raw
+pineapple | usda | Pineapple, raw
+banana | usda | Banana, raw
+avocado | usda | Avocado, raw
+jackfruit | hpb | Jackfruit
+durian | hpb | Durian
+coconutmilk | hpb | Coconut milk, thick
+coconut | usda | Coconut, fresh
+bread | usda | Bread, French or Vienna
+skin | hpb | Popiah skin
+naan | usda | Bread, naan
+riceflour | hpb | Rice flour
+stickyflour | hpb | Glutinous rice flour
+starch | hpb | Tapioca flour
+mungbean | hpb | Boiled mung bean
+redbean | hpb | Boiled red bean
+condensed | usda | Milk, condensed, sweetened
+evaporated | usda | Milk, evaporated, whole
+milk | usda | Milk, whole
+butter | hpb | Butter, salted
+mayo | hpb | Mayonnaise, regular
+icecream | usda | Ice cream, NFS
+anchovy | hpb | Ikan bilis
+sambal | hpb | Sambal chilli sauce (Nasi lemak)
+currygravy | hpb | Chicken curry gravy
+sauceplum | usda | Duck sauce
+herb | usda | Basil, raw
+water | none | water

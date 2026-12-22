@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  Image,
   StyleSheet,
   Text,
   View,
@@ -8,6 +7,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import { MealPhoto } from './MealPhoto';
 import type { MealLog } from '../types';
 import {
   colors,
@@ -121,13 +121,10 @@ function CollageTile({ meal, style, extraCount = 0, gradientId, isHero = false }
 
   return (
     <View style={[styles.tile, style]}>
-      {meal.photoUri ? (
-        <Image
-          source={{ uri: meal.photoUri }}
-          style={StyleSheet.absoluteFill}
-          resizeMode="cover"
-        />
-      ) : (
+      <MealPhoto
+        uri={meal.photoUri}
+        style={StyleSheet.absoluteFill}
+        fallback={
         <View style={[styles.textTileBg, { backgroundColor: meta.placeholderBg }]}>
           <Svg width={isHero ? 60 : 44} height={isHero ? 60 : 44} viewBox="0 0 36 36" fill="none">
             <Path
@@ -144,7 +141,8 @@ function CollageTile({ meal, style, extraCount = 0, gradientId, isHero = false }
             />
           </Svg>
         </View>
-      )}
+        }
+      />
 
       {/* Subtle bottom scrim for high-contrast calorie & title legibility */}
       <Svg

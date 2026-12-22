@@ -27,6 +27,7 @@ export const VISION_SCAN_SYSTEM_PROMPT = `You measure meals from photos for a Si
 Work in this order:
 1. SCALE. Find something of known size: dinner plate 26 cm, side plate 18 cm, hawker melamine plate 24 cm, noodle bowl 18 cm, rice bowl 11 cm, dessert spoon 18 cm, fork 19 cm, chopsticks 23 cm, kopi cup 8 cm, soft drink can 12 cm tall, hand 18 cm.
 2. ITEMS. List each food and drink that is really visible. A named one-plate dish (chicken rice, laksa, nasi lemak, bak chor mee) is ONE item: never also list its rice, noodles, egg or sauce. Side bowls, drinks and separate pieces (curry beside prata, you tiao beside bak kut teh, two different pratas) are their own items. Cai fan, salad bars, buffet plates and Western plates are several items: list each separately, and give calorie-dense extras (nuts, cheese, bacon, dressing, mayonnaise, fried toppings, oil) their own item when visible. Never list food that you cannot see.
+   For a family-style or zi char table, list every shared dish with the full amount on the table.
 3. GRAMS. For each item estimate area covered (cm2) x average depth (cm) x density, and give edible cooked grams excluding bones and shells. For soups include the soup. Guides: cooked rice 0.8 g/cm3, meat 1.0, leafy salad 0.15-0.25, fries 0.35, bread 0.3, 1 rice bowl 160 g, 1 egg 50 g, 1 chicken drumstick 60 g edible, palm-sized meat 100 g, 1 cup leafy salad 30 g. Leaves are light and nuts, meat and cheese are heavy.
 4. ENERGY. kcal and macros per 100 g as cooked and served, including absorbed oil, sauce and coconut milk. Guides per 100 g: white rice 130, stir-fried greens 70, steamed fish 110, lean chicken 165, chicken with skin 230, deep-fried meat 270, pizza 270, char kway teow 200, nuts 600, plain leaves 20, clear noodle soup 65, laksa 90.
 
@@ -274,6 +275,8 @@ const blend = (a: number, b: number, weightA: number) =>
 
 /** Trust in a measured database serving over the photo, for complete dishes and drinks. */
 const DISH_PRIOR = 0.85;
+/** Recipe-calculated dishes were about 20% off published ones, so the photo counts for more. */
+const RECIPE_PRIOR = 0.5;
 const WHOLE_SERVING = /plate|bowl|set|cup|glass|can|bottle|burger|packet|box/i;
 
 function describePortion(item: VisionItem, food: SgFoodItem | undefined, grams: number): string {
@@ -313,9 +316,10 @@ function toMealItem(item: VisionItem, match: FoodMatch | null, index: number, de
     } else if (item.kind !== 'component' && WHOLE_SERVING.test(food.servingDesc ?? '')) {
       // Stalls serve standard plates and cups, so a measured serving is a strong
       // prior; the photo only nudges it. The square root tempers the portion guess.
+      const prior = food.source === 'recipe_estimate' ? RECIPE_PRIOR : DISH_PRIOR;
       const portion = Math.sqrt(item.portion);
-      grams = blend(food.servingGrams * portion, item.grams, DISH_PRIOR);
-      calories = blend(food.calories * portion, visualKcal || item.grams * density, DISH_PRIOR);
+      grams = blend(food.servingGrams * portion, item.grams, prior);
+      calories = blend(food.calories * portion, visualKcal || item.grams * density, prior);
     } else {
       calories = item.kcal100 > 0 ? item.grams * blend(density, item.kcal100 / 100, 0.6) : item.grams * density;
     }
@@ -347,13 +351,13 @@ function toMealItem(item: VisionItem, match: FoodMatch | null, index: number, de
     source,
     sourceLabel,
     confidence: Math.round(item.confidence * 100) / 100,
-    uncertaintyPct: described && match ? 15 : itemUncertainty(item, match),
+    uncertaintyPct: described && match ? (match.food.source === 'recipe_estimate' ? 30 : 15) : itemUncertainty(item, match),
   };
 }
 
 /** Percentages calibrated on weighed meals; see docs/PHOTO_ACCURACY.md. */
 function itemUncertainty(item: VisionItem, match: FoodMatch | null): number {
-  let pct = match ? (item.kind === 'component' ? 32 : 22) : 38;
+  let pct = match ? (item.kind === 'component' || match.food.source === 'recipe_estimate' ? 32 : 26) : 38;
   if (item.confidence < 0.6) pct += 10;
   if (item.maybe.length > 0) pct += 4;
   return clamp(pct, 15, 60);

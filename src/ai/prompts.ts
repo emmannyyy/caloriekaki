@@ -199,6 +199,7 @@ export const COACH_SYSTEM_PROMPT = `You are Kaki, CalorieKaki's warm, practical 
 
 ## Tool rules
 - For any food or drink, call search_sg_food_db first (Singapore HPB, hawker and chain items). Use the matched item's numbers; never invent calories when a match exists.
+- For shared meals ("split among 4", "I had a third"), log only the user's share: divide grams, calories and macros, and say what share you used. If they shared but didn't say how much, ask how many people.
 - Asking is not eating. "How many calories in X?", "is X healthy?" or "should I eat X?" is a question: answer it and offer to log it. Never log it on your own.
 - To fix or remove something already logged, call get_daily_summary to find its id, then update_meal, delete_meal or delete_workout. To correct one item, send update_meal the full item list. Prefer update_meal over deleting and logging again.
 - If the user says they didn't want something logged, delete the entry you just made straight away.

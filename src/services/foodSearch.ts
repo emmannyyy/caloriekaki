@@ -1,5 +1,6 @@
 import type { SgFoodItem } from '../types';
 import rawIndex from '../data/sgFoodIndex.json';
+import rawRegional from '../data/regionalDishes.json';
 
 interface SgFoodIndexShape {
   version: number;
@@ -8,7 +9,14 @@ interface SgFoodIndexShape {
 }
 
 const INDEX = rawIndex as unknown as SgFoodIndexShape;
-const ALL_ITEMS: SgFoodItem[] = Array.isArray(INDEX.items) ? INDEX.items : [];
+const REGIONAL = rawRegional as unknown as { dishes: SgFoodItem[]; aliases: Record<string, string[]> };
+/** Published foods (with extra local spellings), then recipe-calculated regional dishes. */
+const ALL_ITEMS: SgFoodItem[] = [
+  ...(Array.isArray(INDEX.items) ? INDEX.items : []).map((item) =>
+    REGIONAL.aliases[item.name] ? { ...item, aliases: [...item.aliases, ...REGIONAL.aliases[item.name]] } : item,
+  ),
+  ...REGIONAL.dishes,
+];
 
 const CHAIN_ALIASES: Record<string, string[]> = {
   mcdonalds: ['mcd', 'mac', 'macdonalds', 'macdonald', 'mcdsg', 'maccas', "mcdonald's"],
@@ -549,12 +557,12 @@ export function getFoodById(id: string): SgFoodItem | undefined {
   return ID_MAP.get(id.trim());
 }
 
-export function getSgFoodStats(): { totalItems: number; hpbCount: number; chainCount: number } {
+export function getSgFoodStats(): { totalItems: number; hpbCount: number; chainCount: number; regionalCount: number } {
   let hpbCount = 0;
   let chainCount = 0;
   for (const item of ALL_ITEMS) {
     if (item.source === 'hpb_sg_foodid') hpbCount++;
     else if (item.source === 'sg_chain') chainCount++;
   }
-  return { totalItems: ALL_ITEMS.length, hpbCount, chainCount };
+  return { totalItems: ALL_ITEMS.length, hpbCount, chainCount, regionalCount: REGIONAL.dishes.length };
 }

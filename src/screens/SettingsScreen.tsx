@@ -1359,6 +1359,29 @@ export function SettingsScreen({
           </Pressable>
         </View>
 
+        <View style={styles.sourcesCard}>
+          <Text style={styles.cardTitle}>Where the numbers come from</Text>
+          <Text style={styles.privacyBodyText}>
+            Contains information from the Singapore Food Insights Database (SG FoodID), accessed on 21 Oct 2026 from the
+            Health Promotion Board, made available under its terms of use. It is provided “as is”, with no warranty that
+            it is accurate or complete. HPB does not endorse this app.
+          </Text>
+          <Text style={styles.privacyBodyText}>
+            Restaurant items use figures the chains publish. Barcodes come from Open Food Facts (ODbL). Dishes marked
+            “Estimate” are worked out from typical ingredients using HPB and USDA FoodData Central figures, and can be 20%
+            or more away from the real dish.
+          </Text>
+          {[
+            ['SG FoodID terms', 'https://pphtpc.hpb.gov.sg/web/sgfoodid'],
+            ['Open Food Facts', 'https://world.openfoodfacts.org'],
+            ['USDA FoodData Central', 'https://fdc.nal.usda.gov'],
+          ].map(([label, url]) => (
+            <Pressable key={url} onPress={() => void Linking.openURL(url)} hitSlop={4} style={styles.sourceLink} accessibilityRole="link">
+              <Text style={styles.sourceLinkText}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+
         {/* 7. SINGLE Collapsed-by-Default "Developer & Advanced" Accordion */}
         <View style={styles.devCard}>
           <Pressable
@@ -1982,6 +2005,9 @@ export function SettingsScreen({
 }
 
 const styles = StyleSheet.create({
+  sourcesCard: { backgroundColor: colors.surface, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, padding: spacing.lg, gap: spacing.sm },
+  sourceLink: { minHeight: 36, justifyContent: 'center' },
+  sourceLinkText: { fontSize: 14, fontWeight: '600', color: colors.primaryDark },
   flex: {
     flex: 1,
   },
