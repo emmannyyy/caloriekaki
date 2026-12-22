@@ -17,9 +17,12 @@ import {
 } from './prompts';
 import {
   buildVisionScanPrompt,
+  countWrittenItems,
   fuseVisionItems,
   matchTypedMeal,
   readVisionItems,
+  repairVisionReply,
+  VISION_REPLY_SCHEMA,
   VISION_SCAN_SYSTEM_PROMPT,
 } from './visionScan';
 import {
@@ -1902,7 +1905,9 @@ async function runOpenAiFastVision(
       stream: false,
       temperature: base.temperature,
       max_tokens: base.maxOutputTokens ?? 2048,
-      response_format: { type: 'json_object' },
+      response_format: hasImages
+        ? { type: 'json_schema', json_schema: VISION_REPLY_SCHEMA }
+        : { type: 'json_object' },
     };
     if (provider === 'openrouter_proxy') {
       requestBody.mode = 'openrouter_paid';
@@ -1982,9 +1987,12 @@ async function buildVisionDraft(
   onEvent: (event: StreamEvent) => void,
   described: boolean,
 ): Promise<MealDraft> {
-  const parsed = parseJsonRecord(text) ?? { items: extractPartialItems(text) };
+  const reply = repairVisionReply(text);
+  const parsed = parseJsonRecord(reply) ?? { items: extractPartialItems(reply) };
   const visionItems = readVisionItems(parsed);
-  if (!visionItems) {
+  // Losing an item would quietly under-count the meal, so treat it as a failed read.
+  const lostItems = Array.isArray(parsed.items) && parsed.items.length < countWrittenItems(reply);
+  if (!visionItems || lostItems) {
     throw new AiEngineError('That scan came back garbled. Please try again.', {
       code: 'invalid_model_output',
       provider: ctx.aiProvider,
@@ -2416,23 +2424,16 @@ async function analyzeMealStreamInternal(
     });
   }
 
-  let result: LoopResult;
-  if (fastVisionActive && mode === 'gemini_byok') {
-    result = await runGeminiFastVision(base);
-  } else if (fastVisionActive && mode === 'openrouter_paid') {
-    result = await runOpenAiFastVision(
-      base,
-      useOpenRouterByok ? 'openrouter_byok' : 'openrouter_proxy',
-    );
-  } else if (mode === 'gemini_byok') {
-    result = await runGeminiLoop(base);
-  } else if (mode === 'deepseek_byok') {
-    result = await runOpenAiCompatibleLoop(base, 'deepseek');
-  } else if (useOpenRouterByok) {
-    result = await runOpenAiCompatibleLoop(base, 'openrouter_byok');
-  } else {
-    result = await runOpenAiCompatibleLoop(base, 'openrouter_proxy');
-  }
+  const requestReply = async (): Promise<LoopResult> => {
+    if (fastVisionActive && mode === 'gemini_byok') return runGeminiFastVision(base);
+    if (fastVisionActive && mode === 'openrouter_paid') {
+      return runOpenAiFastVision(base, useOpenRouterByok ? 'openrouter_byok' : 'openrouter_proxy');
+    }
+    if (mode === 'gemini_byok') return runGeminiLoop(base);
+    if (mode === 'deepseek_byok') return runOpenAiCompatibleLoop(base, 'deepseek');
+    return runOpenAiCompatibleLoop(base, useOpenRouterByok ? 'openrouter_byok' : 'openrouter_proxy');
+  };
+  let result = await requestReply();
 
   if (!result.text || !result.text.trim()) {
     throw new AiEngineError(
@@ -2441,9 +2442,19 @@ async function analyzeMealStreamInternal(
     );
   }
 
-  const draft = fastVisionActive
-    ? await buildVisionDraft(result.text, ctx, toolDeps, onEvent, !hasImages)
-    : parseMealDraftFromModelText(result.text, ctx);
+  let draft: MealDraft;
+  if (fastVisionActive) {
+    try {
+      draft = await buildVisionDraft(result.text, ctx, toolDeps, onEvent, !hasImages);
+    } catch (error) {
+      if (!(error instanceof AiEngineError) || error.code !== 'invalid_model_output') throw error;
+      trace.note = 'fast_single_shot;unreadable_reply_retried';
+      result = await requestReply();
+      draft = await buildVisionDraft(result.text, ctx, toolDeps, onEvent, !hasImages);
+    }
+  } else {
+    draft = parseMealDraftFromModelText(result.text, ctx);
+  }
   // Ensure provider/model metadata always reflects the actual engine used.
   draft.aiProvider = mode;
   draft.aiModel = result.modelUsed ?? model;

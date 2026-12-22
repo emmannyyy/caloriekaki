@@ -26,7 +26,7 @@ export const VISION_SCAN_SYSTEM_PROMPT = `You measure meals from photos for a Si
 
 Work in this order:
 1. SCALE. Find something of known size: dinner plate 26 cm, side plate 18 cm, hawker melamine plate 24 cm, noodle bowl 18 cm, rice bowl 11 cm, dessert spoon 18 cm, fork 19 cm, chopsticks 23 cm, kopi cup 8 cm, soft drink can 12 cm tall, hand 18 cm.
-2. ITEMS. List each food and drink that is really visible. A named one-plate dish (chicken rice, laksa, nasi lemak, bak chor mee) is ONE item: never also list its rice, noodles, egg or sauce. Cai fan, salad bars, buffet plates and Western plates are several items: list each separately, and give calorie-dense extras (nuts, cheese, bacon, dressing, mayonnaise, fried toppings, oil) their own item when visible. Never list food that you cannot see.
+2. ITEMS. List each food and drink that is really visible. A named one-plate dish (chicken rice, laksa, nasi lemak, bak chor mee) is ONE item: never also list its rice, noodles, egg or sauce. Side bowls, drinks and separate pieces (curry beside prata, you tiao beside bak kut teh, two different pratas) are their own items. Cai fan, salad bars, buffet plates and Western plates are several items: list each separately, and give calorie-dense extras (nuts, cheese, bacon, dressing, mayonnaise, fried toppings, oil) their own item when visible. Never list food that you cannot see.
 3. GRAMS. For each item estimate area covered (cm2) x average depth (cm) x density, and give edible cooked grams excluding bones and shells. For soups include the soup. Guides: cooked rice 0.8 g/cm3, meat 1.0, leafy salad 0.15-0.25, fries 0.35, bread 0.3, 1 rice bowl 160 g, 1 egg 50 g, 1 chicken drumstick 60 g edible, palm-sized meat 100 g, 1 cup leafy salad 30 g. Leaves are light and nuts, meat and cheese are heavy.
 4. ENERGY. kcal and macros per 100 g as cooked and served, including absorbed oil, sauce and coconut milk. Guides per 100 g: white rice 130, stir-fried greens 70, steamed fish 110, lean chicken 165, chicken with skin 230, deep-fried meat 270, pizza 270, char kway teow 200, nuts 600, plain leaves 20, clear noodle soup 65, laksa 90.
 
@@ -40,6 +40,43 @@ JSON shape:
 - "maybe": at most 2 alternatives, only when a different identity would change the calories (sugared or not, fried or steamed, chicken or pork). Otherwise [].
 - If the user names the food or the amount, trust them over the photo.
 - If there is no food or drink, return {"title":"","scale":"","items":[]}.`;
+
+const text = { type: 'string' };
+const number = { type: 'number' };
+const textList = { type: 'array', items: text };
+const ITEM_FIELDS = {
+  name: text, search: textList, kind: { type: 'string', enum: ['dish', 'component', 'drink'] }, grams: number,
+  portion: number, kcal100: number, protein100: number, carbs100: number, fat100: number, confidence: number,
+  maybe: textList,
+};
+/** Strict reply shape, so a malformed item can't be produced in the first place. */
+export const VISION_REPLY_SCHEMA = {
+  name: 'meal_scan',
+  strict: true,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['title', 'scale', 'items'],
+    properties: {
+      title: text,
+      scale: text,
+      items: {
+        type: 'array',
+        items: { type: 'object', additionalProperties: false, required: Object.keys(ITEM_FIELDS), properties: ITEM_FIELDS },
+      },
+    },
+  },
+};
+
+/** Models sometimes drop the `"maybe":` key and leave a bare list; put it back. */
+export function repairVisionReply(reply: string): string {
+  return reply.replace(/("confidence"\s*:\s*[\d.]+\s*,\s*)\[/g, '$1"maybe":[');
+}
+
+/** How many items the model wrote, readable or not. */
+export function countWrittenItems(reply: string): number {
+  return (reply.match(/"name"\s*:/g) ?? []).length;
+}
 
 export interface VisionPromptInput {
   text?: string;
@@ -235,6 +272,8 @@ async function findMatch(
 const blend = (a: number, b: number, weightA: number) =>
   a > 0 && b > 0 ? Math.exp(weightA * Math.log(a) + (1 - weightA) * Math.log(b)) : a || b;
 
+/** Trust in a measured database serving over the photo, for complete dishes and drinks. */
+const DISH_PRIOR = 0.85;
 const WHOLE_SERVING = /plate|bowl|set|cup|glass|can|bottle|burger|packet|box/i;
 
 function describePortion(item: VisionItem, food: SgFoodItem | undefined, grams: number): string {
@@ -273,10 +312,10 @@ function toMealItem(item: VisionItem, match: FoodMatch | null, index: number, de
       calories = food.calories * item.portion;
     } else if (item.kind !== 'component' && WHOLE_SERVING.test(food.servingDesc ?? '')) {
       // Stalls serve standard plates and cups, so a measured serving is a strong
-      // prior; the photo decides how far this one departs from it.
-      const servingGrams = food.servingGrams * item.portion;
-      grams = blend(servingGrams, item.grams, 0.6);
-      calories = blend(food.calories * item.portion, visualKcal || item.grams * density, 0.6);
+      // prior; the photo only nudges it. The square root tempers the portion guess.
+      const portion = Math.sqrt(item.portion);
+      grams = blend(food.servingGrams * portion, item.grams, DISH_PRIOR);
+      calories = blend(food.calories * portion, visualKcal || item.grams * density, DISH_PRIOR);
     } else {
       calories = item.kcal100 > 0 ? item.grams * blend(density, item.kcal100 / 100, 0.6) : item.grams * density;
     }

@@ -109,6 +109,10 @@ export interface UpstreamLlmRequest {
   temperature?: number;
   /** Forwarded so JSON scans are guaranteed to parse. */
   jsonMode?: boolean;
+  /** Strict reply schema; only sent to vision models, which support it. */
+  jsonSchema?: Record<string, unknown>;
+  /** Lets the vision model think briefly before answering. */
+  lowReasoning?: boolean;
   /** Allowlisted vision route key; unknown keys fall back to the default order. */
   visionRoute?: string;
   /** Ignored: client-supplied model names are never honoured (server allowlist only). */
@@ -144,7 +148,12 @@ function buildChatPayload(
           : 1024,
     ...(request.tools && request.tools.length > 0 ? { tools: request.tools } : {}),
     ...(request.tool_choice !== undefined ? { tool_choice: request.tool_choice } : {}),
-    ...(request.jsonMode ? { response_format: { type: 'json_object' } } : {}),
+    ...(request.jsonSchema
+      ? { response_format: { type: 'json_schema', json_schema: request.jsonSchema } }
+      : request.jsonMode
+        ? { response_format: { type: 'json_object' } }
+        : {}),
+    ...(request.lowReasoning ? { reasoning: { effort: 'low' } } : {}),
   };
 }
 
@@ -1650,7 +1659,17 @@ http.route({
         maxTokens,
         temperature,
         jsonMode:
-          isRecord(body.response_format) && body.response_format.type === 'json_object',
+          isRecord(body.response_format) &&
+          (body.response_format.type === 'json_object' || body.response_format.type === 'json_schema'),
+        ...(hasVision &&
+        isRecord(body.response_format) &&
+        isRecord(body.response_format.json_schema) &&
+        JSON.stringify(body.response_format.json_schema).length < 6000
+          ? { jsonSchema: body.response_format.json_schema }
+          : {}),
+        // Brief thinking improved photo accuracy with no measurable slowdown (docs/PHOTO_ACCURACY.md).
+        lowReasoning:
+          hasVision && isRecord(body.response_format) && body.response_format.type === 'json_schema',
         ...(typeof body.visionRoute === 'string' ? { visionRoute: body.visionRoute } : {}),
       });
       if (stream) return streamResponseFromUpstream(upstream);

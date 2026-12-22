@@ -101,7 +101,9 @@ describe('Singapore 18-Meal Calorie Accuracy Benchmark (HPB + SG Chains)', () =>
     const passCount = rows.filter((r) => r.within10).length;
 
     const mdLines = [
-      '# CalorieKaki — Singapore 18-Meal Accuracy Benchmark',
+      '# Offline text lookup regression (18 meals)',
+      '',
+      'Checks typed descriptions against the same database they are looked up in. It does not measure photo accuracy; see PHOTO_ACCURACY.md.',
       '',
       `- **Corpus:** 18 Singaporean hawker, kopitiam, and chain restaurant meals (\`scripts/eval_corpus.json\`)`,
       `- **Ground Truth:** Official HPB SG FoodID & published Singapore chain nutrition tables`,

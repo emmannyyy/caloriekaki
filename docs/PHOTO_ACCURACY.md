@@ -1,0 +1,36 @@
+# Photo scan accuracy
+
+Measured 22 Dec 2026 with `scripts/photo-eval/run.mjs`: the app's real analyzer, the live backend, an ordinary trial session.
+
+## Weighed meals (the number to quote)
+
+60 plates from the Nutrition5k test split (every ingredient weighed; CC BY 4.0), drawn at random and used once, after all tuning was finished.
+
+| | Before | After |
+|---|---:|---:|
+| Mean calorie error | 33.9% | **26.4%** |
+| Median calorie error | 27.4% | 23.6% |
+| Within 20% of the true value | 33% | 40% |
+| True value inside the range shown | 25% | 68% |
+| Median scan time | 2.7 s | 2.3 s |
+
+Paired difference: -7.5 points (95% bootstrap interval -14.6 to -1.1).
+
+"Before" is commit `14991ce` against the updated backend.
+
+## Singapore dishes (weaker evidence)
+
+16 Wikimedia Commons photos compared with HPB's standard serving: 15.5% mean error. The plates were never weighed, and the app itself uses HPB servings, so this mainly shows that dishes are recognised. It does not measure portion accuracy. These photos were also used for tuning.
+
+## Known limits
+
+- Nutrition5k is Californian cafeteria food. There is no weighed Singapore set yet; this is the most useful thing to build next.
+- Most of the remaining error is portion size, hidden oil or dressing, and look-alike foods.
+- Estimates run about 8% low on average.
+- `ACCURACY_BENCHMARK.md` tests offline text lookup against the same database it reads from. It says nothing about photos.
+
+## What was tried and not kept
+
+- DeepSeek V4.1 Flash and GLM-5.3 Flash for photos: slower and less accurate than Gemini 3.5 Flash Lite.
+- Averaging two or three models: no gain.
+- A flat correction for hidden oil: made errors worse.

@@ -30,7 +30,10 @@ export const ONBOARDING_PLAN_SPEND_CAP_USD = 0.75;
 export const RATE_LIMIT_WINDOW_MS = 60_000;
 export const RATE_LIMIT_MAX_REQUESTS = 20;
 export const DEVICE_SESSION_WINDOW_MS = 60 * 60 * 1000;
-export const DEVICE_SESSION_MAX_PER_IP = 5;
+/** Per device. */
+export const DEVICE_SESSION_MAX_PER_DEVICE = 5;
+/** Per IP: offices, campuses and mobile carriers put many people behind one address. */
+export const DEVICE_SESSION_MAX_PER_IP = 40;
 
 function round6(value: number): number {
   return Math.round(value * 1_000_000) / 1_000_000;
@@ -431,12 +434,15 @@ export const createDeviceSession = internalMutation({
   handler: async (ctx, args) => {
     const now = Date.now();
 
-    // Max 5 new sessions per hour per IP / device (atomic via rate_limits).
+    // Hourly caps on new sessions per IP and per device (atomic via rate_limits).
     // Skip the shared IP bucket when the caller could not resolve an IP, so
     // devices behind an unknown-IP proxy can never exhaust one global bucket.
-    const rateLimitKeys = [
-      ...(args.ip ? [`device_session_hour:${args.ip}`] : []),
-      `device_session_hour_device:${args.deviceFingerprint || args.userKey}`,
+    const rateLimits = [
+      ...(args.ip ? [{ key: `device_session_hour:${args.ip}`, max: DEVICE_SESSION_MAX_PER_IP }] : []),
+      {
+        key: `device_session_hour_device:${args.deviceFingerprint || args.userKey}`,
+        max: DEVICE_SESSION_MAX_PER_DEVICE,
+      },
     ];
 
     // Check EVERY bucket before mutating ANY of them: a blocked device must not
@@ -445,7 +451,7 @@ export const createDeviceSession = internalMutation({
       key: string;
       existing: { _id: any; windowStartMs: number; count: number } | null;
     }> = [];
-    for (const key of rateLimitKeys) {
+    for (const { key, max } of rateLimits) {
       const existingRl = await ctx.db
         .query('rate_limits')
         .withIndex('by_key', (q) => q.eq('key', key))
@@ -453,7 +459,7 @@ export const createDeviceSession = internalMutation({
       if (
         existingRl &&
         now - existingRl.windowStartMs < DEVICE_SESSION_WINDOW_MS &&
-        existingRl.count >= DEVICE_SESSION_MAX_PER_IP
+        existingRl.count >= max
       ) {
         return {
           allowed: false,

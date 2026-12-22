@@ -74,6 +74,15 @@ describe('photo scan errors', () => {
   it('says so when there is no food in the photo', async () => {
     await expect(scan('{"title":"","scale":"","items":[]}')).rejects.toThrow(/couldn't find any food/i);
   });
+  const prata = (tail: string) =>
+    `{"title":"Prata","scale":"plate","items":[{"name":"Plain prata","grams":80,"kcal100":310,"confidence":0.9,"maybe":[]},{"name":"Chicken curry","grams":250,"kcal100":140,"confidence":0.9,${tail}}]}`;
+  it('repairs a dropped key instead of losing the item', async () => {
+    const draft = await scan(prata('["mutton curry"]'));
+    expect(draft.items.map((entry) => entry.name)).toEqual(['Plain prata', 'Chicken curry']);
+  });
+  it('fails loudly rather than under-counting when an item cannot be read', async () => {
+    await expect(scan(prata('oops'))).rejects.toThrow(/try again/i);
+  });
   it('asks for a retry when the reply is garbled', async () => {
     await expect(scan('sorry')).rejects.toThrow();
   });

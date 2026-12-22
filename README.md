@@ -18,11 +18,11 @@
    - **2,692** official **HPB SG FoodID** (Health Promotion Board) dishes including hawker centre plates, *cai fan*, and *kopi/teh* modifiers (`kopi o kosong`, `teh c siu dai`, `peng`, etc.).
    - **90** published Singapore chain menu items (**McDonald's SG, KFC SG, Subway SG, Ya Kun Kaya Toast, Toast Box, Stuff'd, LiHO, Gong Cha, Starbucks SG**).
    - **Open Food Facts** barcode lookup for NTUC / Cold Storage packaged foods.
-2. **Tool-Grounded Streaming Vision AI (±5–10% Accuracy Target):**
+2. **Tool-Grounded Streaming Vision AI :**
    - Streams SSE tokens directly into an editable review sheet for zero perceived latency.
    - Calls `search_sg_food_db`, `lookup_chain_menu`, and `lookup_barcode` tools to anchor every plate component to official nutrition sources instead of raw pixel guesses.
    - Downscales meal photos (~896px JPEG) to stay well within Google AI Studio's free-tier TPM/RPD limits.
-   - **18-Meal Singapore Accuracy Benchmark:** **17/18 meals within ±10%**, **4.33% MAPE** ([docs/ACCURACY_BENCHMARK.md](docs/ACCURACY_BENCHMARK.md)).
+   - **Measured photo accuracy:** 26.4% mean calorie error on 60 weighed, unseen meals ([docs/PHOTO_ACCURACY.md](docs/PHOTO_ACCURACY.md)).
 3. **Hybrid Athlete Training Hub (`125` exercises) & Official Singapore IPPT Trainer:**
    - **Weightlifting / Gym:** 83 exercises, Push/Pull/Legs templates, Sets × Reps × kg, Epley 1RM, PR detection, and active calorie burn.
    - **Running / Half & Full Marathon:** Pace calculator + Riegel race-time predictor.
