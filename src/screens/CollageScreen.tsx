@@ -1,7 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
   Alert,
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,6 +11,7 @@ import * as Haptics from 'expo-haptics';
 import * as Sharing from 'expo-sharing';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import ViewShot, { type ViewShotRef } from 'react-native-view-shot';
+import { MealPhoto } from '../components/MealPhoto';
 import {
   BrandBowlMark,
   ChevronLeftIcon,
@@ -82,9 +82,10 @@ function ObsidianCollagePoster({
     const meta = mealTypeMeta[meal.mealType] ?? mealTypeMeta.lunch;
     return (
       <View key={meal.id} style={[styles.darkTile, { height }]}>
-        {meal.photoUri ? (
-          <Image source={{ uri: meal.photoUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
-        ) : (
+        <MealPhoto
+          uri={meal.photoUri}
+          style={StyleSheet.absoluteFill}
+          fallback={
           <View style={styles.darkTilePlaceholder}>
             <Svg width={44} height={44} viewBox="0 0 36 36" fill="none">
               <Path
@@ -101,7 +102,8 @@ function ObsidianCollagePoster({
               />
             </Svg>
           </View>
-        )}
+          }
+        />
         <Svg style={StyleSheet.absoluteFill} viewBox="0 0 100 100" preserveAspectRatio="none" pointerEvents="none">
           <Defs>
             <LinearGradient id={id} x1="0" y1="0" x2="0" y2="1">

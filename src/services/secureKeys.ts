@@ -6,7 +6,8 @@
  * available, then an in-memory map so the app never crashes on import.
  */
 
-import type { MascotStyle, UserBiometrics } from '../types';
+import type { AiPlanId } from '../ai/aiPlans';
+import type { UserBiometrics } from '../types';
 
 export type SecureKey =
   | 'gemini_api_key'
@@ -32,7 +33,10 @@ export type SecureKey =
   | 'onboarding_plan_json'
   | 'mascot_style'
   | 'mascot_accessory'
-  | 'expense_tracking_enabled';
+  | 'expense_tracking_enabled'
+  | 'ai_plan_token_pass_key'
+  | 'ai_plan_opencode_go_key'
+  | 'ai_plan_active';
 
 export type UserTier = 'byok_free' | 'paid_pro';
 
@@ -76,6 +80,9 @@ export const SECURE_KEYS: readonly SecureKey[] = [
   'mascot_style',
   'mascot_accessory',
   'expense_tracking_enabled',
+  'ai_plan_token_pass_key',
+  'ai_plan_opencode_go_key',
+  'ai_plan_active',
 ] as const;
 
 const memoryFallback = new Map<string, string>();
@@ -431,37 +438,6 @@ export async function removeOnboardingPlanJson(): Promise<void> {
   await removeSecureItem('onboarding_plan_json');
 }
 
-/* ------------------------ v4.0 Mascot customisation ----------------------- */
-
-const MASCOT_STYLES: readonly MascotStyle[] = ['male', 'female', 'majestic'] as const;
-
-export async function getMascotStyle(): Promise<MascotStyle | null> {
-  const stored = await getSecureItem('mascot_style');
-  const trimmed = stored?.trim() ?? '';
-  return (MASCOT_STYLES as readonly string[]).includes(trimmed)
-    ? (trimmed as MascotStyle)
-    : null;
-}
-
-export async function setMascotStyle(style: MascotStyle): Promise<void> {
-  if (!(MASCOT_STYLES as readonly string[]).includes(style)) return;
-  await setSecureItem('mascot_style', style);
-}
-
-export async function getMascotAccessory(): Promise<string | null> {
-  const stored = await getSecureItem('mascot_accessory');
-  const trimmed = stored?.trim() ?? '';
-  return trimmed ? trimmed : null;
-}
-
-export async function setMascotAccessory(accessory: string): Promise<void> {
-  await setSecureItem('mascot_accessory', accessory.trim());
-}
-
-export async function removeMascotAccessory(): Promise<void> {
-  await removeSecureItem('mascot_accessory');
-}
-
 /* --------------------- v5.0 optional expense tracking -------------------- */
 
 export async function getExpenseTrackingEnabled(): Promise<boolean> {
@@ -701,4 +677,41 @@ export async function testOpenRouterApiKey(
       error: error instanceof Error ? error.message : 'Network error',
     };
   }
+}
+
+/* ------------------------------ Own AI plans ----------------------------- */
+
+export interface AiPlanSettings {
+  keys: Partial<Record<AiPlanId, string>>;
+  /** The plan in use, or null to use CalorieKaki AI. */
+  active: AiPlanId | null;
+}
+
+const AI_PLAN_KEY_NAMES = {
+  token_pass: 'ai_plan_token_pass_key',
+  opencode_go: 'ai_plan_opencode_go_key',
+} as const satisfies Record<AiPlanId, SecureKey>;
+
+export async function getAiPlanSettings(): Promise<AiPlanSettings> {
+  const [tokenPass, openCodeGo, active] = await Promise.all([
+    getSecureItem('ai_plan_token_pass_key'),
+    getSecureItem('ai_plan_opencode_go_key'),
+    getSecureItem('ai_plan_active'),
+  ]);
+  const keys: AiPlanSettings['keys'] = {
+    ...(tokenPass?.trim() ? { token_pass: tokenPass.trim() } : {}),
+    ...(openCodeGo?.trim() ? { opencode_go: openCodeGo.trim() } : {}),
+  };
+  const chosen = active === 'token_pass' || active === 'opencode_go' ? active : null;
+  return { keys, active: chosen && keys[chosen] ? chosen : null };
+}
+
+export async function saveAiPlanSettings(settings: AiPlanSettings): Promise<void> {
+  await Promise.all([
+    ...(Object.keys(AI_PLAN_KEY_NAMES) as AiPlanId[]).map((id) => {
+      const key = settings.keys[id]?.trim();
+      return key ? setSecureItem(AI_PLAN_KEY_NAMES[id], key) : removeSecureItem(AI_PLAN_KEY_NAMES[id]);
+    }),
+    settings.active ? setSecureItem('ai_plan_active', settings.active) : removeSecureItem('ai_plan_active'),
+  ]);
 }

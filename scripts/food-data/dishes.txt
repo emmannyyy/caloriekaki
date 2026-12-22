@@ -1,0 +1,132 @@
+# name | cuisine | serving | aliases (;) | ingredient:grams as eaten
+# Weights are typical single servings. Broth, oil and sauces are counted.
+Salted egg chicken rice | Singapore | 1 plate | salted egg yolk chicken rice | rice:220 friedchicken:130 saltedyolk:20 butter:8 evaporated:20 friedegg:50 cucumber:20
+Curry mee | Malaysia | 1 bowl | curry noodles;curry laksa mee | noodle:180 currygravy:260 broth:120 chicken:40 taupok:25 prawn:25 sprouts:30 fishcake:20
+Pan mee (soup) | Malaysia | 1 bowl | pan mian;hakka noodle soup | noodle:220 broth:350 minced:50 greens:50 anchovy:6 egg:50 oil:4
+Chilli pan mee (dry) | Malaysia | 1 bowl | dry chilli pan mee;kin kin pan mee | noodle:230 minced:60 egg:50 anchovy:8 oil:14 soy:12 greens:30
+Hainanese curry rice | Singapore | 1 plate | scissors cut curry rice;loo's curry rice | rice:250 friedchicken:90 currygravy:120 cabbage:70 friedegg:45 porkbelly:40
+Char siew and roast pork rice | Singapore | 1 plate | siew yuk char siew rice;mixed roast rice | rice:250 pork:60 crackling:60 sugar:8 soy:10 cucumber:20 oil:4
+San lou hor fun | Singapore | 1 plate | san lao hor fun;sliced fish bee hoon dry | ricenoodle:260 fish:90 sprouts:60 oil:20 broth:60 starch:5
+Fried bee hoon with egg and luncheon meat | Singapore | 1 plate | economic bee hoon set;breakfast bee hoon set | ricenoodle:220 oil:12 friedegg:50 sausage:45 soy:8 cabbage:25
+Peranakan ayam buah keluak | Singapore | 1 serving | ayam buah keluak;buah keluak chicken | chickenthigh:140 oil:14 onion:40 peanut:8 water:90 palmsugar:5
+Itek sio | Singapore | 1 serving | nonya braised duck | duck:120 oil:6 sugar:8 soy:12 onion:20 water:40
+Bak chang | Singapore | 1 dumpling | rice dumpling;zongzi;ba zhang;nonya chang | stickyrice:190 porkbelly:45 oil:12 saltedyolk:7 soy:6 mungbean:10
+Ayam geprek | Indonesia | 1 plate | geprek chicken;smashed chicken rice | rice:200 friedchicken:150 sambal:35 cucumber:20
+Ayam bakar | Indonesia | 1 plate | grilled chicken rice indonesian | rice:200 chickenthigh:150 palmsugar:10 soy:10 sambal:20 cucumber:25
+Bakso | Indonesia | 1 bowl | indonesian meatball soup;mee bakso;bakso noodles | noodle:80 ricenoodle:60 beef:75 starch:12 broth:350 greens:25 oil:4
+Nasi campur | Indonesia | 1 plate | indonesian mixed rice;bali mixed rice | rice:220 chickenthigh:70 egg:50 tempeh:30 longbean:40 sambal:20 oil:6
+Soto betawi | Indonesia | 1 bowl | jakarta beef soup | beef:80 coconutmilk:60 milk:60 broth:220 sweetpotato:40 tomato:30 oil:5
+Rawon | Indonesia | 1 bowl | black beef soup | beef:90 broth:300 oil:8 onion:20 sprouts:20
+Sop buntut | Indonesia | 1 bowl | oxtail soup;sup buntut | beef:130 broth:350 sweetpotato:60 tomato:30 oil:5
+Gudeg | Indonesia | 1 serving | jackfruit stew jogja | jackfruit:130 coconutmilk:50 palmsugar:12 egg:50
+Pempek | Indonesia | 1 serving | empek empek;palembang fishcake | fish:70 starch:50 egg:20 oil:12 palmsugar:12 water:70
+Mie ayam | Indonesia | 1 bowl | mee ayam;indonesian chicken noodles | noodle:210 chickenlean:70 oil:12 soy:12 greens:30 broth:60 palmsugar:4
+Bebek goreng | Indonesia | 1 plate | fried duck rice indonesian | rice:200 duck:130 oil:18 sambal:25 cucumber:20
+Sayur asem | Indonesia | 1 bowl | tamarind vegetable soup | longbean:50 jackfruit:30 cabbage:50 peanut:8 broth:220 palmsugar:6
+Tempe orek | Indonesia | 1 serving | sweet soy tempeh;tempeh manis | tempeh:80 palmsugar:12 soy:8 oil:4
+Martabak manis | Indonesia | 2 slices | terang bulan;sweet martabak | skin:95 butter:14 condensed:22 peanut:15 sugar:10
+Pad kra pao (pork) with rice and egg | Thailand | 1 plate | pad krapow moo;basil pork rice;pad kaprao | rice:230 minced:90 friedegg:50 oil:10 fishsauce:8 oyster:8 longbean:20 herb:8 sugar:3
+Pad kra pao (chicken) with rice and egg | Thailand | 1 plate | pad krapow gai;thai basil chicken rice | rice:230 chickenlean:100 friedegg:50 oil:12 fishsauce:8 oyster:8 longbean:20 herb:8 sugar:3
+Som tam | Thailand | 1 plate | green papaya salad;papaya salad;som tum | papaya:180 tomato:40 longbean:25 peanut:14 palmsugar:12 fishsauce:15 prawn:5
+Khao soi | Thailand | 1 bowl | northern thai curry noodles;khao soi gai | noodle:190 chickenthigh:90 coconutmilk:110 broth:180 oil:12 onion:20
+Pad see ew | Thailand | 1 plate | thai fried kway teow;phad si io | ricenoodle:270 pork:70 egg:45 greens:60 oil:22 soy:15 sugar:6
+Massaman curry | Thailand | 1 serving | massaman beef;musaman | beef:100 coconutmilk:100 sweetpotato:70 peanut:12 onion:25 palmsugar:8 water:50 oil:5
+Panang curry | Thailand | 1 serving | phanaeng curry | pork:100 coconutmilk:95 oil:6 palmsugar:6 peanut:6 water:20
+Red curry (chicken) | Thailand | 1 serving | thai red curry;gaeng phet | chickenlean:90 coconutmilk:90 eggplant:50 broth:70 oil:4 palmsugar:5
+Tom kha gai | Thailand | 1 bowl | coconut chicken soup thai | chicken:80 coconutmilk:90 broth:180 fishsauce:8 tomato:20
+Thai boat noodles | Thailand | 1 small bowl | kuay teow reua;boat noodle | ricenoodle:70 pork:30 liver:8 broth:90 sprouts:10 oil:3
+Thai fishcakes | Thailand | 3 pieces | tod mun pla | fish:70 longbean:10 oil:14 starch:6 egg:8 sauceplum:15
+Moo ping | Thailand | 1 stick | thai grilled pork skewer | pork:40 coconutmilk:4 palmsugar:4 oil:2
+Larb moo | Thailand | 1 plate | larb;laab;minced pork salad thai | minced:120 riceflour:5 onion:15 herb:8 fishsauce:10
+Tom yum noodles | Thailand | 1 bowl | tom yam noodle soup;tom yum mee | ricenoodle:180 broth:320 prawn:50 fishcake:20 evaporated:20 oil:8 fishsauce:8 sugar:4
+Bun cha | Vietnam | 1 set | hanoi grilled pork noodles | ricenoodle:200 pork:70 minced:50 lettuce:40 sugar:14 fishsauce:20 oil:4 herb:8
+Bun bo hue | Vietnam | 1 bowl | hue beef noodle soup;spicy beef noodle vietnam | ricenoodle:220 brisket:70 pork:30 broth:400 oil:9 sprouts:25 herb:5
+Goi cuon | Vietnam | 2 rolls | vietnamese summer roll;fresh rice paper roll;rice paper rolls | ricenoodle:60 prawn:35 pork:25 lettuce:30 starch:16 herb:5 satay:20
+Com tam | Vietnam | 1 plate | broken rice;com tam suon | rice:240 pork:110 friedegg:45 sugar:10 oil:8 fishsauce:12 cucumber:30
+Bun thit nuong | Vietnam | 1 bowl | grilled pork vermicelli;vietnamese dry noodles pork | ricenoodle:220 pork:90 lettuce:40 peanut:8 sugar:12 fishsauce:15 oil:8 cucumber:25
+Banh xeo | Vietnam | 1 piece | vietnamese crepe;vietnamese pancake | riceflour:50 coconutmilk:20 prawn:35 pork:30 sprouts:50 oil:22 water:70
+Cao lau | Vietnam | 1 bowl | hoi an noodles | noodle:200 pork:70 greens:30 broth:40 oil:8 sprouts:20
+Banh cuon | Vietnam | 1 plate | vietnamese steamed rice rolls | riceflour:50 water:120 minced:45 oil:7 sprouts:30 fishsauce:10 sugar:4
+Bo luc lac | Vietnam | 1 serving | shaking beef | beef:130 oil:12 onion:40 lettuce:40 tomato:30 oyster:10 sugar:3
+Vietnamese iced coffee | Vietnam | 1 glass | ca phe sua da;vietnamese coffee | condensed:45 water:180
+Chicken adobo | Philippines | 1 serving | adobo;adobong manok;filipino adobo | chickenthigh:150 soy:18 oil:8 sugar:3 water:35 onion:10
+Pork adobo | Philippines | 1 serving | adobong baboy | porkbelly:140 soy:18 oil:5 sugar:3 water:35 onion:10
+Pork sinigang | Philippines | 1 bowl | sinigang;sinigang na baboy | pork:90 yam:40 tomato:40 greens:50 longbean:30 broth:280 oil:4
+Lechon kawali | Philippines | 1 serving | lechon;crispy pork belly filipino | crackling:130 oil:5
+Pork sisig | Philippines | 1 serving | sisig | crackling:110 onion:35 mayo:12 egg:25 liver:12
+Pancit canton | Philippines | 1 plate | pancit;filipino fried noodles | noodle:220 chicken:35 prawn:25 cabbage:50 oil:15 soy:12
+Pancit bihon | Philippines | 1 plate | filipino bee hoon | ricenoodle:210 chicken:40 cabbage:50 oil:14 soy:12
+Lumpia shanghai | Philippines | 5 pieces | filipino spring rolls;lumpia | skin:45 minced:55 oil:16 onion:12
+Kare kare | Philippines | 1 serving | oxtail peanut stew | beef:110 peanut:22 eggplant:45 longbean:35 broth:110 oil:6
+Bicol express | Philippines | 1 serving | spicy coconut pork | porkbelly:110 coconutmilk:80 oil:4 water:15
+Halo halo | Philippines | 1 glass | halo-halo | milk:90 icecream:50 redbean:35 sugar:20 banana:30 jackfruit:20 water:120
+Tapsilog | Philippines | 1 plate | beef tapa set;tapa rice egg | rice:200 beef:90 friedegg:50 oil:10 sugar:6 soy:8
+Chicken inasal | Philippines | 1 serving | inasal;filipino grilled chicken | chickenthigh:180 oil:6
+Chicken biryani dum | India | 1 plate | dum biryani;hyderabadi biryani | rice:330 chickenthigh:140 oil:24 onion:35 milk:20
+Poke bowl (tuna, rice) | Fusion | 1 bowl | poke bowl;tuna poke rice bowl | rice:200 fish:90 avocado:40 cucumber:40 mayo:12 soy:10 sesameoil:4
+Mala tang | China | 1 bowl | ma la tang;mala soup;zhang liang malatang;yang guo fu | glassnoodle:100 broth:350 beef:45 fishcake:40 cabbage:70 greens:50 tofu:40 oil:16 satay:15
+Suan cai yu | China | 1 serving | sour fish soup;tai er fish;pickled fish | fish:150 broth:220 cabbage:80 oil:24
+Dry pot chicken | China | 1 serving | gan guo ji | friedchicken:130 oil:15 onion:30 greens:20
+Biang biang noodles | China | 1 bowl | biang biang mian;belt noodles;oil splashed noodles | noodle:300 oil:22 soy:15 greens:40 minced:25
+Lanzhou beef noodles | China | 1 bowl | lanzhou lamian;lan zhou la mian;halal beef noodles | noodle:240 brisket:45 broth:400 oil:8 sweetpotato:20
+Rou jia mo | China | 1 piece | chinese hamburger;meat burger xian | bread:95 porkbelly:75
+Jianbing | China | 1 piece | chinese crepe;jian bing | skin:85 egg:55 oil:10 lettuce:20 sauceplum:12 bread:12
+Guo tie | China | 6 pieces | potstickers;pan fried dumplings | skin:80 minced:65 cabbage:35 oil:13 sesameoil:2
+Kung pao chicken | China | 1 serving | gong bao chicken;gongbao ji ding | chickenlean:110 peanut:18 oil:16 sugar:8 soy:12 onion:35 starch:4
+Japchae | Korea | 1 plate | korean glass noodles;chap chae | glassnoodle:170 beef:35 greens:40 onion:30 sesameoil:9 oil:6 soy:14 sugar:8
+Kimchi jjigae | Korea | 1 bowl | kimchi stew;kimchi soup | cabbage:120 porkbelly:55 tofu:80 broth:220 oil:5
+Kimbap | Korea | 1 roll | gimbap;korean rice roll | rice:200 egg:30 beef:30 greens:25 sesameoil:6 fishcake:15 cucumber:15
+Avocado milkshake | Singapore | 1 cup | avocado shake;alpukat;jus alpukat | avocado:130 milk:160 sugar:20 condensed:12
+Durian pengat | Singapore | 1 bowl | durian dessert soup;pengat durian | durian:80 coconutmilk:60 palmsugar:22 water:80
+Kolak | Indonesia | 1 bowl | banana sweet potato coconut dessert;pengat pisang | banana:70 sweetpotato:50 coconutmilk:60 palmsugar:22 water:80
+Kaya puff | Singapore | 1 piece | kaya pastry | skin:28 butter:9 sugar:8 egg:6 coconutmilk:6
+Black pepper beef | Singapore | 1 serving | beef black pepper zi char | beef:110 oil:14 onion:50 oyster:12 starch:4
+Coffee pork ribs | Singapore | 1 serving | coffee ribs zi char | pork:130 oil:18 sugar:18 starch:12
+Har jeong har mayo prawn | Singapore | 1 serving | salad prawns;mayonnaise prawns;prawn balls salad | prawn:120 oil:16 starch:14 mayo:30 condensed:8
+Sambal petai prawns | Singapore | 1 serving | petai prawn;sambal petai | prawn:90 longbean:45 sambal:45 oil:8
+Steamed fish Hong Kong style | Singapore | 1 serving | hk style steamed fish;zi char steamed fish | fish:170 oil:10 soy:15 onion:8
+Chicken chop (hawker western) | Western | 1 plate | western chicken chop;grilled chicken chop | chickenthigh:190 sweetpotato:100 oil:16 cabbage:40 mayo:12 bread:25 currygravy:40
+Maggi goreng | Malaysia | 1 plate | maggie goreng;mamak maggi | noodle:250 egg:45 oil:24 tofu:25 cabbage:30 sambal:15 soy:6
+Mee jawa | Malaysia | 1 bowl | mee java;jawa mee | noodle:210 sweetpotato:70 broth:150 egg:50 taupok:20 peanut:8 oil:7 sugar:6 sprouts:20
+Wat tan hor | Malaysia | 1 plate | wat dan hor;cantonese hor fun;egg gravy hor fun;kung fu chow | ricenoodle:260 egg:50 pork:35 prawn:30 greens:40 oil:22 broth:180 starch:8
+Nasi kerabu | Malaysia | 1 plate | blue rice kelantan | rice:230 fishfried:60 coconut:15 cucumber:25 longbean:25 sprouts:25 egg:25 fishsauce:8 sugar:4
+Nasi dagang | Malaysia | 1 plate | terengganu nasi dagang | rice:180 stickyrice:50 coconutmilk:45 fish:80 currygravy:60 egg:25 cucumber:20
+Nasi ulam | Malaysia | 1 plate | herb rice | rice:240 fish:40 coconut:14 herb:20 longbean:20 onion:10 prawn:10
+Nasi kandar | Malaysia | 1 plate | penang nasi kandar | rice:280 friedchicken:130 currygravy:130 cabbage:50 oil:4
+Laksa Johor | Malaysia | 1 plate | johor laksa;laksa johore | noodle:200 fish:80 coconutmilk:60 broth:120 cucumber:25 sprouts:20 oil:5
+Siput sedut | Malaysia | 1 serving | chut chut;sea snails coconut curry | clam:60 coconutmilk:60 currygravy:60 water:40
+Keropok lekor | Malaysia | 5 pieces | fish sausage terengganu;lekor | fish:45 starch:35 oil:12 water:15
+Satar | Malaysia | 1 stick | grilled fish coconut banana leaf | fish:28 coconut:9 sugar:2
+Tauhu sumbat | Malaysia | 2 pieces | stuffed tofu;tauhu bakar;tau kwa rojak stuffed | taukwa:120 cucumber:30 sprouts:35 satay:35
+Karipap | Malaysia | 1 piece | karipap pusing;epok epok;spiral curry puff | skin:30 sweetpotato:25 oil:7 onion:5
+Pulut panggang | Malaysia | 1 piece | grilled glutinous rice roll | stickyrice:70 coconutmilk:12 coconut:5 prawn:4 sugar:2
+Lemang | Malaysia | 1 serving | bamboo glutinous rice | stickyrice:140 coconutmilk:35
+Serunding | Malaysia | 2 tablespoons | meat floss malay;beef serunding | beef:18 coconut:5 palmsugar:3 oil:2
+Asam pedas fish | Malaysia | 1 serving | ikan asam pedas;assam pedas | fish:130 broth:120 oil:8 tomato:30 longbean:25 sugar:4
+Ayam percik | Malaysia | 1 serving | kelantan grilled chicken | chickenthigh:150 coconutmilk:35 palmsugar:6
+Gulai ayam | Indonesia | 1 serving | gulai;padang chicken curry;opor gulai | chickenthigh:110 coconutmilk:65 oil:4 water:40 onion:12
+Ketoprak | Indonesia | 1 plate | jakarta tofu peanut salad | tofu:80 ricenoodle:70 rice:80 satay:75 sprouts:35 cucumber:20
+Pecel lele | Indonesia | 1 plate | fried catfish rice;lele goreng | rice:200 fishfried:130 sambal:30 cucumber:25
+Siomay bandung | Indonesia | 1 plate | siomay;indonesian steamed fish dumpling | fish:70 starch:25 egg:50 tofu:40 sweetpotato:40 satay:60
+Bubur ayam | Indonesia | 1 bowl | indonesian chicken congee | rice:110 water:230 chicken:45 oil:6 peanut:6 soy:8 bread:8
+Khao man gai | Thailand | 1 plate | thai chicken rice | rice:240 chickenthigh:90 oil:8 broth:30 cucumber:25 soy:10
+Khao kha moo | Thailand | 1 plate | thai braised pork leg rice;kha moo | rice:230 porkbelly:110 egg:50 greens:40 soy:15 sugar:4
+Pad woon sen | Thailand | 1 plate | thai stir fried glass noodles | glassnoodle:180 egg:50 prawn:40 cabbage:50 oil:16 soy:10 sugar:5
+Kai jeow | Thailand | 1 serving | thai omelette;khai jiao | egg:110 oil:20 fishsauce:4
+Moo krob | Thailand | 1 serving | thai crispy pork | crackling:100 oil:4
+Hoy tod | Thailand | 1 plate | thai mussel pancake;or suan | clam:70 riceflour:35 starch:15 egg:50 oil:26 water:50 sprouts:50
+Bulalo | Philippines | 1 bowl | beef shank soup;nilaga | beef:110 broth:350 cabbage:60 sweetpotato:40 oil:7
+Tinola | Philippines | 1 bowl | tinolang manok;filipino chicken ginger soup | chickenthigh:110 papaya:60 broth:280 greens:30 oil:3
+Longganisa | Philippines | 2 pieces | filipino sausage;longsilog sausage | sausage:85 oil:3
+Daing na bangus | Philippines | 1 serving | bangus;fried milkfish | fishfried:150
+Beef caldereta | Philippines | 1 serving | kaldereta;caldereta | beef:110 sweetpotato:50 tomato:60 oil:9 liver:12 butter:4
+Arroz caldo | Philippines | 1 bowl | filipino chicken congee;lugaw | rice:100 broth:260 chickenthigh:45 egg:25 oil:4
+Bun rieu | Vietnam | 1 bowl | vietnamese crab noodle soup | ricenoodle:200 crab:45 tofu:40 tomato:60 broth:350 oil:8 sprouts:20
+Hu tieu | Vietnam | 1 bowl | hu tiu;southern vietnamese noodle soup | ricenoodle:210 pork:45 prawn:30 broth:380 sprouts:25 oil:5
+Cha ca | Vietnam | 1 serving | hanoi turmeric fish | fish:130 oil:16 herb:20 peanut:8 ricenoodle:80
+Banh khot | Vietnam | 6 pieces | mini vietnamese pancakes | riceflour:45 coconutmilk:25 prawn:35 oil:18 water:55
+Fish amok | Cambodia | 1 serving | amok;amok trey | fish:120 coconutmilk:75 egg:15 palmsugar:4 greens:15
+Lok lak | Cambodia | 1 plate | beef lok lak rice;cambodian pepper beef | rice:200 beef:100 friedegg:45 oil:10 oyster:10 tomato:30 lettuce:20
+Mohinga | Myanmar | 1 bowl | burmese fish noodle soup | ricenoodle:180 fish:60 broth:280 egg:25 oil:9 riceflour:10 onion:20
+Tea leaf salad | Myanmar | 1 serving | lahpet thoke;burmese tea leaf salad | cabbage:70 peanut:25 tomato:40 oil:12 greens:20 prawn:4
+Shan noodles | Myanmar | 1 bowl | burmese shan noodle | ricenoodle:220 chickenlean:55 tomato:40 oil:11 peanut:8 broth:40

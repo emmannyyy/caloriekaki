@@ -41,6 +41,7 @@ export const FOOD_SOURCE_LABELS: Record<FoodSource, string> = {
   open_food_facts: 'Open Food Facts',
   ai_estimate: 'AI Estimate',
   user_custom: 'User Custom',
+  recipe_estimate: 'Recipe estimate',
 };
 
 export function formatSourceLabel(source: FoodSource, chainName?: string): string {
@@ -61,6 +62,7 @@ export const VALID_FOOD_SOURCES: readonly FoodSource[] = [
   'open_food_facts',
   'ai_estimate',
   'user_custom',
+  'recipe_estimate',
 ];
 
 export function normalizeMealType(value: unknown, fallback: MealType = 'snack'): MealType {

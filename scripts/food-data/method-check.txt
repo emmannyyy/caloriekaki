@@ -1,0 +1,38 @@
+# Same format; second field names the published HPB dish it is compared with.
+Gado gado | Gado gado | 1 | | satay:85 tofu:50 egg:50 longbean:50 cabbage:50 sprouts:40 cucumber:40 tempeh:25
+Beef rendang | Beef rendang | 1 | | beef:85 coconutmilk:30 oil:6 onion:20 palmsugar:3
+Nasi goreng | Nasi goreng | 1 | | rice:280 egg:50 chicken:40 oil:20 soy:10 prawn:20 onion:10
+Mee goreng | Mee goreng | 1 | | noodle:260 egg:45 oil:22 tofu:30 cabbage:30 tomato:20 sambal:15
+Lor mee | Lor mee | 1 | | noodle:220 broth:250 starch:14 porkbelly:50 egg:50 fishcake:20 oil:6 soy:10
+Tahu goreng | Tahu goreng | 1 | | taukwa:170 satay:80 cucumber:40 sprouts:40
+Roti john | Roti john | 1 | | bread:120 egg:100 minced:60 oil:18 mayo:15 onion:20
+Bibimbap | bibimbap | 1 | | rice:220 beef:60 friedegg:50 greens:60 sprouts:40 oil:8 sesameoil:4 sugar:6
+Pad thai | pad thai | 1 | | ricenoodle:200 egg:45 prawn:50 oil:18 peanut:12 sugar:12 sprouts:40 tofu:25 fishsauce:10
+Mango sticky rice | mango sticky rice | 1 | | stickyrice:140 mango:120 coconutmilk:40 sugar:18
+Butter chicken | butter chicken | 1 | | chickenlean:110 butter:14 evaporated:35 tomato:70 oil:6 onion:20
+Green curry | green curry | 1 | | chickenlean:90 coconutmilk:90 eggplant:50 broth:70 oil:4 palmsugar:5
+Tom yum soup | tom yum | 1 | | prawn:60 broth:280 tomato:30 fishsauce:8 oil:3
+Pho | pho | 1 | | ricenoodle:200 beef:60 broth:400 sprouts:25 onion:15 oil:2
+Assam laksa | Penang laksa | 1 | | ricenoodle:220 broth:300 fish:70 cucumber:25 pineapple:25 onion:15 herb:5 sugar:6
+Orh luak | Oyster omelette | 1 | | egg:110 clam:70 starch:35 oil:28 water:50 sambal:10
+Fried bee hoon (plain) | Plain fried beehoon | 1 | | ricenoodle:230 oil:12 soy:8 cabbage:25
+Nonya chap chye | Nonya chap chye | 1 | | cabbage:110 glassnoodle:30 taupok:20 oil:8 prawn:10 broth:30
+Lo mai kai | Lor mai kai (chicken) | 1 | | stickyrice:170 chickenthigh:45 sausage:12 oil:10 soy:6 oyster:6
+Pineapple fried rice | Pineapple fried rice | 1 | | rice:260 prawn:45 egg:45 pineapple:50 oil:18 peanut:10
+Thai milk tea | Thai milk tea | 1 | | condensed:40 evaporated:35 sugar:12 water:260
+Butter naan | Naan (butter) | 1 | | naan:95 butter:9
+Chicken tikka masala | Chicken masala | 1 | | chickenlean:120 evaporated:35 tomato:80 oil:12 onion:30 butter:5
+Palak paneer | Palak paneer | 1 | | greens:150 evaporated:40 tofu:70 oil:14 butter:6 onion:25
+Mala xiang guo (mixed) | Mala xiang guo (dry) | 1 | | pork:60 fishcake:40 glassnoodle:80 cabbage:80 greens:60 taupok:30 oil:42 peanut:8
+Egg fried rice | Egg fried rice | 1 | | rice:290 egg:80 oil:20 soy:6 onion:10
+Egg fried rice with pork chop | Egg fried rice with pork chop | 1 | | rice:290 egg:80 oil:24 pork:95 soy:8 starch:6 onion:10
+Mapo tofu | Mapo tofu | 1 | | tofu:180 minced:35 oil:16 soy:8 starch:4 broth:40
+Korean fried chicken | Korean fried chicken | 1 | | friedchicken:220 sugar:18 oil:6
+Milo dinosaur | Milo dinosaur | 1 | | condensed:35 milk:120 sugar:22 riceflour:12 water:180
+Pulut hitam | Pulut hitam | 1 | | stickyrice:160 palmsugar:25 coconutmilk:35 water:80
+Pisang goreng | Goreng pisang | 1 | | banana:55 riceflour:14 oil:9
+Muah chee | Muah chee | 1 | | stickyflour:65 water:70 peanut:25 sugar:22 oil:4
+Kueh salat | Kueh salat | 1 | | stickyrice:45 coconutmilk:18 sugar:10 egg:10 riceflour:4
+Cereal prawns | Cereal prawn | 1 | | prawn:140 oil:16 butter:12 sugar:8 riceflour:20 starch:6
+Fish and chips | Fish and chips | 1 | | fishfried:170 sweetpotato:110 oil:16 mayo:20 lettuce:20
+Daging masak kicap | Daging masak kicap | 1 | | beef:100 oil:9 soy:15 palmsugar:6 onion:25 water:20

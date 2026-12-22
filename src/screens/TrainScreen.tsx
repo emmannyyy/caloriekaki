@@ -31,11 +31,6 @@ import {
   ExerciseMotionSvg,
   getExerciseGuide,
 } from '../components/ExerciseMotionGuide';
-import {
-  getMascotEvolution,
-  KakiMascot,
-  MascotEvolutionModal,
-} from '../components/KakiMascot';
 import { useApp } from '../context/AppContext';
 import {
   BFT_CLASSES,
@@ -432,7 +427,7 @@ function createSetDraft(weightText = '', repsText = '10', durationText = '60'): 
     weightText,
     repsText,
     durationText,
-    completed: true,
+    completed: false,
     manualPr: false,
   };
 }
@@ -811,16 +806,11 @@ export function TrainScreen({
 }: TrainScreenProps) {
   const {
     streakDays: appStreakDays,
-    mascotStyle,
-    setMascotStyle,
-    mascotUpgrade,
-    setMascotUpgrade,
   } = useApp();
   const unifiedStreakDays = appStreakDays ?? strictStreakDays;
   const [discipline, setDiscipline] = useState<TrainingStyle>('gym');
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const [evolutionOpen, setEvolutionOpen] = useState(false);
   const [guideExercise, setGuideExercise] = useState<{
     name: string;
     muscleGroup?: string;
@@ -870,10 +860,6 @@ export function TrainScreen({
     return allSessions.filter((s) => s.dateKey >= weekStart && s.dateKey <= dateKey).length;
   }, [allSessions, dateKey]);
 
-  const evolution = useMemo(
-    () => getMascotEvolution(unifiedStreakDays, mascotStyle),
-    [unifiedStreakDays, mascotStyle],
-  );
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -1053,7 +1039,8 @@ export function TrainScreen({
     );
     const intensity: WorkoutIntensity =
       totalVolumeKg >= 6000 || prCount > 0 ? 'high' : 'moderate';
-    const caloriesBurned = estimateWorkoutCalories('gym', gymDurationMin, safeWeightKg, intensity);
+    const caloriesBurned =
+      completedSets > 0 ? estimateWorkoutCalories('gym', gymDurationMin, safeWeightKg, intensity) : 0;
     const xpEarned = computeWorkoutXp({
       category: 'gym',
       durationMin: gymDurationMin,
@@ -1066,6 +1053,22 @@ export function TrainScreen({
   const handleLogGym = async () => {
     if (gymExercises.length === 0) {
       Alert.alert('Add an exercise first', 'Tap + Add Exercise or pick a quick template.');
+      return;
+    }
+    if (gymComputed.completedSets === 0) {
+      Alert.alert('No sets ticked yet', 'Tick each set as you finish it, or tick them all now.', [
+        { text: 'Keep going', style: 'cancel' },
+        {
+          text: 'Tick all sets',
+          onPress: () =>
+            setGymExercises((prev) =>
+              prev.map((exercise) => ({
+                ...exercise,
+                sets: exercise.sets.map((set) => ({ ...set, completed: true })),
+              })),
+            ),
+        },
+      ]);
       return;
     }
     const title = gymTitle.trim() || `${gymExercises[0].definition.muscleGroup} Session`;
@@ -1474,19 +1477,11 @@ export function TrainScreen({
               {formatNumberCompact(todayStats.kcal)} kcal burned
             </Text>
           </View>
-          <Pressable
-            onPress={() => {
-              playTap();
-              setEvolutionOpen(true);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel={`${unifiedStreakDays} day streak. Tap to view Kaki evolution.`}
-            style={({ pressed }) => [
-              styles.streakPill,
-              unifiedStreakDays > 0 && styles.streakPillActive,
-              pressed && styles.pressedSubtle,
-            ]}
-          >
+          <View
+              style={[styles.streakPill, unifiedStreakDays > 0 && styles.streakPillActive]}
+              accessible
+              accessibilityLabel={`${unifiedStreakDays} day streak`}
+            >
             <FlameIcon
               size={14}
               color={unifiedStreakDays > 0 ? colors.primary : colors.inkMuted}
@@ -1499,49 +1494,14 @@ export function TrainScreen({
             >
               {unifiedStreakDays}d streak
             </Text>
-          </Pressable>
+          </View>
         </View>
 
-        {/* Weekly Training & Kaki Evolution Card */}
-        <Pressable
-          onPress={() => {
-            playTap();
-            setEvolutionOpen(true);
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={`Weekly Training: ${weeklyWorkoutsCount} of ${weeklyGoal} workouts this week. Kaki Stage: ${evolution.current.name}. Tap to view evolutions.`}
-          style={({ pressed }) => [styles.weeklyCard, pressed && styles.weeklyCardPressed]}
-        >
-          <View
-            style={[
-              styles.weeklyMascotFrame,
-              {
-                backgroundColor: evolution.current.badgeBg,
-                borderColor: evolution.current.accentColor + '38',
-              },
-            ]}
-          >
-            <KakiMascot
-              streakDays={unifiedStreakDays}
-              style={mascotStyle}
-              upgrade={mascotUpgrade}
-              mood={workoutsToday.length > 0 ? 'proud' : 'happy'}
-              size={62}
-            />
-          </View>
-
+        <View style={styles.weeklyCard}>
           <View style={styles.weeklyBody}>
-            <View style={styles.weeklyTopRow}>
-              <Text style={styles.weeklyTitle}>
-                {weeklyWorkoutsCount} of {weeklyGoal} workouts this week
-              </Text>
-              <View style={[styles.stageMiniPill, { backgroundColor: evolution.current.badgeBg }]}>
-                <Text style={[styles.stageMiniPillText, { color: evolution.current.accentColor }]}>
-                  Stage {evolution.current.stage}
-                </Text>
-              </View>
-            </View>
-
+            <Text style={styles.weeklyTitle}>
+              {weeklyWorkoutsCount} of {weeklyGoal} workouts this week
+            </Text>
             <View style={styles.weeklySegmentsRow}>
               {Array.from({ length: weeklyGoal }).map((_, idx) => {
                 const filled = idx < weeklyFilled;
@@ -1560,18 +1520,8 @@ export function TrainScreen({
               })}
             </View>
 
-            <View style={styles.weeklyEvoMeta}>
-              <Text style={styles.weeklyStageText} numberOfLines={1}>
-                Kaki Stage: <Text style={styles.weeklyStageBold}>{evolution.current.name}</Text>
-              </Text>
-              <Text style={styles.weeklyNextText} numberOfLines={1}>
-                {evolution.next
-                  ? `${evolution.daysToNext} more active ${evolution.daysToNext === 1 ? 'day' : 'days'} until ${evolution.next.name}!`
-                  : 'Max evolution reached!'}
-              </Text>
-            </View>
           </View>
-        </Pressable>
+        </View>
 
         {/* Toast feedback banner */}
         {toast ? (
@@ -2905,24 +2855,6 @@ export function TrainScreen({
         onSelect={handleAddExercise}
       />
 
-      <MascotEvolutionModal
-        visible={evolutionOpen}
-        streakDays={unifiedStreakDays}
-        style={mascotStyle}
-        upgrade={mascotUpgrade}
-        onSelectStyle={(next) => {
-          playTap();
-          void setMascotStyle(next);
-        }}
-        onSelectUpgrade={(next) => {
-          playTap();
-          void setMascotUpgrade(next);
-        }}
-        onClose={() => {
-          playTap();
-          setEvolutionOpen(false);
-        }}
-      />
 
       <ExerciseGuideModal
         visible={Boolean(guideExercise)}
@@ -3010,28 +2942,9 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     ...shadows.card,
   },
-  weeklyCardPressed: {
-    backgroundColor: colors.surfaceWarm,
-    transform: [{ scale: 0.99 }],
-  },
-  weeklyMascotFrame: {
-    width: 72,
-    height: 72,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
   weeklyBody: {
     flex: 1,
     gap: 8,
-  },
-  weeklyTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.xs,
   },
   weeklyTitle: {
     fontSize: 14,
@@ -3039,16 +2952,6 @@ const styles = StyleSheet.create({
     color: colors.ink,
     letterSpacing: -0.2,
     flexShrink: 1,
-    ...tabularNums,
-  },
-  stageMiniPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 2.5,
-    borderRadius: radii.pill,
-  },
-  stageMiniPillText: {
-    fontSize: 10.5,
-    fontWeight: '700',
     ...tabularNums,
   },
   weeklySegmentsRow: {
@@ -3060,23 +2963,6 @@ const styles = StyleSheet.create({
     height: 7,
     borderRadius: radii.pill,
     backgroundColor: colors.surfaceSubtle,
-  },
-  weeklyEvoMeta: {
-    gap: 1,
-  },
-  weeklyStageText: {
-    fontSize: 12,
-    color: colors.inkSecondary,
-  },
-  weeklyStageBold: {
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  weeklyNextText: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    color: colors.inkMuted,
-    ...tabularNums,
   },
 
   /* Toast */
@@ -3332,13 +3218,6 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     fontWeight: '700',
     color: colors.primaryDark,
-  },
-  tileInfoIcon: {
-    position: 'absolute',
-    top: 6,
-    right: 6,
-    padding: 2,
-    zIndex: 2,
   },
 
   /* Sub-pills */
@@ -3886,15 +3765,6 @@ const styles = StyleSheet.create({
   bftTileTitleActive: {
     color: colors.inkInverse,
   },
-  bftTileMet: {
-    fontSize: 10.5,
-    fontWeight: '600',
-    color: colors.inkMuted,
-    ...tabularNums,
-  },
-  bftTileMetActive: {
-    color: 'rgba(255,255,255,0.62)',
-  },
   medalRow: {
     flexDirection: 'row',
     gap: 8,
@@ -3948,15 +3818,6 @@ const styles = StyleSheet.create({
   },
   revelTileTitleActive: {
     color: colors.inkInverse,
-  },
-  revelTileSub: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    color: colors.inkMuted,
-    ...tabularNums,
-  },
-  revelTileSubActive: {
-    color: 'rgba(255,255,255,0.62)',
   },
 
   /* Stepper */

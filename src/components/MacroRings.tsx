@@ -78,9 +78,9 @@ function MacroProgressBar({ label, currentG, goalG, color, trackColor }: MacroBa
       <View style={styles.macroHeader}>
         <View style={styles.macroLabelWrap}>
           <View style={[styles.macroDot, { backgroundColor: color }]} />
-          <Text style={styles.macroLabel}>{label}</Text>
+          <Text maxFontSizeMultiplier={1.25} style={styles.macroLabel}>{label}</Text>
         </View>
-        <Text style={[styles.macroPct, { color: isOver ? colors.overGoal : colors.inkMuted }]}>
+        <Text maxFontSizeMultiplier={1.25} style={[styles.macroPct, { color: isOver ? colors.overGoal : colors.inkMuted }]}>
           {pct}%
         </Text>
       </View>
@@ -98,9 +98,9 @@ function MacroProgressBar({ label, currentG, goalG, color, trackColor }: MacroBa
       </View>
 
       <View style={styles.macroValues}>
-        <Text style={styles.macroCurrent}>
+        <Text maxFontSizeMultiplier={1.25} style={styles.macroCurrent}>
           {safeCurrent}g
-          <Text style={styles.macroGoal}> / {safeGoal}g</Text>
+          <Text maxFontSizeMultiplier={1.25} style={styles.macroGoal}> / {safeGoal}g</Text>
         </Text>
       </View>
     </View>
@@ -127,7 +127,6 @@ export const MacroRings = React.memo(function MacroRings({
   const rawRemaining = safeGoal - safeEaten;
   const isOver = safeGoal > 0 && rawRemaining < 0;
   const displayRemaining = Math.abs(rawRemaining);
-  const caloriePct = safeGoal > 0 ? Math.round((safeEaten / safeGoal) * 100) : 0;
   const ratio = clampRatio(safeEaten, safeGoal);
 
   const strokeWidth = 12;
@@ -271,17 +270,17 @@ export const MacroRings = React.memo(function MacroRings({
           </Svg>
 
           <View style={styles.ringCenter} pointerEvents="none">
-            <Text style={[styles.centerOverline, isOver && centerMode === 'remaining' && styles.overText]}>
+            <Text maxFontSizeMultiplier={1.1} style={[styles.centerOverline, isOver && centerMode === 'remaining' && styles.overText]}>
               {centerCaption}
             </Text>
-            <Text
+            <Text maxFontSizeMultiplier={1.1}
               style={[styles.centerNumber, isOver && centerMode === 'remaining' && styles.overText]}
               numberOfLines={1}
               adjustsFontSizeToFit
             >
               {centerNumber}
             </Text>
-            <Text style={styles.centerSub} numberOfLines={1}>
+            <Text maxFontSizeMultiplier={1.1} style={styles.centerSub} numberOfLines={1}>
               {centerSub}
             </Text>
           </View>
@@ -312,26 +311,6 @@ export const MacroRings = React.memo(function MacroRings({
         </View>
       </View>
 
-      <View style={styles.divider} />
-
-      <View style={styles.footerRow}>
-        <View style={styles.footerStat}>
-          <Text style={styles.footerLabel}>EATEN</Text>
-          <Text style={styles.footerValue}>{formatNumber(safeEaten)} kcal</Text>
-        </View>
-        <View style={styles.footerPipe} />
-        <View style={styles.footerStat}>
-          <Text style={styles.footerLabel}>GOAL</Text>
-          <Text style={styles.footerValue}>{formatNumber(safeGoal)} kcal</Text>
-        </View>
-        <View style={styles.footerPipe} />
-        <View style={styles.footerStat}>
-          <Text style={styles.footerLabel}>PROGRESS</Text>
-          <Text style={[styles.footerValue, isOver && styles.overText]}>
-            {caloriePct}%
-          </Text>
-        </View>
-      </View>
     </View>
   );
 });
@@ -445,38 +424,5 @@ const styles = StyleSheet.create({
   macroGoal: {
     fontWeight: '500',
     color: colors.inkMuted,
-  },
-  divider: {
-    height: 1,
-    backgroundColor: colors.divider,
-    marginTop: spacing.lg,
-    marginBottom: spacing.md,
-  },
-  footerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  footerStat: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 2,
-  },
-  footerPipe: {
-    width: 1,
-    height: 22,
-    backgroundColor: colors.divider,
-  },
-  footerLabel: {
-    fontSize: 9.5,
-    fontWeight: '700',
-    letterSpacing: 0.6,
-    color: colors.inkMuted,
-  },
-  footerValue: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: colors.ink,
-    ...tabularNums,
   },
 });

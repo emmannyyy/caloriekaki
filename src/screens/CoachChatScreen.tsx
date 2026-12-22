@@ -29,8 +29,10 @@ import {
   TrashIcon,
   XIcon,
 } from '../components/AppIcons';
+import { applyMealChanges } from '../services/mealEdits';
+import { addDaysToDateKey } from '../db/repository';
 import { KakiMascot } from '../components/KakiMascot';
-import { useApp, round1 } from '../context/AppContext';
+import { orderedPlanKeys, useApp, round1 } from '../context/AppContext';
 import {
   sendCoachMessage,
   type CoachLogMealInput,
@@ -81,14 +83,24 @@ import type {
 /*  Constants & Helpers                                                       */
 /* -------------------------------------------------------------------------- */
 
-const QUICK_PROMPTS: readonly string[] = [
-  'What should I eat for lunch?',
-  'How am I doing today?',
-  'High-protein hawker dinner ideas',
-  'Quick 20-min workout for today',
-];
+function quickPrompts(hour: number): string[] {
+  const next = hour < 10 ? 'breakfast' : hour < 14 ? 'lunch' : hour < 21 ? 'dinner' : 'a light supper';
+  return [
+    `What should I eat for ${next}?`,
+    'How am I doing today?',
+    'High-protein hawker ideas',
+    'Quick 20-min workout for today',
+  ];
+}
 
 const MAX_COACH_PHOTOS = 3;
+
+/** Lookups are plumbing; only show what changed. */
+const LOOKUP_TOOLS = new Set(['search_sg_food_db', 'lookup_chain_menu', 'get_daily_summary']);
+function visibleActions<T extends { tool: string; ok: boolean }>(actions: T[]): T[] {
+  return actions.filter((action) => action.ok && !LOOKUP_TOOLS.has(action.tool));
+}
+
 
 interface StagedCoachPhoto {
   id: string;
@@ -173,6 +185,7 @@ function formatTimer(seconds: number): string {
 }
 
 function formatFriendlyWarning(rawWarning: string): string {
+  if (/^(You’ve reached your|Your (Token Pass|OpenCode Go)|Vercel refused|OpenCode refused|Token Pass isn’t|OpenCode Go isn’t)/.test(rawWarning)) return rawWarning;
   const lower = rawWarning.toLowerCase();
   if (lower.includes('trial') || lower.includes('spend cap') || lower.includes('allowance')) {
     return "You've used your free trial allowance. Upgrade to Pro to keep chatting!";
@@ -207,6 +220,10 @@ function formatToolPillLabel(action: CoachToolAction): string {
       }
       return summary.length > 46 ? `${summary.slice(0, 43)}…` : summary;
     }
+    case 'update_meal':
+    case 'delete_meal':
+    case 'delete_workout':
+      return summary;
     case 'save_memory':
       return 'Saved to Memory';
     case 'forget_memory':
@@ -651,7 +668,6 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
   const insets = useSafeAreaInsets();
   const {
     repo,
-    streakDays,
     selectedDateKey,
     todaySummary,
     goals,
@@ -667,12 +683,24 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
     cloudUsage,
     refreshCloudUsage,
     saveMeal,
+    updateMeal,
+    deleteMeal,
     saveWorkout,
+    deleteWorkout,
+    workoutsToday,
+    recentWorkouts,
+    todayDateKey,
     saveGoals,
     toggleHabit,
-    mascotStyle,
-    mascotUpgrade,
+    aiPlans,
   } = useApp();
+
+  /** Reverses everything Kaki changed in its latest reply. */
+  const [undo, setUndo] = useState<{
+    messageId: string;
+    steps: Array<() => Promise<void>>;
+    state: 'ready' | 'done';
+  } | null>(null);
 
   const [memory, setMemory] = useState<CoachMemoryState>(() =>
     createEmptyCoachMemory(),
@@ -836,6 +864,8 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
 
   const resolveCoachMode = useCallback(
     (isVoice: boolean): CoachMode => {
+      // Neither plan takes voice notes, so those keep their usual route.
+      if (aiPlans.active && !isVoice) return 'own_plan';
       if (developerModeEnabled && openRouterKey.trim() && !isVoice) {
         return 'openrouter_byok';
       }
@@ -856,6 +886,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       return 'cloud_proxy';
     },
     [
+      aiPlans,
       cloudSessionToken,
       developerModeEnabled,
       openRouterKey,
@@ -864,6 +895,22 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       subscriptionPlan,
     ],
   );
+
+  /** Looks through the last month so older entries can be fixed too. */
+  const findMeal = useCallback(
+    async (mealId: string): Promise<MealLog | null> => {
+      const meals = await repo.getMealsRange(addDaysToDateKey(todayDateKey, -31), addDaysToDateKey(todayDateKey, 1));
+      return meals.find((meal) => meal.id === mealId) ?? null;
+    },
+    [repo, todayDateKey],
+  );
+
+  const handleUndo = useCallback(async () => {
+    if (!undo || undo.state !== 'ready') return;
+    playTap();
+    setUndo({ ...undo, state: 'done' });
+    for (const step of undo.steps) await step();
+  }, [undo]);
 
   const handleSend = useCallback(
     async (options: {
@@ -915,6 +962,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       const prevCalories = todaySummary.totalCalories;
       const prevProtein = todaySummary.totalProteinG;
       let goalJustCompleted = false;
+      const undoSteps: Array<() => Promise<void>> = [];
 
       const mode = resolveCoachMode(Boolean(options.isVoice));
 
@@ -943,13 +991,21 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
               : undefined,
           openRouterMonthlyCap,
           openRouterScansUsed,
+          aiPlans: orderedPlanKeys(aiPlans),
           memory: baseMemory,
           syncToMcp: false,
           toolDeps: {
             searchSgFoodDb: (query, limit = 6) => searchSgFoodDb(query, limit),
             lookupChainMenu: (chain, itemQuery) => lookupChainMenu(chain, itemQuery),
-            getDailySummary: async (dateKey?: string) =>
-              repo.getDailySummary(dateKey || selectedDateKey),
+            getDailySummary: async (dateKey?: string) => {
+              const day = dateKey || selectedDateKey;
+              return {
+                ...(await repo.getDailySummary(day)),
+                workouts: recentWorkouts
+                  .filter((entry) => entry.dateKey === day)
+                  .map(({ id, title, durationMin, caloriesBurned }) => ({ id, title, durationMin, caloriesBurned })),
+              };
+            },
             logMeal: async (input: CoachLogMealInput) => {
               const mealId = `coach-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
               const dateKey = input.dateKey || selectedDateKey;
@@ -963,6 +1019,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
                   rawSource === 'hpb_sg_foodid' ||
                   rawSource === 'sg_chain' ||
                   rawSource === 'open_food_facts' ||
+                  rawSource === 'recipe_estimate' ||
                   rawSource === 'user_custom'
                     ? rawSource
                     : 'ai_estimate';
@@ -1043,6 +1100,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
               };
 
               await saveMeal(meal);
+              undoSteps.push(() => deleteMeal(meal.id));
 
               if (
                 dateKey === selectedDateKey &&
@@ -1075,6 +1133,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
                 });
               if (!matched) return { ok: false };
               await toggleHabit(matched.id, delta);
+              undoSteps.push(() => toggleHabit(matched.id, -delta));
               return { habit: matched.name, delta };
             },
             logWorkout: async (input: CoachLogWorkoutInput) => {
@@ -1102,6 +1161,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
                 exercises: [],
               };
               await saveWorkout(session);
+              undoSteps.push(() => deleteWorkout(session.id));
               return session;
             },
             updateGoals: async (updates: Record<string, unknown>) => {
@@ -1129,7 +1189,30 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
                   : {}),
               };
               await saveGoals(nextGoals);
+              undoSteps.push(() => saveGoals(goals));
               return nextGoals;
+            },
+            updateMeal: async (mealId, changes) => {
+              const original = await findMeal(mealId);
+              if (!original) return null;
+              const next = applyMealChanges(original, changes);
+              await updateMeal(next);
+              undoSteps.push(() => updateMeal(original));
+              return { ...next };
+            },
+            deleteMeal: async (mealId) => {
+              const original = await findMeal(mealId);
+              if (!original) return null;
+              await deleteMeal(mealId);
+              undoSteps.push(() => saveMeal(original));
+              return { ...original };
+            },
+            deleteWorkout: async (workoutId) => {
+              const original = [...workoutsToday, ...recentWorkouts].find((entry) => entry.id === workoutId);
+              if (!original) return null;
+              await deleteWorkout(workoutId);
+              undoSteps.push(() => saveWorkout(original));
+              return { ...original };
             },
           },
         };
@@ -1159,6 +1242,11 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
           ...result.updatedMemory,
           messages: mergedMessages,
         });
+
+        const lastMessage = mergedMessages[mergedMessages.length - 1];
+        if (undoSteps.length > 0 && lastMessage) {
+          setUndo({ messageId: lastMessage.id, steps: undoSteps.reverse(), state: 'ready' });
+        }
 
         if (result.spendWarning) {
           setSpendWarning(formatFriendlyWarning(result.spendWarning));
@@ -1199,9 +1287,16 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       biometrics?.currentWeightKg,
       cloudSessionToken,
       developerModeEnabled,
+      aiPlans,
+      deleteMeal,
+      deleteWorkout,
+      findMeal,
       goals,
       habits,
       isSending,
+      recentWorkouts,
+      updateMeal,
+      workoutsToday,
       memory,
       openRouterKey,
       openRouterMonthlyCap,
@@ -1544,19 +1639,13 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
     <KeyboardAvoidingView
       style={styles.root}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 4 : 0}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
     >
       {/* Header */}
       <View style={styles.header}>
         <View style={styles.headerLeft}>
           <View style={styles.mascotWrap}>
-            <KakiMascot
-              streakDays={streakDays}
-              style={mascotStyle}
-              upgrade={mascotUpgrade}
-              mood={isSending ? 'cheering' : 'happy'}
-              size={42}
-            />
+            <KakiMascot size={42} face />
           </View>
           <View style={styles.headerTitleCol}>
             <Text style={styles.headerTitle}>Kaki Coach</Text>
@@ -1648,26 +1737,20 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         ) : memory.messages.length === 0 ? (
           <View style={styles.emptyState}>
             <View style={styles.emptyMascotHalo}>
-              <KakiMascot
-                streakDays={streakDays}
-                style={mascotStyle}
-                upgrade={mascotUpgrade}
-                mood="happy"
-                size={88}
-              />
+              <KakiMascot size={120} />
             </View>
             <Text style={styles.emptyTitle}>I’m Kaki, your coach</Text>
             <Text style={styles.emptySubtitle}>
-              Hey! Tell me what you ate, ask how your day is going, or tell me to remember your preferences.
+              Tell me what you ate, ask me anything, or get me to fix a log. I can add, edit and remove meals.
             </Text>
 
             <View style={styles.promptGrid}>
-              {QUICK_PROMPTS.map((prompt) => (
+              {quickPrompts(new Date().getHours()).map((prompt) => (
                 <Pressable
                   key={prompt}
                   onPress={() => {
                     playTap();
-                    setInputText(prompt);
+                    void handleSend({ text: prompt });
                   }}
                   accessibilityRole="button"
                   accessibilityLabel={prompt}
@@ -1729,7 +1812,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
               <View key={msg.id} style={styles.assistantGroup}>
                 <View style={styles.assistantRow}>
                   <View style={styles.assistantAvatar}>
-                    <KakiMascot streakDays={streakDays} style={mascotStyle} upgrade={mascotUpgrade} mood="happy" size={26} animated={false} />
+                    <KakiMascot size={28} face />
                   </View>
                   <View style={styles.assistantCol}>
                     <View style={styles.assistantBubble}>
@@ -1737,7 +1820,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
                     </View>
                     {msg.toolActions && msg.toolActions.length > 0 ? (
                       <View style={styles.toolPillsWrap}>
-                        {msg.toolActions.map((action, idx) => (
+                        {visibleActions(msg.toolActions).map((action, idx) => (
                           <View
                             key={`${msg.id}-tool-${idx}`}
                             style={[
@@ -1764,6 +1847,19 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
                             </Text>
                           </View>
                         ))}
+                        {undo?.messageId === msg.id ? (
+                          <Pressable
+                            onPress={() => void handleUndo()}
+                            disabled={undo.state === 'done'}
+                            hitSlop={6}
+                            style={({ pressed }) => [styles.undoBtn, pressed && styles.promptChipPressed]}
+                            accessibilityRole="button"
+                          >
+                            <Text style={[styles.undoText, undo.state === 'done' && styles.undoTextDone]}>
+                              {undo.state === 'done' ? 'Undone' : 'Undo'}
+                            </Text>
+                          </Pressable>
+                        ) : null}
                       </View>
                     ) : null}
                   </View>
@@ -1776,7 +1872,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         {isSending ? (
           <View style={styles.assistantRow}>
             <View style={styles.assistantAvatar}>
-              <KakiMascot streakDays={streakDays} style={mascotStyle} upgrade={mascotUpgrade} mood="cheering" size={26} />
+              <KakiMascot size={28} face />
             </View>
             <View style={styles.thinkingBubble}>
               <ThinkingDots />
@@ -1991,6 +2087,9 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
 /* -------------------------------------------------------------------------- */
 
 const styles = StyleSheet.create({
+  undoBtn: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 12 },
+  undoText: { fontSize: 14, fontWeight: '700', color: colors.primaryDark },
+  undoTextDone: { color: colors.inkMuted },
   root: {
     flex: 1,
     backgroundColor: colors.background,

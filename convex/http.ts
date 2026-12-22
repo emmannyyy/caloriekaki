@@ -107,6 +107,12 @@ export interface UpstreamLlmRequest {
   hasVision?: boolean;
   maxTokens?: number;
   temperature?: number;
+  /** Forwarded so JSON scans are guaranteed to parse. */
+  jsonMode?: boolean;
+  /** Strict reply schema; only sent to vision models, which support it. */
+  jsonSchema?: Record<string, unknown>;
+  /** Allowlisted vision route key; unknown keys fall back to the default order. */
+  visionRoute?: string;
   /** Ignored: client-supplied model names are never honoured (server allowlist only). */
   model?: string;
 }
@@ -140,6 +146,11 @@ function buildChatPayload(
           : 1024,
     ...(request.tools && request.tools.length > 0 ? { tools: request.tools } : {}),
     ...(request.tool_choice !== undefined ? { tool_choice: request.tool_choice } : {}),
+    ...(request.jsonSchema
+      ? { response_format: { type: 'json_schema', json_schema: request.jsonSchema } }
+      : request.jsonMode
+        ? { response_format: { type: 'json_object' } }
+        : {}),
   };
 }
 
@@ -163,10 +174,14 @@ const OPENROUTER_MODELS = [
 ] as const;
 const OPENROUTER_VISION_MODELS = [
   'google/gemini-3.5-flash-lite',
-  'google/gemini-2.5-flash',
   'openai/gpt-4o-mini',
   'deepseek/deepseek-v4.1-flash',
 ] as const;
+/** Vision models on OpenCode Go that a scan may ask for. */
+const GO_VISION_ROUTES: Record<string, string> = {
+  deepseek: 'deepseek-v4.1-flash',
+  glm: 'glm-5.3-flash',
+};
 const OPENROUTER_AUDIO_MODEL = 'google/gemini-3.5-flash-lite';
 /** Maximum image/media parts accepted per /ai/analyze or /ai/chat request. */
 export const MAX_MEDIA_PARTS = 4;
@@ -361,6 +376,8 @@ interface UpstreamAttemptConfig {
   headers: Record<string, string>;
   request: UpstreamLlmRequest;
   failures: string[];
+  /** Provider-specific body fields, e.g. switching off hidden reasoning. */
+  extraBody?: Record<string, unknown>;
 }
 
 async function attemptUpstream({
@@ -370,6 +387,7 @@ async function attemptUpstream({
   headers,
   request,
   failures,
+  extraBody,
 }: UpstreamAttemptConfig): Promise<UpstreamLlmResult | null> {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller
@@ -379,7 +397,7 @@ async function attemptUpstream({
     const response = await fetch(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify(buildChatPayload(request, model)),
+      body: JSON.stringify({ ...buildChatPayload(request, model), ...extraBody }),
       ...(controller ? { signal: controller.signal } : {}),
     });
     if (response.ok) {
@@ -459,18 +477,19 @@ export async function callUpstreamLlm(
   const hasAudio = messagesHaveAudio(request.messages);
   const hasVision =
     request.hasVision === true || messagesHaveVision(request.messages);
-  const hasVisionOrAudio = hasVision || hasAudio;
 
-  if (!hasVisionOrAudio && openCodeKey) {
+  const goModel = hasVision && !hasAudio ? GO_VISION_ROUTES[request.visionRoute ?? ''] : OPENCODE_GO_MODEL;
+  if (!hasAudio && goModel && openCodeKey) {
     attempted = true;
-    const base = (process.env.OPENCODE_GO_BASE_URL?.trim() || 'https://opencode.ai/zen/go/v1').replace(
+    const base = (process.env.OPENCODE_GO_BASE_URL?.trim() || 'https://opencode.ai/inference/go/openai/v1').replace(
       /\/+$/,
       '',
     );
     const result = await attemptUpstream({
       url: `${base}/chat/completions`,
       provider: 'opencode_go',
-      model: OPENCODE_GO_MODEL,
+      model: goModel,
+      ...(hasVision || request.jsonMode ? { extraBody: { thinking: { type: 'disabled' } } } : {}),
       headers: {
         Authorization: `Bearer ${openCodeKey}`,
         'Content-Type': 'application/json',
@@ -513,6 +532,8 @@ export async function callUpstreamLlm(
   }
 
   if (!attempted) throw new UpstreamConfigError();
+  // Keys are redacted before failures are recorded.
+  console.error('AI providers failed', redactUpstreamText(failures.join(' | ')));
   throw new Error(
     redactUpstreamText(
       `All upstream AI providers failed${failures.length ? `: ${failures.join('; ')}` : ''}`,
@@ -559,7 +580,7 @@ function streamResponseFromUpstream(
   upstream: UpstreamLlmResult,
 ): Response {
   if (!upstream.response.body) {
-    return jsonResponse({ error: 'Upstream AI provider returned an empty stream' }, 502);
+    return jsonResponse({ error: 'Upstream AI provider returned an empty stream' }, 503);
   }
   const upstreamType = upstream.response.headers.get('content-type') || '';
   const contentType = upstreamType.includes('text/event-stream')
@@ -1413,6 +1434,7 @@ http.route({
         .toISOString()
         .slice(11, 16)} SGT`;
       const upstream = await callUpstreamLlm({
+        jsonMode: true,
         messages: [
           { role: 'system', content: ONBOARDING_SYSTEM_PROMPT },
           {
@@ -1547,7 +1569,7 @@ http.route({
       if (stream) return streamResponseFromUpstream(upstream);
       const payload = await readUpstreamJsonBody(upstream);
       if (payload === null) {
-        return jsonResponse({ error: 'Upstream returned an invalid response' }, 502);
+        return jsonResponse({ error: 'Upstream returned an invalid response' }, 503);
       }
       return jsonResponse(payload, 200, {
         'x-caloriekaki-provider': upstream.provider,
@@ -1557,8 +1579,7 @@ http.route({
       if (error instanceof UpstreamConfigError) {
         return jsonResponse({ error: 'No upstream AI provider configured' }, 503);
       }
-      const message = error instanceof Error ? error.message : String(error);
-      return jsonResponse({ error: redactUpstreamText(message) }, 502);
+      return jsonResponse({ error: 'AI is temporarily unavailable. Please try again later.' }, 503);
     }
   }),
 });
@@ -1599,7 +1620,7 @@ http.route({
     if (!budget.allowed) {
       return jsonResponse(
         {
-          error: 'Quota exceeded',
+          error: `Quota exceeded: ${budget.reason}`,
           reason: budget.reason,
           tier: budget.tier,
           status: 429,
@@ -1634,11 +1655,21 @@ http.route({
         hasVision,
         maxTokens,
         temperature,
+        jsonMode:
+          isRecord(body.response_format) &&
+          (body.response_format.type === 'json_object' || body.response_format.type === 'json_schema'),
+        ...(hasVision &&
+        isRecord(body.response_format) &&
+        isRecord(body.response_format.json_schema) &&
+        JSON.stringify(body.response_format.json_schema).length < 6000
+          ? { jsonSchema: body.response_format.json_schema }
+          : {}),
+        ...(typeof body.visionRoute === 'string' ? { visionRoute: body.visionRoute } : {}),
       });
       if (stream) return streamResponseFromUpstream(upstream);
       const payload = await readUpstreamJsonBody(upstream);
       if (payload === null) {
-        return jsonResponse({ error: 'Upstream returned an invalid response' }, 502);
+        return jsonResponse({ error: 'Upstream returned an invalid response' }, 503);
       }
       return jsonResponse(payload, 200, {
         'x-caloriekaki-provider': upstream.provider,
@@ -1648,8 +1679,7 @@ http.route({
       if (error instanceof UpstreamConfigError) {
         return jsonResponse({ error: 'No upstream AI provider configured' }, 503);
       }
-      const message = error instanceof Error ? error.message : String(error);
-      return jsonResponse({ error: redactUpstreamText(message) }, 502);
+      return jsonResponse({ error: 'AI is temporarily unavailable. Please try again later.' }, 503);
     }
   }),
 });

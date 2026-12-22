@@ -3,7 +3,9 @@ export type FoodSource =
   | 'sg_chain'
   | 'open_food_facts'
   | 'ai_estimate'
-  | 'user_custom';
+  | 'user_custom'
+  /** Calculated from typical ingredient weights; no published figure exists. */
+  | 'recipe_estimate';
 
 export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 
@@ -11,6 +13,8 @@ export type AiProviderMode =
   | 'gemini_byok'
   | 'deepseek_byok'
   | 'openrouter_paid'
+  /** The person's own Token Pass or OpenCode Go key. */
+  | 'own_plan'
   | 'local_heuristic';
 
 export interface SgFoodItem {
@@ -32,6 +36,17 @@ export interface SgFoodItem {
   sourceUrl?: string;
 }
 
+/** A full dish before it was shared. */
+export interface WholeDish {
+  grams: number;
+  calories: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  fiberG?: number;
+  sodiumMg?: number;
+}
+
 export interface MealItem {
   id: string;
   name: string;
@@ -49,6 +64,11 @@ export interface MealItem {
   sourceLabel: string;
   confidence: number; // 0..1
   uncertaintyPct: number; // e.g., 5..10
+  /** Other likely identities from a photo scan, offered as one-tap corrections. */
+  alternatives?: string[];
+  /** Set when the dish was shared: the full dish, and the fraction this person ate. */
+  whole?: WholeDish;
+  share?: number;
 }
 
 export interface MealLog {
@@ -181,7 +201,6 @@ export interface ExportBundle {
 
 export type BiologicalSex = 'male' | 'female' | 'unspecified';
 
-export type MascotStyle = 'male' | 'female' | 'majestic';
 
 export type ActivityLevel =
   | 'sedentary'
@@ -219,10 +238,6 @@ export interface UserBiometrics {
   tdeeKcal: number;
   projectedWeeks?: number;
   projectedDate?: string;
-  /** Chosen Kaki mascot style. */
-  mascotStyle?: MascotStyle;
-  /** Chosen Kaki mascot accessory id/label. */
-  mascotAccessory?: string;
 }
 
 export type EquipmentType =

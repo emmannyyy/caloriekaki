@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   Animated,
+  Easing,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -14,32 +15,31 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
+import { StatusBar } from 'expo-status-bar';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { analyzeMealStream } from '../ai/analyzer';
+import { AiEngineError, analyzeMealStream, type AnalyzerConfig } from '../ai/analyzer';
+import { swapIdentity } from '../ai/visionScan';
 import {
-  BarcodeIcon,
-  CameraIcon,
   CheckIcon,
-  GalleryIcon,
   PlusIcon,
   SearchIcon,
   SparklesIcon,
-  TrashIcon,
-  TypeIcon,
   XIcon,
 } from '../components/AppIcons';
-import { UncertaintyBadge } from '../components';
+import { AccuracyInfo } from '../components/AccuracyInfo';
+import { CaptureView } from '../components/CaptureView';
+import { MealReview } from '../components/MealReview';
 import { useApp, round1 } from '../context/AppContext';
 import { getSgtClock } from '../db/repository';
 import { lookupBarcode } from '../services/barcode';
+import { commonShare, rescaleWhole, shareOf, wholeOf, withShare } from '../services/sharing';
+import { DEFAULT_CONVEX_SITE_URL } from '../services/cloudSession';
 import { playTap } from '../services/feedback';
 import { lookupChainMenu, searchSgFoodDb } from '../services/foodSearch';
 import {
   colors,
-  mealTypeMeta,
   radii,
   shadows,
   sourceBadgeMeta,
@@ -60,7 +60,7 @@ export interface ScanScreenProps {
   visible: boolean;
   initialMode: ScanInitialMode;
   onClose: () => void;
-  onSaved?: () => void;
+  onSaved?: (meal: MealLog) => void;
 }
 
 const PRESET_MEALS = [
@@ -83,8 +83,6 @@ const CHAIN_FILTERS = [
   'Starbucks',
 ];
 
-const MULTIPLIERS = [0.5, 1, 1.5, 2] as const;
-const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 const QUICK_COST_CHIPS: ReadonlyArray<{ label: string; value: string }> = [
   { label: '$4', value: '4.00' },
   { label: '$5', value: '5.00' },
@@ -93,7 +91,6 @@ const QUICK_COST_CHIPS: ReadonlyArray<{ label: string; value: string }> = [
   { label: '$12', value: '12.00' },
 ];
 const SEARCH_DEBOUNCE_MS = 140;
-const GRAM_STEP = 25;
 const MAX_SNAP_PHOTOS = 4;
 const MAX_DETECTED_DISH_PILLS = 8;
 
@@ -104,12 +101,6 @@ function parsePositiveCost(raw: string): number | undefined {
   if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
   return Math.round(parsed * 100) / 100;
 }
-
-const SCAN_STEPS: readonly string[] = [
-  'Spotting items on your plate',
-  'Matching Singapore nutrition',
-  'Calculating calories & macros',
-];
 
 type ExtendedAnalyzeMealInput = Parameters<typeof analyzeMealStream>[0] & {
   imageUris?: string[];
@@ -148,7 +139,7 @@ function formatFriendlyScanError(raw: string): { title: string; message: string;
   if (!cleaned || RAW_ERROR_PATTERN.test(cleaned) || cleaned.length > 140) {
     return {
       title: "Couldn't finish scanning",
-      message: 'AI is busy right now — tap Try Again or log quickly from SG Search.',
+      message: 'That took too long. Try again, or search for the dish instead.',
       isRetryable: true,
     };
   }
@@ -208,8 +199,8 @@ interface HawkerModifier {
 const SG_HAWKER_MODIFIERS: readonly HawkerModifier[] = [
   {
     id: 'sg-mod-less-rice',
-    chipLabel: 'Less rice (−120 kcal)',
-    itemName: 'Modifier: Less rice',
+    chipLabel: 'Less rice',
+    itemName: 'Less rice',
     calories: -120,
     proteinG: -2,
     carbsG: -28,
@@ -217,8 +208,8 @@ const SG_HAWKER_MODIFIERS: readonly HawkerModifier[] = [
   },
   {
     id: 'sg-mod-no-skin',
-    chipLabel: 'No skin (−90 kcal)',
-    itemName: 'Modifier: No skin',
+    chipLabel: 'No skin',
+    itemName: 'No skin',
     calories: -90,
     proteinG: -4,
     carbsG: 0,
@@ -226,8 +217,8 @@ const SG_HAWKER_MODIFIERS: readonly HawkerModifier[] = [
   },
   {
     id: 'sg-mod-extra-gravy',
-    chipLabel: 'Extra gravy / oil (+110 kcal)',
-    itemName: 'Modifier: Extra gravy / oil',
+    chipLabel: 'Extra gravy',
+    itemName: 'Extra gravy / oil',
     calories: 110,
     proteinG: 0,
     carbsG: 5,
@@ -235,8 +226,8 @@ const SG_HAWKER_MODIFIERS: readonly HawkerModifier[] = [
   },
   {
     id: 'sg-mod-less-oil',
-    chipLabel: 'Less oil (−70 kcal)',
-    itemName: 'Modifier: Less oil',
+    chipLabel: 'Less oil',
+    itemName: 'Less oil',
     calories: -70,
     proteinG: 0,
     carbsG: 0,
@@ -244,14 +235,35 @@ const SG_HAWKER_MODIFIERS: readonly HawkerModifier[] = [
   },
   {
     id: 'sg-mod-siu-dai',
-    chipLabel: 'Siu dai (−35 kcal)',
-    itemName: 'Modifier: Siu dai',
+    chipLabel: 'Siu dai',
+    itemName: 'Siu dai',
     calories: -35,
     proteinG: 0,
     carbsG: -9,
     fatG: 0,
   },
 ];
+
+/** Which quick tweaks make sense for the foods on this plate. */
+const TWEAK_APPLIES: Record<string, RegExp> = {
+  'sg-mod-less-rice': /rice|nasi|biryani|briyani/i,
+  'sg-mod-no-skin': /chicken|duck|ayam|goose/i,
+  'sg-mod-extra-gravy': /rice|noodle|mee|nasi|curry|hor fun|prata/i,
+  'sg-mod-less-oil': /fried|stir|kway teow|mee|noodle|carrot cake|prata/i,
+  'sg-mod-siu-dai': /kopi|teh|coffee|tea|milo|bandung|yuan ?yang/i,
+};
+
+function tweaksFor(items: MealItem[]): Array<{ id: string; label: string; active: boolean }> {
+  const names = items.filter((item) => !isHawkerModifierItem(item)).map((item) => item.name).join(' ');
+  const alreadyUnsweetened = /kosong|unsweetened|zero|siu dai|no sugar/i.test(names);
+  return SG_HAWKER_MODIFIERS.filter(
+    (mod) => TWEAK_APPLIES[mod.id]?.test(names) && !(mod.id === 'sg-mod-siu-dai' && alreadyUnsweetened),
+  ).map((mod) => ({
+    id: mod.id,
+    label: mod.chipLabel,
+    active: items.some((item) => item.matchedFoodId === mod.id),
+  }));
+}
 
 function isHawkerModifierItem(item: MealItem): boolean {
   return Boolean(item.matchedFoodId && item.matchedFoodId.startsWith('sg-mod-'));
@@ -276,13 +288,6 @@ function modifierToMealItem(mod: HawkerModifier): MealItem {
   };
 }
 
-function formatSignedDelta(value: number, unit: string): string {
-  const rounded = Math.round(value);
-  if (rounded > 0) return `+${rounded}${unit}`;
-  if (rounded < 0) return `−${Math.abs(rounded)}${unit}`;
-  return `0${unit}`;
-}
-
 function parseMacroInput(raw: string): number | null {
   const cleaned = raw.trim().replace(',', '.');
   if (!cleaned) return 0;
@@ -299,26 +304,15 @@ function inferDefaultMealType(): MealType {
   return 'snack';
 }
 
-function providerBadgeLabel(mode: string): { label: string; color: string; bg: string } {
-  switch (mode) {
-    case 'gemini_byok':
-      return { label: 'Gemini AI', color: colors.protein, bg: colors.proteinSoft };
-    case 'deepseek_byok':
-      return { label: 'DeepSeek AI', color: colors.fatDark, bg: colors.fatSoft };
-    case 'openrouter_paid':
-      return { label: 'CalorieKaki AI', color: colors.primaryDark, bg: colors.primarySoft };
-    default:
-      return { label: 'Offline Lookup', color: colors.carbsDark, bg: colors.carbsSoft };
-  }
-}
-
 function sgFoodToDraftItem(food: SgFoodItem): MealItem {
   const uncertaintyPct =
     food.source === 'sg_chain' || food.source === 'open_food_facts'
       ? 5
       : food.source === 'hpb_sg_foodid'
         ? 6
-        : 10;
+        : food.source === 'recipe_estimate'
+          ? 30
+          : 10;
   const sourceLabel = food.chainName
     ? `${food.chainName} SG`
     : sourceBadgeMeta[food.source]?.label ?? 'SG Food';
@@ -373,8 +367,10 @@ function rescaleFromBase(base: MealItem, nextMult: number, nextGrams?: number): 
     nextGrams !== undefined && base.grams > 0 ? nextGrams / base.grams : nextMult / baseMult;
   const clampedMult = Math.max(0.05, Math.round(baseMult * factor * 100) / 100);
   return {
-    ...base,
+    ...rescaleWhole(base, factor),
     portionMultiplier: clampedMult,
+    // The original label ("2 eggs") no longer describes a resized portion.
+    portionLabel: Math.abs(factor - 1) < 0.02 ? base.portionLabel : 'Adjusted portion',
     grams: nextGrams !== undefined ? nextGrams : Math.round(base.grams * factor),
     calories: Math.max(0, Math.round(base.calories * factor)),
     proteinG: Math.max(0, round1(base.proteinG * factor)),
@@ -386,6 +382,9 @@ function rescaleFromBase(base: MealItem, nextMult: number, nextGrams?: number): 
   };
 }
 
+/** Photo scanning was asked for before the free trial was started. */
+class NeedsTrialError extends Error {}
+
 export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScreenProps) {
   const {
     providerConfig,
@@ -395,15 +394,21 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     saveMeal,
     recordProScanUsed,
     refreshCloudUsage,
+    ensureAndSyncCloudSession,
+    subscriptionPlan,
+    saveSubscriptionPlan,
+    frequentMeals,
   } = useApp();
 
   const [mode, setMode] = useState<ScanInitialMode>(initialMode);
   const [photoUris, setPhotoUris] = useState<string[]>([]);
-  const [photoCaption, setPhotoCaption] = useState('');
   const [mealText, setMealText] = useState('');
   const [barcodeInput, setBarcodeInput] = useState('');
   const [barcodeBusy, setBarcodeBusy] = useState(false);
-  const [barcodeLocked, setBarcodeLocked] = useState(false);
+  const [manualBarcode, setManualBarcode] = useState(false);
+  const [addingPhoto, setAddingPhoto] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [needsTrial, setNeedsTrial] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [chainFilter, setChainFilter] = useState('All');
@@ -418,17 +423,14 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
   const [customGrams, setCustomGrams] = useState('');
   const [customFormError, setCustomFormError] = useState<string | null>(null);
 
-  // Inline gram editor state inside Review Sheet
-  const [editingGramId, setEditingGramId] = useState<string | null>(null);
-  const [editingGramText, setEditingGramText] = useState('');
   const [costInput, setCostInput] = useState('');
   const itemBaseRef = useRef<Record<string, MealItem>>({});
   const lastAnalysisInputRef = useRef<AnalysisRequestInput | null>(null);
+  /** Bumped to discard results of a scan the person has moved on from. */
+  const runIdRef = useRef(0);
 
   // Clean progress state (zero raw developer logs shown to users)
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [scanProgress, setScanProgress] = useState(0);
-  const [scanStep, setScanStep] = useState<0 | 1 | 2 | 3>(0);
   const [detectedDishNames, setDetectedDishNames] = useState<string[]>([]);
   const [finalDraft, setFinalDraft] = useState<MealDraft | null>(null);
   const [analysisError, setAnalysisError] = useState<{
@@ -442,7 +444,6 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
   // Adding extra item from search while keeping review open
   const [addingToReview, setAddingToReview] = useState(false);
 
-  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const progressAnim = useRef(new Animated.Value(0)).current;
   const sweepAnim = useRef(new Animated.Value(0)).current;
@@ -464,18 +465,19 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
   useEffect(() => {
     if (visible) {
       setMode(initialMode);
-      setBarcodeLocked(false);
+      setManualBarcode(false);
+      setAddingPhoto(false);
+      setNeedsTrial(false);
+      setInfoOpen(false);
       setAnalysisError(null);
       setAddingToReview(false);
     } else {
       // Reset ephemeral draft on dismiss
+      runIdRef.current += 1;
       setIsAnalyzing(false);
-      setScanProgress(0);
-      setScanStep(0);
       setDetectedDishNames([]);
       setFinalDraft(null);
       setPhotoUris([]);
-      setPhotoCaption('');
       setMealText('');
       setBarcodeInput('');
       setAnalysisError(null);
@@ -488,8 +490,6 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       setCustomFat('');
       setCustomGrams('');
       setCustomFormError(null);
-      setEditingGramId(null);
-      setEditingGramText('');
       setCostInput('');
       itemBaseRef.current = {};
       lastAnalysisInputRef.current = null;
@@ -531,13 +531,19 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     };
   }, [isAnalyzing, barcodeBusy, pulseAnim, sweepAnim]);
 
+  // Eases toward the end over a typical scan; the result itself completes it.
   useEffect(() => {
-    Animated.timing(progressAnim, {
-      toValue: scanProgress,
-      duration: scanProgress === 0 ? 120 : 420,
+    if (!isAnalyzing && !barcodeBusy) return;
+    progressAnim.setValue(0.04);
+    const animation = Animated.timing(progressAnim, {
+      toValue: 0.94,
+      duration: 5200,
+      easing: Easing.out(Easing.cubic),
       useNativeDriver: false,
-    }).start();
-  }, [scanProgress, progressAnim]);
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [isAnalyzing, barcodeBusy, progressAnim]);
 
   const searchResults = useMemo(() => {
     const q = debouncedSearchQuery.trim();
@@ -550,222 +556,252 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     return searchSgFoodDb(q, 25);
   }, [debouncedSearchQuery, chainFilter]);
 
-  const providerBadge = providerBadgeLabel(providerConfig.mode);
+  /** Photos need the cloud model, so make sure there is a session before scanning. */
+  const resolveConfig = useCallback(
+    async (hasPhotos: boolean, trialAccepted: boolean): Promise<AnalyzerConfig> => {
+      if (!hasPhotos || providerConfig.mode !== 'local_heuristic') return providerConfig;
+      if (!trialAccepted && (subscriptionPlan === 'none' || subscriptionPlan === 'byok_dev')) {
+        throw new NeedsTrialError();
+      }
+      const token = await ensureAndSyncCloudSession();
+      if (!token) throw new Error('You seem to be offline. Type what you ate for now, or try the photo again later.');
+      return {
+        mode: 'openrouter_paid',
+        proxyUrl: `${DEFAULT_CONVEX_SITE_URL}/ai/analyze`,
+        authToken: token,
+        fastVisionMode: true,
+      };
+    },
+    [ensureAndSyncCloudSession, providerConfig, subscriptionPlan],
+  );
 
   const runAnalysis = useCallback(
-    async (input: AnalysisRequestInput) => {
-      lastAnalysisInputRef.current = input;
+    async (
+      input: AnalysisRequestInput,
+      {
+        appendTo,
+        trialAccepted = false,
+        fallback,
+        share = 1,
+      }: {
+        appendTo?: MealDraft;
+        trialAccepted?: boolean;
+        /** Put back on screen if the scan fails, so a correction never loses a meal. */
+        fallback?: MealDraft;
+        /** The split already chosen for this meal. */
+        share?: number;
+      } = {},
+    ) => {
+      const runId = (runIdRef.current += 1);
+      const isCurrent = () => runIdRef.current === runId;
+      if (!appendTo) {
+        lastAnalysisInputRef.current = input;
+        setFinalDraft(null);
+        setCostInput('');
+        itemBaseRef.current = {};
+      }
       setIsAnalyzing(true);
+      setAddingPhoto(false);
+      setNeedsTrial(false);
       setAnalysisError(null);
       setDetectedDishNames([]);
-      setFinalDraft(null);
-      setEditingGramId(null);
-      setCostInput('');
-      setScanStep(0);
-      setScanProgress(12);
-      itemBaseRef.current = {};
 
-      // Gentle initial ramp so the progress bar feels alive right away
-      const rampTimer = setTimeout(() => {
-        setScanProgress((prev) => (prev < 35 ? 35 : prev));
-        setScanStep((prev) => (prev < 1 ? 1 : prev));
-      }, 650);
-
-      let toolCount = 0;
-
-      const handleEvent = (event: StreamEvent) => {
-        switch (event.type) {
-          case 'status':
-            if (typeof event.detectedItem === 'string' && event.detectedItem.trim()) {
-              registerDetectedDish(toDisplayDishName(event.detectedItem));
-            }
-            setScanProgress((prev) =>
-              Math.max(
-                prev,
-                typeof event.progressPct === 'number' && Number.isFinite(event.progressPct)
-                  ? Math.min(95, Math.max(0, event.progressPct))
-                  : 35,
-              ),
-            );
-            setScanStep((prev) => (prev < 1 ? 1 : prev));
-            break;
-          case 'tool_call': {
-            toolCount += 1;
-            const cleanName = extractCleanDishName(event.args);
-            registerDetectedDish(cleanName);
-            setScanStep((prev) => (prev < 1 ? 1 : prev));
-            setScanProgress((prev) => Math.max(prev, Math.min(82, 58 + toolCount * 7)));
-            break;
-          }
-          case 'tool_result':
-            setScanStep((prev) => (prev < 1 ? 1 : prev));
-            setScanProgress((prev) => Math.max(prev, 72));
-            break;
-          case 'token':
-            setScanStep((prev) => (prev < 2 ? 2 : prev));
-            setScanProgress((prev) => Math.max(prev, 86));
-            break;
-          case 'partial_meal':
-            if (event.draft.items && event.draft.items.length > 0) {
-              for (const item of event.draft.items) {
-                registerDetectedDish(toDisplayDishName(item.name));
-              }
-            }
-            setScanStep(2);
-            setScanProgress((prev) => Math.max(prev, 95));
-            break;
-          case 'final_meal':
-            setScanStep(3);
-            setScanProgress(100);
-            setFinalDraft(recalcDraft(event.draft));
-            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
-              () => {},
-            );
-            break;
-          case 'error':
-            setFriendlyError(event.message);
-            break;
-        }
-      };
-
-      const normalizedUris =
-        input.imageUris && input.imageUris.length > 0
-          ? input.imageUris.slice(0, MAX_SNAP_PHOTOS)
-          : input.imageUri
-            ? [input.imageUri]
-            : undefined;
-
+      const uris = (input.imageUris ?? (input.imageUri ? [input.imageUri] : [])).slice(0, MAX_SNAP_PHOTOS);
       try {
-        const analyzePayload: ExtendedAnalyzeMealInput = {
+        const config = await resolveConfig(uris.length > 0, trialAccepted);
+        const payload: ExtendedAnalyzeMealInput = {
           text: input.text,
           barcode: input.barcode,
           notes: input.notes,
           mealType: inferDefaultMealType(),
-          ...(normalizedUris && normalizedUris.length > 0
-            ? {
-                imageUri: normalizedUris[0],
-                imageUris: normalizedUris,
-              }
-            : {}),
+          ...(uris.length > 0 ? { imageUri: uris[0], imageUris: uris } : {}),
         };
-        await analyzeMealStream(
-          analyzePayload,
-          providerConfig,
+        const draft = await analyzeMealStream(
+          payload,
+          { requestTimeoutMs: 30_000, ...config },
           toolDeps,
-          handleEvent,
+          (event: StreamEvent) => {
+            if (!isCurrent()) return;
+            if (event.type === 'status' && event.detectedItem?.trim()) {
+              registerDetectedDish(toDisplayDishName(event.detectedItem));
+            } else if (event.type === 'tool_call') {
+              registerDetectedDish(extractCleanDishName(event.args));
+            } else if (event.type === 'partial_meal') {
+              for (const item of event.draft.items ?? []) registerDetectedDish(toDisplayDishName(item.name));
+            }
+          },
         );
-        if (providerConfig.mode === 'openrouter_paid') {
+        if (!isCurrent()) return;
+        setFinalDraft(
+          recalcDraft(
+            appendTo
+              ? {
+                  ...appendTo,
+                  items: [
+                    ...appendTo.items,
+                    ...draft.items.map((item) => withShare({ ...item, id: `${item.id}_${runId}` }, share)),
+                  ],
+                }
+              : { ...draft, items: draft.items.map((item) => withShare(item, share)) },
+          ),
+        );
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        if (config.mode === 'openrouter_paid') {
           void recordProScanUsed();
           void refreshCloudUsage();
         }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : '';
-        setFriendlyError(msg);
+        if (!isCurrent()) return;
+        if (err instanceof NeedsTrialError) {
+          setNeedsTrial(true);
+          return;
+        }
+        if (fallback) setFinalDraft(fallback);
+        if (err instanceof AiEngineError && err.code?.startsWith('plan_')) {
+          setAnalysisError({ title: 'Your AI plan needs a look', message: err.message, isRetryable: true });
+          return;
+        }
+        const quota = err instanceof AiEngineError && err.quotaExceeded;
+        setFriendlyError(
+          !quota
+            ? err instanceof Error
+              ? err.message
+              : ''
+            : /trial|spend|cap|expired/i.test(err.message + (err.code ?? ''))
+              ? 'Your free photo scans have ended. Searching and logging by hand still work, no limits.'
+              : 'You’re scanning faster than Kaki can count! Give it a minute, then try again.',
+        );
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
       } finally {
-        clearTimeout(rampTimer);
-        setIsAnalyzing(false);
+        if (isCurrent()) setIsAnalyzing(false);
       }
     },
-    [
-      providerConfig,
-      toolDeps,
-      recordProScanUsed,
-      refreshCloudUsage,
-      registerDetectedDish,
-      setFriendlyError,
-    ],
+    [recordProScanUsed, refreshCloudUsage, registerDetectedDish, resolveConfig, setFriendlyError, toolDeps],
   );
 
-  const handlePickCamera = async () => {
-    if (photoUris.length >= MAX_SNAP_PHOTOS) {
-      Alert.alert('Maximum 4 photos', 'Remove a photo first to snap another dish or drink.');
-      return;
-    }
-    try {
-      const perm = await ImagePicker.requestCameraPermissionsAsync();
-      if (!perm.granted) {
-        Alert.alert(
-          'Camera Permission Needed',
-          'Allow camera access in Settings or pick photos from your library.',
+  /** A new photo either starts a meal or adds a dish to the one under review. */
+  const scanPhotos = useCallback(
+    (uris: string[]) => {
+      if (uris.length === 0) return;
+      if (finalDraft) {
+        setPhotoUris((prev) => [...prev, ...uris].slice(0, MAX_SNAP_PHOTOS));
+        lastAnalysisInputRef.current = {
+          ...lastAnalysisInputRef.current,
+          imageUris: [...photoUris, ...uris].slice(0, MAX_SNAP_PHOTOS),
+        };
+        void runAnalysis(
+          { imageUris: uris },
+          { appendTo: finalDraft, share: commonShare(finalDraft.items.filter((item) => !isHawkerModifierItem(item))) ?? 1 },
         );
-        return;
+      } else {
+        setPhotoUris(uris);
+        void runAnalysis({ imageUris: uris });
       }
-      const res = await ImagePicker.launchCameraAsync({
-        mediaTypes: ['images'],
-        quality: 0.78,
-        allowsEditing: false,
-      });
-      if (!res.canceled && res.assets[0]?.uri) {
-        const uri = res.assets[0].uri;
-        setAnalysisError(null);
-        setPhotoUris((prev) => [...prev, uri].slice(0, MAX_SNAP_PHOTOS));
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-      }
-    } catch {
-      Alert.alert(
-        'Camera Unavailable',
-        'Camera is not available on this device. Pick meal photos from your library or try Quick Type.',
-      );
-    }
+    },
+    [finalDraft, photoUris, runAnalysis],
+  );
+
+  const handleStartTrial = async () => {
+    const last = lastAnalysisInputRef.current;
+    if (!last) return;
+    await saveSubscriptionPlan('trial');
+    await runAnalysis(last, { trialAccepted: true });
   };
 
-  const handlePickGallery = async () => {
-    const remaining = Math.max(1, MAX_SNAP_PHOTOS - photoUris.length);
-    if (photoUris.length >= MAX_SNAP_PHOTOS) {
-      Alert.alert('Maximum 4 photos', 'Remove a photo first to add another dish or drink.');
-      return;
-    }
-    try {
-      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!perm.granted) {
-        Alert.alert('Photo Library Permission', 'Allow photo library access to pick meal photos.');
-        return;
-      }
-      const res = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        quality: 0.78,
-        allowsEditing: false,
-        allowsMultipleSelection: true,
-        selectionLimit: remaining,
-      });
-      if (!res.canceled && res.assets.length > 0) {
-        const picked = res.assets
-          .map((asset) => asset.uri)
-          .filter((uri): uri is string => Boolean(uri));
-        if (picked.length > 0) {
-          setAnalysisError(null);
-          setPhotoUris((prev) => {
-            const existing = new Set(prev);
-            const deduped = picked.filter((u) => !existing.has(u));
-            return [...prev, ...deduped].slice(0, MAX_SNAP_PHOTOS);
-          });
-          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-        }
-      }
-    } catch (err) {
-      Alert.alert(
-        'Could not open gallery',
-        err instanceof Error ? err.message : 'Please try again.',
-      );
-    }
+  /** From the accuracy sheet: start this meal again a more reliable way. */
+  const switchMethod = (next: 'barcode' | 'search') => {
+    setInfoOpen(false);
+    runIdRef.current += 1;
+    if (next === 'search' && finalDraft) setSearchQuery(finalDraft.items[0]?.name ?? '');
+    setFinalDraft(null);
+    setAddingPhoto(false);
+    setAddingToReview(false);
+    setAnalysisError(null);
+    setPhotoUris([]);
+    setManualBarcode(false);
+    setMode(next);
   };
 
-  const handlePromptAddPhoto = () => {
-    Alert.alert(
-      'Add Dish or Drink',
-      'Snap another plate, side dish, or drink to combine into one meal.',
-      [
-        { text: 'Take Photo', onPress: () => void handlePickCamera() },
-        { text: 'Photo Library', onPress: () => void handlePickGallery() },
-        { text: 'Cancel', style: 'cancel' },
-      ],
+  const handleCorrect = (words: string) => {
+    const last = lastAnalysisInputRef.current;
+    if (!last) return;
+    // Send what is on screen so only the corrected part moves.
+    const current = (finalDraft?.items ?? [])
+      .filter((item) => !isHawkerModifierItem(item))
+      .map((item) => `${item.name} ${Math.round(wholeOf(item).grams)}g`)
+      .join('; ');
+    void runAnalysis(
+      {
+      ...last,
+      text: [last.text, words].filter(Boolean).join('. '),
+      notes: current
+        ? `This is a correction to an earlier estimate: ${current}. Change only what the user mentions. Keep every other item with the same name and grams.`
+        : undefined,
+      },
+      {
+        fallback: finalDraft ?? undefined,
+        share: commonShare((finalDraft?.items ?? []).filter((item) => !isHawkerModifierItem(item))) ?? 1,
+      },
     );
   };
 
-  const handleRemovePhoto = (index: number) => {
+  const handleSwap = async (itemId: string, name: string) => {
+    const current = finalDraft?.items.find((item) => item.id === itemId);
+    if (!current) return;
+    const share = shareOf(current);
+    const whole = await swapIdentity(withShare(current, 1), name, toolDeps);
+    if (!whole) return;
+    const swapped = withShare(whole, share);
     void Haptics.selectionAsync().catch(() => {});
-    setPhotoUris((prev) => prev.filter((_, idx) => idx !== index));
+    delete itemBaseRef.current[itemId];
+    setFinalDraft((prev) =>
+      prev
+        ? recalcDraft({
+            ...prev,
+            title: prev.title === current.name ? name : prev.title,
+            items: prev.items.map((item) => (item.id === itemId ? swapped : item)),
+          })
+        : null,
+    );
+  };
+
+  const handleShares = (shares: Record<string, number>) => {
+    void Haptics.selectionAsync().catch(() => {});
+    itemBaseRef.current = {};
+    setFinalDraft((prev) => {
+      if (!prev) return null;
+      // Tweaks like "less rice" follow the overall split.
+      const overall = commonShare(
+        prev.items.filter((item) => item.id in shares).map((item) => withShare(item, shares[item.id])),
+      );
+      return recalcDraft({
+        ...prev,
+        items: prev.items.map((item) => withShare(item, shares[item.id] ?? overall ?? shareOf(item))),
+      });
+    });
+  };
+
+  const handleRemoveItem = (itemId: string) => {
+    void Haptics.selectionAsync().catch(() => {});
+    delete itemBaseRef.current[itemId];
+    setFinalDraft((prev) =>
+      prev ? recalcDraft({ ...prev, items: prev.items.filter((item) => item.id !== itemId) }) : null,
+    );
+  };
+
+  const handlePickGallery = async () => {
+    try {
+      // The system picker only shares what is chosen, so no permission prompt is needed.
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.8,
+        allowsMultipleSelection: true,
+        selectionLimit: Math.max(1, MAX_SNAP_PHOTOS - photoUris.length),
+      });
+      if (!res.canceled) scanPhotos(res.assets.map((asset) => asset.uri).filter(Boolean));
+    } catch {
+      Alert.alert('Could not open your photos', 'Please try again.');
+    }
   };
 
   const handleBarcodeLookup = async (rawCode: string) => {
@@ -774,20 +810,16 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       setFriendlyError('Enter a valid 8–14 digit barcode (e.g. 8888021200010).');
       return;
     }
+    lastAnalysisInputRef.current = null;
     setBarcodeBusy(true);
     setAnalysisError(null);
     setDetectedDishNames([]);
-    setScanStep(1);
-    setScanProgress(45);
     try {
       const item = await lookupBarcode(code);
       if (!item) {
         setFriendlyError(`Barcode ${code} was not found in Open Food Facts. Try SG Search instead.`);
-        setBarcodeLocked(false);
         return;
       }
-      setScanStep(2);
-      setScanProgress(92);
       const mealItem = sgFoodToDraftItem(item);
       const draft: MealDraft = recalcDraft({
         title: item.name,
@@ -798,30 +830,18 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
         totalCarbsG: mealItem.carbsG,
         totalFatG: mealItem.fatG,
         uncertaintyPct: mealItem.uncertaintyPct,
-        reasoning: `Matched verified barcode ${code} via Open Food Facts.`,
+        reasoning: 'From the product label, via Open Food Facts.',
         aiProvider: 'local_heuristic',
         aiModel: 'open-food-facts-v2',
       });
       itemBaseRef.current = {};
-      setEditingGramId(null);
-      setScanStep(3);
-      setScanProgress(100);
       setFinalDraft(draft);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     } catch {
-      setFriendlyError('AI is busy right now — tap Try Again or log quickly from SG Search.');
-      setBarcodeLocked(false);
+      setFriendlyError('That took too long. Try again, or search for the dish instead.');
     } finally {
       setBarcodeBusy(false);
     }
-  };
-
-  const handleBarcodeScanned = (result: BarcodeScanningResult) => {
-    if (barcodeLocked || barcodeBusy) return;
-    setBarcodeLocked(true);
-    setBarcodeInput(result.data);
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-    void handleBarcodeLookup(result.data);
   };
 
   const handleAddFoodItemFromSearch = (food: SgFoodItem) => {
@@ -836,7 +856,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       setAddingToReview(false);
     } else {
       itemBaseRef.current = {};
-      setEditingGramId(null);
+      lastAnalysisInputRef.current = null;
       setFinalDraft(
         recalcDraft({
           title: food.name,
@@ -847,7 +867,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
           totalCarbsG: newItem.carbsG,
           totalFatG: newItem.fatG,
           uncertaintyPct: newItem.uncertaintyPct,
-          reasoning: `Selected directly from CalorieKaki SG Food DB (${food.source === 'sg_chain' ? food.chainName : 'HPB SG FoodID'}).`,
+          reasoning: food.source === 'recipe_estimate' ? 'No published figure exists, so this is worked out from typical ingredients.' : food.chainName ? `Published by ${food.chainName}.` : 'From the HPB Singapore food database.',
           aiProvider: 'local_heuristic',
           aiModel: 'sg-food-db',
         }),
@@ -855,9 +875,35 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     }
   };
 
+  const handlePickUsual = (meal: (typeof frequentMeals)[number]) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    const items = meal.items.map((item, index) => ({ ...item, id: `usual_${Date.now()}_${index}` }));
+    itemBaseRef.current = {};
+    if (finalDraft) {
+      setFinalDraft(recalcDraft({ ...finalDraft, items: [...finalDraft.items, ...items] }));
+      setAddingToReview(false);
+      return;
+    }
+    lastAnalysisInputRef.current = null;
+    setFinalDraft(
+      recalcDraft({
+        title: meal.title,
+        mealType: inferDefaultMealType(),
+        items,
+        totalCalories: meal.totalCalories,
+        totalProteinG: meal.proteinG,
+        totalCarbsG: meal.carbsG,
+        totalFatG: meal.fatG,
+        uncertaintyPct: 0,
+        reasoning: 'Same as the last time you logged it.',
+        aiProvider: 'local_heuristic',
+        aiModel: 'usual',
+      }),
+    );
+  };
+
   const handleRescaleItemMultiplier = (itemId: string, nextMult: number) => {
     void Haptics.selectionAsync().catch(() => {});
-    setEditingGramId(null);
     setFinalDraft((prev) => {
       if (!prev) return null;
       return recalcDraft({
@@ -895,16 +941,6 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
         }),
       });
     });
-  };
-
-  const handleCommitGramEdit = (itemId: string) => {
-    if (editingGramId !== itemId) return;
-    const parsed = parseInt(editingGramText.replace(/[^\d]/g, ''), 10);
-    setEditingGramId(null);
-    setEditingGramText('');
-    if (Number.isFinite(parsed) && parsed > 0) {
-      handleSetItemGrams(itemId, parsed);
-    }
   };
 
   const handleToggleHawkerModifier = (mod: HawkerModifier) => {
@@ -987,7 +1023,6 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       setAddingToReview(false);
     } else {
       itemBaseRef.current = {};
-      setEditingGramId(null);
       setFinalDraft(
         recalcDraft({
           title: name,
@@ -998,7 +1033,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
           totalCarbsG: newItem.carbsG,
           totalFatG: newItem.fatG,
           uncertaintyPct: 0,
-          reasoning: 'Custom nutrition entry logged directly from label or manual macros.',
+          reasoning: 'Entered by you.',
           aiProvider: 'local_heuristic',
           aiModel: 'user-custom',
         }),
@@ -1029,35 +1064,74 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
         uncertaintyPct: finalDraft.uncertaintyPct,
         aiProvider: finalDraft.aiProvider,
         aiModel: finalDraft.aiModel,
-        items: finalDraft.items,
+        items: finalDraft.items.filter((item) => shareOf(item) > 0),
         ...(parsedCost !== undefined ? { costSgd: parsedCost } : {}),
       };
       await saveMeal(meal);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      onSaved?.();
+      onSaved?.(meal);
       onClose();
     } finally {
       setIsSaving(false);
     }
   };
 
-  const showReview = Boolean(finalDraft) && !addingToReview;
+  const busy = isAnalyzing || barcodeBusy;
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardOpen(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardOpen(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
 
-  const modeTabs: Array<{ id: ScanInitialMode; label: string; icon: React.ReactNode }> = [
-    { id: 'snap', label: 'Snap', icon: <CameraIcon size={14} color={mode === 'snap' ? colors.primaryDark : colors.inkSecondary} /> },
-    { id: 'type', label: 'Type', icon: <TypeIcon size={14} color={mode === 'type' ? colors.primaryDark : colors.inkSecondary} /> },
-    { id: 'barcode', label: 'Barcode', icon: <BarcodeIcon size={14} color={mode === 'barcode' ? colors.primaryDark : colors.inkSecondary} /> },
-    { id: 'search', label: 'SG DB', icon: <SearchIcon size={14} color={mode === 'search' ? colors.primaryDark : colors.inkSecondary} /> },
+  const showReview = Boolean(finalDraft) && !addingToReview && !busy;
+  const showCapture =
+    addingPhoto ||
+    (!busy && !finalDraft && !analysisError && !needsTrial && (mode === 'snap' || (mode === 'barcode' && !manualBarcode)));
+
+  const modeTabs: Array<{ id: ScanInitialMode; label: string }> = [
+    { id: 'snap', label: 'Photo' },
+    { id: 'type', label: 'Type' },
+    { id: 'search', label: 'Search' },
   ];
 
   return (
     <Modal
       visible={visible}
       animationType="slide"
-      presentationStyle="pageSheet"
+      presentationStyle="fullScreen"
       onRequestClose={onClose}
     >
+      {showCapture ? (
+        <>
+          <StatusBar style="light" />
+          <CaptureView
+            adding={addingPhoto}
+            barcodeHint={mode === 'barcode' && !addingPhoto}
+            onPhoto={(uri) => scanPhotos([uri])}
+            onBarcode={(code) => void handleBarcodeLookup(code)}
+            onPickLibrary={() => void handlePickGallery()}
+            onType={() => {
+              setAddingPhoto(false);
+              if (finalDraft) setAddingToReview(true);
+              setMode(finalDraft ? 'search' : 'type');
+            }}
+            onSearch={() => {
+              setAddingPhoto(false);
+              if (finalDraft) setAddingToReview(true);
+              setMode('search');
+            }}
+            onEnterBarcode={() => setManualBarcode(true)}
+            onInfo={() => setInfoOpen(true)}
+            onClose={addingPhoto ? () => setAddingPhoto(false) : onClose}
+          />
+        </>
+      ) : (
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+        <StatusBar style="dark" />
         <KeyboardAvoidingView
           style={styles.flex}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -1067,28 +1141,39 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
             <Pressable
               onPress={addingToReview ? () => setAddingToReview(false) : onClose}
               style={styles.closeBtn}
+              accessibilityRole="button"
               accessibilityLabel="Close scanner"
             >
               <XIcon size={20} color={colors.ink} />
             </Pressable>
 
             <View style={styles.headerCenter}>
-              <Text style={styles.headerTitle}>
-                {addingToReview ? 'Add SG Item' : showReview ? 'Review Meal' : 'Log a Meal'}
+              <Text maxFontSizeMultiplier={1.3} style={styles.headerTitle}>
+                {addingToReview ? 'Add a food' : showReview ? 'Check your meal' : 'Log a meal'}
               </Text>
-              <View style={[styles.enginePill, { backgroundColor: providerBadge.bg }]}>
-                <View style={[styles.engineDot, { backgroundColor: providerBadge.color }]} />
-                <Text style={[styles.engineText, { color: providerBadge.color }]}>
-                  {providerBadge.label}
-                </Text>
-              </View>
             </View>
 
-            <View style={styles.headerSpacer} />
+            {showReview ? (
+              <Pressable
+                onPress={() => {
+                  setFinalDraft(null);
+                  setPhotoUris([]);
+                  setCostInput('');
+                  itemBaseRef.current = {};
+                }}
+                hitSlop={10}
+                style={styles.redo}
+                accessibilityRole="button"
+              >
+                <Text maxFontSizeMultiplier={1.2} style={styles.redoText}>Redo</Text>
+              </Pressable>
+            ) : (
+              <View style={styles.headerSpacer} />
+            )}
           </View>
 
           {/* Segmented Mode Bar (hidden while reviewing final meal) */}
-          {!showReview && !addingToReview && (
+          {!showReview && !addingToReview && !busy && (
             <View style={styles.segmentWrap}>
               {modeTabs.map((tab) => {
                 const active = mode === tab.id;
@@ -1098,12 +1183,12 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                     onPress={() => {
                       void Haptics.selectionAsync().catch(() => {});
                       setMode(tab.id);
+                      setPhotoUris([]);
                       setAnalysisError(null);
                     }}
                     style={[styles.segmentBtn, active && styles.segmentBtnActive]}
                   >
-                    {tab.icon}
-                    <Text style={[styles.segmentLabel, active && styles.segmentLabelActive]}>
+                    <Text maxFontSizeMultiplier={1.2} style={[styles.segmentLabel, active && styles.segmentLabelActive]}>
                       {tab.label}
                     </Text>
                   </Pressable>
@@ -1117,6 +1202,23 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
+            {needsTrial && !busy && mode === 'snap' && (
+              <View style={styles.trialCard}>
+                <Text style={styles.trialTitle}>Let Kaki count this for you</Text>
+                <Text style={styles.trialText}>
+                  Photo scans are free for 3 days. No card needed, and nothing is charged when it ends. Your photo is
+                  sent securely to our AI provider to be read.
+                </Text>
+                <Pressable
+                  onPress={() => void handleStartTrial()}
+                  style={({ pressed }) => [styles.primaryBtn, pressed && styles.primaryBtnPressed]}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.primaryBtnText}>Start free and scan</Text>
+                </Pressable>
+              </View>
+            )}
+
             {/* Friendly Error Banner */}
             {analysisError && !isAnalyzing && !barcodeBusy && (
               <View style={styles.errorBox}>
@@ -1136,7 +1238,6 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                           void runAnalysis({
                             imageUri: photoUris[0],
                             imageUris: photoUris,
-                            text: photoCaption.trim() || undefined,
                           });
                         } else {
                           setAnalysisError(null);
@@ -1163,7 +1264,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                       accessibilityRole="button"
                     >
                       <SearchIcon size={13} color={colors.ink} />
-                      <Text style={styles.errorSearchBtnText}>SG Search</Text>
+                      <Text style={styles.errorSearchBtnText}>Search instead</Text>
                     </Pressable>
                   </View>
                 )}
@@ -1269,72 +1370,18 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                   </View>
                 )}
 
-                {/* Heading + live percentage pill */}
-                <View style={styles.scanProgressHead}>
-                  <View style={styles.scanHeadingRow}>
-                    <Animated.View style={[styles.pulseDot, { opacity: pulseAnim }]} />
-                    <Text style={styles.scanProgressTitle}>
-                      {barcodeBusy
-                        ? 'Checking Open Food Facts'
-                        : photoUris.length > 1
-                          ? `Combining ${photoUris.length} photos`
-                          : 'Scanning your meal'}
-                    </Text>
-                  </View>
-                  <View style={styles.scanPctPill}>
-                    <Text style={styles.scanPctText}>{Math.round(scanProgress)}%</Text>
-                  </View>
-                </View>
-
-                {/* Animated terracotta progress bar */}
+                {photoUris.length > 0 ? (
+                  <Text style={styles.scanProgressTitle}>
+                    {detectedDishNames.length > 0 ? 'Working out the calories…' : 'Seeing what’s on your plate…'}
+                  </Text>
+                ) : null}
                 <View style={styles.progressTrack}>
                   <Animated.View
                     style={[
                       styles.progressFill,
-                      {
-                        width: progressAnim.interpolate({
-                          inputRange: [0, 100],
-                          outputRange: ['0%', '100%'],
-                        }),
-                      },
+                      { width: progressAnim.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) },
                     ]}
                   />
-                </View>
-
-                {/* 3 plain-English step indicators */}
-                <View style={styles.stepsList}>
-                  {SCAN_STEPS.map((label, idx) => {
-                    const isDone = scanStep > idx;
-                    const isActive = scanStep === idx;
-                    return (
-                      <View key={label} style={styles.stepRow}>
-                        <View
-                          style={[
-                            styles.stepCircle,
-                            isDone && styles.stepCircleDone,
-                            isActive && styles.stepCircleActive,
-                          ]}
-                        >
-                          {isDone ? (
-                            <CheckIcon size={11} color={colors.inkInverse} strokeWidth={3} />
-                          ) : isActive ? (
-                            <ActivityIndicator size="small" color={colors.primary} style={styles.stepSpinner} />
-                          ) : (
-                            <View style={styles.stepIdleDot} />
-                          )}
-                        </View>
-                        <Text
-                          style={[
-                            styles.stepLabel,
-                            isDone && styles.stepLabelDone,
-                            isActive && styles.stepLabelActive,
-                          ]}
-                        >
-                          {label}
-                        </Text>
-                      </View>
-                    );
-                  })}
                 </View>
 
                 {/* Clean detected dish pills (only clean capitalized names, max 8) */}
@@ -1354,131 +1401,38 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
             {/* Editable Review Sheet */}
             {showReview && finalDraft ? (
               <View style={styles.reviewWrap}>
-                {photoUris.length === 1 && (
-                  <Image
-                    source={{ uri: photoUris[0] }}
-                    style={styles.reviewPhoto}
-                    resizeMode="cover"
-                  />
-                )}
-                {photoUris.length > 1 && (
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.reviewPhotoStrip}
-                  >
-                    {photoUris.map((uri, idx) => (
-                      <View key={`${uri}-${idx}`} style={styles.reviewPhotoCard}>
-                        <Image
-                          source={{ uri }}
-                          style={styles.reviewPhotoStripImg}
-                          resizeMode="cover"
-                        />
-                        <View style={styles.photoIndexBadge}>
-                          <Text style={styles.photoIndexBadgeText}>{idx + 1}</Text>
-                        </View>
-                      </View>
-                    ))}
-                  </ScrollView>
-                )}
-
-                <View style={styles.reviewMetaCard}>
-                  <Text style={styles.fieldLabel}>MEAL TITLE</Text>
-                  <TextInput
-                    value={finalDraft.title}
-                    onChangeText={(text) =>
-                      setFinalDraft((prev) => (prev ? { ...prev, title: text } : null))
-                    }
-                    style={styles.reviewTitleInput}
-                    placeholder="Meal name"
-                    placeholderTextColor={colors.inkMuted}
-                  />
-
-                  <Text style={[styles.fieldLabel, { marginTop: spacing.sm }]}>MEAL TYPE</Text>
-                  <View style={styles.mealTypeRow}>
-                    {MEAL_TYPES.map((mt) => {
-                      const active = finalDraft.mealType === mt;
-                      const meta = mealTypeMeta[mt];
-                      return (
-                        <Pressable
-                          key={mt}
-                          onPress={() => {
-                            void Haptics.selectionAsync().catch(() => {});
-                            setFinalDraft((prev) => (prev ? { ...prev, mealType: mt } : null));
-                          }}
-                          style={[
-                            styles.mealTypeChip,
-                            active && {
-                              backgroundColor: meta.bgColor,
-                              borderColor: meta.accentColor,
-                            },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.mealTypeChipText,
-                              active && { color: meta.textColor, fontWeight: '700' },
-                            ]}
-                          >
-                            {meta.label}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-
-                  <View style={styles.totalsRow}>
-                    <View style={styles.totalCell}>
-                      <Text style={styles.totalKcal}>{Math.round(finalDraft.totalCalories)}</Text>
-                      <Text style={styles.totalUnit}>kcal</Text>
-                    </View>
-                    <View style={styles.totalPipe} />
-                    <View style={styles.totalCell}>
-                      <Text style={[styles.totalMacro, { color: colors.protein }]}>
-                        {Math.round(finalDraft.totalProteinG)}g
-                      </Text>
-                      <Text style={styles.totalUnit}>Protein</Text>
-                    </View>
-                    <View style={styles.totalPipe} />
-                    <View style={styles.totalCell}>
-                      <Text style={[styles.totalMacro, { color: colors.carbsDark }]}>
-                        {Math.round(finalDraft.totalCarbsG)}g
-                      </Text>
-                      <Text style={styles.totalUnit}>Carbs</Text>
-                    </View>
-                    <View style={styles.totalPipe} />
-                    <View style={styles.totalCell}>
-                      <Text style={[styles.totalMacro, { color: colors.fatDark }]}>
-                        {Math.round(finalDraft.totalFatG)}g
-                      </Text>
-                      <Text style={styles.totalUnit}>Fat</Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.reviewConfidenceRow}>
-                    <UncertaintyBadge
-                      source={finalDraft.items[0]?.source ?? 'ai_estimate'}
-                      sourceLabel={finalDraft.items[0]?.sourceLabel}
-                      uncertaintyPct={finalDraft.uncertaintyPct}
-                      size="md"
-                    />
-                    <Pressable
-                      onPress={() => {
-                        setFinalDraft(null);
-                        setPhotoUris([]);
-                        setDetectedDishNames([]);
-                        setScanProgress(0);
-                        setScanStep(0);
-                        setEditingGramId(null);
-                        setEditingGramText('');
-                        setCostInput('');
-                        itemBaseRef.current = {};
-                      }}
-                    >
-                      <Text style={styles.rescanLink}>Start over</Text>
-                    </Pressable>
-                  </View>
-                </View>
+                <MealReview
+                  draft={finalDraft}
+                  photoUris={photoUris}
+                  tweaks={tweaksFor(finalDraft.items)}
+                  canAddPhoto={photoUris.length < MAX_SNAP_PHOTOS}
+                  canCorrect={Boolean(lastAnalysisInputRef.current)}
+                  isTweak={isHawkerModifierItem}
+                  onTitle={(title) => setFinalDraft((prev) => (prev ? { ...prev, title } : null))}
+                  onMealType={(mealType) => {
+                    void Haptics.selectionAsync().catch(() => {});
+                    setFinalDraft((prev) => (prev ? { ...prev, mealType } : null));
+                  }}
+                  onGrams={handleSetItemGrams}
+                  onScale={(itemId, factor) => {
+                    const current = finalDraft.items.find((item) => item.id === itemId);
+                    if (current) handleRescaleItemMultiplier(itemId, current.portionMultiplier * factor);
+                  }}
+                  onSwap={(itemId, name) => void handleSwap(itemId, name)}
+                  onRemove={handleRemoveItem}
+                  onTweak={(id) => {
+                    const mod = SG_HAWKER_MODIFIERS.find((entry) => entry.id === id);
+                    if (mod) handleToggleHawkerModifier(mod);
+                  }}
+                  onAddPhoto={() => setAddingPhoto(true)}
+                  onAddSearch={() => {
+                    setMode('search');
+                    setAddingToReview(true);
+                  }}
+                  onCorrect={handleCorrect}
+                  onInfo={() => setInfoOpen(true)}
+                  onShares={handleShares}
+                />
 
                 {/* Optional Meal Cost (only when expense tracking is enabled) */}
                 {expenseTrackingEnabled && (
@@ -1543,481 +1497,71 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                   </View>
                 )}
 
-                {/* 1-Tap SG Hawker Modifiers */}
-                <View style={styles.modifierSection}>
-                  <Text style={styles.fieldLabel}>SG HAWKER MODIFIERS</Text>
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.modifierScroll}
-                  >
-                    {SG_HAWKER_MODIFIERS.map((mod) => {
-                      const active = finalDraft.items.some((i) => i.matchedFoodId === mod.id);
-                      const isCut = mod.calories < 0;
-                      return (
-                        <Pressable
-                          key={mod.id}
-                          onPress={() => handleToggleHawkerModifier(mod)}
-                          style={({ pressed }) => [
-                            styles.modifierChip,
-                            active &&
-                              (isCut ? styles.modifierChipCutActive : styles.modifierChipAddActive),
-                            pressed && styles.pressedSubtle,
-                          ]}
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: active }}
-                          accessibilityLabel={mod.chipLabel}
-                        >
-                          {active && (
-                            <CheckIcon
-                              size={12}
-                              color={isCut ? colors.success : colors.primaryDark}
-                            />
-                          )}
-                          <Text
-                            style={[
-                              styles.modifierChipText,
-                              active &&
-                                (isCut
-                                  ? styles.modifierChipCutTextActive
-                                  : styles.modifierChipAddTextActive),
-                            ]}
-                          >
-                            {mod.chipLabel}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </ScrollView>
-                </View>
-
-                <View style={styles.itemsHeader}>
-                  <Text style={styles.fieldLabel}>ITEMS ({finalDraft.items.length})</Text>
-                  <Pressable
-                    onPress={() => setAddingToReview(true)}
-                    style={styles.addItemLink}
-                  >
-                    <PlusIcon size={14} color={colors.primary} />
-                    <Text style={styles.addItemLinkText}>Add SG item</Text>
-                  </Pressable>
-                </View>
-
-                {finalDraft.items.map((item) => {
-                  const isModifier = isHawkerModifierItem(item);
-                  const isEditingGrams = editingGramId === item.id;
-                  const canAdjustGrams = !isModifier && item.grams > 0;
-                  const isCutMod = isModifier && item.calories < 0;
-                  return (
-                    <View
-                      key={item.id}
-                      style={[styles.itemCard, isModifier && styles.modifierItemCard]}
-                    >
-                      <View style={styles.itemTop}>
-                        <View style={styles.itemInfo}>
-                          <Text style={styles.itemName}>{item.name}</Text>
-                          <Text style={styles.itemServing}>
-                            {item.grams > 0 ? `${Math.round(item.grams)}g · ` : ''}
-                            {item.portionLabel}
-                            {!isModifier && Math.abs(item.portionMultiplier - 1) >= 0.05
-                              ? ` · ${item.portionMultiplier}×`
-                              : ''}
-                          </Text>
-                        </View>
-                        <View style={styles.itemRight}>
-                          <Text
-                            style={[
-                              styles.itemKcal,
-                              isModifier && {
-                                color: isCutMod ? colors.success : colors.primaryDark,
-                              },
-                            ]}
-                          >
-                            {isModifier
-                              ? `${formatSignedDelta(item.calories, ' kcal')}`
-                              : `${Math.round(item.calories)} kcal`}
-                          </Text>
-                          {finalDraft.items.length > 1 && (
-                            <Pressable
-                              onPress={() => {
-                                void Haptics.selectionAsync().catch(() => {});
-                                delete itemBaseRef.current[item.id];
-                                if (editingGramId === item.id) {
-                                  setEditingGramId(null);
-                                  setEditingGramText('');
-                                }
-                                setFinalDraft((prev) => {
-                                  if (!prev) return null;
-                                  return recalcDraft({
-                                    ...prev,
-                                    items: prev.items.filter((i) => i.id !== item.id),
-                                  });
-                                });
-                              }}
-                              hitSlop={8}
-                              accessibilityLabel={`Remove ${item.name}`}
-                            >
-                              <TrashIcon size={15} color={colors.inkMuted} />
-                            </Pressable>
-                          )}
-                        </View>
-                      </View>
-
-                      <View style={styles.itemMetaRow}>
-                        <UncertaintyBadge
-                          source={item.source}
-                          sourceLabel={item.sourceLabel}
-                          uncertaintyPct={item.uncertaintyPct}
-                          showUncertainty={!isModifier}
-                        />
-                        <Text style={styles.itemMacros}>
-                          {isModifier
-                            ? `P ${formatSignedDelta(item.proteinG, 'g')} · C ${formatSignedDelta(item.carbsG, 'g')} · F ${formatSignedDelta(item.fatG, 'g')}`
-                            : `P ${Math.round(item.proteinG)}g · C ${Math.round(item.carbsG)}g · F ${Math.round(item.fatG)}g`}
-                        </Text>
-                      </View>
-
-                      {!isModifier && (
-                        <>
-                          <View style={styles.multiplierRow}>
-                            {MULTIPLIERS.map((m) => {
-                              const active = Math.abs(item.portionMultiplier - m) < 0.05;
-                              return (
-                                <Pressable
-                                  key={m}
-                                  onPress={() => handleRescaleItemMultiplier(item.id, m)}
-                                  style={[styles.multPill, active && styles.multPillActive]}
-                                >
-                                  <Text style={[styles.multText, active && styles.multTextActive]}>
-                                    {m}×
-                                  </Text>
-                                </Pressable>
-                              );
-                            })}
-                          </View>
-
-                          {canAdjustGrams && (
-                            <View style={styles.gramControlRow}>
-                              <Text style={styles.gramControlLabel}>Weight</Text>
-                              <View style={styles.gramStepper}>
-                                <Pressable
-                                  onPress={() =>
-                                    handleSetItemGrams(
-                                      item.id,
-                                      Math.max(5, Math.round(item.grams) - GRAM_STEP),
-                                    )
-                                  }
-                                  style={({ pressed }) => [
-                                    styles.gramStepBtn,
-                                    pressed && styles.pressedSubtle,
-                                  ]}
-                                  accessibilityLabel={`Decrease ${item.name} weight by 25 grams`}
-                                >
-                                  <Text style={styles.gramStepText}>−{GRAM_STEP}g</Text>
-                                </Pressable>
-
-                                {isEditingGrams ? (
-                                  <View style={styles.gramInputWrap}>
-                                    <TextInput
-                                      value={editingGramText}
-                                      onChangeText={(t) =>
-                                        setEditingGramText(t.replace(/[^\d]/g, ''))
-                                      }
-                                      keyboardType="number-pad"
-                                      returnKeyType="done"
-                                      autoFocus
-                                      selectTextOnFocus
-                                      maxLength={4}
-                                      onSubmitEditing={() => handleCommitGramEdit(item.id)}
-                                      onBlur={() => handleCommitGramEdit(item.id)}
-                                      style={styles.gramInput}
-                                      accessibilityLabel={`Weight in grams for ${item.name}`}
-                                    />
-                                    <Text style={styles.gramInputSuffix}>g</Text>
-                                  </View>
-                                ) : (
-                                  <Pressable
-                                    onPress={() => {
-                                      void Haptics.selectionAsync().catch(() => {});
-                                      setEditingGramId(item.id);
-                                      setEditingGramText(String(Math.round(item.grams)));
-                                    }}
-                                    style={({ pressed }) => [
-                                      styles.gramValuePill,
-                                      pressed && styles.pressedSubtle,
-                                    ]}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={`Edit weight in grams for ${item.name}, currently ${Math.round(item.grams)} grams`}
-                                  >
-                                    <Text style={styles.gramValueText}>
-                                      {Math.round(item.grams)}g
-                                    </Text>
-                                  </Pressable>
-                                )}
-
-                                <Pressable
-                                  onPress={() =>
-                                    handleSetItemGrams(
-                                      item.id,
-                                      Math.round(item.grams) + GRAM_STEP,
-                                    )
-                                  }
-                                  style={({ pressed }) => [
-                                    styles.gramStepBtn,
-                                    pressed && styles.pressedSubtle,
-                                  ]}
-                                  accessibilityLabel={`Increase ${item.name} weight by 25 grams`}
-                                >
-                                  <Text style={styles.gramStepText}>+{GRAM_STEP}g</Text>
-                                </Pressable>
-                              </View>
-                            </View>
-                          )}
-                        </>
-                      )}
-                    </View>
-                  );
-                })}
-
-                {finalDraft.reasoning ? (
-                  <View style={styles.reasoningBox}>
-                    <View style={styles.reasoningHead}>
-                      <SparklesIcon size={14} color={colors.primary} />
-                      <Text style={styles.reasoningTitle}>Estimation notes</Text>
-                    </View>
-                    <Text style={styles.reasoningText}>{finalDraft.reasoning}</Text>
-                  </View>
-                ) : null}
               </View>
-            ) : (
+            ) : busy ? null : (
               <>
-                {/* SNAP / GALLERY */}
-                {!addingToReview && mode === 'snap' && (
-                  <View style={styles.modeCard}>
-                    {photoUris.length > 0 ? (
-                      <View style={styles.multiPhotoSection}>
-                        <ScrollView
-                          horizontal
-                          showsHorizontalScrollIndicator={false}
-                          contentContainerStyle={styles.multiPhotoStrip}
-                        >
-                          {photoUris.map((uri, idx) => (
-                            <View key={`${uri}-${idx}`} style={styles.multiPhotoCard}>
-                              <Image
-                                source={{ uri }}
-                                style={styles.multiPhotoImg}
-                                resizeMode="cover"
-                              />
-                              <View style={styles.photoIndexBadge}>
-                                <Text style={styles.photoIndexBadgeText}>{idx + 1}</Text>
-                              </View>
-                              <Pressable
-                                onPress={() => handleRemovePhoto(idx)}
-                                hitSlop={6}
-                                accessibilityRole="button"
-                                accessibilityLabel={`Remove photo ${idx + 1}`}
-                                style={styles.removePhotoBtnSmall}
-                              >
-                                <XIcon size={13} color={colors.inkInverse} strokeWidth={2.6} />
-                              </Pressable>
-                            </View>
-                          ))}
-
-                          {photoUris.length < MAX_SNAP_PHOTOS && (
-                            <Pressable
-                              onPress={handlePromptAddPhoto}
-                              accessibilityRole="button"
-                              accessibilityLabel="Add dish or drink photo"
-                              style={({ pressed }) => [
-                                styles.addPhotoTile,
-                                pressed && styles.pressedSubtle,
-                              ]}
-                            >
-                              <View style={styles.addPhotoTileIcon}>
-                                <PlusIcon size={18} color={colors.primaryDark} strokeWidth={2.3} />
-                              </View>
-                              <Text style={styles.addPhotoTileText}>Add Dish /{'\n'}Drink</Text>
-                            </Pressable>
-                          )}
-                        </ScrollView>
-
-                        <Text style={styles.multiPhotoHelper}>
-                          Add up to 4 photos (main dish, sides, drink) — Kaki combines them into one meal.
-                        </Text>
-                      </View>
-                    ) : (
-                      <View style={styles.cameraDropzone}>
-                        <View style={styles.dropzoneIcon}>
-                          <CameraIcon size={28} color={colors.primary} />
-                        </View>
-                        <Text style={styles.dropzoneTitle}>Snap your hawker plate or drink</Text>
-                        <Text style={styles.dropzoneSub}>
-                          Add up to 4 photos (main dish, sides, drink) — Kaki combines them into one meal.
-                        </Text>
-                      </View>
-                    )}
-
-                    <View style={styles.snapActions}>
-                      <Pressable
-                        onPress={() => void handlePickCamera()}
-                        disabled={photoUris.length >= MAX_SNAP_PHOTOS}
-                        style={({ pressed }) => [
-                          styles.primaryBtn,
-                          styles.flex,
-                          photoUris.length >= MAX_SNAP_PHOTOS && styles.btnDisabled,
-                          pressed && styles.primaryBtnPressed,
-                        ]}
-                      >
-                        <CameraIcon size={17} color={colors.inkInverse} />
-                        <Text style={styles.primaryBtnText}>Take Photo</Text>
-                      </Pressable>
-
-                      <Pressable
-                        onPress={() => void handlePickGallery()}
-                        disabled={photoUris.length >= MAX_SNAP_PHOTOS}
-                        style={({ pressed }) => [
-                          styles.secondaryBtn,
-                          styles.flex,
-                          photoUris.length >= MAX_SNAP_PHOTOS && styles.btnDisabled,
-                          pressed && styles.pressedSubtle,
-                        ]}
-                      >
-                        <GalleryIcon size={17} color={colors.ink} />
-                        <Text style={styles.secondaryBtnText}>Library</Text>
-                      </Pressable>
-                    </View>
-
-                    <Text style={styles.fieldLabel}>OPTIONAL HINT (SINGLISH / MANDARIN OK)</Text>
-                    <TextInput
-                      value={photoCaption}
-                      onChangeText={setPhotoCaption}
-                      placeholder='e.g. "less rice, extra chilli, kopi o kosong"'
-                      placeholderTextColor={colors.inkMuted}
-                      style={styles.input}
-                    />
-
-                    {photoUris.length > 0 && (
-                      <Pressable
-                        onPress={() =>
-                          void runAnalysis({
-                            imageUri: photoUris[0],
-                            imageUris: photoUris,
-                            text: photoCaption.trim() || undefined,
-                          })
-                        }
-                        disabled={isAnalyzing}
-                        style={({ pressed }) => [
-                          styles.primaryBtn,
-                          isAnalyzing && styles.btnDisabled,
-                          pressed && styles.primaryBtnPressed,
-                        ]}
-                      >
-                        <SparklesIcon size={16} color={colors.inkInverse} />
-                        <Text style={styles.primaryBtnText}>
-                          {isAnalyzing
-                            ? 'Analysing…'
-                            : photoUris.length > 1
-                              ? `Analyse ${photoUris.length} Photos`
-                              : 'Analyse Photo'}
-                        </Text>
-                      </Pressable>
-                    )}
-                  </View>
+                {!addingToReview && mode === 'snap' && photoUris.length > 0 && !busy && (
+                  <Image source={{ uri: photoUris[0] }} style={styles.failedPhoto} resizeMode="cover" />
                 )}
 
                 {/* QUICK TYPE */}
                 {!addingToReview && mode === 'type' && (
                   <View style={styles.modeCard}>
-                    <Text style={styles.fieldLabel}>DESCRIBE YOUR MEAL</Text>
                     <TextInput
                       value={mealText}
                       onChangeText={setMealText}
-                      placeholder="e.g. Roasted chicken rice + kopi o kosong"
+                      placeholder={'What did you eat?\n“chicken rice less rice, kopi o kosong”'}
                       placeholderTextColor={colors.inkMuted}
                       multiline
-                      numberOfLines={3}
+                      autoFocus
                       textAlignVertical="top"
                       style={[styles.input, styles.multilineInput]}
+                      accessibilityLabel="What did you eat?"
                     />
-
-                    <Text style={styles.fieldLabel}>1-TAP SINGAPORE PRESETS</Text>
+                    <Pressable
+                      onPress={() => {
+                        Keyboard.dismiss();
+                        void runAnalysis({ text: mealText.trim() });
+                      }}
+                      disabled={isAnalyzing || !mealText.trim()}
+                      style={({ pressed }) => [
+                        styles.primaryBtn,
+                        !mealText.trim() && styles.btnDisabled,
+                        pressed && styles.primaryBtnPressed,
+                      ]}
+                      accessibilityRole="button"
+                    >
+                      <Text style={styles.primaryBtnText}>Count it</Text>
+                    </Pressable>
                     <View style={styles.presetsWrap}>
                       {PRESET_MEALS.map((preset) => (
                         <Pressable
                           key={preset}
                           onPress={() => {
                             void Haptics.selectionAsync().catch(() => {});
+                            Keyboard.dismiss();
                             setMealText(preset);
                             void runAnalysis({ text: preset });
                           }}
                           style={({ pressed }) => [styles.presetChip, pressed && styles.pressedSubtle]}
+                          accessibilityRole="button"
                         >
                           <Text style={styles.presetText}>{preset}</Text>
                         </Pressable>
                       ))}
                     </View>
-
-                    <Pressable
-                      onPress={() => {
-                        if (!mealText.trim()) {
-                          setFriendlyError('Type a meal description or tap a preset above.');
-                          return;
-                        }
-                        void runAnalysis({ text: mealText.trim() });
-                      }}
-                      disabled={isAnalyzing}
-                      style={({ pressed }) => [styles.primaryBtn, pressed && styles.primaryBtnPressed]}
-                    >
-                      <SparklesIcon size={16} color={colors.inkInverse} />
-                      <Text style={styles.primaryBtnText}>
-                        {isAnalyzing ? 'Analysing…' : 'Analyse Meal'}
-                      </Text>
-                    </Pressable>
                   </View>
                 )}
 
                 {/* BARCODE */}
                 {!addingToReview && mode === 'barcode' && (
                   <View style={styles.modeCard}>
-                    {cameraPermission?.granted ? (
-                      <View style={styles.scannerBox}>
-                        <CameraView
-                          style={StyleSheet.absoluteFill}
-                          facing="back"
-                          barcodeScannerSettings={{
-                            barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e'],
-                          }}
-                          onBarcodeScanned={barcodeLocked ? undefined : handleBarcodeScanned}
-                        />
-                        <View style={styles.scannerOverlay} pointerEvents="none">
-                          <View style={styles.scannerReticle} />
-                          <Text style={styles.scannerHint}>Align barcode inside frame</Text>
-                        </View>
-                      </View>
-                    ) : (
-                      <View style={styles.cameraDropzone}>
-                        <View style={[styles.dropzoneIcon, { backgroundColor: colors.fatSoft }]}>
-                          <BarcodeIcon size={28} color={colors.fatDark} />
-                        </View>
-                        <Text style={styles.dropzoneTitle}>Scan packaged food barcode</Text>
-                        <Text style={styles.dropzoneSub}>
-                          Powered by Open Food Facts v2. Enable camera or type the EAN number below.
-                        </Text>
-                        <Pressable
-                          onPress={() => void requestCameraPermission()}
-                          style={styles.secondaryBtn}
-                        >
-                          <Text style={styles.secondaryBtnText}>Enable Camera Scanner</Text>
-                        </Pressable>
-                      </View>
-                    )}
-
-                    <Text style={styles.fieldLabel}>MANUAL BARCODE (EAN-13 / UPC)</Text>
+                    <Text style={styles.fieldLabel}>NUMBER UNDER THE BARCODE</Text>
                     <View style={styles.barcodeRow}>
                       <TextInput
                         value={barcodeInput}
                         onChangeText={(t) => {
                           setBarcodeInput(t);
-                          setBarcodeLocked(false);
                         }}
                         keyboardType="number-pad"
                         placeholder="e.g. 8888021200010"
@@ -2045,7 +1589,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                       <TextInput
                         value={searchQuery}
                         onChangeText={setSearchQuery}
-                        placeholder="Search HPB SG, hawker, McDonald's, Ya Kun…"
+                        placeholder="Search a dish, drink or brand"
                         placeholderTextColor={colors.inkMuted}
                         style={styles.searchInput}
                         autoCorrect={false}
@@ -2090,8 +1634,8 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                     <View style={styles.searchMetaRow}>
                       <Text style={styles.fieldLabel}>
                         {searchQuery !== debouncedSearchQuery
-                          ? `${searchResults.length} MATCHES · UPDATING…`
-                          : `${searchResults.length} MATCHES`}
+                          ? `${searchResults.length} matches…`
+                          : `${searchResults.length} ${searchResults.length === 1 ? 'match' : 'matches'}`}
                       </Text>
                       <Pressable
                         onPress={() => {
@@ -2117,7 +1661,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                             showCustomFoodForm && styles.customFoodToggleTextActive,
                           ]}
                         >
-                          {showCustomFoodForm ? 'Close' : 'Custom Food'}
+                          {showCustomFoodForm ? 'Close' : 'Add my own'}
                         </Text>
                       </Pressable>
                     </View>
@@ -2225,11 +1769,29 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                           ]}
                         >
                           <PlusIcon size={16} color={colors.inkInverse} />
-                          <Text style={styles.primaryBtnText}>Add to Meal</Text>
+                          <Text style={styles.primaryBtnText}>Add to meal</Text>
                         </Pressable>
                       </View>
                     )}
 
+                    {!searchQuery.trim() && chainFilter === 'All' && frequentMeals.length > 0 ? (
+                      <View style={styles.usuals}>
+                        <Text style={styles.usualsTitle}>Your usuals</Text>
+                        {frequentMeals.slice(0, 5).map((meal) => (
+                          <Pressable
+                            key={meal.key}
+                            onPress={() => handlePickUsual(meal)}
+                            style={({ pressed }) => [styles.usual, pressed && styles.pressedSubtle]}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Add ${meal.title}, ${Math.round(meal.totalCalories)} kcal`}
+                          >
+                            <Text style={styles.usualName} numberOfLines={2}>{meal.title}</Text>
+                            <Text style={styles.usualKcal}>{Math.round(meal.totalCalories)} kcal</Text>
+                            <PlusIcon size={16} color={colors.primaryDark} strokeWidth={2.4} />
+                          </Pressable>
+                        ))}
+                      </View>
+                    ) : null}
                     {searchResults.length === 0 ? (
                       <View style={styles.emptySearch}>
                         <Text style={styles.emptySearchText}>
@@ -2252,16 +1814,11 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                               <Text style={styles.resultKcalUnit}>kcal</Text>
                             </View>
                           </View>
-                          <View style={styles.resultBottom}>
-                            <UncertaintyBadge
-                              source={item.source}
-                              sourceLabel={item.chainName || undefined}
-                              uncertaintyPct={item.source === 'sg_chain' ? 5 : 6}
-                            />
-                            <Text style={styles.resultMacros}>
-                              {item.servingDesc} · P{Math.round(item.proteinG)} C{Math.round(item.carbsG)} F{Math.round(item.fatG)}
-                            </Text>
-                          </View>
+                          <Text style={styles.resultMacros}>
+                            {[item.chainName, item.source === 'recipe_estimate' ? 'Estimate' : '', item.servingDesc, `${Math.round(item.proteinG)}g protein`]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </Text>
                         </Pressable>
                       ))
                     )}
@@ -2272,7 +1829,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
           </ScrollView>
 
           {/* Sticky Footer CTA when reviewing draft */}
-          {showReview && finalDraft && (
+          {showReview && finalDraft && !keyboardOpen && (
             <View style={styles.stickyFooter}>
               <Pressable
                 onPress={() => void handleSaveDraftToLog()}
@@ -2283,18 +1840,37 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                 <Text style={styles.saveBtnText}>
                   {isSaving
                     ? 'Saving…'
-                    : `Save to Log · ${Math.round(finalDraft.totalCalories)} kcal`}
+                    : `Log ${Math.round(finalDraft.totalCalories).toLocaleString('en-SG')} kcal`}
                 </Text>
               </Pressable>
             </View>
           )}
         </KeyboardAvoidingView>
       </SafeAreaView>
+      )}
+      <AccuracyInfo
+        visible={infoOpen}
+        onClose={() => setInfoOpen(false)}
+        onBarcode={() => switchMethod('barcode')}
+        onSearch={() => switchMethod('search')}
+      />
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  usuals: { backgroundColor: colors.surface, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, paddingHorizontal: spacing.lg, paddingTop: spacing.md },
+  usualsTitle: { fontSize: 15, fontWeight: '700', color: colors.ink },
+  usual: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 52, paddingVertical: spacing.sm },
+  usualName: { flex: 1, fontSize: 15, lineHeight: 20, color: colors.ink },
+  usualKcal: { fontSize: 14, color: colors.inkSecondary, ...tabularNums },
+  trialCard: { gap: spacing.md, paddingVertical: spacing.sm },
+  trialTitle: { fontSize: 22, lineHeight: 28, fontWeight: '700', letterSpacing: -0.4, color: colors.ink },
+  trialText: { fontSize: 15, lineHeight: 22, color: colors.inkSecondary },
+  btnDisabled: { opacity: 0.4 },
+  redo: { width: 52, height: 36, alignItems: 'flex-end', justifyContent: 'center' },
+  redoText: { fontSize: 15, fontWeight: '600', color: colors.primaryDark },
+  failedPhoto: { width: '100%', height: 260, borderRadius: radii.lg },
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
@@ -2329,23 +1905,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.ink,
     letterSpacing: -0.2,
-  },
-  enginePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: radii.pill,
-  },
-  engineDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  engineText: {
-    fontSize: 10.5,
-    fontWeight: '700',
   },
   headerSpacer: {
     width: 36,
@@ -2459,7 +2018,7 @@ const styles = StyleSheet.create({
   },
   scanSinglePhoto: {
     width: '100%',
-    height: 152,
+    height: 320,
     backgroundColor: colors.surfaceSubtle,
   },
   scanMultiPhotoRow: {
@@ -2548,42 +2107,10 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     color: colors.inkSecondary,
   },
-  scanProgressHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  scanHeadingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    flex: 1,
-  },
-  pulseDot: {
-    width: 9,
-    height: 9,
-    borderRadius: 5,
-    backgroundColor: colors.primary,
-  },
   scanProgressTitle: {
     fontSize: 14.5,
     fontWeight: '700',
     color: colors.ink,
-  },
-  scanPctPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: radii.pill,
-    backgroundColor: colors.primarySoft,
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
-  },
-  scanPctText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: colors.primaryDark,
-    ...tabularNums,
   },
   progressTrack: {
     height: 8,
@@ -2595,54 +2122,6 @@ const styles = StyleSheet.create({
     height: '100%',
     borderRadius: radii.pill,
     backgroundColor: colors.primary,
-  },
-  stepsList: {
-    gap: 9,
-  },
-  stepRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  stepCircle: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepCircleDone: {
-    backgroundColor: colors.protein,
-    borderColor: colors.protein,
-  },
-  stepCircleActive: {
-    backgroundColor: colors.primarySoft,
-    borderColor: colors.primaryBorder,
-  },
-  stepSpinner: {
-    transform: [{ scale: 0.58 }],
-  },
-  stepIdleDot: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
-    backgroundColor: colors.borderStrong,
-  },
-  stepLabel: {
-    fontSize: 13.5,
-    fontWeight: '500',
-    color: colors.inkMuted,
-  },
-  stepLabelDone: {
-    color: colors.inkSecondary,
-    fontWeight: '600',
-  },
-  stepLabelActive: {
-    color: colors.ink,
-    fontWeight: '700',
   },
   detectedPillsWrap: {
     flexDirection: 'row',
@@ -2677,130 +2156,6 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     ...shadows.card,
   },
-  cameraDropzone: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: spacing.xxl,
-    paddingHorizontal: spacing.lg,
-    borderRadius: radii.lg,
-    borderWidth: 1.5,
-    borderColor: colors.borderStrong,
-    borderStyle: 'dashed',
-    backgroundColor: colors.surfaceWarm,
-    gap: spacing.sm,
-  },
-  dropzoneIcon: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: colors.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 2,
-  },
-  dropzoneTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: colors.ink,
-    textAlign: 'center',
-  },
-  dropzoneSub: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: colors.inkSecondary,
-    textAlign: 'center',
-  },
-  multiPhotoSection: {
-    gap: spacing.sm,
-  },
-  multiPhotoStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingVertical: 2,
-  },
-  multiPhotoCard: {
-    width: 112,
-    height: 112,
-    borderRadius: radii.lg,
-    overflow: 'hidden',
-    position: 'relative',
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  multiPhotoImg: {
-    width: '100%',
-    height: '100%',
-  },
-  photoIndexBadge: {
-    position: 'absolute',
-    top: 7,
-    left: 7,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: colors.scrimDark,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  photoIndexBadgeText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: colors.inkInverse,
-    ...tabularNums,
-  },
-  removePhotoBtnSmall: {
-    position: 'absolute',
-    top: 7,
-    right: 7,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: colors.scrimDark,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  addPhotoTile: {
-    width: 104,
-    height: 112,
-    borderRadius: radii.lg,
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderColor: colors.primaryBorder,
-    backgroundColor: colors.surfaceWarm,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingHorizontal: spacing.xs,
-  },
-  addPhotoTileIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: colors.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  addPhotoTileText: {
-    fontSize: 11.5,
-    lineHeight: 14.5,
-    fontWeight: '700',
-    color: colors.primaryDark,
-    textAlign: 'center',
-  },
-  multiPhotoHelper: {
-    fontSize: 12.5,
-    lineHeight: 17,
-    color: colors.inkSecondary,
-  },
-  btnDisabled: {
-    opacity: 0.45,
-  },
-  snapActions: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
   primaryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2820,23 +2175,6 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
     fontWeight: '700',
     color: colors.inkInverse,
-  },
-  secondaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radii.md,
-    paddingVertical: 13,
-    paddingHorizontal: spacing.md,
-  },
-  secondaryBtnText: {
-    fontSize: 14.5,
-    fontWeight: '600',
-    color: colors.ink,
   },
   pressedSubtle: {
     opacity: 0.75,
@@ -2878,39 +2216,6 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '600',
     color: colors.primaryDark,
-  },
-  scannerBox: {
-    height: 220,
-    borderRadius: radii.lg,
-    overflow: 'hidden',
-    backgroundColor: '#111',
-  },
-  scannerOverlay: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-  },
-  scannerReticle: {
-    width: 220,
-    height: 110,
-    borderRadius: radii.md,
-    borderWidth: 2,
-    borderColor: colors.primary,
-    backgroundColor: 'rgba(232,93,42,0.08)',
-  },
-  scannerHint: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#FFFFFF',
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radii.pill,
   },
   barcodeRow: {
     flexDirection: 'row',
@@ -3024,13 +2329,6 @@ const styles = StyleSheet.create({
     color: colors.inkMuted,
     fontWeight: '600',
   },
-  resultBottom: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
   resultMacros: {
     fontSize: 11.5,
     fontWeight: '500',
@@ -3039,208 +2337,6 @@ const styles = StyleSheet.create({
   },
   reviewWrap: {
     gap: spacing.md,
-  },
-  reviewPhoto: {
-    width: '100%',
-    height: 190,
-    borderRadius: radii.lg,
-    backgroundColor: colors.surfaceSubtle,
-  },
-  reviewPhotoStrip: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    paddingVertical: 2,
-  },
-  reviewPhotoCard: {
-    width: 148,
-    height: 132,
-    borderRadius: radii.lg,
-    overflow: 'hidden',
-    position: 'relative',
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  reviewPhotoStripImg: {
-    width: '100%',
-    height: '100%',
-  },
-  reviewMetaCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.xl,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.lg,
-    gap: spacing.sm,
-    ...shadows.card,
-  },
-  reviewTitleInput: {
-    backgroundColor: colors.background,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radii.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 10,
-    fontSize: 16,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  mealTypeRow: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  mealTypeChip: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 8,
-    borderRadius: radii.md,
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  mealTypeChipText: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: colors.inkSecondary,
-  },
-  totalsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.surfaceWarm,
-    borderRadius: radii.lg,
-    paddingVertical: spacing.md,
-    marginTop: spacing.xs,
-    borderWidth: 1,
-    borderColor: '#F0DEC8',
-  },
-  totalCell: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 2,
-  },
-  totalKcal: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: colors.ink,
-    ...tabularNums,
-  },
-  totalMacro: {
-    fontSize: 16,
-    fontWeight: '700',
-    ...tabularNums,
-  },
-  totalUnit: {
-    fontSize: 10.5,
-    fontWeight: '600',
-    color: colors.inkMuted,
-  },
-  totalPipe: {
-    width: 1,
-    height: 24,
-    backgroundColor: '#E8D6C3',
-  },
-  reviewConfidenceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 2,
-  },
-  rescanLink: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.primaryDark,
-  },
-  itemsHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  addItemLink: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  addItemLinkText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: colors.primary,
-  },
-  itemCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.md,
-    gap: spacing.sm,
-    ...shadows.soft,
-  },
-  itemTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  itemInfo: {
-    flex: 1,
-    gap: 2,
-  },
-  itemName: {
-    fontSize: 14.5,
-    fontWeight: '600',
-    color: colors.ink,
-  },
-  itemServing: {
-    fontSize: 12,
-    color: colors.inkMuted,
-  },
-  itemRight: {
-    alignItems: 'flex-end',
-    gap: 6,
-  },
-  itemKcal: {
-    fontSize: 14.5,
-    fontWeight: '700',
-    color: colors.ink,
-    ...tabularNums,
-  },
-  itemMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  itemMacros: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    color: colors.inkSecondary,
-    ...tabularNums,
-  },
-  multiplierRow: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  multPill: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 7,
-    borderRadius: radii.sm,
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  multPillActive: {
-    backgroundColor: colors.primarySoft,
-    borderColor: colors.primary,
-  },
-  multText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: colors.inkSecondary,
-    ...tabularNums,
-  },
-  multTextActive: {
-    color: colors.primaryDark,
-    fontWeight: '700',
   },
   costSection: {
     backgroundColor: colors.surfaceWarm,
@@ -3300,124 +2396,6 @@ const styles = StyleSheet.create({
   costChipTextActive: {
     color: colors.primaryDark,
     fontWeight: '700',
-  },
-  modifierSection: {
-    gap: 6,
-  },
-  modifierScroll: {
-    gap: 6,
-    paddingVertical: 2,
-  },
-  modifierChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-  },
-  modifierChipCutActive: {
-    backgroundColor: colors.successSoft,
-    borderColor: colors.successBorder,
-  },
-  modifierChipAddActive: {
-    backgroundColor: colors.primarySoft,
-    borderColor: colors.primaryBorder,
-  },
-  modifierChipText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.inkSecondary,
-    ...tabularNums,
-  },
-  modifierChipCutTextActive: {
-    color: colors.success,
-    fontWeight: '700',
-  },
-  modifierChipAddTextActive: {
-    color: colors.primaryDark,
-    fontWeight: '700',
-  },
-  modifierItemCard: {
-    backgroundColor: colors.surfaceWarm,
-    borderColor: colors.border,
-  },
-  gramControlRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 2,
-  },
-  gramControlLabel: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    color: colors.inkMuted,
-  },
-  gramStepper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  gramStepBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: radii.sm,
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-  },
-  gramStepText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.inkSecondary,
-    ...tabularNums,
-  },
-  gramValuePill: {
-    minWidth: 68,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: radii.sm,
-    backgroundColor: colors.background,
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
-  },
-  gramValueText: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: colors.primaryDark,
-    ...tabularNums,
-  },
-  gramInputWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    minWidth: 68,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: radii.sm,
-    backgroundColor: colors.surface,
-    borderWidth: 1.5,
-    borderColor: colors.primary,
-  },
-  gramInput: {
-    minWidth: 34,
-    padding: 0,
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: colors.ink,
-    textAlign: 'right',
-    ...tabularNums,
-  },
-  gramInputSuffix: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.inkMuted,
-    marginLeft: 1,
   },
   searchMetaRow: {
     flexDirection: 'row',
@@ -3499,29 +2477,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: colors.ink,
     ...tabularNums,
-  },
-  reasoningBox: {
-    backgroundColor: colors.surfaceWarm,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: '#EDE2D4',
-    padding: spacing.md,
-    gap: 4,
-  },
-  reasoningHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  reasoningTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  reasoningText: {
-    fontSize: 12.5,
-    lineHeight: 18,
-    color: colors.inkSecondary,
   },
   stickyFooter: {
     paddingHorizontal: spacing.lg,

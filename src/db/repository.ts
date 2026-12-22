@@ -1,3 +1,4 @@
+import { resolveMealPhoto } from '../services/mealPhotos';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import type {
   AiProviderMode,
@@ -390,7 +391,7 @@ function rowToMeal(row: MealRow): MealLog {
     dateKey: row.date_key,
     mealType: row.meal_type,
     title: row.title,
-    photoUri: row.photo_uri ?? undefined,
+    photoUri: resolveMealPhoto(row.photo_uri ?? undefined),
     notes: row.notes ?? undefined,
     totalCalories: row.total_calories,
     totalProteinG: row.total_protein_g,

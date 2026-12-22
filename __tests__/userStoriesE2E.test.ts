@@ -243,10 +243,6 @@ import {
   formatDuration,
   predictRaceTimeRiegel,
 } from '../src/services/workoutEngine';
-import {
-  MASCOT_STAGES,
-  getMascotEvolution,
-} from '../src/components/KakiMascot';
 import { getExerciseGuide } from '../src/components/ExerciseMotionGuide';
 import type {
   ExportBundle,
@@ -1018,56 +1014,6 @@ test('US-07: Water +/- and kosong habit toggles work without getting stuck', asy
   expect(completed.map((habit) => habit.id).sort()).toEqual(['habit-no-sugar', 'habit-water']);
   expect(await repo.getHabitStreak('habit-water', dateKey)).toBe(1);
   expect(await repo.getHabitStreak('habit-no-sugar', dateKey)).toBe(1);
-});
-
-/* -------------------------------------------------------------------------- */
-/* US-08 — Kaki Mascot Streak Evolutions                                      */
-/* -------------------------------------------------------------------------- */
-
-test('US-08: Kaki mascot evolves through all 5 stages with accurate daysToNext math', () => {
-  expect(MASCOT_STAGES.map((stage) => stage.name)).toEqual([
-    'Baby Kaki',
-    'Kopitiam Kaki',
-    'Hawker Hustler',
-    'Hybrid Athlete',
-    'Golden Legend',
-  ]);
-
-  const expected: Array<{
-    days: number;
-    stage: 1 | 2 | 3 | 4 | 5;
-    name: string;
-    daysToNext: number;
-    nextName: string | null;
-  }> = [
-    { days: 0, stage: 1, name: 'Baby Kaki', daysToNext: 3, nextName: 'Kopitiam Kaki' },
-    { days: 3, stage: 2, name: 'Kopitiam Kaki', daysToNext: 4, nextName: 'Hawker Hustler' },
-    { days: 7, stage: 3, name: 'Hawker Hustler', daysToNext: 7, nextName: 'Hybrid Athlete' },
-    { days: 14, stage: 4, name: 'Hybrid Athlete', daysToNext: 16, nextName: 'Golden Legend' },
-    { days: 30, stage: 5, name: 'Golden Legend', daysToNext: 0, nextName: null },
-  ];
-
-  for (const row of expected) {
-    const evolution = getMascotEvolution(row.days);
-    expect(evolution.current.stage).toBe(row.stage);
-    expect(evolution.current.name).toBe(row.name);
-    expect(evolution.daysToNext).toBe(row.daysToNext);
-    expect(evolution.next?.name ?? null).toBe(row.nextName);
-    if (row.stage === 5) {
-      expect(evolution.progressPct).toBe(100);
-      expect(evolution.next).toBeNull();
-    } else {
-      expect(evolution.daysToNext).toBeGreaterThan(0);
-    }
-  }
-
-  expect(getMascotEvolution(0).progressPct).toBe(0);
-  expect(getMascotEvolution(2)).toMatchObject({ daysToNext: 1, progressPct: 67 });
-  expect(getMascotEvolution(6)).toMatchObject({ daysToNext: 1, progressPct: 75 });
-  expect(getMascotEvolution(10)).toMatchObject({ daysToNext: 4, progressPct: 43 });
-  expect(getMascotEvolution(20)).toMatchObject({ daysToNext: 10, progressPct: 38 });
-  expect(getMascotEvolution(45)).toMatchObject({ daysToNext: 0, progressPct: 100 });
-  expect(getMascotEvolution(-5).current.name).toBe('Baby Kaki');
 });
 
 /* -------------------------------------------------------------------------- */

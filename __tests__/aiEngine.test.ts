@@ -1613,18 +1613,15 @@ describe('gemini_byok fast single-shot vision mode', () => {
       }
       return [];
     });
-    const rawItem = {
-      name: 'Roasted Chicken Rice',
-      portionLabel: '1 plate',
-      portionMultiplier: 1,
-      grams: 420,
-      calories: 620,
-      proteinG: 30,
-      carbsG: 74,
-      fatG: 18,
-      source: 'ai_estimate',
-      uncertaintyPct: 15,
-      reasoning: 'Photo shows a plate of roasted chicken rice.',
+    const visionReply = {
+      title: 'Roasted Chicken Rice',
+      scale: 'dinner plate 26 cm',
+      items: [
+        {
+          name: 'Roasted Chicken Rice', search: ['Roasted chicken rice'], kind: 'dish', grams: 420, portion: 1,
+          kcal100: 145, protein100: 7.6, carbs100: 17.6, fat100: 4.3, confidence: 0.9, maybe: [],
+        },
+      ],
     };
     const payload = {
       candidates: [
@@ -1635,12 +1632,7 @@ describe('gemini_byok fast single-shot vision mode', () => {
             role: 'model',
             parts: [
               {
-                text: JSON.stringify(
-                  buildFinalMealJson([rawItem], {
-                    title: 'Roasted Chicken Rice',
-                    uncertaintyPct: 15,
-                  }),
-                ),
+                text: JSON.stringify(visionReply),
               },
             ],
           },
@@ -1686,16 +1678,16 @@ describe('gemini_byok fast single-shot vision mode', () => {
     expect(generationConfig.responseMimeType).toBe('application/json');
     expect(generationConfig.thinkingConfig).toBeUndefined();
 
-    expect(searchSgFoodDb).toHaveBeenCalledWith('Roasted Chicken Rice', 3);
+    expect(searchSgFoodDb).toHaveBeenCalledWith('Roasted Chicken Rice', 8);
     expect(draft.items).toHaveLength(1);
     expect(draft.items[0].matchedFoodId).toBe(HPB_ROASTED_CHICKEN_RICE.id);
     expect(draft.items[0].source).toBe('hpb_sg_foodid');
     expect(draft.items[0].sourceLabel).toContain('HPB');
-    expect(draft.items[0].calories).toBe(607);
-    expect(draft.items[0].proteinG).toBe(32);
-    expect(draft.items[0].uncertaintyPct).toBe(6);
-    expect(draft.totalCalories).toBe(607);
-    expect(draft.uncertaintyPct).toBe(6);
+    expect(Math.abs(draft.items[0].calories - 607)).toBeLessThanOrEqual(5);
+    expect(Math.abs(draft.items[0].proteinG - 32)).toBeLessThanOrEqual(0.5);
+    expect(draft.totalCalories).toBe(draft.items[0].calories);
+    // A photo portion is never claimed to be accurate to a few percent.
+    expect(draft.uncertaintyPct).toBeGreaterThanOrEqual(15);
     expect(
       collector
         .ofType('status')
@@ -1737,19 +1729,10 @@ describe('gemini_byok fast single-shot vision mode', () => {
                   role: 'model',
                   parts: [
                     {
-                      text: JSON.stringify(
-                        buildFinalMealJson([
-                          {
-                            name: 'Something Unknown',
-                            portionMultiplier: 1,
-                            grams: 200,
-                            calories: 300,
-                            proteinG: 10,
-                            carbsG: 30,
-                            fatG: 10,
-                          },
-                        ]),
-                      ),
+                      text: JSON.stringify({
+                        title: 'Something Unknown',
+                        items: [{ name: 'Something Unknown', grams: 200, kcal100: 150, protein100: 5, carbs100: 15, fat100: 5 }],
+                      }),
                     },
                   ],
                 },
@@ -2171,8 +2154,8 @@ describe('openrouter_paid proxy engine', () => {
     const models = fetchMock.mock.calls.map(
       (call) => (parseRequestBody(call[1]).model as string),
     );
-    expect(models).toEqual(['google/gemini-3.5-flash-lite', 'google/gemini-2.5-flash']);
-    expect(draft.aiModel).toBe('google/gemini-2.5-flash');
+    expect(models).toEqual(['google/gemini-3.5-flash-lite', 'openai/gpt-4o-mini']);
+    expect(draft.aiModel).toBe('openai/gpt-4o-mini');
     expect(draft.totalCalories).toBe(607);
     expect(
       collector

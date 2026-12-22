@@ -501,7 +501,7 @@
       <section class="policy-section">
         <h2><span class="sec-num">01</span> What We Collect (and Don't Collect)</h2>
         <p>
-          In the default local-only mode, <strong>CalorieKaki does not create an account and does not upload your meal diary, photos, habits, or health goals to our servers.</strong>
+          CalorieKaki needs no account. <strong>Your meal diary, photos, habits, weight and workouts are stored on your phone.</strong> They leave it only when you use an AI feature or switch on the AI agent connector, as described below.
         </p>
         <ul>
           <li><strong>No advertising SDKs</strong> and no cross-app tracking.</li>
@@ -515,21 +515,27 @@
       <section class="policy-section">
         <h2><span class="sec-num">02</span> BYOK API Keys &amp; AI Meal Scanning</h2>
         <p>
-          When you scan a meal photo, label, or text description, CalorieKaki supports three modes so you stay in control of where data travels:
+          When you scan a meal photo, label, or text description, where the data travels depends on how you use the app:
         </p>
         <ul>
           <li>
             <strong>Bring Your Own Key (<code>gemini_byok</code> / <code>deepseek_byok</code>):</strong> Your API key is stored encrypted inside your device's secure enclave/keychain using <code>expo-secure-store</code>. When you run a scan, your device sends the meal photo or text <strong>directly over HTTPS to Google (Gemini API) or DeepSeek API</strong> under your own API key. CalorieKaki never receives, proxies, logs, or stores your API key or BYOK prompts.
           </li>
           <li>
-            <strong>Optional Managed Pro Tier (<code>openrouter_paid</code>):</strong> If you choose the optional 10/day Pro tier instead of managing your own key, the meal image or text you submit for estimation is routed through our managed inference provider (OpenRouter) solely to return your nutrition breakdown. We do not use your meal photos to train our own models.
+            <strong>CalorieKaki AI (free trial):</strong> If you start the trial, the meal photos, descriptions, voice notes and Coach messages you send, plus the profile details used to write your plan, pass through our server to our AI providers (OpenRouter and OpenCode, and the model provider they select) to produce your result. We do not keep your photos on our server or use them to train models. We store an anonymous device identifier and your usage totals to run the trial.
+          </li>
+          <li>
+            <strong>Your own AI plan (optional):</strong> If you connect a Vercel Token Pass or OpenCode Go key, your meal photos, descriptions and Coach chats go straight from your phone to Vercel or OpenCode and the model provider they use, under your account with them. Coach's saved notes are included for OpenCode Go and left out for Token Pass. The key is stored in your device's Keychain and is never sent to us.
+          </li>
+          <li>
+            <strong>AI agent connector (off by default):</strong> If you generate a connector token in Profile, meals you log after that are copied to our server so the agent you connect can read them.
           </li>
           <li>
             <strong>Local Offline Mode (<code>local_heuristic</code>):</strong> You can search the bundled SG food catalog, log meals manually, and track habits with zero network requests.
           </li>
         </ul>
         <div class="callout-box">
-          Third-party AI providers handle API requests according to their own privacy terms: Google Gemini API and DeepSeek API (when using BYOK), or OpenRouter and the selected upstream model provider (when using the optional Pro tier).
+          Third-party AI providers handle API requests according to their own privacy terms: Google Gemini API and DeepSeek API (when using BYOK), or OpenRouter, OpenCode and the selected model provider (when using CalorieKaki AI).
         </div>
       </section>
 
@@ -596,7 +602,7 @@
       <section class="policy-section">
         <h2><span class="sec-num">06</span> Medical &amp; Nutrition Disclaimer</h2>
         <p>
-          Calorie and macronutrient estimates (including HPB SG FoodID and chain matches with &plusmn;5–10% typical variance) are provided for informational and habit-tracking purposes only. They are not medical advice and should not replace guidance from a qualified healthcare professional or registered dietitian.
+          Calorie and macronutrient estimates (including those matched to HPB or restaurant data; photo estimates are often 25% or more away from the true value) are provided for informational and habit-tracking purposes only. They are not medical advice and should not replace guidance from a qualified healthcare professional or registered dietitian.
         </p>
       </section>
 
