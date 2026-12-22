@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { MealDraft, MealItem, MealType } from '../types';
+import { numberPadDone, NumberPadDone } from './NumberPadDone';
 import { colors, mealTypeMeta, radii, spacing, tabularNums } from '../theme/tokens';
 import { commonShare, formatShare, shareOf } from '../services/sharing';
 import { MealPhoto } from './MealPhoto';
@@ -45,6 +46,8 @@ export interface MealReviewProps {
   isTweak: (item: MealItem) => boolean;
   /** Explains how far to trust the estimate. */
   onInfo?: () => void;
+  /** What the meal cost in S$, as typed. Shown only when tracking spending. */
+  cost?: { value: string; onChange: (value: string) => void };
 }
 
 /** Rounded so the range reads as an estimate, not a measurement. */
@@ -128,6 +131,7 @@ function ItemRow({
               onBlur={commit}
               onSubmitEditing={commit}
               keyboardType="number-pad"
+              inputAccessoryViewID={numberPadDone('meal')}
               returnKeyType="done"
               selectTextOnFocus
               maxLength={5}
@@ -264,6 +268,27 @@ export function MealReview(props: MealReviewProps) {
         })}
       </View>
 
+      {props.cost ? (
+        <View style={styles.costRow}>
+          <Text style={styles.costLabel}>What did it cost?</Text>
+          <View style={styles.costBox}>
+            <Text style={styles.costPrefix}>S$</Text>
+            <TextInput
+              value={props.cost.value}
+              onChangeText={(value) => props.cost?.onChange(value.replace(',', '.').replace(/[^0-9.]/g, ''))}
+              placeholder="0.00"
+              placeholderTextColor={colors.inkMuted}
+              keyboardType="decimal-pad"
+              inputAccessoryViewID={numberPadDone('meal')}
+              selectTextOnFocus
+              maxLength={7}
+              style={styles.costInput}
+              accessibilityLabel="Meal cost in Singapore dollars, optional"
+            />
+          </View>
+        </View>
+      ) : null}
+
       {onShares ? (
         <View style={styles.shareRow}>
           <Text style={styles.shareLabel}>You ate</Text>
@@ -368,12 +393,18 @@ export function MealReview(props: MealReviewProps) {
       ) : null}
 
       {draft.reasoning ? <Text style={styles.note}>{draft.reasoning}</Text> : null}
+      <NumberPadDone screen="meal" />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   wrap: { gap: spacing.lg },
+  costRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
+  costLabel: { flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: '600', color: colors.ink },
+  costBox: { flexDirection: 'row', alignItems: 'center', minHeight: 46, paddingHorizontal: spacing.lg, borderRadius: radii.md, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.surface },
+  costPrefix: { fontSize: 16, fontWeight: '600', color: colors.inkSecondary },
+  costInput: { minWidth: 76, paddingVertical: 10, textAlign: 'right', fontSize: 17, fontWeight: '700', color: colors.ink, ...tabularNums },
   photos: { gap: spacing.sm },
   photo: { width: 132, height: 132, borderRadius: radii.lg, backgroundColor: colors.surfacePressed },
   photoSingle: { width: 250, height: 168 },

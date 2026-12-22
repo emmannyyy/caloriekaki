@@ -16,7 +16,23 @@ export default defineSchema({
     onboardingPlansUsed: v.optional(v.number()),
     onboardingSpendUsd: v.optional(v.number()),
     deviceFingerprint: v.optional(v.string()),
+    /** When a paid plan ends. Missing on accounts made Pro by hand, which don't end. */
+    proExpiresAt: v.optional(v.number()),
+    /** Pro's AI allowance starts again every 30 days from here. */
+    allowanceStartedAt: v.optional(v.number()),
   }).index('by_user_key', ['userKey']),
+
+  purchases: defineTable({
+    originalTransactionId: v.string(),
+    userKey: v.string(),
+    productId: v.string(),
+    expiresAt: v.number(),
+    revoked: v.boolean(),
+    sandbox: v.boolean(),
+    signedAt: v.number(),
+  })
+    .index('by_transaction', ['originalTransactionId'])
+    .index('by_user', ['userKey']),
 
   api_tokens: defineTable({
     userKey: v.string(),

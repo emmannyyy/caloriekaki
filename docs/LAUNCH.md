@@ -18,7 +18,7 @@ Last checked 22 December 2026.
 
 - [ ] Top up OpenRouter. Photo scans fail while the balance is below zero.
 - [ ] Give the app its own OpenRouter key with a monthly limit. The current key looks shared with other projects.
-- [ ] Decide what happens after the 3-day trial. Photo scans and Kaki's AI stop, and there is nothing to buy yet.
+- [ ] Turn on Pro (see below), or decide what happens after the 3-day trial without it. Photo scans and Kaki's AI stop then.
 - [ ] Fill in App Privacy in App Store Connect with the answers below.
 - [ ] New screenshots.
 - [ ] Try a watch sync and a photo scan on a real iPhone.
@@ -35,8 +35,34 @@ These match `PrivacyInfo.xcprivacy`. Nothing is used for tracking. Purpose for a
 | Health | Diet, body details used for the plan, and notes such as allergies |
 | Device ID | Runs the trial and rate limits |
 | Product Interaction | AI usage totals |
+| Purchase History | Which plan someone has and when it ends |
 
 Apple Health data is not on this list because it never leaves the phone.
+
+## Turning on Pro
+
+The app and server are ready. Upgrade buttons stay hidden until Apple returns these products.
+
+1. Sign the Paid Apps agreement in App Store Connect, with bank and tax details. Owner only.
+2. Create one subscription group with `caloriekaki.pro.monthly` and `caloriekaki.pro.annual`, and set prices. Don't add an introductory offer: the app says the charge is immediate.
+3. Under App Store Server Notifications, set version 2, production and sandbox, to `https://pleasant-schnauzer-634.convex.site/billing/apple-notifications`.
+4. Test buying, restoring, cancelling and a refund on TestFlight.
+5. Attach the subscriptions to the app version when submitting. Update `ios/store/review/notes.txt`, which says there are no purchases, and the description.
+
+## Keeping AI costs and abuse down
+
+| Guard | Limit |
+|---|---|
+| Per person | 20 requests a minute; 40 scans and 150 chat requests a day on the trial, 120 and 400 on Pro |
+| Everyone | About US$40 of estimated AI a day, then AI pauses. Change with `AI_DAILY_BUDGET_USD` |
+| New devices | 5 an hour per device, 40 an hour per network |
+| Size | 12,000 characters a message, 60,000 a request, 1,024 tokens per chat reply |
+| Topic | `src/ai/guard.ts`, used by the app and enforced again by the server |
+| Tools and model | Only our own list; whatever the caller asks for is ignored |
+
+Not covered yet: someone faking many devices from many networks. The daily total caps the damage. Apple's App Attest would close it.
+
+API keys exist only in Convex. They are not in the app, this repo or its history. GitHub blocks pushes that contain a key.
 
 ## Apple Health
 

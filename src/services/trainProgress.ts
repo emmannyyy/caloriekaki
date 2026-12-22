@@ -196,7 +196,7 @@ export function personalBests(progress: readonly ExerciseProgress[], limit = 5):
       found.push({
         name: item.name,
         dateKey: point.dateKey,
-        label: item.unit === 'kg' ? `${point.label} kg` : item.unit === 'reps' ? `${point.label} reps` : point.label,
+        label: item.unit === 'kg' ? point.label.replace('×', ' kg × ') : item.unit === 'reps' ? `${point.label} reps` : point.label,
         gain: item.unit === 'kg' ? `+${by} kg est. max` : `+${by}${item.unit === 's' ? 's' : ' reps'}`,
       });
       best = point.value;

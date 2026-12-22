@@ -1,5 +1,7 @@
-import { internalMutation, internalQuery } from './_generated/server';
+import { internalMutation, internalQuery, type MutationCtx } from './_generated/server';
 import { v } from 'convex/values';
+
+declare const process: { env: Record<string, string | undefined> };
 
 const DEFAULT_GOALS = {
   caloriesKcal: 2000,
@@ -29,6 +31,20 @@ export const ONBOARDING_PLAN_LIFETIME_LIMIT = 2;
 export const ONBOARDING_PLAN_SPEND_CAP_USD = 0.75;
 export const RATE_LIMIT_WINDOW_MS = 60_000;
 export const RATE_LIMIT_MAX_REQUESTS = 20;
+/** AI requests one person can make in 24 hours. One Coach message can take a few. */
+export const DAILY_AI_LIMITS: Record<string, { byok_free: number; paid_pro: number }> = {
+  scan: { byok_free: 40, paid_pro: 120 },
+  chat: { byok_free: 150, paid_pro: 400 },
+};
+/**
+ * Stops everyone's AI for the day if the total runs away, for example when
+ * someone scripts many fake devices. Counted in our own estimates, which are
+ * well above real cost. Override with AI_DAILY_BUDGET_USD.
+ */
+export const GLOBAL_DAILY_BUDGET_USD = 40;
+/** Split so people using AI at the same moment don't block each other. */
+const BUDGET_SHARDS = 8;
+const DAY_MS = 24 * 60 * 60 * 1000;
 export const DEVICE_SESSION_WINDOW_MS = 60 * 60 * 1000;
 /** Per device. */
 export const DEVICE_SESSION_MAX_PER_DEVICE = 5;
@@ -546,7 +562,7 @@ export const createDeviceSession = internalMutation({
     return {
       allowed: true,
       userKey: args.userKey,
-      tier: profile.tier,
+      tier: tierOf(profile, now),
       trialStartedAt: profile.trialStartedAt ?? now,
       trialExpiresAt: profile.trialExpiresAt ?? now + TRIAL_DURATION_MS,
       spendCapUsd:
@@ -577,7 +593,7 @@ export const getUsage = internalQuery({
         onboardingPlansUsed: 0,
       };
     }
-    const tier = profile.tier;
+    const tier = tierOf(profile, now);
     const trialExpiresAt = profile.trialExpiresAt ?? 0;
     const trialActive = tier === 'byok_free' && trialExpiresAt > now;
     const spendCapUsd =
@@ -596,6 +612,87 @@ export const getUsage = internalQuery({
     };
   },
 });
+
+type Tier = 'byok_free' | 'paid_pro';
+
+/** Paid access ends by itself, even if Apple's message about it never arrives. */
+export function tierOf(profile: { tier: Tier; proExpiresAt?: number } | null, now: number): Tier {
+  if (profile?.tier !== 'paid_pro') return 'byok_free';
+  return profile.proExpiresAt === undefined || profile.proExpiresAt > now ? 'paid_pro' : 'byok_free';
+}
+
+/** Records a purchase Apple has signed. Only `purchases.ts` calls this. */
+export const applyPurchase = internalMutation({
+  args: {
+    /** Left out for messages from Apple, which don't know our user. */
+    userKey: v.optional(v.string()),
+    originalTransactionId: v.string(),
+    productId: v.string(),
+    expiresAt: v.number(),
+    revoked: v.boolean(),
+    sandbox: v.boolean(),
+    signedAt: v.number(),
+  },
+  handler: async (ctx, { userKey, ...purchase }) => {
+    const now = Date.now();
+    const known = await ctx.db
+      .query('purchases')
+      .withIndex('by_transaction', (q) => q.eq('originalTransactionId', purchase.originalTransactionId))
+      .first();
+    const owner = userKey ?? known?.userKey;
+    if (!owner) return { activeUntil: 0 };
+
+    // Messages can arrive out of order; the newest one Apple signed wins.
+    const current = known && known.signedAt > purchase.signedAt ? { ...purchase, expiresAt: known.expiresAt, revoked: known.revoked, signedAt: known.signedAt } : purchase;
+    if (known) await ctx.db.patch(known._id, { ...current, userKey: owner });
+    else await ctx.db.insert('purchases', { ...current, userKey: owner });
+
+    const profileOf = (key: string) => ctx.db.query('profiles').withIndex('by_user_key', (q) => q.eq('userKey', key)).first();
+    // One subscription covers one phone at a time, so it moves with a restore.
+    if (known && known.userKey !== owner) {
+      const before = await profileOf(known.userKey);
+      if (before) await ctx.db.patch(before._id, { tier: 'byok_free', proExpiresAt: 0, spendCapUsd: TRIAL_SPEND_CAP_USD });
+    }
+    const profile = await profileOf(owner);
+    const activeUntil = current.revoked ? 0 : current.expiresAt;
+    if (profile) {
+      const wasPro = tierOf(profile, now) === 'paid_pro';
+      if (activeUntil > now) {
+        await ctx.db.patch(profile._id, {
+          tier: 'paid_pro',
+          proExpiresAt: activeUntil,
+          ...(wasPro ? {} : { spendCapUsd: DEFAULT_PRO_SPEND_CAP_USD, spendUsedUsd: 0, allowanceStartedAt: now }),
+        });
+      } else if (profile.proExpiresAt !== undefined) {
+        await ctx.db.patch(profile._id, { tier: 'byok_free', proExpiresAt: 0, spendCapUsd: TRIAL_SPEND_CAP_USD });
+      }
+    }
+    return { activeUntil };
+  },
+});
+
+/** Adds to a 24-hour total, or returns false and adds nothing if it would pass the limit. */
+async function takeFromWindow(ctx: MutationCtx, key: string, amount: number, limit: number, now: number): Promise<boolean> {
+  const row = await ctx.db.query('rate_limits').withIndex('by_key', (q) => q.eq('key', key)).first();
+  const fresh = !row || now - row.windowStartMs >= DAY_MS;
+  const total = round6((fresh ? 0 : row.count) + amount);
+  if (total > limit) return false;
+  if (row) await ctx.db.patch(row._id, fresh ? { windowStartMs: now, count: total } : { count: total });
+  else await ctx.db.insert('rate_limits', { key, windowStartMs: now, count: total });
+  return true;
+}
+
+async function takeGlobalBudget(ctx: MutationCtx, usd: number, now: number): Promise<boolean> {
+  const configured = Number(process.env.AI_DAILY_BUDGET_USD);
+  const budget = Number.isFinite(configured) && configured > 0 ? configured : GLOBAL_DAILY_BUDGET_USD;
+  const first = Math.floor(Math.random() * BUDGET_SHARDS);
+  // A full share tries one other before giving up.
+  for (const shard of [first, (first + 1) % BUDGET_SHARDS]) {
+    if (await takeFromWindow(ctx, `day:global:${shard}`, usd, budget / BUDGET_SHARDS, now)) return true;
+  }
+  console.error('Daily AI budget reached');
+  return false;
+}
 
 export const consumeBudgetAndRateLimit = internalMutation({
   args: {
@@ -628,7 +725,7 @@ export const consumeBudgetAndRateLimit = internalMutation({
         .query('profiles')
         .withIndex('by_user_key', (q) => q.eq('userKey', args.userKey))
         .first();
-      const tier = profile?.tier ?? 'byok_free';
+      const tier = tierOf(profile, now);
       const spendCapUsd =
         profile?.spendCapUsd ??
         (tier === 'paid_pro' ? DEFAULT_PRO_SPEND_CAP_USD : TRIAL_SPEND_CAP_USD);
@@ -675,7 +772,11 @@ export const consumeBudgetAndRateLimit = internalMutation({
       profile = (await ctx.db.get(profileId))!;
     }
 
-    const tier = profile.tier;
+    const tier = tierOf(profile, now);
+    if (tier === 'paid_pro' && now - (profile.allowanceStartedAt ?? 0) >= 30 * DAY_MS) {
+      await ctx.db.patch(profile._id, { spendUsedUsd: 0, allowanceStartedAt: now });
+      profile = { ...profile, spendUsedUsd: 0, allowanceStartedAt: now };
+    }
     const spendCapUsd =
       profile.spendCapUsd ??
       (tier === 'paid_pro' ? DEFAULT_PRO_SPEND_CAP_USD : TRIAL_SPEND_CAP_USD);
@@ -713,6 +814,7 @@ export const consumeBudgetAndRateLimit = internalMutation({
       ) {
         return denied('onboarding_limit_reached');
       }
+      if (!(await takeGlobalBudget(ctx, estimatedUsd, now))) return denied('busy_today', { status: 503 });
       const nextSpendUsed = round6(spendUsedUsd + estimatedUsd);
       const nextOnboardingSpend = round6(onboardingSpendUsd + estimatedUsd);
       const nextOnboardingPlansUsed = onboardingPlansUsed + 1;
@@ -741,6 +843,11 @@ export const consumeBudgetAndRateLimit = internalMutation({
     if (round6(spendUsedUsd + estimatedUsd) > spendCapUsd + 1e-9) {
       return denied('spend_cap_reached');
     }
+    const daily = DAILY_AI_LIMITS[endpoint];
+    if (daily && !(await takeFromWindow(ctx, `day:${endpoint}:${args.userKey}`, 1, daily[tier], now))) {
+      return denied('daily_limit');
+    }
+    if (!(await takeGlobalBudget(ctx, estimatedUsd, now))) return denied('busy_today', { status: 503 });
     const nextSpendUsed = round6(spendUsedUsd + estimatedUsd);
     await ctx.db.patch(profile._id, { spendUsedUsd: nextSpendUsed });
     return {

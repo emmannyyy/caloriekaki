@@ -1,6 +1,7 @@
 import { httpRouter } from 'convex/server';
 import { httpAction } from './_generated/server';
 import { internal } from './_generated/api';
+import { COACH_TOOL_NAMES, KAKI_POLICY, SCAN_POLICY, screenMessage } from '../src/ai/guard';
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -55,6 +56,52 @@ function resolveClientIp(request: Request): string {
 function clampRequestMaxTokens(body: Record<string, unknown>): number {
   const requested = body.max_tokens ?? body.maxTokens;
   return Math.min(Math.max(1, Number(requested) || 1200), 2500);
+}
+
+/** Generous for the app, too small to use the server as a general AI service. */
+const MAX_SYSTEM_CHARS = 28_000;
+const MAX_MESSAGE_CHARS = 12_000;
+const MAX_TOTAL_CHARS = 60_000;
+const MAX_CHAT_TOKENS = 1024;
+const ALLOWED_TOOLS: ReadonlySet<string> = new Set(COACH_TOOL_NAMES);
+
+function textOf(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.map((part) => (isRecord(part) && typeof part.text === 'string' ? part.text : '')).join('\n');
+}
+
+/**
+ * Puts our rules last in the system prompt and drops any other system message,
+ * so a caller can add context but can't replace what the AI is for.
+ */
+function withPolicy(messages: Array<Record<string, unknown>>, policy: string): Array<Record<string, unknown>> {
+  const [first] = messages;
+  const context =
+    first?.role === 'system' ? textOf(first.content).split(policy).join('').trim().slice(0, MAX_SYSTEM_CHARS) : '';
+  return [
+    { role: 'system', content: context ? `${context}\n\n${policy}` : policy },
+    ...messages.filter((message) => message.role === 'user' || message.role === 'assistant' || message.role === 'tool'),
+  ];
+}
+
+function textTooLong(messages: Array<Record<string, unknown>>): boolean {
+  let total = 0;
+  for (const message of messages) {
+    const length = textOf(message.content).length;
+    if (message.role !== 'system' && length > MAX_MESSAGE_CHARS) return true;
+    total += length;
+  }
+  return total > MAX_TOTAL_CHARS;
+}
+
+/** Known tools only, so the AI can't be handed someone else's. */
+function allowedTools(value: unknown): Array<Record<string, unknown>> | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const tools = value
+    .filter(isRecord)
+    .filter((tool) => isRecord(tool.function) && ALLOWED_TOOLS.has(String(tool.function.name)));
+  return tools.length > 0 && JSON.stringify(tools).length <= 24_000 ? tools : undefined;
 }
 
 async function authenticateBearer(
@@ -1072,6 +1119,33 @@ http.route({
 });
 
 http.route({
+  path: '/billing/apple',
+  method: 'POST',
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateBearer(ctx, request);
+    if (!auth) return jsonResponse({ error: 'Unauthorized' }, 401);
+    const body = (await request.json().catch(() => null)) as { transactions?: unknown } | null;
+    const transactions = Array.isArray(body?.transactions)
+      ? body.transactions.filter((item): item is string => typeof item === 'string' && item.length < 20_000).slice(0, 10)
+      : [];
+    if (transactions.length === 0) return jsonResponse({ error: 'transactions is required' }, 400);
+    return jsonResponse(await ctx.runAction(internal.purchases.claim, { userKey: auth.userKey, transactions }));
+  }),
+});
+
+/** Set this address in App Store Connect, under App Store Server Notifications (version 2). */
+http.route({
+  path: '/billing/apple-notifications',
+  method: 'POST',
+  handler: httpAction(async (ctx, request) => {
+    const body = (await request.json().catch(() => null)) as { signedPayload?: unknown } | null;
+    if (typeof body?.signedPayload !== 'string' || body.signedPayload.length > 60_000) return jsonResponse({ error: 'Invalid' }, 400);
+    const ok = await ctx.runAction(internal.purchases.notify, { signedPayload: body.signedPayload });
+    return jsonResponse({ ok }, ok ? 200 : 400);
+  }),
+});
+
+http.route({
   path: '/api/account',
   method: 'DELETE',
   handler: httpAction(async (ctx, request) => {
@@ -1504,6 +1578,18 @@ http.route({
     if (!mediaCheck.ok) {
       return jsonResponse({ error: mediaCheck.error }, mediaCheck.status);
     }
+    if (textTooLong(messages)) return jsonResponse({ error: 'Message too long' }, 413);
+
+    // Clear-cut cases get a ready answer: no AI, no cost.
+    const asked = messages.filter((message) => message.role === 'user').pop();
+    const guarded = asked ? screenMessage(textOf(asked.content)) : null;
+    if (guarded) {
+      return jsonResponse(
+        { choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: guarded.reply } }] },
+        200,
+        { 'x-caloriekaki-provider': 'guard', 'x-caloriekaki-model': guarded.kind },
+      );
+    }
 
     const budget = await ctx.runMutation(internal.core.consumeBudgetAndRateLimit, {
       userKey: auth.userKey,
@@ -1516,13 +1602,13 @@ http.route({
           error: 'AI chat quota exceeded',
           reason: budget.reason,
           tier: budget.tier,
-          status: 429,
+          status: budget.status,
           spendCapUsd: budget.spendCapUsd,
           spendUsedUsd: budget.spendUsedUsd,
           remainingUsd: budget.remainingUsd,
           trialExpiresAt: budget.trialExpiresAt,
         },
-        429,
+        budget.status,
       );
     }
 
@@ -1563,18 +1649,19 @@ http.route({
       // Memory injection is best-effort.
     }
 
-    const tools = Array.isArray(body.tools) ? body.tools.filter(isRecord) : undefined;
+    outgoingMessages = withPolicy(outgoingMessages, KAKI_POLICY);
+    const tools = allowedTools(body.tools);
     const toolChoice = body.tool_choice ?? body.toolChoice;
     const stream = body.stream === true;
     const hasVision = messagesHaveVision(outgoingMessages);
-    const maxTokens = clampRequestMaxTokens(body);
+    const maxTokens = Math.min(MAX_CHAT_TOKENS, clampRequestMaxTokens(body));
     const temperature = typeof body.temperature === 'number' ? body.temperature : undefined;
 
     try {
       const upstream = await callUpstreamLlm({
         messages: outgoingMessages,
         tools,
-        tool_choice: toolChoice,
+        tool_choice: tools ? toolChoice : undefined,
         stream,
         hasVision,
         maxTokens,
@@ -1625,6 +1712,8 @@ http.route({
     if (!mediaCheck.ok) {
       return jsonResponse({ error: mediaCheck.error }, mediaCheck.status);
     }
+    if (textTooLong(messages)) return jsonResponse({ error: 'Description too long' }, 413);
+    messages = withPolicy(messages, SCAN_POLICY);
 
     const budget = await ctx.runMutation(internal.core.consumeBudgetAndRateLimit, {
       userKey: auth.userKey,
@@ -1637,17 +1726,17 @@ http.route({
           error: `Quota exceeded: ${budget.reason}`,
           reason: budget.reason,
           tier: budget.tier,
-          status: 429,
+          status: budget.status,
           spendCapUsd: budget.spendCapUsd,
           spendUsedUsd: budget.spendUsedUsd,
           remainingUsd: budget.remainingUsd,
           trialExpiresAt: budget.trialExpiresAt,
         },
-        429,
+        budget.status,
       );
     }
 
-    const tools = Array.isArray(body.tools) ? body.tools.filter(isRecord) : undefined;
+    const tools = allowedTools(body.tools);
     const toolChoice = body.tool_choice ?? body.toolChoice;
     const stream = body.stream !== false;
     const hasVision =
@@ -1664,7 +1753,7 @@ http.route({
       const upstream = await callUpstreamLlm({
         messages,
         tools,
-        tool_choice: toolChoice,
+        tool_choice: tools ? toolChoice : undefined,
         stream,
         hasVision,
         maxTokens,

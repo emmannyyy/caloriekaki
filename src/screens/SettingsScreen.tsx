@@ -15,8 +15,11 @@ import {
   View,
 } from 'react-native';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
+import { numberPadDone, NumberPadDone } from '../components/NumberPadDone';
 import { AiPlanCard } from '../components/AiPlanCard';
 import { HealthCard } from '../components/train/HealthCard';
+import { UpgradeSheet } from '../components/UpgradeSheet';
+import { manageSubscription } from '../services/purchases';
 import {
   BellIcon,
   CheckIcon,
@@ -179,8 +182,8 @@ const TRAINING_STYLE_LABELS: Record<TrainingStyle, string> = {
 const PLAN_BADGE_LABELS: Record<SubscriptionPlan, string> = {
   none: 'Free',
   trial: '3-Day Trial',
-  pro_monthly: 'Pro Monthly',
-  pro_annual: 'Pro Annual',
+  pro_monthly: 'Pro',
+  pro_annual: 'Pro',
   byok_dev: 'Developer Key',
 };
 
@@ -387,6 +390,7 @@ export function SettingsScreen({
     biometrics,
     streakDays,
     subscriptionPlan,
+    pro,
     developerModeEnabled,
     openRouterKey,
     openRouterMonthlyCap,
@@ -516,8 +520,9 @@ export function SettingsScreen({
     );
   }, [mcpClient, activeToken, providerState.supabaseUrl]);
 
+  const trialOver = Boolean(cloudUsage && cloudUsage.tier === 'byok_free' && cloudUsage.trialExpiresAt > 0 && !cloudUsage.trialActive);
   const isTrialActive =
-    subscriptionPlan === 'trial' || Boolean(cloudUsage?.trialActive && subscriptionPlan === 'none');
+    (subscriptionPlan === 'trial' && !trialOver) || Boolean(cloudUsage?.trialActive && subscriptionPlan === 'none');
   const isPaidPro =
     subscriptionPlan === 'pro_annual' || subscriptionPlan === 'pro_monthly';
   const isProActive = isTrialActive || isPaidPro;
@@ -532,6 +537,8 @@ export function SettingsScreen({
 
   // Paid plans need App Store purchases, which are not wired up yet, so the
   // free trial is the only plan that can be started here.
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
+
   const handleActivatePlan = async () => {
     setSavingPlan(true);
     try {
@@ -813,7 +820,7 @@ export function SettingsScreen({
                   ? `${cloudUsage ? formatTrialDaysRemaining(cloudUsage.trialExpiresAt) : 'Included with your free trial'}`
                   : isPaidPro
                     ? `${PLAN_BADGE_LABELS[subscriptionPlan]} · Smart meal scans & coaching active`
-                    : '3-day free trial · Ready right away'}
+                    : trialOver ? 'Your free trial has ended. Logging by hand is still free.' : '3-day free trial · Ready right away'}
               </Text>
             </View>
           </View>
@@ -856,7 +863,7 @@ export function SettingsScreen({
             </View>
           )}
 
-          {!isProActive && (
+          {!isProActive && !trialOver && (
             <>
               <Pressable
                 onPress={() => void handleActivatePlan()}
@@ -872,6 +879,31 @@ export function SettingsScreen({
               <Text style={styles.trialSubNote}>No card needed. Nothing is charged when it ends.</Text>
             </>
           )}
+
+          {isPaidPro ? (
+            <Pressable
+              onPress={() => {
+                playTap();
+                void manageSubscription().catch(() => Linking.openURL('https://apps.apple.com/account/subscriptions'));
+              }}
+              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedSubtle]}
+              accessibilityRole="button"
+            >
+              <Text style={styles.secondaryBtnText}>Manage plan</Text>
+            </Pressable>
+          ) : pro.offers.length > 0 ? (
+            <Pressable
+              onPress={() => {
+                playTap();
+                setUpgradeOpen(true);
+              }}
+              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedSubtle]}
+              accessibilityRole="button"
+            >
+              <Text style={styles.secondaryBtnText}>{isTrialActive ? 'Keep Pro after your trial' : 'See Pro plans'}</Text>
+            </Pressable>
+          ) : null}
+          <UpgradeSheet visible={upgradeOpen} onClose={() => setUpgradeOpen(false)} />
         </View>
 
         <HealthCard />
@@ -1038,6 +1070,7 @@ export function SettingsScreen({
                 value={kcalInput}
                 onChangeText={setKcalInput}
                 keyboardType="number-pad"
+                inputAccessoryViewID={numberPadDone('settings')}
                 style={styles.input}
               />
             </View>
@@ -1047,6 +1080,7 @@ export function SettingsScreen({
                 value={proteinInput}
                 onChangeText={setProteinInput}
                 keyboardType="number-pad"
+                inputAccessoryViewID={numberPadDone('settings')}
                 style={styles.input}
               />
             </View>
@@ -1056,6 +1090,7 @@ export function SettingsScreen({
                 value={carbsInput}
                 onChangeText={setCarbsInput}
                 keyboardType="number-pad"
+                inputAccessoryViewID={numberPadDone('settings')}
                 style={styles.input}
               />
             </View>
@@ -1065,6 +1100,7 @@ export function SettingsScreen({
                 value={fatInput}
                 onChangeText={setFatInput}
                 keyboardType="number-pad"
+                inputAccessoryViewID={numberPadDone('settings')}
                 style={styles.input}
               />
             </View>
@@ -1858,7 +1894,7 @@ export function SettingsScreen({
           )}
         </View>
       </ScrollView>
-
+      <NumberPadDone screen="settings" />
 
       {/* Plan Science Explainer Modal (only when user taps "How it works") */}
       <Modal

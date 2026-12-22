@@ -99,6 +99,7 @@ import { wipePhysiqueVault } from '../services/physiqueVault';
 import { clearTrainStore } from '../services/trainStore';
 import { computeStrictDaySummary } from '../services/workoutEngine';
 import { useHealth, type HealthState } from './useHealth';
+import { usePro, type ProState } from './usePro';
 import type {
   AiProviderMode,
   DailyGoals,
@@ -164,6 +165,7 @@ export interface AppContextValue {
   saveWorkout: (session: WorkoutSession) => Promise<void>;
   deleteWorkout: (id: string) => Promise<void>;
   health: HealthState;
+  pro: ProState;
   strictDay: StrictDaySummary;
   subscriptionPlan: SubscriptionPlan;
   developerModeEnabled: boolean;
@@ -1357,6 +1359,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return true;
   }, [disconnectHealth, ensureRepo, ensureWorkoutRepo, refreshData, todayDateKey]);
 
+  const subscriptionPlanRef = useRef(subscriptionPlan);
+  subscriptionPlanRef.current = subscriptionPlan;
+  const getSessionToken = useCallback(async () => (await ensureAndSyncCloudSession()) ?? '', [ensureAndSyncCloudSession]);
+  const handleProChecked = useCallback(
+    async (active: boolean) => {
+      const wasPro = subscriptionPlanRef.current.startsWith('pro_');
+      // A lapsed plan goes back to where the free trial left off.
+      if (active !== wasPro) await saveSubscriptionPlan(active ? 'pro_monthly' : 'trial');
+      if (active) await refreshCloudUsage();
+    },
+    [refreshCloudUsage, saveSubscriptionPlan],
+  );
+  const pro = usePro({
+    ready: !isLoading,
+    getToken: getSessionToken,
+    currentToken: cloudSessionToken,
+    onPro: handleProChecked,
+  });
+
   const setAiPlans = useCallback(async (settings: AiPlanSettings) => {
     await saveAiPlanSettings(settings);
     setAiPlansState(settings);
@@ -1550,6 +1571,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       saveWorkout,
       deleteWorkout,
       health,
+      pro,
       strictDay,
       subscriptionPlan,
       developerModeEnabled,
@@ -1620,6 +1642,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       saveWorkout,
       deleteWorkout,
       health,
+      pro,
       strictDay,
       subscriptionPlan,
       developerModeEnabled,

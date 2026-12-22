@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
+import { numberPadDone, NumberPadDone } from '../components/NumberPadDone';
 import {
   CheckCircleIcon,
   CheckIcon,
@@ -1622,6 +1623,7 @@ export function TrainScreen({
   return (
     <View style={styles.screen}>
       <ScrollView
+        automaticallyAdjustKeyboardInsets
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -1674,6 +1676,8 @@ export function TrainScreen({
           ))}
         </View>
 
+        {view === 'log' && gymOpen && discipline === 'gym' ? null : (
+        <>
         <Pressable
           onPress={changeWeeklyGoal}
           style={({ pressed }) => [styles.weeklyCard, pressed && { opacity: 0.8 }]}
@@ -1704,6 +1708,8 @@ export function TrainScreen({
         </Pressable>
 
         <HealthCard compact />
+        </>
+        )}
 
         {/* Toast feedback banner */}
         {toast ? (
@@ -1751,7 +1757,8 @@ export function TrainScreen({
         {/* ---------------------------- GYM MODE ---------------------------- */}
         {discipline === 'gym' && (
           <View style={styles.sectionStack}>
-            {/* Obsidian live metrics bar */}
+            {/* Live totals, once a workout is open */}
+            {gymOpen ? (
             <View style={styles.obsidianHero}>
               <View style={styles.heroStatsRow}>
                 <View style={styles.heroStatCell}>
@@ -1806,6 +1813,7 @@ export function TrainScreen({
                 </View>
               </View>
             </View>
+            ) : null}
 
             <View style={styles.gymQuickRow}>
               <Pressable
@@ -1900,7 +1908,7 @@ export function TrainScreen({
                           ) : null}
                         </View>
                         <Text style={styles.exMeta}>
-                          {ex.definition.muscleGroup} · {ex.definition.equipment}
+                          {ex.definition.muscleGroup} · {ex.definition.equipment.charAt(0).toUpperCase() + ex.definition.equipment.slice(1)}
                           {sessionBest1Rm > 0
                             ? ` · Est. max ${sessionBest1Rm.toFixed(1)} kg`
                             : ''}
@@ -1971,6 +1979,7 @@ export function TrainScreen({
                                 value={s.weightText}
                                 onChangeText={(val) => updateGymSet(ex.key, s.key, { weightText: val })}
                                 keyboardType="decimal-pad"
+                                inputAccessoryViewID={numberPadDone('train')}
                                 placeholder="0"
                                 placeholderTextColor={colors.inkMuted}
                                 style={styles.setInput}
@@ -1990,6 +1999,7 @@ export function TrainScreen({
                                 )
                               }
                               keyboardType="number-pad"
+                              inputAccessoryViewID={numberPadDone('train')}
                               placeholder={isTimed ? '45' : '10'}
                               placeholderTextColor={colors.inkMuted}
                               style={styles.setInput}
@@ -2002,7 +2012,7 @@ export function TrainScreen({
                               onPress={() => toggleSet(ex.key, s)}
                               hitSlop={8}
                               accessibilityRole="checkbox"
-                              accessibilityLabel={`Set ${idx + 1} done`}
+                              accessibilityLabel={`${ex.definition.name}, set ${idx + 1} done`}
                               accessibilityState={{ checked: s.completed }}
                               style={[
                                 styles.doneCheck,
@@ -2042,12 +2052,12 @@ export function TrainScreen({
               })
             )}
 
+            {gymOpen ? (
             <Pressable
-              disabled={saving || gymExercises.length === 0}
+              disabled={saving}
               onPress={() => void handleLogGym()}
               style={({ pressed }) => [
                 styles.primaryCta,
-                gymExercises.length === 0 && styles.primaryCtaDisabled,
                 pressed && styles.primaryCtaPressed,
               ]}
             >
@@ -2060,6 +2070,7 @@ export function TrainScreen({
                 </View>
               ) : null}
             </Pressable>
+            ) : null}
           </View>
         )}
 
@@ -2203,6 +2214,7 @@ export function TrainScreen({
                       if (runPreset !== 'custom') setRunPreset('custom');
                     }}
                     keyboardType="decimal-pad"
+                    inputAccessoryViewID={numberPadDone('train')}
                     placeholder="5.0"
                     placeholderTextColor={colors.inkMuted}
                     style={styles.cleanInput}
@@ -2214,6 +2226,7 @@ export function TrainScreen({
                     value={runAvgHrText}
                     onChangeText={setRunAvgHrText}
                     keyboardType="number-pad"
+                    inputAccessoryViewID={numberPadDone('train')}
                     placeholder="162 bpm"
                     placeholderTextColor={colors.inkMuted}
                     style={styles.cleanInput}
@@ -2230,6 +2243,7 @@ export function TrainScreen({
                     value={runHoursText}
                     onChangeText={setRunHoursText}
                     keyboardType="number-pad"
+                    inputAccessoryViewID={numberPadDone('train')}
                     placeholder="0"
                     placeholderTextColor={colors.inkMuted}
                     style={styles.timeInput}
@@ -2242,6 +2256,7 @@ export function TrainScreen({
                     value={runMinsText}
                     onChangeText={setRunMinsText}
                     keyboardType="number-pad"
+                    inputAccessoryViewID={numberPadDone('train')}
                     placeholder="27"
                     placeholderTextColor={colors.inkMuted}
                     style={styles.timeInput}
@@ -2254,6 +2269,7 @@ export function TrainScreen({
                     value={runSecsText}
                     onChangeText={setRunSecsText}
                     keyboardType="number-pad"
+                    inputAccessoryViewID={numberPadDone('train')}
                     placeholder="30"
                     placeholderTextColor={colors.inkMuted}
                     style={styles.timeInput}
@@ -2710,6 +2726,7 @@ export function TrainScreen({
                       value={revelOutputText}
                       onChangeText={setRevelOutputText}
                       keyboardType="number-pad"
+                      inputAccessoryViewID={numberPadDone('train')}
                       placeholder="185"
                       placeholderTextColor={colors.inkMuted}
                       style={styles.cleanInput}
@@ -2721,6 +2738,7 @@ export function TrainScreen({
                       value={revelCadenceText}
                       onChangeText={setRevelCadenceText}
                       keyboardType="number-pad"
+                      inputAccessoryViewID={numberPadDone('train')}
                       placeholder="84"
                       placeholderTextColor={colors.inkMuted}
                       style={styles.cleanInput}
@@ -2734,6 +2752,7 @@ export function TrainScreen({
                     value={revelRoundsText}
                     onChangeText={setRevelRoundsText}
                     keyboardType="number-pad"
+                    inputAccessoryViewID={numberPadDone('train')}
                     placeholder="6"
                     placeholderTextColor={colors.inkMuted}
                     style={styles.cleanInput}
@@ -3093,6 +3112,8 @@ export function TrainScreen({
         </View>
       ) : null}
 
+      <NumberPadDone screen="train" />
+
       <SessionSheet
         session={openSession}
         onClose={() => setOpenSession(null)}
@@ -3443,10 +3464,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     ...shadows.button,
   },
-  primaryCtaDisabled: {
-    opacity: 0.42,
-    shadowOpacity: 0,
-  },
   primaryCtaPressed: {
     backgroundColor: colors.primaryDark,
     transform: [{ scale: 0.99 }],
@@ -3654,7 +3671,6 @@ const styles = StyleSheet.create({
   exMeta: {
     fontSize: 12,
     color: colors.inkMuted,
-    textTransform: 'capitalize',
     ...tabularNums,
   },
   prBadge: {

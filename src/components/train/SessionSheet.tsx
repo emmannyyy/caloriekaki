@@ -23,6 +23,8 @@ export function SessionSheet({
   const insets = useSafeAreaInsets();
   if (!session) return null;
   const run = session.runMetrics;
+  const done = session.exercises.filter((entry) => entry.sets.some((set) => set.completed));
+  const skipped = session.exercises.filter((entry) => !done.includes(entry));
   const facts = [
     ['Time', `${session.durationMin} min`],
     ['Burned', `${session.caloriesBurned} kcal`],
@@ -57,14 +59,15 @@ export function SessionSheet({
             ))}
           </View>
 
-          {session.exercises.map((entry) => (
+          {done.map((entry) => (
             <View key={entry.exerciseId} style={styles.exercise}>
               <Text style={styles.name}>{entry.name}</Text>
               <Text style={styles.sets}>
-                {entry.sets.filter((set) => set.completed).map((set) => describeSet(set)).join('   ') || 'No sets ticked'}
+                {entry.sets.filter((set) => set.completed).map((set) => describeSet(set)).join('   ')}
               </Text>
             </View>
           ))}
+          {skipped.length > 0 ? <Text style={styles.text}>Skipped: {skipped.map((entry) => entry.name).join(', ')}</Text> : null}
           {(session.hyroxSplits ?? []).filter((split) => split.completed).map((split) => (
             <View key={split.station} style={styles.fact}>
               <Text style={styles.text}>{split.station}</Text>

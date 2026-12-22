@@ -90,7 +90,7 @@ export function buildVisionScanPrompt(input: VisionPromptInput): string {
   const lines = [`Measure this ${input.mealType}.`];
   if (input.imageCount === 0) {
     lines.push(
-      'There is no photo. List exactly the foods the user names, at a normal Singapore serving unless they give a size or count. Do not add foods they did not mention. Split set meals into their items.',
+      'There is no photo. List exactly the foods the user names, at a normal Singapore serving unless they give a size or count. Do not add foods they did not mention. Split set meals into their items. Cai fan, cai png, economy rice and mixed rice always include one plate of plain rice (about 200 g cooked): list the rice and each dish as separate components, unless they say no rice or bee hoon.',
     );
   }
   if (input.imageCount > 1) {
@@ -312,14 +312,17 @@ function toMealItem(item: VisionItem, match: FoodMatch | null, index: number, de
   if (match) {
     const { food } = match;
     const density = food.calories / food.servingGrams;
-    if (described && WHOLE_SERVING.test(food.servingDesc ?? '')) {
+    // A side of 90 g must never take on the weight of a 700 g plate.
+    const servingGap = (food.servingGrams * item.portion) / Math.max(1, item.grams);
+    const fitsServing = item.kind === 'component' ? servingGap <= 1.5 && servingGap >= 0.6 : servingGap <= 1.7;
+    if (described && fitsServing && WHOLE_SERVING.test(food.servingDesc ?? '')) {
       // Named rather than photographed: the standard serving is the best answer.
       grams = food.servingGrams * item.portion;
       calories = food.calories * item.portion;
     } else if (item.kind !== 'component' && WHOLE_SERVING.test(food.servingDesc ?? '')) {
       // Stalls serve standard plates and cups, so a measured serving is a strong
       // prior; the photo only nudges it. The square root tempers the portion guess.
-      const prior = food.source === 'recipe_estimate' ? RECIPE_PRIOR : DISH_PRIOR;
+      const prior = food.source === 'recipe_estimate' || (described && !fitsServing) ? RECIPE_PRIOR : DISH_PRIOR;
       const portion = Math.sqrt(item.portion);
       grams = blend(food.servingGrams * portion, item.grams, prior);
       calories = blend(food.calories * portion, visualKcal || item.grams * density, prior);

@@ -41,6 +41,10 @@ export interface CoachMemoryState {
   facts: CoachMemoryFact[];
   rollingSummary: string;
   messages: CoachMessage[];
+  /** The chat before this one, so it can still be read. */
+  previous?: CoachMessage[];
+  /** Messages the person has sent in this chat. */
+  turns?: number;
 }
 
 export type NewCoachMessage = Partial<CoachMessage> & {
@@ -252,11 +256,12 @@ export function normalizeCoachMemoryState(raw: unknown): CoachMemoryState {
   const facts = Array.isArray(raw.facts)
     ? raw.facts.map(normalizeFact).filter((fact): fact is CoachMemoryFact => Boolean(fact))
     : [];
-  const messages = Array.isArray(raw.messages)
-    ? raw.messages
-        .map(normalizeMessage)
-        .filter((message): message is CoachMessage => Boolean(message))
-    : [];
+  const readMessages = (value: unknown): CoachMessage[] =>
+    Array.isArray(value)
+      ? value.map(normalizeMessage).filter((message): message is CoachMessage => Boolean(message))
+      : [];
+  const messages = readMessages(raw.messages);
+  const previous = readMessages(raw.previous).slice(-COACH_MEMORY_COMPACT_THRESHOLD);
   const rollingSummary =
     typeof raw.rollingSummary === 'string'
       ? raw.rollingSummary.slice(-COACH_MEMORY_MAX_SUMMARY_CHARS)
@@ -265,6 +270,8 @@ export function normalizeCoachMemoryState(raw: unknown): CoachMemoryState {
     facts: facts.slice(-80),
     rollingSummary,
     messages: messages.slice(-40),
+    ...(previous.length > 0 ? { previous } : {}),
+    ...(typeof raw.turns === 'number' && raw.turns > 0 ? { turns: Math.floor(raw.turns) } : {}),
   };
 }
 
@@ -456,6 +463,35 @@ export async function appendCoachMessages(
     });
     await persistState(next);
     return next;
+  });
+}
+
+export const COACH_CHAT_IDLE_MS = 6 * 60 * 60 * 1000;
+export const COACH_CHAT_MAX_TURNS = 20;
+
+/** Why the next message should start a new chat, or null to carry on. */
+export function newChatReason(state: CoachMemoryState, now = Date.now()): 'idle' | 'long' | null {
+  const last = state.messages[state.messages.length - 1];
+  if (!last) return null;
+  if (now - Date.parse(last.createdAt) >= COACH_CHAT_IDLE_MS) return 'idle';
+  return (state.turns ?? 0) >= COACH_CHAT_MAX_TURNS ? 'long' : null;
+}
+
+/** Starts a new chat. Saved facts stay, and the old chat can still be read. */
+export async function startNewChat(options: { keepContext?: boolean } = {}): Promise<CoachMemoryState> {
+  return withMemoryLock(async () => {
+    const state = await loadCoachMemory();
+    if (state.messages.length === 0) return state;
+    // A chat cut off for length may still be mid-topic, so its gist carries over.
+    const recent = state.messages.slice(-4).map((m) => `${m.role === 'user' ? 'User' : 'Coach'}: ${m.content.replace(/\s+/g, ' ').slice(0, 180)}`);
+    const next: CoachMemoryState = {
+      facts: state.facts,
+      rollingSummary: options.keepContext ? recent.join('\n').slice(-COACH_MEMORY_MAX_SUMMARY_CHARS) : '',
+      messages: [],
+      previous: state.messages,
+    };
+    await persistState(normalizeCoachMemoryState(next));
+    return normalizeCoachMemoryState(next);
   });
 }
 
