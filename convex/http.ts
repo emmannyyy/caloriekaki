@@ -1071,6 +1071,20 @@ http.route({
   }),
 });
 
+http.route({
+  path: '/api/account',
+  method: 'DELETE',
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateBearer(ctx, request);
+    if (!auth) return jsonResponse({ error: 'Unauthorized' }, 401);
+    for (let round = 0; round < 50; round += 1) {
+      const { done } = await ctx.runMutation(internal.core.deleteUserData, { userKey: auth.userKey });
+      if (done) return jsonResponse({ ok: true });
+    }
+    return jsonResponse({ error: 'Not finished. Please try again.' }, 503);
+  }),
+});
+
 /* ----------------------------- v3.0 Auth routes ---------------------------- */
 
 http.route({

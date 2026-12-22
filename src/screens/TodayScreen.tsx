@@ -307,6 +307,7 @@ export function TodayScreen({
     habitLogs,
     workoutsToday,
     todayCaloriesBurned,
+    health,
     expenseTrackingEnabled,
     todaySpendSgd,
     monthSpendSgd,
@@ -366,6 +367,7 @@ export function TodayScreen({
   const isToday = selectedDateKey === todayDateKey;
   const dateLabel = formatFriendlyDate(selectedDateKey, todayDateKey);
   const caloriesEaten = Math.round(todaySummary.totalCalories);
+  const stepsText = isToday && health.day?.steps ? ` · ${health.day.steps.toLocaleString('en-SG')} steps` : '';
   const caloriesBurned = Math.round(todayCaloriesBurned);
   const netCalories = caloriesEaten - caloriesBurned;
   const effectiveGoal = biometrics?.eatBackWorkouts
@@ -1133,8 +1135,8 @@ export function TodayScreen({
             </Text>
             <Text style={styles.trainingSub} numberOfLines={1}>
               {workoutsToday.length > 0
-                ? `${totalTrainingMin} min · ${caloriesBurned} kcal burned`
-                : 'Log gym, run, HYROX, BFT, or IPPT'}
+                ? `${totalTrainingMin} min · ${caloriesBurned} kcal burned${stepsText}`
+                : stepsText ? stepsText.slice(3) : 'Log a gym session, run or any sport'}
             </Text>
           </View>
           <ChevronRightIcon size={17} color={colors.inkMuted} />

@@ -216,7 +216,7 @@ export type FitnessGoalType =
   | 'lean_bulk'
   | 'race_performance';
 
-export type TrainingStyle = 'gym' | 'running' | 'hyrox' | 'bft' | 'revel' | 'ippt';
+export type TrainingStyle = 'gym' | 'running' | 'hyrox' | 'bft' | 'revel' | 'ippt' | 'other';
 
 export interface UserBiometrics {
   sex: BiologicalSex;
@@ -365,6 +365,20 @@ export interface WorkoutSession {
   bftMetrics?: BftSessionMetrics;
   revelMetrics?: RevelSessionMetrics;
   ipptResult?: IpptResult;
+  /** What was done when category is 'other', e.g. "Badminton". */
+  activity?: string;
+  /** Set when a watch or another app measured this session. */
+  health?: WorkoutHealthLink;
+  /** Our own copy in Apple Health, so it can be removed again. */
+  healthSavedUuid?: string;
+}
+
+export interface WorkoutHealthLink {
+  uuid: string;
+  /** App or watch that recorded it, e.g. "Apple Watch" or "WHOOP". */
+  source: string;
+  /** True when the session exists only because it was imported. */
+  imported: boolean;
 }
 
 export type PhysiqueAngle = 'front' | 'side' | 'back';

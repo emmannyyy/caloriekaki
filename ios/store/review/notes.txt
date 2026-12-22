@@ -1,0 +1,21 @@
+WHAT IT IS
+A food, habit and workout diary for Singapore. Native iPhone app, portrait only. No sign-in and no demo account needed. No ads. This version has no in-app purchases.
+
+HOW TO USE IT (about 2 minutes)
+1. Finish the short setup. Tap "Start 3-Day Free Trial" at the end. It is free, takes no payment details and nothing is charged when it ends.
+2. Tap the orange + button and take a photo of any food, or choose one from Photos. The result shows each dish with its portion and calories. Tap "Log" to save it.
+3. Without a camera: tap +, choose Search, and type "chicken rice".
+4. Train tab: tap "Push", fill in a weight, tick a set, then tap "Log Workout". The Progress tab shows charts.
+5. Coach tab: ask "What can I eat for dinner?"
+
+APPLE HEALTH
+Train tab > "Connect your watch". We read workouts, steps, active energy, walking and running distance, heart rate, resting heart rate, sleep and weight, to show them on the Train tab, avoid counting a workout twice and keep the weight trend up to date. We write workouts logged in the app. Health data stays on the device. It is not sent to our server or to AI providers, and is not used for advertising.
+
+AI AND PRIVACY
+Photos, typed meals, voice notes and Coach messages are sent to our server and on to our AI providers (OpenRouter, OpenCode and the model provider they select) only when the person uses those features. We do not keep photos. Details: https://caloriekaki.emmanbuilds.com/privacy
+
+DEVELOPER OPTIONS (optional)
+Profile > Developer options lets people who already have their own AI provider key use it. It does not unlock paid content, and the app does not sell or link to those services.
+
+HEALTH CLAIMS
+Calories are estimates. Food values come from Singapore's Health Promotion Board, restaurants and Open Food Facts. Sources are listed in Profile.

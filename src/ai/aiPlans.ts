@@ -95,7 +95,7 @@ function problemMessage(plan: AiPlanId, problem: AiPlanProblem, resetsAt?: strin
   const { name } = AI_PLANS[plan];
   switch (problem) {
     case 'bad_key':
-      return `Your ${name} key was refused. Check it in Profile.`;
+      return `Your ${name} key was refused. Check it in Profile, under Developer options.`;
     case 'limit': {
       const reset = resetsAt ? new Date(resetsAt) : null;
       const when =

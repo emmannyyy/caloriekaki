@@ -41,6 +41,7 @@ import {
   ensureCloudSession,
   fetchCloudUsage,
   type CloudUsage,
+  deleteCloudData,
 } from '../services/cloudSession';
 import {
   exportAndShareFile,
@@ -94,7 +95,10 @@ import {
   type SubscriptionPlan,
   type UserTier,
 } from '../services/secureKeys';
+import { wipePhysiqueVault } from '../services/physiqueVault';
+import { clearTrainStore } from '../services/trainStore';
 import { computeStrictDaySummary } from '../services/workoutEngine';
+import { useHealth, type HealthState } from './useHealth';
 import type {
   AiProviderMode,
   DailyGoals,
@@ -159,6 +163,7 @@ export interface AppContextValue {
   todayCaloriesBurned: number;
   saveWorkout: (session: WorkoutSession) => Promise<void>;
   deleteWorkout: (id: string) => Promise<void>;
+  health: HealthState;
   strictDay: StrictDaySummary;
   subscriptionPlan: SubscriptionPlan;
   developerModeEnabled: boolean;
@@ -211,7 +216,8 @@ export interface AppContextValue {
   completeOnboarding: (options?: { mode?: AiProviderMode; geminiKey?: string; goals?: DailyGoals }) => Promise<void>;
   exportDataJson: () => Promise<string>;
   exportDataCsv: () => Promise<string>;
-  resetAllLocalData: () => Promise<void>;
+  /** False when the server copy could not be reached; nothing is deleted then. */
+  resetAllLocalData: () => Promise<boolean>;
 }
 
 const VALID_MODES: readonly AiProviderMode[] = [
@@ -669,7 +675,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const [todayList, recentList, totalXp] = await Promise.all([
           wRepo.listWorkoutsByDate(targetDate),
-          wRepo.listRecentWorkouts(30),
+          wRepo.listRecentWorkouts(1000),
           wRepo.getTotalWorkoutXp(),
         ]);
         setWorkoutsToday(todayList);
@@ -890,7 +896,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const saveWorkout = useCallback(
+  const saveWorkoutLocally = useCallback(
     async (session: WorkoutSession) => {
       let wRepo = ensureWorkoutRepo();
       try {
@@ -906,19 +912,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (session.dateKey !== activeDateRef.current) {
         setSelectedDateKey(session.dateKey);
       }
-    },
-    [ensureWorkoutRepo, refreshWorkouts],
-  );
-
-  const deleteWorkout = useCallback(
-    async (id: string) => {
-      const wRepo = ensureWorkoutRepo();
-      try {
-        await wRepo.deleteWorkoutSession(id);
-      } catch {
-        // Ignore deletion error if fallback repo is empty
-      }
-      await refreshWorkouts(activeDateRef.current);
     },
     [ensureWorkoutRepo, refreshWorkouts],
   );
@@ -1053,6 +1046,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const next = await upsertWeightLog(weightKg, targetDate);
     setWeightLogs(next);
   }, []);
+
+  const health = useHealth({
+    getRepo: ensureWorkoutRepo,
+    weightKg: biometrics?.currentWeightKg ?? 70,
+    logWeight,
+    onWorkoutsChanged: refreshWorkouts,
+  });
+  const { workoutSaved, workoutDeleted, disconnect: disconnectHealth } = health;
+
+  const saveWorkout = useCallback(
+    async (session: WorkoutSession) => {
+      await saveWorkoutLocally(session);
+      void workoutSaved(session);
+    },
+    [saveWorkoutLocally, workoutSaved],
+  );
+
+  const deleteWorkout = useCallback(
+    async (id: string) => {
+      const wRepo = ensureWorkoutRepo();
+      try {
+        const session = (await wRepo.listRecentWorkouts(1000)).find((entry) => entry.id === id);
+        await wRepo.deleteWorkoutSession(id);
+        if (session) void workoutDeleted(session);
+      } catch {
+        // Ignore deletion error if fallback repo is empty
+      }
+      await refreshWorkouts(activeDateRef.current);
+    },
+    [ensureWorkoutRepo, refreshWorkouts, workoutDeleted],
+  );
 
   const quickRelogMeal = useCallback(
     async (mealOrSuggestion: FrequentMealSuggestion | MealLog, dateKey?: string) => {
@@ -1271,6 +1295,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [ensureRepo, todayDateKey]);
 
   const resetAllLocalData = useCallback(async () => {
+    if (!(await deleteCloudData())) return false;
+    await wipePhysiqueVault();
     const repo = ensureRepo();
     await repo.wipeAllLocalData();
     await deleteAllMealPhotos();
@@ -1283,12 +1309,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       workoutRepoRef.current = new InMemoryWorkoutRepo();
     } else {
       try {
-        const recent = await wRepo.listRecentWorkouts(500);
+        const recent = await wRepo.listRecentWorkouts(100000);
         await Promise.all(recent.map((w) => wRepo.deleteWorkoutSession(w.id)));
       } catch {
         // Ignore if workouts table isn't initialized yet
       }
     }
+    await disconnectHealth();
+    await clearTrainStore();
     await clearAllSecureKeys();
     try {
       const existingWeights = await listWeightLogs();
@@ -1326,7 +1354,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setTotalWorkoutXp(0);
     setSelectedDateKey(todayDateKey);
     await refreshData(todayDateKey);
-  }, [ensureRepo, ensureWorkoutRepo, refreshData, todayDateKey]);
+    return true;
+  }, [disconnectHealth, ensureRepo, ensureWorkoutRepo, refreshData, todayDateKey]);
 
   const setAiPlans = useCallback(async (settings: AiPlanSettings) => {
     await saveAiPlanSettings(settings);
@@ -1520,6 +1549,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       todayCaloriesBurned,
       saveWorkout,
       deleteWorkout,
+      health,
       strictDay,
       subscriptionPlan,
       developerModeEnabled,
@@ -1589,6 +1619,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       todayCaloriesBurned,
       saveWorkout,
       deleteWorkout,
+      health,
       strictDay,
       subscriptionPlan,
       developerModeEnabled,

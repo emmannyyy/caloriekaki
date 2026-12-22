@@ -1,0 +1,109 @@
+import React from 'react';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { formatRunTime } from '../../services/ippt';
+import { describeSet } from '../../services/trainProgress';
+import { formatDuration } from '../../services/workoutEngine';
+import { colors, radii, spacing, tabularNums } from '../../theme/tokens';
+import type { WorkoutSession } from '../../types';
+import { XIcon } from '../AppIcons';
+import { shortDate } from './Charts';
+
+export function SessionSheet({
+  session,
+  onClose,
+  onRepeat,
+  onDelete,
+}: {
+  session: WorkoutSession | null;
+  onClose: () => void;
+  onRepeat: (session: WorkoutSession) => void;
+  onDelete: (session: WorkoutSession) => void;
+}) {
+  const insets = useSafeAreaInsets();
+  if (!session) return null;
+  const run = session.runMetrics;
+  const facts = [
+    ['Time', `${session.durationMin} min`],
+    ['Burned', `${session.caloriesBurned} kcal`],
+    ...(run ? [['Distance', `${run.distanceKm} km`], ['Pace', `${formatRunTime(run.paceSecPerKm)}/km`]] : []),
+    ...(run?.avgHr ? [['Avg heart rate', String(run.avgHr)]] : []),
+    ...(session.totalVolumeKg ? [['Lifted', `${Math.round(session.totalVolumeKg).toLocaleString('en-SG')} kg`]] : []),
+    ...(session.ipptResult ? [['Score', `${session.ipptResult.totalPts}, ${session.ipptResult.award}`]] : []),
+  ];
+
+  return (
+    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <View style={styles.sheet}>
+        <View style={styles.head}>
+          <View style={styles.headCopy}>
+            <Text style={styles.title} numberOfLines={2}>{session.title}</Text>
+            <Text style={styles.text}>
+              {shortDate(session.dateKey)}
+              {session.health ? ` · ${session.health.imported ? 'From' : 'Calories from'} ${session.health.source}` : ''}
+            </Text>
+          </View>
+          <Pressable onPress={onClose} hitSlop={10} style={styles.close} accessibilityRole="button" accessibilityLabel="Close">
+            <XIcon size={18} color={colors.ink} />
+          </Pressable>
+        </View>
+        <ScrollView contentContainerStyle={[styles.body, { paddingBottom: insets.bottom + spacing.xxl }]}>
+          <View style={styles.facts}>
+            {facts.map(([label, value]) => (
+              <View key={label} style={styles.fact}>
+                <Text style={styles.text}>{label}</Text>
+                <Text style={styles.value}>{value}</Text>
+              </View>
+            ))}
+          </View>
+
+          {session.exercises.map((entry) => (
+            <View key={entry.exerciseId} style={styles.exercise}>
+              <Text style={styles.name}>{entry.name}</Text>
+              <Text style={styles.sets}>
+                {entry.sets.filter((set) => set.completed).map((set) => describeSet(set)).join('   ') || 'No sets ticked'}
+              </Text>
+            </View>
+          ))}
+          {(session.hyroxSplits ?? []).filter((split) => split.completed).map((split) => (
+            <View key={split.station} style={styles.fact}>
+              <Text style={styles.text}>{split.station}</Text>
+              <Text style={styles.value}>{formatDuration(split.durationSec)}</Text>
+            </View>
+          ))}
+          {session.notes ? <Text style={styles.text}>{session.notes}</Text> : null}
+
+          {session.exercises.length > 0 ? (
+            <Pressable onPress={() => onRepeat(session)} style={({ pressed }) => [styles.button, pressed && styles.pressed]} accessibilityRole="button">
+              <Text style={styles.buttonText}>Do this workout again</Text>
+            </Pressable>
+          ) : null}
+          <Pressable onPress={() => onDelete(session)} style={styles.link} accessibilityRole="button">
+            <Text style={styles.linkText}>Delete workout</Text>
+          </Pressable>
+        </ScrollView>
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  sheet: { flex: 1, backgroundColor: colors.background },
+  head: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md, padding: spacing.lg },
+  headCopy: { flex: 1, gap: 2 },
+  title: { fontSize: 20, lineHeight: 26, fontWeight: '700', letterSpacing: -0.4, color: colors.ink },
+  close: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceSubtle },
+  body: { paddingHorizontal: spacing.lg, gap: spacing.lg },
+  text: { fontSize: 14, lineHeight: 20, color: colors.inkSecondary },
+  facts: { gap: spacing.sm },
+  fact: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md },
+  value: { fontSize: 15, lineHeight: 20, fontWeight: '600', color: colors.ink, ...tabularNums },
+  exercise: { gap: 3 },
+  name: { fontSize: 16, lineHeight: 21, fontWeight: '600', color: colors.ink },
+  sets: { fontSize: 15, lineHeight: 22, color: colors.inkSecondary, ...tabularNums },
+  button: { minHeight: 50, borderRadius: radii.md, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  buttonText: { fontSize: 16, fontWeight: '700', color: colors.inkInverse },
+  link: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  linkText: { fontSize: 15, fontWeight: '600', color: colors.danger },
+  pressed: { opacity: 0.7 },
+});

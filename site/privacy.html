@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Privacy Policy — CalorieKaki</title>
-  <meta name="description" content="Plain-English privacy policy for CalorieKaki: local-first SQLite storage, Keychain BYOK API keys, optional Supabase cloud sync / MCP, and 1-tap export &amp; deletion." />
+  <meta name="description" content="Plain-English privacy policy for CalorieKaki: local-first SQLite storage, Keychain BYOK API keys, optional Apple Health and AI agent connections, and 1-tap export &amp; deletion." />
   <meta name="theme-color" content="#E85D2A" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23161311'/%3E%3Cpath d='M16 32h32c0 10.5-7.2 18-16 18s-16-7.5-16-18Z' fill='%23E85D2A'/%3E%3Cpath d='M24 24c0-4 3-6 3-10M32 23c0-4 3-6 3-10M40 24c0-3 2-5 2-8' stroke='%23FAF5EE' stroke-width='3' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='46' cy='18' r='5' fill='%2315803D'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -470,7 +470,7 @@
       <div class="doc-kicker">App Store Privacy Policy</div>
       <h1>Privacy Policy</h1>
       <div class="doc-meta">
-        <span><strong>Effective date:</strong> 21 December 2026</span>
+        <span><strong>Effective date:</strong> 22 December 2026</span>
         <span><strong>App:</strong> CalorieKaki (<code class="mono">com.emmannyyy.caloriekaki</code>)</span>
       </div>
       <p class="doc-intro">
@@ -488,8 +488,8 @@
         <p>Your Gemini or DeepSeek API key lives in iOS Keychain / Android Keystore and calls Google or DeepSeek directly from your phone.</p>
       </div>
       <div class="glance-card">
-        <strong>Opt-In Cloud Sync &amp; MCP</strong>
-        <p>Supabase cloud sync and Hosted MCP are off by default. Turn them on only if you want cross-device backup or AI agent access.</p>
+        <strong>Apple Health Stays on Your Phone</strong>
+        <p>If you connect Apple Health, what we read is never sent to our server or to AI providers. AI agent access is off by default.</p>
       </div>
       <div class="glance-card">
         <strong>1-Tap Export &amp; Deletion</strong>
@@ -540,14 +540,10 @@
       </section>
 
       <section class="policy-section">
-        <h2><span class="sec-num">03</span> Optional Supabase Cloud Sync &amp; Hosted MCP</h2>
-        <p>
-          Cloud sync and Hosted MCP are <strong>strictly optional and disabled unless you explicitly turn them on.</strong>
-        </p>
+        <h2><span class="sec-num">03</span> Apple Health and Connected Apps</h2>
         <ul>
-          <li><strong>Cloud Sync (Supabase):</strong> When enabled, your structured diary records (goals, meal logs, macro totals, habits, and habit logs) sync to a user-scoped database hosted on Supabase so you can back up or restore across devices.</li>
-          <li><strong>Hosted MCP Endpoint:</strong> When you enable Hosted MCP, you receive a personal scoped bearer token so AI agents you configure (such as Claude or Cursor) can read daily summaries, search SG food records, or log meals on your behalf. Anyone holding your token can access the synced scope, so treat it like a password — you can rotate or revoke it anytime.</li>
-          <li><strong>Photos:</strong> Daily meal photo collages stay on your device unless you explicitly share or save them.</li>
+          <li><strong>Apple Health (off by default):</strong> If you connect it, we read your workouts, steps, active energy, distance, heart rate, resting heart rate, sleep and weight to show your training, avoid counting a workout twice and keep your weight trend up to date. We add workouts you log in CalorieKaki to Apple Health. What we read stays on your phone. It is never sent to our server, to AI providers or to advertisers. You can disconnect in the app or in the Health app.</li>
+          <li><strong>AI agent connector (off by default):</strong> If you create a connector token, an AI agent you choose can read your daily summaries, search foods and log meals. Anyone with the token can do the same, so treat it like a password.</li>
         </ul>
       </section>
 
@@ -580,6 +576,11 @@
                 <td><span class="badge-never">No · device only</span></td>
               </tr>
               <tr>
+                <td><strong>Apple Health</strong></td>
+                <td>Show workouts, steps, sleep and weight from your watch, and save workouts you log.</td>
+                <td><span class="badge-never">No · device only</span></td>
+              </tr>
+              <tr>
                 <td><strong>Notifications</strong></td>
                 <td>Local breakfast, lunch, and dinner reminders configured by you.</td>
                 <td><span class="badge-never">No · scheduled locally</span></td>
@@ -594,8 +595,7 @@
         <p>You can take or erase your data at any time without emailing support:</p>
         <ul>
           <li><strong>Export:</strong> Use the 1-tap export tool in Settings to save a portable JSON file (<code>ExportBundle</code> schema <code>1.0.0</code>) or CSV spreadsheet containing your goals, meals, habits, habit logs, and workout stubs.</li>
-          <li><strong>Local Deletion:</strong> Tap Delete Local Data in Settings to permanently erase your on-device SQLite database and remove saved BYOK API keys from Keychain / Keystore — or simply uninstall the app.</li>
-          <li><strong>Cloud &amp; MCP Deletion:</strong> If you opted into Supabase cloud sync or Hosted MCP, you can revoke your MCP token and permanently delete your synced cloud records directly from Settings.</li>
+          <li><strong>Deletion:</strong> Tap <em>Delete my data</em> in Profile to erase your diary, photos and saved keys from your phone, along with meals, habits, workouts, coach notes and connector tokens on our server. We keep only the anonymous device identifier and usage total, so the free trial can't be restarted.</li>
         </ul>
       </section>
 

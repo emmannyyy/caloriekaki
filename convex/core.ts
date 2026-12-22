@@ -822,3 +822,30 @@ export const deleteCoachMemory = internalMutation({
     return { ok: true, deleted: matches.length };
   },
 });
+
+/**
+ * Deletes what a person stored on our server. The device's usage total stays,
+ * so deleting data can't restart the free trial. Call until `done`.
+ */
+export const deleteUserData = internalMutation({
+  args: { userKey: v.string() },
+  handler: async (ctx, { userKey }) => {
+    const LIMIT = 200;
+    const batches = await Promise.all([
+      ctx.db.query('meals').withIndex('by_user', (q) => q.eq('userKey', userKey)).take(LIMIT),
+      ctx.db.query('habits').withIndex('by_user_key', (q) => q.eq('userKey', userKey)).take(LIMIT),
+      ctx.db.query('habit_logs').withIndex('by_user_date', (q) => q.eq('userKey', userKey)).take(LIMIT),
+      ctx.db.query('workouts').withIndex('by_user_date', (q) => q.eq('userKey', userKey)).take(LIMIT),
+      ctx.db.query('coach_memories').withIndex('by_user', (q) => q.eq('userKey', userKey)).take(LIMIT),
+    ]);
+    for (const row of batches.flat()) await ctx.db.delete(row._id);
+    if (batches.some((rows) => rows.length === LIMIT)) return { done: false };
+
+    // Tokens go last, so a request that fails halfway can be sent again.
+    const tokens = await ctx.db.query('api_tokens').withIndex('by_user_key', (q) => q.eq('userKey', userKey)).take(LIMIT);
+    for (const token of tokens) await ctx.db.delete(token._id);
+    const profile = await ctx.db.query('profiles').withIndex('by_user_key', (q) => q.eq('userKey', userKey)).first();
+    if (profile) await ctx.db.patch(profile._id, { goalsJson: JSON.stringify(DEFAULT_GOALS) });
+    return { done: tokens.length < LIMIT };
+  },
+});

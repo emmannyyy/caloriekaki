@@ -33,6 +33,7 @@ import { applyMealChanges } from '../services/mealEdits';
 import { addDaysToDateKey } from '../db/repository';
 import { KakiMascot } from '../components/KakiMascot';
 import { orderedPlanKeys, useApp, round1 } from '../context/AppContext';
+import { findActivity } from '../data/activities';
 import {
   sendCoachMessage,
   type CoachLogMealInput,
@@ -245,9 +246,8 @@ function formatToolPillLabel(action: CoachToolAction): string {
 
 function mapActivityToTrainingStyle(activityType: string): TrainingStyle {
   const lowered = activityType.trim().toLowerCase();
-  if (lowered === 'run' || lowered === 'running' || lowered === 'walk' || lowered === 'cycle' || lowered === 'swim') {
-    return 'running';
-  }
+  if (lowered === 'run' || lowered === 'running') return 'running';
+  if (lowered === 'other' || findActivity(lowered)) return 'other';
   if (lowered === 'hyrox') return 'hyrox';
   if (lowered === 'bft') return 'bft';
   if (lowered === 'revel') return 'revel';
@@ -1002,7 +1002,8 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
               return {
                 ...(await repo.getDailySummary(day)),
                 workouts: recentWorkouts
-                  .filter((entry) => entry.dateKey === day)
+                  // Apple Health data stays on the phone, so Kaki isn't sent it.
+                  .filter((entry) => entry.dateKey === day && !entry.health)
                   .map(({ id, title, durationMin, caloriesBurned }) => ({ id, title, durationMin, caloriesBurned })),
               };
             },
@@ -1138,12 +1139,13 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
             },
             logWorkout: async (input: CoachLogWorkoutInput) => {
               const category = mapActivityToTrainingStyle(input.activityType);
+              const activity = category === 'other' ? findActivity(input.activityType) ?? findActivity(input.title) : undefined;
               const durationMin = Math.max(1, Math.round(input.durationMin || 30));
               const weightKg = biometrics?.currentWeightKg ?? 70;
               const caloriesBurned =
                 typeof input.caloriesBurned === 'number' && input.caloriesBurned > 0
                   ? Math.round(input.caloriesBurned)
-                  : estimateWorkoutCalories(category, durationMin, weightKg, 'moderate');
+                  : estimateWorkoutCalories(category, durationMin, weightKg, 'moderate', activity?.met);
               const session: WorkoutSession = {
                 id: `coach-wo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
                 loggedAt: new Date().toISOString(),
@@ -1158,6 +1160,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
                   exercises: [],
                 }),
                 notes: input.notes,
+                ...(activity ? { activity: activity.name } : {}),
                 exercises: [],
               };
               await saveWorkout(session);
