@@ -146,7 +146,7 @@
           "locationWhenInUsePermission": "CalorieKaki uses your location to sort Singapore running routes near you and record your distance, pace and path during a run. Your location stays on your phone.",
           "locationAlwaysAndWhenInUsePermission": false,
           "locationAlwaysPermission": false,
-          "motionUsagePermission": false,
+          "motionUsagePermission": "Used only to help measure a run you start. It stays on your phone.",
           "locationFullAccuracyPermission": "CalorieKaki uses precise location so your running distance, pace and route stay accurate.",
           "isIosBackgroundLocationEnabled": true,
           "isAndroidBackgroundLocationEnabled": false,
