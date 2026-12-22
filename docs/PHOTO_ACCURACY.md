@@ -33,4 +33,5 @@ Paired difference: -7.5 points (95% bootstrap interval -14.6 to -1.1).
 
 - DeepSeek V4.1 Flash and GLM-5.3 Flash for photos: slower and less accurate than Gemini 3.5 Flash Lite.
 - Averaging two or three models: no gain.
+- Asking for low-effort reasoning: the provider reported 0 reasoning tokens, so it had no effect. The scores above are from the pipeline alone.
 - A flat correction for hidden oil: made errors worse.

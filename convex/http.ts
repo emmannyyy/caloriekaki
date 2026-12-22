@@ -111,8 +111,6 @@ export interface UpstreamLlmRequest {
   jsonMode?: boolean;
   /** Strict reply schema; only sent to vision models, which support it. */
   jsonSchema?: Record<string, unknown>;
-  /** Lets the vision model think briefly before answering. */
-  lowReasoning?: boolean;
   /** Allowlisted vision route key; unknown keys fall back to the default order. */
   visionRoute?: string;
   /** Ignored: client-supplied model names are never honoured (server allowlist only). */
@@ -153,7 +151,6 @@ function buildChatPayload(
       : request.jsonMode
         ? { response_format: { type: 'json_object' } }
         : {}),
-    ...(request.lowReasoning ? { reasoning: { effort: 'low' } } : {}),
   };
 }
 
@@ -1667,9 +1664,6 @@ http.route({
         JSON.stringify(body.response_format.json_schema).length < 6000
           ? { jsonSchema: body.response_format.json_schema }
           : {}),
-        // Brief thinking improved photo accuracy with no measurable slowdown (docs/PHOTO_ACCURACY.md).
-        lowReasoning:
-          hasVision && isRecord(body.response_format) && body.response_format.type === 'json_schema',
         ...(typeof body.visionRoute === 'string' ? { visionRoute: body.visionRoute } : {}),
       });
       if (stream) return streamResponseFromUpstream(upstream);
