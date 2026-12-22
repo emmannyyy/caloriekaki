@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Linking,
@@ -19,6 +19,7 @@ import {
   SettingsIcon,
   XIcon,
 } from './src/components/AppIcons';
+import { LoggedToast } from './src/components/LoggedToast';
 import { AppProvider, useApp } from './src/context/AppContext';
 import { CoachChatScreen } from './src/screens/CoachChatScreen';
 import { CollageScreen } from './src/screens/CollageScreen';
@@ -28,7 +29,7 @@ import { ScanScreen } from './src/screens/ScanScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { TodayScreen, type ScanInitialMode } from './src/screens/TodayScreen';
 import { TrainScreen } from './src/screens/TrainScreen';
-import { playTap } from './src/services/feedback';
+import { playLogSuccess, playTap } from './src/services/feedback';
 import { colors, radii, shadows, spacing } from './src/theme/tokens';
 
 type TabKey = 'today' | 'train' | 'coach' | 'profile';
@@ -51,7 +52,7 @@ function TabBar({
     icon: (color: string, active: boolean) => React.ReactNode,
   ) => {
     const active = activeTab === key;
-    const tint = active ? colors.primaryDark : colors.inkMuted;
+    const tint = active ? colors.primaryDark : colors.inkSecondary;
     return (
       <Pressable
         key={key}
@@ -65,7 +66,7 @@ function TabBar({
         style={styles.tabItem}
       >
         {icon(tint, active)}
-        <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
+        <Text maxFontSizeMultiplier={1.15} style={[styles.tabLabel, active && styles.tabLabelActive]}>
           {label}
         </Text>
       </Pressable>
@@ -74,6 +75,7 @@ function TabBar({
 
   return (
     <View style={[styles.tabBarWrap, { paddingBottom: bottomOffset }]} pointerEvents="box-none">
+      <View style={[styles.tabBarBase, { height: bottomOffset + 36 }]} />
       <View style={styles.tabBar}>
         {renderTab('today', 'Today', (c, a) => (
           <HomeIcon size={20} color={c} strokeWidth={a ? 2.2 : 1.75} />
@@ -117,6 +119,7 @@ function MainShell() {
     loadSampleSgDay,
     todaySummary,
     selectedDateKey,
+    goals,
     biometrics,
     workoutsToday,
     recentWorkouts,
@@ -127,10 +130,27 @@ function MainShell() {
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<TabKey>('today');
+  // Visited tabs stay mounted so a half-logged workout or a chat isn't lost.
+  const visitedTabs = useRef(new Set<TabKey>()).current;
+  visitedTabs.add(activeTab);
+  const tabPane = (key: TabKey, screen: React.ReactNode) =>
+    visitedTabs.has(key) ? (
+      <View
+        key={key}
+        style={[styles.content, activeTab !== key && styles.hidden]}
+        accessibilityElementsHidden={activeTab !== key}
+        importantForAccessibility={activeTab === key ? 'auto' : 'no-hide-descendants'}
+      >
+        {screen}
+      </View>
+    ) : null;
   const [scanOpen, setScanOpen] = useState(false);
   const [scanMode, setScanMode] = useState<ScanInitialMode>('snap');
   const [collageOpen, setCollageOpen] = useState(false);
   const [physiqueOpen, setPhysiqueOpen] = useState(false);
+  const [justLogged, setJustLogged] = useState<{ title: string; calories: number } | null>(null);
+  const clearJustLogged = useCallback(() => setJustLogged(null), []);
+  const caloriesLeft = Math.round(goals.caloriesKcal - todaySummary.totalCalories);
 
   const openScan = (mode: ScanInitialMode = 'snap') => {
     setScanMode(mode);
@@ -199,15 +219,17 @@ function MainShell() {
     <SafeAreaView style={styles.root} edges={['top']}>
       <StatusBar style="dark" />
       <View style={styles.content}>
-        {activeTab === 'today' && (
+        {tabPane(
+          'today',
           <TodayScreen
             onOpenScan={openScan}
             onOpenCollage={() => setCollageOpen(true)}
             onOpenTrain={() => setActiveTab('train')}
             onOpenPhysique={() => setPhysiqueOpen(true)}
-          />
+          />,
         )}
-        {activeTab === 'train' && (
+        {tabPane(
+          'train',
           <TrainScreen
             workoutsToday={workoutsToday}
             recentWorkouts={recentWorkouts}
@@ -218,16 +240,18 @@ function MainShell() {
             dateKey={selectedDateKey}
             onSaveWorkout={saveWorkout}
             onDeleteWorkout={deleteWorkout}
-          />
+          />,
         )}
-        {activeTab === 'coach' && (
-          <CoachChatScreen onOpenProfile={() => setActiveTab('profile')} />
+        {tabPane(
+          'coach',
+          <CoachChatScreen onOpenProfile={() => setActiveTab('profile')} />,
         )}
-        {activeTab === 'profile' && (
+        {tabPane(
+          'profile',
           <SettingsScreen
             onRerunOnboarding={openOnboardingModal}
             onOpenPhysique={() => setPhysiqueOpen(true)}
-          />
+          />,
         )}
       </View>
 
@@ -241,10 +265,10 @@ function MainShell() {
         visible={scanOpen}
         initialMode={scanMode}
         onClose={() => setScanOpen(false)}
-        onSaved={() => {
-          if (activeTab === 'profile') {
-            setActiveTab('today');
-          }
+        onSaved={(meal) => {
+          setActiveTab('today');
+          setJustLogged({ title: meal.title, calories: meal.totalCalories });
+          playLogSuccess();
         }}
       />
 
@@ -284,6 +308,18 @@ function MainShell() {
         </SafeAreaView>
       </Modal>
 
+      {justLogged && !scanOpen ? (
+        <LoggedToast
+          title={justLogged.title}
+          detail={`${Math.round(justLogged.calories).toLocaleString('en-SG')} kcal logged · ${
+            caloriesLeft >= 0
+              ? `${caloriesLeft.toLocaleString('en-SG')} left`
+              : `${(-caloriesLeft).toLocaleString('en-SG')} over`
+          }`}
+          onDone={clearJustLogged}
+        />
+      ) : null}
+
       <OnboardingModal visible={!hasOnboarded || onboardingModalOpen} />
     </SafeAreaView>
   );
@@ -307,6 +343,9 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
   },
+  hidden: {
+    display: 'none',
+  },
   splash: {
     flex: 1,
     backgroundColor: colors.background,
@@ -328,11 +367,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.xs,
   },
+  tabBarBase: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: colors.background,
+  },
   tabBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: 'rgba(255, 255, 255, 0.96)',
+    backgroundColor: colors.surface,
     borderRadius: radii.xxl,
     borderWidth: 1,
     borderColor: colors.border,
@@ -348,9 +394,9 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   tabLabel: {
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: '600',
-    color: colors.inkMuted,
+    color: colors.inkSecondary,
     letterSpacing: -0.05,
   },
   tabLabelActive: {

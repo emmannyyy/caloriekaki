@@ -965,7 +965,6 @@ export function MascotBannerCard({
 }: MascotBannerCardProps) {
   const safeDays = Math.max(0, Math.floor(Number.isFinite(streakDays) ? streakDays : 0));
   const { current, next, daysToNext, progressPct } = getMascotEvolution(safeDays, mascotStyle);
-  const styleMeta = MASCOT_STYLE_META[mascotStyle];
 
   const content = (
     <View style={styles.bannerRow}>
@@ -988,24 +987,8 @@ export function MascotBannerCard({
       </View>
 
       <View style={styles.bannerContent}>
-        <View style={styles.bannerMetaRow}>
-          <View style={[styles.stageBadge, { backgroundColor: current.badgeBg }]}>
-            <View
-              style={[styles.stageDot, { backgroundColor: current.accentColor }]}
-            />
-            <Text style={[styles.stageBadgeText, { color: current.accentColor }]}>
-              {styleMeta.label} · {current.name}
-            </Text>
-          </View>
-
-          <View style={styles.streakMiniPill}>
-            <FlameIcon size={12} color={colors.primary} />
-            <Text style={styles.streakMiniText}>{safeDays}d</Text>
-          </View>
-        </View>
-
         <View style={styles.speechBubble}>
-          <Text style={styles.speechText} numberOfLines={2}>
+          <Text style={styles.speechText}>
             {speechLine}
           </Text>
         </View>
@@ -1518,48 +1501,6 @@ const styles = StyleSheet.create({
   bannerContent: {
     flex: 1,
     gap: 6,
-  },
-  bannerMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.xs,
-  },
-  stageBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: radii.pill,
-    flexShrink: 1,
-  },
-  stageDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  stageBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.1,
-  },
-  streakMiniPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 7,
-    paddingVertical: 2.5,
-    borderRadius: radii.pill,
-    backgroundColor: colors.primarySoft,
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
-  },
-  streakMiniText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: colors.primaryDark,
-    ...tabularNums,
   },
   speechBubble: {
     backgroundColor: colors.surfaceSubtle,

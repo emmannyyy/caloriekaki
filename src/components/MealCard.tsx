@@ -9,17 +9,15 @@ import {
   type ViewStyle,
 } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
-import type { FoodSource, MealLog, MealType } from '../types';
+import type { MealLog, MealType } from '../types';
 import {
   colors,
   mealTypeMeta,
   radii,
   shadows,
-  sourceBadgeMeta,
   spacing,
   tabularNums,
 } from '../theme/tokens';
-import { UncertaintyBadge } from './UncertaintyBadge';
 
 export interface MealCardProps {
   meal: MealLog;
@@ -42,34 +40,6 @@ function formatSgtTime(isoString: string): string {
   const hours12 = hours24 % 12 === 0 ? 12 : hours24 % 12;
   const paddedMin = minutes < 10 ? `0${minutes}` : `${minutes}`;
   return `${hours12}:${paddedMin} ${period}`;
-}
-
-function resolveDominantSource(meal: MealLog): {
-  source: FoodSource;
-  sourceLabel?: string;
-} {
-  if (!meal.items || meal.items.length === 0) {
-    return { source: 'ai_estimate', sourceLabel: sourceBadgeMeta.ai_estimate.label };
-  }
-
-  let dominant = meal.items[0];
-  for (let i = 1; i < meal.items.length; i++) {
-    if (meal.items[i].calories > dominant.calories) {
-      dominant = meal.items[i];
-    }
-  }
-
-  const fallbackLabel = sourceBadgeMeta[dominant.source]?.label;
-  const cleanedLabel = dominant.sourceLabel?.trim();
-  const useCustomLabel =
-    cleanedLabel && cleanedLabel.length > 0 && cleanedLabel.length <= 16
-      ? cleanedLabel
-      : fallbackLabel;
-
-  return {
-    source: dominant.source,
-    sourceLabel: useCustomLabel,
-  };
 }
 
 function PlaceholderFoodIcon({ mealType }: { mealType: MealType }) {
@@ -169,7 +139,6 @@ export const MealCard = React.memo(function MealCard({
 }: MealCardProps) {
   const meta = mealTypeMeta[meal.mealType] ?? mealTypeMeta.lunch;
   const timeText = formatSgtTime(meal.loggedAt);
-  const { source, sourceLabel } = resolveDominantSource(meal);
   const kcal = Math.round(Math.max(0, meal.totalCalories));
   const protein = Math.round(Math.max(0, meal.totalProteinG));
   const carbs = Math.round(Math.max(0, meal.totalCarbsG));
@@ -209,57 +178,19 @@ export const MealCard = React.memo(function MealCard({
       </View>
 
       <View style={styles.content}>
-        <View style={styles.metaRow}>
-          <View style={styles.metaLeft}>
-            <View
-              style={[
-                styles.mealTypePill,
-                { backgroundColor: meta.bgColor, borderColor: meta.borderColor },
-              ]}
-            >
-              <Text style={[styles.mealTypeText, { color: meta.textColor }]}>
-                {meta.label}
-              </Text>
-            </View>
-            {timeText.length > 0 && <Text style={styles.timeText}>{timeText}</Text>}
-          </View>
-
-          <View style={styles.kcalWrap}>
-            <Text style={styles.kcalNumber}>{kcal.toLocaleString('en-SG')}</Text>
-            <Text style={styles.kcalUnit}>kcal</Text>
-          </View>
-        </View>
-
         <Text style={styles.title} numberOfLines={2}>
           {meal.title}
         </Text>
-
-        <View style={styles.bottomRow}>
-          <View style={styles.macroPillsRow}>
-            <View style={[styles.macroPill, styles.proteinPill]}>
-              <Text style={[styles.macroPillText, styles.proteinText]}>P {protein}g</Text>
-            </View>
-            <View style={[styles.macroPill, styles.carbsPill]}>
-              <Text style={[styles.macroPillText, styles.carbsText]}>C {carbs}g</Text>
-            </View>
-            <View style={[styles.macroPill, styles.fatPill]}>
-              <Text style={[styles.macroPillText, styles.fatText]}>F {fat}g</Text>
-            </View>
-            {costSgd !== null && (
-              <View style={[styles.macroPill, styles.costPill]}>
-                <Text style={[styles.macroPillText, styles.costText]}>
-                  S${costSgd.toFixed(2)}
-                </Text>
-              </View>
-            )}
-          </View>
-
-          <UncertaintyBadge
-            source={source}
-            sourceLabel={sourceLabel}
-            uncertaintyPct={meal.uncertaintyPct}
-          />
-        </View>
+        <Text style={styles.meta}>
+          {[meta.label, timeText, costSgd !== null ? `S$${costSgd.toFixed(2)}` : ''].filter(Boolean).join(' · ')}
+        </Text>
+        <Text style={styles.macros}>
+          P {protein}g   C {carbs}g   F {fat}g
+        </Text>
+      </View>
+      <View style={styles.kcalWrap}>
+        <Text style={styles.kcalNumber}>{kcal.toLocaleString('en-SG')}</Text>
+        <Text style={styles.kcalUnit}>kcal</Text>
       </View>
     </Pressable>
   );
@@ -268,7 +199,7 @@ export const MealCard = React.memo(function MealCard({
 const styles = StyleSheet.create({
   card: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     backgroundColor: colors.surface,
     borderRadius: radii.lg,
     borderWidth: 1,
@@ -308,114 +239,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  content: {
-    flex: 1,
-    gap: 5,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  metaLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flexShrink: 1,
-  },
-  mealTypePill: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-  },
-  mealTypeText: {
-    fontSize: 10.5,
-    lineHeight: 13,
-    fontWeight: '700',
-    letterSpacing: 0.1,
-  },
-  timeText: {
-    fontSize: 11.5,
-    fontWeight: '500',
-    color: colors.inkMuted,
-    ...tabularNums,
-  },
-  kcalWrap: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 2.5,
-    flexShrink: 0,
-  },
-  kcalNumber: {
-    fontSize: 16,
-    lineHeight: 19,
-    fontWeight: '700',
-    color: colors.ink,
-    letterSpacing: -0.3,
-    ...tabularNums,
-  },
-  kcalUnit: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: colors.inkMuted,
-  },
-  title: {
-    fontSize: 15,
-    lineHeight: 20,
-    fontWeight: '600',
-    color: colors.ink,
-    letterSpacing: -0.15,
-  },
-  bottomRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginTop: 2,
-  },
-  macroPillsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  macroPill: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: radii.xs,
-  },
-  macroPillText: {
-    fontSize: 10.5,
-    lineHeight: 13,
-    fontWeight: '700',
-    ...tabularNums,
-  },
-  proteinPill: {
-    backgroundColor: colors.proteinSoft,
-  },
-  proteinText: {
-    color: colors.protein,
-  },
-  carbsPill: {
-    backgroundColor: colors.carbsSoft,
-  },
-  carbsText: {
-    color: colors.carbsDark,
-  },
-  fatPill: {
-    backgroundColor: colors.fatSoft,
-  },
-  fatText: {
-    color: colors.fatDark,
-  },
-  costPill: {
-    backgroundColor: colors.surfaceWarm,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-  },
-  costText: {
-    color: colors.inkSecondary,
-  },
+  content: { flex: 1, gap: 3 },
+  title: { fontSize: 16, lineHeight: 21, fontWeight: '600', letterSpacing: -0.2, color: colors.ink },
+  meta: { fontSize: 13, lineHeight: 18, color: colors.inkSecondary },
+  macros: { fontSize: 13, lineHeight: 18, color: colors.inkSecondary, ...tabularNums },
+  kcalWrap: { alignItems: 'flex-end' },
+  kcalNumber: { fontSize: 20, lineHeight: 24, fontWeight: '700', letterSpacing: -0.5, color: colors.ink, ...tabularNums },
+  kcalUnit: { fontSize: 12, lineHeight: 16, color: colors.inkSecondary },
 });

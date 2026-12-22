@@ -20,13 +20,11 @@ import {
   BellIcon,
   CheckIcon,
   ChevronLeftIcon,
-  ChevronRightIcon,
   DumbbellIcon,
   FlameIcon,
   MinusIcon,
   PlusIcon,
   ShieldIcon,
-  SparklesIcon,
   TargetIcon,
   UtensilsIcon,
   XIcon,
@@ -69,7 +67,9 @@ const ANALYSIS_STEPS = [
   'Crafting your Singapore meal & workout strategy...',
 ] as const;
 
-const MIN_ANALYSIS_MS = 2500;
+const MIN_ANALYSIS_MS = 2000;
+/** The targets are computed on-device, so never hold them back for the written advice. */
+const MAX_PLAN_WAIT_MS = 5000;
 
 const SEX_OPTIONS: Array<{ id: BiologicalSex; label: string; hint: string }> = [
   { id: 'male', label: 'Male', hint: 'Tailors your daily energy baseline' },
@@ -768,20 +768,23 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
     startStep5Analysis();
 
     // Parallel AI plan generation with graceful local fallback
-    const planPromise: Promise<PersonalizedAiPlan> = generateAiOnboardingPlan(currentBiometrics).catch(
-      () => buildFallbackOnboardingPlan(currentBiometrics),
-    );
+    const planPromise: Promise<PersonalizedAiPlan> = Promise.race([
+      generateAiOnboardingPlan(currentBiometrics),
+      new Promise<PersonalizedAiPlan>((_, reject) => {
+        timers.push(setTimeout(() => reject(new Error('plan timeout')), MAX_PLAN_WAIT_MS));
+      }),
+    ]).catch(() => buildFallbackOnboardingPlan(currentBiometrics));
 
     const minTimerPromise = new Promise<void>((resolve) => {
       timers.push(
         setTimeout(() => {
           if (!cancelled) setCompletedAnalysisSteps(1);
-        }, 820),
+        }, 650),
       );
       timers.push(
         setTimeout(() => {
           if (!cancelled) setCompletedAnalysisSteps(2);
-        }, 1680),
+        }, 1300),
       );
       timers.push(
         setTimeout(() => {
@@ -1115,7 +1118,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                     </View>
                     <View style={styles.valueTextCol}>
                       <Text style={styles.valueTitle}>
-                        Verified local hawker &amp; restaurant nutrition
+                        Hawker and restaurant food, counted
                       </Text>
                       <Text style={styles.valueSub}>
                         2,782 Singapore favourites ready anytime
@@ -1148,23 +1151,10 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                         Private progress vault that stays on your phone
                       </Text>
                       <Text style={styles.valueSub}>
-                        Your meals, workouts &amp; photos stay yours
+                        Behind Face ID, never uploaded
                       </Text>
                     </View>
                   </View>
-                </View>
-
-                <View style={styles.footerPush}>
-                  <Pressable
-                    onPress={goNext}
-                    style={({ pressed }) => [styles.primaryBtn, pressed && styles.btnPressed]}
-                  >
-                    <Text style={styles.primaryBtnText}>Build My Plan</Text>
-                    <ChevronRightIcon size={18} color={colors.inkInverse} strokeWidth={2.2} />
-                  </Pressable>
-                  <Text style={styles.microFooterNote}>
-                    Takes under 45 seconds · No account required
-                  </Text>
                 </View>
               </View>
             )}
@@ -1271,15 +1261,6 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                       <PlusIcon size={18} color={colors.ink} />
                     </Pressable>
                   </View>
-                </View>
-
-                <View style={styles.footerPush}>
-                  <Pressable
-                    onPress={goNext}
-                    style={({ pressed }) => [styles.primaryBtn, pressed && styles.btnPressed]}
-                  >
-                    <Text style={styles.primaryBtnText}>Continue</Text>
-                  </Pressable>
                 </View>
               </View>
             )}
@@ -1441,15 +1422,6 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                     {bmiMeta.label}
                   </Text>
                 </View>
-
-                <View style={styles.footerPush}>
-                  <Pressable
-                    onPress={goNext}
-                    style={({ pressed }) => [styles.primaryBtn, pressed && styles.btnPressed]}
-                  >
-                    <Text style={styles.primaryBtnText}>Continue</Text>
-                  </Pressable>
-                </View>
               </View>
             )}
 
@@ -1595,15 +1567,6 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                     </View>
                   </View>
                 )}
-
-                <View style={styles.footerPush}>
-                  <Pressable
-                    onPress={goNext}
-                    style={({ pressed }) => [styles.primaryBtn, pressed && styles.btnPressed]}
-                  >
-                    <Text style={styles.primaryBtnText}>Continue</Text>
-                  </Pressable>
-                </View>
               </View>
             )}
 
@@ -1864,16 +1827,6 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                       })}
                     </View>
                   </View>
-                </View>
-
-                <View style={styles.footerPush}>
-                  <Pressable
-                    onPress={goNext}
-                    style={({ pressed }) => [styles.primaryBtn, pressed && styles.btnPressed]}
-                  >
-                    <Text style={styles.primaryBtnText}>Reveal My Plan</Text>
-                    <SparklesIcon size={16} color={colors.inkInverse} />
-                  </Pressable>
                 </View>
               </View>
             )}
@@ -2199,16 +2152,6 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                     </Text>
                   )}
                 </View>
-
-                <View style={styles.footerPush}>
-                  <Pressable
-                    onPress={goNext}
-                    style={({ pressed }) => [styles.primaryBtn, pressed && styles.btnPressed]}
-                  >
-                    <Text style={styles.primaryBtnText}>Continue</Text>
-                    <ChevronRightIcon size={18} color={colors.inkInverse} strokeWidth={2.2} />
-                  </Pressable>
-                </View>
               </Animated.View>
             )}
 
@@ -2254,7 +2197,8 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                   </Pressable>
 
                   <Text style={styles.trialFinePrint}>
-                    No payment now. Free for 3 days.
+                    No card needed, and nothing is charged when it ends. Photos, voice notes and messages you send
+                    Kaki are processed by our AI providers.
                   </Text>
                 </View>
 
@@ -2268,6 +2212,23 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
               </View>
             )}
           </ScrollView>
+
+          {step < 5 || (step === 5 && analysisPhase === 'ready') ? (
+            <View style={styles.stickyFooter}>
+              <Pressable
+                onPress={goNext}
+                style={({ pressed }) => [styles.primaryBtn, pressed && styles.btnPressed]}
+                accessibilityRole="button"
+              >
+                <Text style={styles.primaryBtnText}>
+                  {step === 0 ? 'Build my plan' : step === 4 ? 'See my plan' : 'Continue'}
+                </Text>
+              </Pressable>
+              {step === 0 ? (
+                <Text style={styles.microFooterNote}>Under a minute. No account needed.</Text>
+              ) : null}
+            </View>
+          ) : null}
         </KeyboardAvoidingView>
 
         {/* Science Explainer Modal ("How this was calculated") */}
@@ -3821,10 +3782,14 @@ const styles = StyleSheet.create({
   },
 
   /* Shared Footer CTA */
-  footerPush: {
-    marginTop: 'auto',
-    paddingTop: spacing.lg,
+  stickyFooter: {
+    paddingHorizontal: spacing.xl,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.sm,
     gap: spacing.sm,
+    backgroundColor: colors.background,
+    borderTopWidth: 1,
+    borderTopColor: colors.divider,
   },
   primaryBtn: {
     flexDirection: 'row',

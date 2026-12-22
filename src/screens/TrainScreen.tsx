@@ -432,7 +432,7 @@ function createSetDraft(weightText = '', repsText = '10', durationText = '60'): 
     weightText,
     repsText,
     durationText,
-    completed: true,
+    completed: false,
     manualPr: false,
   };
 }
@@ -1053,7 +1053,8 @@ export function TrainScreen({
     );
     const intensity: WorkoutIntensity =
       totalVolumeKg >= 6000 || prCount > 0 ? 'high' : 'moderate';
-    const caloriesBurned = estimateWorkoutCalories('gym', gymDurationMin, safeWeightKg, intensity);
+    const caloriesBurned =
+      completedSets > 0 ? estimateWorkoutCalories('gym', gymDurationMin, safeWeightKg, intensity) : 0;
     const xpEarned = computeWorkoutXp({
       category: 'gym',
       durationMin: gymDurationMin,
@@ -1066,6 +1067,22 @@ export function TrainScreen({
   const handleLogGym = async () => {
     if (gymExercises.length === 0) {
       Alert.alert('Add an exercise first', 'Tap + Add Exercise or pick a quick template.');
+      return;
+    }
+    if (gymComputed.completedSets === 0) {
+      Alert.alert('No sets ticked yet', 'Tick each set as you finish it, or tick them all now.', [
+        { text: 'Keep going', style: 'cancel' },
+        {
+          text: 'Tick all sets',
+          onPress: () =>
+            setGymExercises((prev) =>
+              prev.map((exercise) => ({
+                ...exercise,
+                sets: exercise.sets.map((set) => ({ ...set, completed: true })),
+              })),
+            ),
+        },
+      ]);
       return;
     }
     const title = gymTitle.trim() || `${gymExercises[0].definition.muscleGroup} Session`;

@@ -10,6 +10,7 @@ import React, {
 import { Platform } from 'react-native';
 import type { AnalyzerConfig } from '../ai/analyzer';
 import type { ToolDependencies } from '../ai/tools';
+import { deleteAllMealPhotos, initMealPhotos, keepMealPhoto } from '../services/mealPhotos';
 import {
   addDaysToDateKey,
   ExpoSqliteRepository,
@@ -850,6 +851,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             // Offline-first: ignore background cloud session failures.
           });
 
+        await initMealPhotos();
         await syncOpenRouterAnalyzerFields();
         await refreshData(todayDateKey);
       } finally {
@@ -1008,7 +1010,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const saveMeal = useCallback(
     async (meal: MealLog) => {
-      await ensureRepo().saveMeal(meal);
+      const photoUri = await keepMealPhoto(meal.photoUri, meal.id);
+      await ensureRepo().saveMeal(photoUri ? { ...meal, photoUri } : meal);
       await refreshData(meal.dateKey);
       if (meal.dateKey !== activeDateRef.current) {
         setSelectedDateKey(meal.dateKey);
@@ -1299,6 +1302,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const resetAllLocalData = useCallback(async () => {
     const repo = ensureRepo();
     await repo.wipeAllLocalData();
+    await deleteAllMealPhotos();
     await repo.saveGoals(DEFAULT_GOALS);
     for (const habit of DEFAULT_HABITS) {
       await repo.saveHabit(habit);

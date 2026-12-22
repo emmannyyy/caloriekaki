@@ -4,7 +4,6 @@ import type {
   MealDraft,
   MealItem,
   MealType,
-  SgFoodItem,
   StreamEvent,
 } from '../types';
 import { recordAiTrace } from '../services/aiTrace';
@@ -16,6 +15,13 @@ import {
   formatSgtClock,
   inferSgtMealType,
 } from './prompts';
+import {
+  buildVisionScanPrompt,
+  fuseVisionItems,
+  matchTypedMeal,
+  readVisionItems,
+  VISION_SCAN_SYSTEM_PROMPT,
+} from './visionScan';
 import {
   parseSseStream,
   parseSseText,
@@ -1643,11 +1649,8 @@ async function runGeminiLoop(base: LoopBase): Promise<LoopResult> {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Fast single-shot vision + instant on-device SG grounding                   */
+/* Single-shot vision (contract and fusion live in visionScan.ts)             */
 /* -------------------------------------------------------------------------- */
-
-const FAST_VISION_SYSTEM_SUFFIX =
-  '\n\nFAST PHOTO MODE: Do not call any tools. Identify every dish and drink in the photo(s) and return ONLY the JSON meal breakdown using your best Singapore portion estimates; the app grounds each item against the Singapore food database on-device.';
 
 function isFastVisionEnabled(config: AnalyzerConfig): boolean {
   if (typeof config.fastVisionMode === 'boolean') return config.fastVisionMode;
@@ -1660,10 +1663,6 @@ function isFastVisionEnabled(config: AnalyzerConfig): boolean {
     proc?.env && (proc.env.NODE_ENV === 'test' || proc.env.JEST_WORKER_ID !== undefined),
   );
   return !isTestEnv;
-}
-
-function supportsGeminiThinkingConfig(model: string): boolean {
-  return /gemini-(?:2\.5|3\.5)/i.test(model);
 }
 
 function extractGeminiResponseText(payload: unknown): string {
@@ -1737,7 +1736,7 @@ async function runGeminiFastVision(base: LoopBase): Promise<LoopResult> {
     };
     const requestBody: Record<string, unknown> = {
       systemInstruction: {
-        parts: [{ text: `${base.systemPrompt}${FAST_VISION_SYSTEM_SUFFIX}` }],
+        parts: [{ text: base.systemPrompt }],
       },
       contents: [{ role: 'user', parts: userParts }],
       generationConfig,
@@ -1892,7 +1891,7 @@ async function runOpenAiFastVision(
   let fallbackUsed = false;
 
   const messages: Array<Record<string, unknown>> = [
-    { role: 'system', content: `${base.systemPrompt}${FAST_VISION_SYSTEM_SUFFIX}` },
+    { role: 'system', content: base.systemPrompt },
     { role: 'user', content: buildOpenAiUserContent(base.userPrompt, base.images) },
   ];
 
@@ -1975,179 +1974,51 @@ async function runOpenAiFastVision(
   }
 }
 
-const GROUNDING_STOP_WORDS = new Set([
-  'a',
-  'an',
-  'the',
-  'with',
-  'and',
-  'of',
-  'in',
-  'on',
-  'or',
-  'for',
-  'plate',
-  'bowl',
-  'cup',
-  'glass',
-  'portion',
-  'serving',
-  'servings',
-  'small',
-  'medium',
-  'large',
-  'regular',
-  'extra',
-  'one',
-  'two',
-  'half',
-  'pcs',
-  'piece',
-  'pieces',
-  'slice',
-  'slices',
-]);
-
-function groundingTokens(value: string): string[] {
-  const raw = value
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
-    .split(' ')
-    .filter((token) => token && !GROUNDING_STOP_WORDS.has(token));
-  return raw.map((token) => {
-    if (token.length > 4 && token.endsWith('ed')) return token.slice(0, -2);
-    if (token.length > 3 && token.endsWith('s') && !token.endsWith('ss')) {
-      return token.slice(0, -1);
-    }
-    return token;
-  });
-}
-
-function groundingSimilarity(aTokens: string[], bTokens: string[]): number {
-  if (aTokens.length === 0 || bTokens.length === 0) return 0;
-  const aUnique = new Set(aTokens);
-  const bUnique = new Set(bTokens);
-  let intersection = 0;
-  for (const token of aUnique) {
-    if (bUnique.has(token)) intersection += 1;
-  }
-  return (2 * intersection) / (aUnique.size + bUnique.size);
-}
-
-function similarityToFood(itemTokens: string[], food: SgFoodItem): number {
-  let best = groundingSimilarity(itemTokens, groundingTokens(food.name ?? ''));
-  for (const alias of food.aliases ?? []) {
-    best = Math.max(best, groundingSimilarity(itemTokens, groundingTokens(alias)));
-  }
-  return best;
-}
-
-function isSensibleCalorieMatch(item: MealItem, food: SgFoodItem, multiplier: number): boolean {
-  const expected = (food.calories ?? 0) * multiplier;
-  if (!Number.isFinite(expected) || expected <= 0) return true;
-  if (!Number.isFinite(item.calories) || item.calories <= 0) return true;
-  const ratio = item.calories / expected;
-  return ratio >= 0.55 && ratio <= 1.8;
-}
-
-/**
- * Instant on-device grounding of AI-estimated photo items against the local
- * Singapore food database. Anchors strong token matches (>= 0.65 Dice
- * similarity) with sensible calorie proximity to HPB / SG chain entries and
- * emits status events with `detectedItem` for the UI chips.
- */
-export async function groundItemsLocally(
-  items: MealItem[],
+/** Turns the vision model's measurements into a grounded draft. */
+async function buildVisionDraft(
+  text: string,
+  ctx: DraftContext,
   toolDeps: ToolDependencies,
-  onEvent?: (event: StreamEvent) => void,
-): Promise<MealItem[]> {
-  if (!toolDeps.searchSgFoodDb || items.length === 0) return items;
-  const grounded: MealItem[] = [];
-
-  for (const item of items) {
-    onEvent?.({
-      type: 'status',
-      message: `Matching "${item.name}" with the Singapore food database…`,
-      detectedItem: item.name,
-    });
-
-    let matches: SgFoodItem[] = [];
-    try {
-      const result = await toolDeps.searchSgFoodDb(item.name, 3);
-      if (Array.isArray(result)) {
-        matches = result.filter(
-          (entry): entry is SgFoodItem =>
-            isRecord(entry) && typeof (entry as { name?: unknown }).name === 'string',
-        );
-      }
-    } catch {
-      matches = [];
-    }
-
-    if (matches.length === 0) {
-      grounded.push(item);
-      continue;
-    }
-
-    const itemTokens = groundingTokens(item.name);
-    const multiplier = item.portionMultiplier > 0 ? item.portionMultiplier : 1;
-    let bestFood: SgFoodItem | null = null;
-    let bestSimilarity = 0;
-    for (const food of matches.slice(0, 3)) {
-      const similarity = similarityToFood(itemTokens, food);
-      if (similarity > bestSimilarity) {
-        bestFood = food;
-        bestSimilarity = similarity;
-      }
-    }
-
-    if (
-      !bestFood ||
-      bestSimilarity < 0.65 ||
-      !isSensibleCalorieMatch(item, bestFood, multiplier)
-    ) {
-      grounded.push(item);
-      continue;
-    }
-
-    const safeMultiplier = round2(multiplier);
-    const scale = (value: number | undefined): number => round1((value ?? 0) * safeMultiplier);
-    const anchored: MealItemWithReasoning = {
-      ...item,
-      matchedFoodId: bestFood.id,
-      source: bestFood.source,
-      sourceLabel: formatSourceLabel(bestFood.source, bestFood.chainName),
-      portionLabel: item.portionLabel || bestFood.servingDesc || '1 serving',
-      portionMultiplier: safeMultiplier,
-      grams:
-        item.grams > 0
-          ? item.grams
-          : Math.round((bestFood.servingGrams ?? 0) * safeMultiplier),
-      calories: Math.round((bestFood.calories ?? 0) * safeMultiplier),
-      proteinG: scale(bestFood.proteinG),
-      carbsG: scale(bestFood.carbsG),
-      fatG: scale(bestFood.fatG),
-      ...(typeof bestFood.fiberG === 'number' ? { fiberG: scale(bestFood.fiberG) } : {}),
-      ...(typeof bestFood.sodiumMg === 'number'
-        ? { sodiumMg: Math.round(bestFood.sodiumMg * safeMultiplier) }
-        : {}),
-      uncertaintyPct: bestSimilarity >= 0.9 ? 6 : 8,
-      confidence: bestSimilarity >= 0.9 ? 0.9 : 0.82,
-      reasoning: `Locally grounded to ${formatSourceLabel(bestFood.source, bestFood.chainName)} "${bestFood.name}" (${bestFood.id}); macros scaled ×${safeMultiplier}.`,
-    };
-    if (typeof bestFood.fiberG !== 'number') delete anchored.fiberG;
-    if (typeof bestFood.sodiumMg !== 'number') delete anchored.sodiumMg;
-    grounded.push(anchored);
-
-    onEvent?.({
-      type: 'status',
-      message: `Grounded ${bestFood.name} (${anchored.calories} kcal)`,
-      detectedItem: bestFood.name,
+  onEvent: (event: StreamEvent) => void,
+  described: boolean,
+): Promise<MealDraft> {
+  const parsed = parseJsonRecord(text) ?? { items: extractPartialItems(text) };
+  const visionItems = readVisionItems(parsed);
+  if (!visionItems) {
+    throw new AiEngineError('That scan came back garbled. Please try again.', {
+      code: 'invalid_model_output',
+      provider: ctx.aiProvider,
     });
   }
-
-  return grounded;
+  if (visionItems.length === 0) {
+    throw new AiEngineError(
+      described
+        ? "I didn't catch any food in that. Try naming the dish, like “fishball noodles, dry”."
+        : "I couldn't find any food in this photo. Try a closer, brighter shot, or type what you ate.",
+      { code: 'no_food_found', provider: ctx.aiProvider },
+    );
+  }
+  const items = await fuseVisionItems(
+    visionItems,
+    toolDeps,
+    (name) => onEvent({ type: 'status', message: `Measuring ${name}…`, detectedItem: name }),
+    described,
+  );
+  const title = readStringField(parsed, ['title']) ?? fallbackTitleFor(ctx.input, items);
+  const scale = readStringField(parsed, ['scale']);
+  return {
+    title,
+    mealType: ctx.mealType,
+    items,
+    ...computeItemTotals(items),
+    reasoning: described
+      ? 'Based on normal Singapore servings.'
+      : scale
+        ? `Sized against: ${scale}.`
+        : 'Portions estimated from the photo.',
+    aiProvider: ctx.aiProvider,
+    aiModel: ctx.aiModel,
+  };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -2417,11 +2288,6 @@ async function analyzeMealStreamInternal(
     0,
     DEFAULT_MAX_TOOL_ROUNDS,
   );
-  const temperature = clamp(
-    Number.isFinite(config.temperature) ? (config.temperature as number) : 0.2,
-    0,
-    2,
-  );
   const maxOutputTokens =
     typeof config.maxOutputTokens === 'number' &&
     Number.isFinite(config.maxOutputTokens) &&
@@ -2440,7 +2306,20 @@ async function analyzeMealStreamInternal(
     );
   }
 
-  const userPrompt = buildMealUserPrompt({
+  const fastVisionActive =
+    !hasBarcode &&
+    (mode === 'gemini_byok' || mode === 'openrouter_paid') &&
+    isFastVisionEnabled(config);
+  const temperature = clamp(
+    Number.isFinite(config.temperature)
+      ? (config.temperature as number)
+      : fastVisionActive
+        ? 0
+        : 0.2,
+    0,
+    2,
+  );
+  const mealPromptInput = {
     text: input.text,
     mealType,
     now,
@@ -2448,7 +2327,10 @@ async function analyzeMealStreamInternal(
     imageCount: images.length,
     barcode: input.barcode,
     notes: input.notes,
-  });
+  };
+  const userPrompt = fastVisionActive
+    ? buildVisionScanPrompt(mealPromptInput)
+    : buildMealUserPrompt(mealPromptInput);
 
   const ctx: DraftContext = {
     input,
@@ -2460,12 +2342,27 @@ async function analyzeMealStreamInternal(
   };
 
   const hasImages = images.length > 0;
-  const fastVisionActive =
-    hasImages &&
-    (mode === 'gemini_byok' || mode === 'openrouter_paid') &&
-    isFastVisionEnabled(config);
   if (fastVisionActive) {
     trace.note = 'fast_single_shot';
+  }
+
+  if (fastVisionActive && !hasImages && !input.notes?.trim() && input.text) {
+    const items = await matchTypedMeal(input.text, toolDeps);
+    if (items) {
+      trace.model = 'sg-food-db';
+      trace.note = 'typed_exact_match';
+      const draft: MealDraft = {
+        title: fallbackTitleFor({ ...input, text: undefined }, items),
+        mealType,
+        items,
+        ...computeItemTotals(items),
+        reasoning: 'Based on normal Singapore servings.',
+        aiProvider: mode,
+        aiModel: 'sg-food-db',
+      };
+      onEvent({ type: 'final_meal', draft });
+      return draft;
+    }
   }
 
   const base: LoopBase = {
@@ -2475,7 +2372,7 @@ async function analyzeMealStreamInternal(
     onEvent,
     ctx,
     fetchFn,
-    systemPrompt: FOOD_ESTIMATION_SYSTEM_PROMPT,
+    systemPrompt: fastVisionActive ? VISION_SCAN_SYSTEM_PROMPT : FOOD_ESTIMATION_SYSTEM_PROMPT,
     userPrompt,
     images,
     model,
@@ -2544,21 +2441,12 @@ async function analyzeMealStreamInternal(
     );
   }
 
-  const draft = parseMealDraftFromModelText(result.text, ctx);
+  const draft = fastVisionActive
+    ? await buildVisionDraft(result.text, ctx, toolDeps, onEvent, !hasImages)
+    : parseMealDraftFromModelText(result.text, ctx);
   // Ensure provider/model metadata always reflects the actual engine used.
   draft.aiProvider = mode;
   draft.aiModel = result.modelUsed ?? model;
-
-  if (fastVisionActive) {
-    const groundedItems = await groundItemsLocally(draft.items, toolDeps, onEvent);
-    draft.items = groundedItems;
-    const totals = computeItemTotals(groundedItems);
-    draft.totalCalories = totals.totalCalories;
-    draft.totalProteinG = totals.totalProteinG;
-    draft.totalCarbsG = totals.totalCarbsG;
-    draft.totalFatG = totals.totalFatG;
-    draft.uncertaintyPct = totals.uncertaintyPct;
-  }
 
   if (useOpenRouterByok && config.onOpenRouterByokScan) {
     try {

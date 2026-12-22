@@ -14,7 +14,6 @@ import {
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import {
   BanIcon,
-  BarcodeIcon,
   BrandBowlMark,
   CameraIcon,
   CheckIcon,
@@ -23,13 +22,11 @@ import {
   DropletIcon,
   DumbbellIcon,
   FlameIcon,
-  GridIcon,
   MinusIcon,
   PlusIcon,
   RefreshIcon,
   TargetIcon,
   TrashIcon,
-  TypeIcon,
   UtensilsIcon,
   XIcon,
 } from '../components/AppIcons';
@@ -37,7 +34,6 @@ import {
   KakiMascot,
   MascotBannerCard,
   MascotEvolutionModal,
-  type MascotMood,
 } from '../components/KakiMascot';
 import { MacroRings, MealCard, UncertaintyBadge } from '../components';
 import { useApp, round1 } from '../context/AppContext';
@@ -47,7 +43,8 @@ import {
   playLogSuccess,
   playTap,
 } from '../services/feedback';
-import { getCurrentMealNudge } from '../services/notifications';
+import { describeDay, suggestWhatFits } from '../services/dayCoach';
+import { getSgtClock } from '../db/repository';
 import type { FrequentMealSuggestion } from '../services/frequentMeals';
 import {
   colors,
@@ -372,11 +369,6 @@ export function TodayScreen({
 
   const isToday = selectedDateKey === todayDateKey;
   const dateLabel = formatFriendlyDate(selectedDateKey, todayDateKey);
-  const nudge = useMemo(
-    () => (isToday ? getCurrentMealNudge(new Date(), todaySummary.meals) : null),
-    [isToday, todaySummary.meals],
-  );
-
   const caloriesEaten = Math.round(todaySummary.totalCalories);
   const caloriesBurned = Math.round(todayCaloriesBurned);
   const netCalories = caloriesEaten - caloriesBurned;
@@ -426,58 +418,25 @@ export function TodayScreen({
   );
   const allHabitsDone = habitRows.length > 0 && completedHabitsCount === habitRows.length;
 
-  const mascotState = useMemo((): { mood: MascotMood; speechLine: string } => {
-    const mealsCount = todaySummary.meals.length;
-    const proteinPct = goals.proteinG > 0 ? todaySummary.totalProteinG / goals.proteinG : 0;
-    const kcalRatio = effectiveGoal > 0 ? caloriesEaten / effectiveGoal : 0;
-    const hasWorkout = workoutsToday.length > 0;
-    const nearTarget = mealsCount > 0 && (proteinPct >= 0.85 || (kcalRatio >= 0.82 && kcalRatio <= 1.08));
-
-    if (hasWorkout || nearTarget) {
-      if (hasWorkout && mealsCount > 0) {
-        return {
-          mood: 'proud',
-          speechLine: 'Wah, solid day! Workout done and meals logged — Kaki is proud.',
-        };
-      }
-      if (hasWorkout) {
-        return {
-          mood: 'proud',
-          speechLine: 'Solid workout today! Refuel with some good protein, lah.',
-        };
-      }
-      return {
-        mood: 'proud',
-        speechLine: 'Steady lah! Your protein and calories are right on track today.',
-      };
-    }
-
-    if (mealsCount === 0) {
-      return {
-        mood: 'hungry',
-        speechLine: 'Hungry already? Snap your meal or type what you ate — Kaki got you.',
-      };
-    }
-
-    if (kcalRatio > 1.1) {
-      return {
-        mood: 'happy',
-        speechLine: 'All good, enjoy your food! Keep logging and we balance out tomorrow.',
-      };
-    }
-
-    if (mealsCount === 1) {
-      return {
-        mood: 'cheering',
-        speechLine: 'Nice start! Keep logging as you go — every meal counts.',
-      };
-    }
-
-    return {
-      mood: 'cheering',
-      speechLine: `Shiok, ${mealsCount} meals logged! Only a bit more to hit today's goals.`,
-    };
-  }, [todaySummary.meals.length, todaySummary.totalProteinG, goals.proteinG, effectiveGoal, caloriesEaten, workoutsToday.length]);
+  const dayState = useMemo(
+    () => ({
+      mealsCount: todaySummary.meals.length,
+      caloriesEaten,
+      caloriesGoal: effectiveGoal,
+      proteinG: todaySummary.totalProteinG,
+      proteinGoalG: goals.proteinG,
+      fatG: todaySummary.totalFatG,
+      fatGoalG: goals.fatG,
+      hasWorkout: workoutsToday.length > 0,
+      ...(isToday ? { hour: getSgtClock().hour } : {}),
+    }),
+    [caloriesEaten, effectiveGoal, goals.fatG, goals.proteinG, isToday, todaySummary, workoutsToday.length],
+  );
+  const kaki = useMemo(() => describeDay(dayState), [dayState]);
+  const ideas = useMemo(
+    () => (isToday ? suggestWhatFits(dayState, selectedDateKey) : []),
+    [dayState, isToday, selectedDateKey],
+  );
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -608,46 +567,6 @@ export function TodayScreen({
     ]);
   };
 
-  const quickActions: Array<{
-    key: string;
-    label: string;
-    icon: React.ReactNode;
-    accent?: boolean;
-    onPress: () => void;
-  }> = [
-    {
-      key: 'snap',
-      label: 'Snap',
-      accent: true,
-      icon: <CameraIcon size={17} color={colors.primaryDark} strokeWidth={1.9} />,
-      onPress: () => onOpenScan('snap'),
-    },
-    {
-      key: 'type',
-      label: 'Type',
-      icon: <TypeIcon size={17} color={colors.ink} strokeWidth={1.8} />,
-      onPress: () => onOpenScan('type'),
-    },
-    {
-      key: 'barcode',
-      label: 'Barcode',
-      icon: <BarcodeIcon size={17} color={colors.ink} strokeWidth={1.8} />,
-      onPress: () => onOpenScan('barcode'),
-    },
-    {
-      key: 'collage',
-      label: 'Collage',
-      icon: <GridIcon size={17} color={colors.ink} strokeWidth={1.8} />,
-      onPress: () => {
-        if (onOpenCollage) {
-          onOpenCollage();
-        } else {
-          onOpenScan('search');
-        }
-      },
-    },
-  ];
-
   const hasActiveStreak = streakDays > 0 || strictDay.isStrictComplete;
 
   return (
@@ -667,7 +586,7 @@ export function TodayScreen({
         <View style={styles.header}>
           <View style={styles.brandRow}>
             <BrandBowlMark size={28} />
-            <Text style={styles.brandTitle}>CalorieKaki</Text>
+            <Text maxFontSizeMultiplier={1.2} style={styles.brandTitle}>CalorieKaki</Text>
           </View>
 
           <View style={styles.headerActions}>
@@ -682,7 +601,7 @@ export function TodayScreen({
                 accessibilityLabel="Open private physique vault"
               >
                 <LockIcon size={11} color={colors.inkSecondary} />
-                <Text style={styles.physiquePillText}>Physique</Text>
+                <Text maxFontSizeMultiplier={1.15} style={styles.physiquePillText}>Physique</Text>
               </Pressable>
             ) : null}
 
@@ -700,7 +619,7 @@ export function TodayScreen({
               accessibilityLabel={`${streakDays} day streak. Tap to view Kaki evolution.`}
             >
               <FlameIcon size={12} color={hasActiveStreak ? colors.primary : colors.inkMuted} />
-              <Text style={[styles.rankPillText, hasActiveStreak && styles.rankPillTextActive]}>
+              <Text maxFontSizeMultiplier={1.15} style={[styles.rankPillText, hasActiveStreak && styles.rankPillTextActive]}>
                 {streakDays}d
               </Text>
             </Pressable>
@@ -731,8 +650,8 @@ export function TodayScreen({
             }}
             style={styles.dateCenter}
           >
-            <Text style={styles.dateLabel}>{dateLabel}</Text>
-            <Text style={styles.dateSub}>
+            <Text maxFontSizeMultiplier={1.4} style={styles.dateLabel}>{dateLabel}</Text>
+            <Text maxFontSizeMultiplier={1.4} style={styles.dateSub}>
               {formatCompactDate(selectedDateKey)}
               {!isToday ? ' · tap for today' : ''}
             </Text>
@@ -769,8 +688,8 @@ export function TodayScreen({
           streakDays={streakDays}
           style={mascotStyle}
           upgrade={mascotUpgrade}
-          mood={mascotState.mood}
-          speechLine={mascotState.speechLine}
+          mood={kaki.mood}
+          speechLine={kaki.line}
           onPress={() => {
             playTap();
             setEvolutionOpen(true);
@@ -812,54 +731,323 @@ export function TodayScreen({
         </View>
         ) : null}
 
-        {/* Compact 1-Row Quick Actions */}
-        <View style={styles.quickRow}>
-          {quickActions.map((action) => (
-            <Pressable
-              key={action.key}
-              onPress={() => {
-                playTap();
-                action.onPress();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={action.label}
-              style={({ pressed }) => [
-                styles.quickPill,
-                action.accent && styles.quickPillAccent,
-                pressed && styles.quickPillPressed,
-              ]}
-            >
-              {action.icon}
-              <Text
-                style={[
-                  styles.quickLabel,
-                  action.accent && styles.quickLabelAccent,
-                ]}
-                numberOfLines={1}
-              >
-                {action.label}
+        {/* Today's Meals Section */}
+        <View style={styles.sectionBlock}>
+          {expenseTrackingEnabled && (
+            <View style={styles.spendStrip} accessibilityLabel={`Food spend today S$${todaySpendSgd.toFixed(2)}, this month S$${monthSpendSgd.toFixed(2)}`}>
+              <Text style={styles.spendLabel}>
+                Today · <Text style={styles.spendAmount}>S${todaySpendSgd.toFixed(2)}</Text>
               </Text>
-            </Pressable>
-          ))}
+              <View style={styles.spendDivider} />
+              <Text style={styles.spendLabel}>
+                This Month · <Text style={styles.spendAmount}>S${monthSpendSgd.toFixed(2)}</Text>
+              </Text>
+            </View>
+          )}
+
+          <View style={styles.sectionHeader}>
+            <Text maxFontSizeMultiplier={1.5} style={styles.sectionTitle}>
+              {isToday ? "Today’s meals" : `Meals · ${dateLabel}`}
+            </Text>
+            {onOpenCollage && todaySummary.meals.some((meal) => meal.photoUri) ? (
+              <Pressable onPress={onOpenCollage} hitSlop={10} accessibilityRole="button">
+                <Text maxFontSizeMultiplier={1.4} style={styles.sectionLink}>Make a collage</Text>
+              </Pressable>
+            ) : null}
+          </View>
+
+          {todaySummary.meals.length === 0 ? (
+            <View style={styles.emptyCard}>
+              <Pressable
+                onPress={() => {
+                  playTap();
+                  onOpenScan('snap');
+                }}
+                style={({ pressed }) => [styles.logFirstPrimaryBtn, pressed && styles.logFirstPrimaryBtnPressed]}
+                accessibilityRole="button"
+              >
+                <CameraIcon size={18} color={colors.inkInverse} strokeWidth={2.1} />
+                <Text style={styles.logFirstPrimaryBtnText}>Snap a meal</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  playTap();
+                  onOpenScan('type');
+                }}
+                hitSlop={8}
+                style={styles.typeInstead}
+                accessibilityRole="button"
+              >
+                <Text style={styles.typeInsteadText}>Type it instead</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <View style={styles.mealsList}>
+              {todaySummary.meals.map((meal) => (
+                <MealCard
+                  key={meal.id}
+                  meal={meal}
+                  showCost={expenseTrackingEnabled}
+                  onPress={(m) => {
+                    playTap();
+                    setEditingMeal(JSON.parse(JSON.stringify(m)) as MealLog);
+                    setEditingCostInput(
+                      typeof m.costSgd === 'number' && Number.isFinite(m.costSgd) && m.costSgd > 0
+                        ? m.costSgd.toFixed(2)
+                        : '',
+                    );
+                  }}
+                />
+              ))}
+            </View>
+          )}
         </View>
 
-        {/* Whisper-quiet SGT Meal Nudge */}
-        {nudge && (
-          <Pressable
-            onPress={() => {
-              playTap();
-              onOpenScan('snap');
-            }}
-            style={({ pressed }) => [styles.nudgeBar, pressed && styles.pressedSubtle]}
-          >
-            <View style={styles.nudgeDot} />
-            <Text style={styles.nudgeText} numberOfLines={1}>
-              <Text style={styles.nudgeTitle}>{nudge.title}</Text>
-              {'  '}
-              {nudge.message}
-            </Text>
-            <ChevronRightIcon size={14} color={colors.primaryDark} />
-          </Pressable>
+        {/* What still fits today */}
+        {ideas.length > 0 && (
+          <View style={styles.sectionBlock}>
+            <View style={styles.sectionHeader}>
+              <Text maxFontSizeMultiplier={1.5} style={styles.sectionTitle}>What fits next</Text>
+            </View>
+            <View style={styles.ideas}>
+              {ideas.map(({ food, leftAfter }, index) => (
+                <View key={food.id} style={[styles.idea, index > 0 && styles.ideaDivider]}>
+                  <View style={styles.ideaCopy}>
+                    <Text style={styles.ideaName}>{food.name}</Text>
+                    <Text style={styles.ideaSub}>
+                      {Math.round(food.proteinG)}g protein · leaves {leftAfter.toLocaleString('en-SG')} kcal
+                    </Text>
+                  </View>
+                  <Text style={styles.ideaKcal}>{Math.round(food.calories)} kcal</Text>
+                </View>
+              ))}
+            </View>
+          </View>
+        )}
+
+        {/* 1-Tap Have it again Rail */}
+        {frequentMeals.length > 0 && (
+          <View style={styles.relogSection}>
+            <View style={styles.sectionHeader}>
+              <Text maxFontSizeMultiplier={1.5} style={styles.sectionTitle}>Have it again</Text>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.relogRail}
+            >
+              {frequentMeals.map((suggestion) => {
+                const busy = reloggingKey === suggestion.key;
+                return (
+                  <Pressable
+                    key={suggestion.key}
+                    onPress={() => void handleQuickRelog(suggestion)}
+                    disabled={Boolean(reloggingKey)}
+                    style={({ pressed }) => [
+                      styles.relogPill,
+                      busy && styles.relogPillBusy,
+                      pressed && styles.quickPillPressed,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Re-log ${suggestion.title}, ${Math.round(suggestion.totalCalories)} kcal`}
+                  >
+                    <View style={styles.relogPillTextWrap}>
+                      <Text style={styles.relogPillTitle} numberOfLines={1}>
+                        {suggestion.title}
+                      </Text>
+                      <Text style={styles.relogPillKcal}>
+                        {Math.round(suggestion.totalCalories)} kcal
+                      </Text>
+                    </View>
+                    <View style={styles.relogPlusCircle}>
+                      <PlusIcon size={12} color={colors.primaryDark} strokeWidth={2.5} />
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
+
+        {/* Redesigned Daily habits Vertical Card List */}
+        {habitRows.length > 0 && (
+          <View style={styles.sectionBlock}>
+            <View style={styles.sectionHeader}>
+              <Text maxFontSizeMultiplier={1.5} style={styles.sectionTitle}>Daily habits</Text>
+              <View style={[styles.habitsCountBadge, allHabitsDone && styles.habitsCountBadgeDone]}>
+                {allHabitsDone ? (
+                  <CheckIcon size={11} color={colors.protein} strokeWidth={2.6} />
+                ) : null}
+                <Text style={[styles.habitsCountText, allHabitsDone && styles.habitsCountTextDone]}>
+                  {completedHabitsCount} of {habitRows.length} done
+                </Text>
+              </View>
+            </View>
+
+            {allHabitsDone && (
+              <View style={styles.habitsCelebrationRow}>
+                <KakiMascot
+                  streakDays={streakDays}
+                  style={mascotStyle}
+                  upgrade={mascotUpgrade}
+                  mood="cheering"
+                  size={28}
+                />
+                <Text style={styles.habitsCelebrationText}>
+                  All daily habits done! Kaki is super proud of you today.
+                </Text>
+              </View>
+            )}
+
+            <View style={styles.habitsList}>
+              {habitRows.map((row) => {
+                const isAuto = row.kind === 'auto_protein' || row.kind === 'auto_meals';
+                const isStepper = row.kind === 'water' || row.kind === 'counter';
+                const isToggle = row.kind === 'toggle';
+                const iconColor = row.done
+                  ? colors.protein
+                  : row.kind === 'water'
+                    ? colors.fat
+                    : colors.inkSecondary;
+
+                const rowInner = (
+                  <View style={styles.habitCardMain}>
+                    <View
+                      style={[
+                        styles.habitIconCircle,
+                        row.done
+                          ? styles.habitIconCircleDone
+                          : row.kind === 'water'
+                            ? styles.habitIconCircleWater
+                            : null,
+                      ]}
+                    >
+                      {row.done ? (
+                        <CheckIcon size={16} color={colors.protein} strokeWidth={2.6} />
+                      ) : (
+                        renderHabitGlyph(row.kind, row.habit, iconColor)
+                      )}
+                    </View>
+
+                    <View style={styles.habitCopy}>
+                      <Text
+                        style={[styles.habitCardTitle, row.done && styles.habitCardTitleDone]}
+                        numberOfLines={1}
+                      >
+                        {row.title}
+                      </Text>
+                      <Text style={styles.habitCardSub} numberOfLines={2}>
+                        {row.subtitle}
+                      </Text>
+                    </View>
+
+                    {isAuto ? (
+                      <View style={[styles.autoPill, row.done && styles.autoPillDone]}>
+                        <Text style={[styles.autoPillText, row.done && styles.autoPillTextDone]}>
+                          {row.done ? 'Done' : 'Auto'}
+                        </Text>
+                      </View>
+                    ) : isStepper ? (
+                      <View style={styles.habitStepperGroup}>
+                        <Pressable
+                          onPress={() => void handleHabitStep(row, -1)}
+                          disabled={row.current <= 0}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Decrease ${row.title}`}
+                          hitSlop={6}
+                          style={({ pressed }) => [
+                            styles.habitStepBtn,
+                            row.current <= 0 && styles.habitStepBtnDisabled,
+                            pressed && row.current > 0 && styles.quickPillPressed,
+                          ]}
+                        >
+                          <MinusIcon
+                            size={14}
+                            color={row.current <= 0 ? colors.inkMuted : colors.ink}
+                            strokeWidth={2.4}
+                          />
+                        </Pressable>
+
+                        <Pressable
+                          onPress={() => void handleHabitStep(row, 1)}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Increase ${row.title}`}
+                          hitSlop={6}
+                          style={({ pressed }) => [
+                            styles.habitStepBtn,
+                            row.done ? styles.habitStepBtnDone : styles.habitStepBtnPlus,
+                            pressed && styles.quickPillPressed,
+                          ]}
+                        >
+                          <PlusIcon
+                            size={14}
+                            color={row.done ? colors.protein : colors.inkInverse}
+                            strokeWidth={2.5}
+                          />
+                        </Pressable>
+                      </View>
+                    ) : isToggle ? (
+                      <View
+                        style={[
+                          styles.habitTogglePill,
+                          row.done && styles.habitTogglePillDone,
+                        ]}
+                      >
+                        {row.done ? (
+                          <>
+                            <CheckIcon size={12} color={colors.inkInverse} strokeWidth={2.7} />
+                            <Text style={styles.habitToggleTextDone}>Done</Text>
+                          </>
+                        ) : (
+                          <Text style={styles.habitToggleText}>Mark Done</Text>
+                        )}
+                      </View>
+                    ) : null}
+                  </View>
+                );
+
+                if (isToggle) {
+                  return (
+                    <Pressable
+                      key={row.habit.id}
+                      onPress={() => void handleHabitToggle(row)}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: row.done }}
+                      accessibilityLabel={row.title}
+                      style={({ pressed }) => [
+                        styles.habitCard,
+                        row.done && styles.habitCardDone,
+                        pressed && styles.pressedSubtle,
+                      ]}
+                    >
+                      {rowInner}
+                    </Pressable>
+                  );
+                }
+
+                return (
+                  <View
+                    key={row.habit.id}
+                    style={[styles.habitCard, row.done && styles.habitCardDone]}
+                  >
+                    {rowInner}
+
+                    <View style={styles.habitBarTrack}>
+                      <View
+                        style={[
+                          styles.habitBarFill,
+                          {
+                            width: `${Math.max(row.current > 0 ? 4 : 0, row.progressPct)}%`,
+                            backgroundColor: row.barColor,
+                          },
+                        ]}
+                      />
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          </View>
         )}
 
         {/* Today's Training Summary Card */}
@@ -888,7 +1076,7 @@ export function TodayScreen({
             <Text style={styles.trainingTitle}>
               {workoutsToday.length > 0
                 ? `${workoutsToday.length} ${workoutsToday.length === 1 ? 'Workout' : 'Workouts'} Logged`
-                : "Today's Training"}
+                : "Today’s training"}
             </Text>
             <Text style={styles.trainingSub} numberOfLines={1}>
               {workoutsToday.length > 0
@@ -904,7 +1092,7 @@ export function TodayScreen({
           <View style={styles.weightTopRow}>
             <View style={styles.weightTitleCol}>
               <View style={styles.weightTitleRow}>
-                <Text style={styles.weightCardTitle}>Weight & Smart Target</Text>
+                <Text style={styles.weightCardTitle}>Weight and smart target</Text>
                 <Pressable
                   onPress={() => {
                     playTap();
@@ -1088,306 +1276,6 @@ export function TodayScreen({
           </View>
         </View>
 
-        {/* Redesigned Daily Habits Vertical Card List */}
-        {habitRows.length > 0 && (
-          <View style={styles.sectionBlock}>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Daily Habits</Text>
-              <View style={[styles.habitsCountBadge, allHabitsDone && styles.habitsCountBadgeDone]}>
-                {allHabitsDone ? (
-                  <CheckIcon size={11} color={colors.protein} strokeWidth={2.6} />
-                ) : null}
-                <Text style={[styles.habitsCountText, allHabitsDone && styles.habitsCountTextDone]}>
-                  {completedHabitsCount} of {habitRows.length} done
-                </Text>
-              </View>
-            </View>
-
-            {allHabitsDone && (
-              <View style={styles.habitsCelebrationRow}>
-                <KakiMascot
-                  streakDays={streakDays}
-                  style={mascotStyle}
-                  upgrade={mascotUpgrade}
-                  mood="cheering"
-                  size={28}
-                />
-                <Text style={styles.habitsCelebrationText}>
-                  All daily habits done! Kaki is super proud of you today.
-                </Text>
-              </View>
-            )}
-
-            <View style={styles.habitsList}>
-              {habitRows.map((row) => {
-                const isAuto = row.kind === 'auto_protein' || row.kind === 'auto_meals';
-                const isStepper = row.kind === 'water' || row.kind === 'counter';
-                const isToggle = row.kind === 'toggle';
-                const iconColor = row.done
-                  ? colors.protein
-                  : row.kind === 'water'
-                    ? colors.fat
-                    : colors.inkSecondary;
-
-                const rowInner = (
-                  <View style={styles.habitCardMain}>
-                    <View
-                      style={[
-                        styles.habitIconCircle,
-                        row.done
-                          ? styles.habitIconCircleDone
-                          : row.kind === 'water'
-                            ? styles.habitIconCircleWater
-                            : null,
-                      ]}
-                    >
-                      {row.done ? (
-                        <CheckIcon size={16} color={colors.protein} strokeWidth={2.6} />
-                      ) : (
-                        renderHabitGlyph(row.kind, row.habit, iconColor)
-                      )}
-                    </View>
-
-                    <View style={styles.habitCopy}>
-                      <Text
-                        style={[styles.habitCardTitle, row.done && styles.habitCardTitleDone]}
-                        numberOfLines={1}
-                      >
-                        {row.title}
-                      </Text>
-                      <Text style={styles.habitCardSub} numberOfLines={2}>
-                        {row.subtitle}
-                      </Text>
-                    </View>
-
-                    {isAuto ? (
-                      <View style={[styles.autoPill, row.done && styles.autoPillDone]}>
-                        <Text style={[styles.autoPillText, row.done && styles.autoPillTextDone]}>
-                          {row.done ? 'Synced · Done' : 'Synced'}
-                        </Text>
-                      </View>
-                    ) : isStepper ? (
-                      <View style={styles.habitStepperGroup}>
-                        <Pressable
-                          onPress={() => void handleHabitStep(row, -1)}
-                          disabled={row.current <= 0}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Decrease ${row.title}`}
-                          hitSlop={6}
-                          style={({ pressed }) => [
-                            styles.habitStepBtn,
-                            row.current <= 0 && styles.habitStepBtnDisabled,
-                            pressed && row.current > 0 && styles.quickPillPressed,
-                          ]}
-                        >
-                          <MinusIcon
-                            size={14}
-                            color={row.current <= 0 ? colors.inkMuted : colors.ink}
-                            strokeWidth={2.4}
-                          />
-                        </Pressable>
-
-                        <Pressable
-                          onPress={() => void handleHabitStep(row, 1)}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Increase ${row.title}`}
-                          hitSlop={6}
-                          style={({ pressed }) => [
-                            styles.habitStepBtn,
-                            row.done ? styles.habitStepBtnDone : styles.habitStepBtnPlus,
-                            pressed && styles.quickPillPressed,
-                          ]}
-                        >
-                          <PlusIcon
-                            size={14}
-                            color={row.done ? colors.protein : colors.inkInverse}
-                            strokeWidth={2.5}
-                          />
-                        </Pressable>
-                      </View>
-                    ) : isToggle ? (
-                      <View
-                        style={[
-                          styles.habitTogglePill,
-                          row.done && styles.habitTogglePillDone,
-                        ]}
-                      >
-                        {row.done ? (
-                          <>
-                            <CheckIcon size={12} color={colors.inkInverse} strokeWidth={2.7} />
-                            <Text style={styles.habitToggleTextDone}>Done</Text>
-                          </>
-                        ) : (
-                          <Text style={styles.habitToggleText}>Mark Done</Text>
-                        )}
-                      </View>
-                    ) : null}
-                  </View>
-                );
-
-                if (isToggle) {
-                  return (
-                    <Pressable
-                      key={row.habit.id}
-                      onPress={() => void handleHabitToggle(row)}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: row.done }}
-                      accessibilityLabel={row.title}
-                      style={({ pressed }) => [
-                        styles.habitCard,
-                        row.done && styles.habitCardDone,
-                        pressed && styles.pressedSubtle,
-                      ]}
-                    >
-                      {rowInner}
-                    </Pressable>
-                  );
-                }
-
-                return (
-                  <View
-                    key={row.habit.id}
-                    style={[styles.habitCard, row.done && styles.habitCardDone]}
-                  >
-                    {rowInner}
-
-                    <View style={styles.habitBarTrack}>
-                      <View
-                        style={[
-                          styles.habitBarFill,
-                          {
-                            width: `${Math.max(row.current > 0 ? 4 : 0, row.progressPct)}%`,
-                            backgroundColor: row.barColor,
-                          },
-                        ]}
-                      />
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
-          </View>
-        )}
-
-        {/* 1-Tap Quick Re-Log Rail */}
-        {frequentMeals.length > 0 && (
-          <View style={styles.relogSection}>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Quick Re-Log</Text>
-            </View>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.relogRail}
-            >
-              {frequentMeals.map((suggestion) => {
-                const busy = reloggingKey === suggestion.key;
-                return (
-                  <Pressable
-                    key={suggestion.key}
-                    onPress={() => void handleQuickRelog(suggestion)}
-                    disabled={Boolean(reloggingKey)}
-                    style={({ pressed }) => [
-                      styles.relogPill,
-                      busy && styles.relogPillBusy,
-                      pressed && styles.quickPillPressed,
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Re-log ${suggestion.title}, ${Math.round(suggestion.totalCalories)} kcal`}
-                  >
-                    <View style={styles.relogPillTextWrap}>
-                      <Text style={styles.relogPillTitle} numberOfLines={1}>
-                        {suggestion.title}
-                      </Text>
-                      <Text style={styles.relogPillKcal}>
-                        {Math.round(suggestion.totalCalories)} kcal
-                      </Text>
-                    </View>
-                    <View style={styles.relogPlusCircle}>
-                      <PlusIcon size={12} color={colors.primaryDark} strokeWidth={2.5} />
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
-        )}
-
-        {/* Today's Meals Section */}
-        <View style={styles.sectionBlock}>
-          {expenseTrackingEnabled && (
-            <View style={styles.spendStrip} accessibilityLabel={`Food spend today S$${todaySpendSgd.toFixed(2)}, this month S$${monthSpendSgd.toFixed(2)}`}>
-              <Text style={styles.spendLabel}>
-                Today · <Text style={styles.spendAmount}>S${todaySpendSgd.toFixed(2)}</Text>
-              </Text>
-              <View style={styles.spendDivider} />
-              <Text style={styles.spendLabel}>
-                This Month · <Text style={styles.spendAmount}>S${monthSpendSgd.toFixed(2)}</Text>
-              </Text>
-            </View>
-          )}
-
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>
-              {isToday ? "Today's Meals" : `Meals · ${dateLabel}`}
-            </Text>
-            <Text style={styles.sectionMeta}>
-              {todaySummary.mealCount} {todaySummary.mealCount === 1 ? 'meal' : 'meals'}
-            </Text>
-          </View>
-
-          {todaySummary.meals.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <KakiMascot
-                streakDays={streakDays}
-                style={mascotStyle}
-                upgrade={mascotUpgrade}
-                mood="hungry"
-                size={76}
-              />
-              <Text style={styles.emptyTitle}>Ready for your first meal?</Text>
-              <Text style={styles.emptySubtitle}>
-                Snap a photo or type what you ate — Kaki will handle the math.
-              </Text>
-              <View style={styles.emptyActions}>
-                <Pressable
-                  onPress={() => {
-                    playTap();
-                    onOpenScan('snap');
-                  }}
-                  style={({ pressed }) => [
-                    styles.logFirstPrimaryBtn,
-                    pressed && styles.logFirstPrimaryBtnPressed,
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Log your first meal"
-                >
-                  <CameraIcon size={16} color={colors.inkInverse} strokeWidth={2.1} />
-                  <Text style={styles.logFirstPrimaryBtnText}>Log First Meal</Text>
-                </Pressable>
-              </View>
-            </View>
-          ) : (
-            <View style={styles.mealsList}>
-              {todaySummary.meals.map((meal) => (
-                <MealCard
-                  key={meal.id}
-                  meal={meal}
-                  showCost={expenseTrackingEnabled}
-                  onPress={(m) => {
-                    playTap();
-                    setEditingMeal(JSON.parse(JSON.stringify(m)) as MealLog);
-                    setEditingCostInput(
-                      typeof m.costSgd === 'number' && Number.isFinite(m.costSgd) && m.costSgd > 0
-                        ? m.costSgd.toFixed(2)
-                        : '',
-                    );
-                  }}
-                />
-              ))}
-            </View>
-          )}
-        </View>
       </ScrollView>
 
       {/* Kaki Evolution Showcase Modal */}
@@ -1739,6 +1627,16 @@ export function TodayScreen({
 }
 
 const styles = StyleSheet.create({
+  typeInstead: { minHeight: 44, justifyContent: 'center' },
+  typeInsteadText: { fontSize: 15, fontWeight: '600', color: colors.inkSecondary },
+  sectionLink: { fontSize: 14, fontWeight: '600', color: colors.primaryDark },
+  ideas: { backgroundColor: colors.surface, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, paddingHorizontal: spacing.lg },
+  idea: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md },
+  ideaDivider: { borderTopWidth: 1, borderTopColor: colors.divider },
+  ideaCopy: { flex: 1, gap: 2 },
+  ideaName: { fontSize: 15, lineHeight: 20, fontWeight: '600', color: colors.ink },
+  ideaSub: { fontSize: 13, lineHeight: 18, color: colors.inkSecondary },
+  ideaKcal: { fontSize: 15, fontWeight: '700', color: colors.ink, ...tabularNums },
   screen: {
     flex: 1,
     backgroundColor: colors.background,
@@ -1886,69 +1784,9 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: colors.inkMuted,
   },
-  quickRow: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    marginTop: -4,
-  },
-  quickPill: {
-    flex: 1,
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    backgroundColor: colors.surface,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingVertical: 11,
-    paddingHorizontal: 4,
-    ...shadows.soft,
-  },
-  quickPillAccent: {
-    backgroundColor: colors.primarySoft,
-    borderColor: colors.primaryBorder,
-  },
   quickPillPressed: {
     opacity: 0.75,
     transform: [{ scale: 0.97 }],
-  },
-  quickLabel: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    color: colors.ink,
-    letterSpacing: -0.1,
-  },
-  quickLabelAccent: {
-    color: colors.primaryDark,
-    fontWeight: '700',
-  },
-  nudgeBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: colors.surfaceWarm,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 9,
-    marginTop: -4,
-  },
-  nudgeDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: colors.primary,
-  },
-  nudgeText: {
-    flex: 1,
-    fontSize: 12.5,
-    color: colors.inkSecondary,
-  },
-  nudgeTitle: {
-    fontWeight: '700',
-    color: colors.primaryDark,
   },
   trainingCard: {
     flexDirection: 'row',
@@ -2305,12 +2143,6 @@ const styles = StyleSheet.create({
     letterSpacing: -0.25,
     color: colors.ink,
   },
-  sectionMeta: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.inkMuted,
-    ...tabularNums,
-  },
 
   /* Redesigned Daily Habits Vertical Cards */
   habitsCountBadge: {
@@ -2510,25 +2342,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
     ...shadows.soft,
-  },
-  emptyTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: colors.ink,
-    letterSpacing: -0.25,
-    marginTop: 2,
-  },
-  emptySubtitle: {
-    fontSize: 13.5,
-    lineHeight: 19.5,
-    color: colors.inkSecondary,
-    textAlign: 'center',
-    marginBottom: spacing.xs,
-    maxWidth: 270,
-  },
-  emptyActions: {
-    width: '100%',
-    marginTop: spacing.xs,
   },
   logFirstPrimaryBtn: {
     flexDirection: 'row',

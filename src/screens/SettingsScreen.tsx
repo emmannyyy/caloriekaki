@@ -426,9 +426,6 @@ export function SettingsScreen({
   const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
 
   // Subscription & live cloud trial status
-  const [billing, setBilling] = useState<BillingChoice>(
-    subscriptionPlan === 'pro_monthly' ? 'monthly' : 'annual',
-  );
   const [savingPlan, setSavingPlan] = useState(false);
 
   // Goals state
@@ -557,30 +554,18 @@ export function SettingsScreen({
     );
   }, [cloudUsage]);
 
+  // Paid plans need App Store purchases, which are not wired up yet, so the
+  // free trial is the only plan that can be started here.
   const handleActivatePlan = async () => {
     setSavingPlan(true);
     try {
-      const targetPlan: SubscriptionPlan =
-        subscriptionPlan === 'none' || subscriptionPlan === 'byok_dev'
-          ? 'trial'
-          : billing === 'annual'
-            ? 'pro_annual'
-            : 'pro_monthly';
-
-      if (targetPlan === 'trial') {
-        playStreakEvolve();
-        await ensureAndSyncCloudSession();
-      } else {
-        playGoalComplete();
+      const token = await ensureAndSyncCloudSession();
+      if (!token) {
+        Alert.alert('Could not start the trial', 'Check your internet connection and try again.');
+        return;
       }
-
-      await saveSubscriptionPlan(targetPlan);
-      Alert.alert(
-        targetPlan === 'trial' ? '3-Day Free Trial Started' : 'Plan Updated',
-        targetPlan === 'trial'
-          ? `Your 3-day free trial is active with AI meal scans and coaching included, then ${billing === 'annual' ? 'S$39.98/yr' : 'S$4.98/mo'}.`
-          : `Active plan updated to ${PLAN_BADGE_LABELS[targetPlan]}.`,
-      );
+      await saveSubscriptionPlan('trial');
+      playStreakEvolve();
     } finally {
       setSavingPlan(false);
     }
@@ -955,77 +940,21 @@ export function SettingsScreen({
             </View>
           )}
 
-          <View style={styles.planGrid}>
-            <Pressable
-              onPress={() => {
-                playTap();
-                setBilling('annual');
-              }}
-              style={[styles.planOption, billing === 'annual' && styles.planOptionActive]}
-            >
-              <View style={styles.planOptionTop}>
-                <Text
-                  style={[
-                    styles.planOptionTitle,
-                    billing === 'annual' && styles.planOptionTitleActive,
-                  ]}
-                >
-                  Annual
-                </Text>
-                <View style={styles.saveTag}>
-                  <Text style={styles.saveTagText}>−33%</Text>
-                </View>
-              </View>
-              <Text style={styles.planOptionPrice}>
-                S$39.98<Text style={styles.planOptionUnit}>/yr</Text>
-              </Text>
-              <Text style={styles.planOptionSub}>S$3.33 / mo</Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => {
-                playTap();
-                setBilling('monthly');
-              }}
-              style={[styles.planOption, billing === 'monthly' && styles.planOptionActive]}
-            >
-              <View style={styles.planOptionTop}>
-                <Text
-                  style={[
-                    styles.planOptionTitle,
-                    billing === 'monthly' && styles.planOptionTitleActive,
-                  ]}
-                >
-                  Monthly
-                </Text>
-              </View>
-              <Text style={styles.planOptionPrice}>
-                S$4.98<Text style={styles.planOptionUnit}>/mo</Text>
-              </Text>
-              <Text style={styles.planOptionSub}>Cancel anytime</Text>
-            </Pressable>
-          </View>
-
-          <Pressable
-            onPress={() => void handleActivatePlan()}
-            disabled={savingPlan}
-            style={({ pressed }) => [styles.primaryBtn, pressed && styles.btnPressed]}
-          >
-            {savingPlan ? (
-              <ActivityIndicator size="small" color={colors.inkInverse} />
-            ) : (
-              <Text style={styles.primaryBtnText}>
-                {isProActive
-                  ? `Choose ${billing === 'annual' ? 'Annual (S$39.98/yr)' : 'Monthly (S$4.98/mo)'}`
-                  : 'Start 3-Day Free Trial'}
-              </Text>
-            )}
-          </Pressable>
-
           {!isProActive && (
-            <Text style={styles.trialSubNote}>
-              No payment now · Free for 3 days, then S$39.98/yr or S$4.98/mo
-            </Text>
+            <>
+              <Pressable
+                onPress={() => void handleActivatePlan()}
+                disabled={savingPlan}
+                style={({ pressed }) => [styles.primaryBtn, pressed && styles.btnPressed]}
+              >
+                {savingPlan ? (
+                  <ActivityIndicator size="small" color={colors.inkInverse} />
+                ) : (
+                  <Text style={styles.primaryBtnText}>Start 3-day free trial</Text>
+                )}
+              </Pressable>
+              <Text style={styles.trialSubNote}>No card needed. Nothing is charged when it ends.</Text>
+            </>
           )}
         </View>
 
@@ -2394,66 +2323,6 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 13,
     color: colors.inkSecondary,
-  },
-  planGrid: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  planOption: {
-    flex: 1,
-    backgroundColor: colors.background,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.md,
-    gap: 3,
-  },
-  planOptionActive: {
-    backgroundColor: colors.primarySoft,
-    borderColor: colors.primary,
-  },
-  planOptionTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  planOptionTitle: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: colors.inkSecondary,
-  },
-  planOptionTitleActive: {
-    color: colors.primaryDark,
-  },
-  saveTag: {
-    backgroundColor: colors.primary,
-    borderRadius: radii.pill,
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
-  },
-  saveTagText: {
-    fontSize: 9.5,
-    fontWeight: '700',
-    color: colors.inkInverse,
-    ...tabularNums,
-  },
-  planOptionPrice: {
-    fontSize: 19,
-    fontWeight: '700',
-    color: colors.ink,
-    letterSpacing: -0.4,
-    marginTop: 2,
-    ...tabularNums,
-  },
-  planOptionUnit: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: colors.inkMuted,
-  },
-  planOptionSub: {
-    fontSize: 11.5,
-    color: colors.inkMuted,
-    ...tabularNums,
   },
   trialSubNote: {
     fontSize: 11.5,

@@ -107,6 +107,10 @@ export interface UpstreamLlmRequest {
   hasVision?: boolean;
   maxTokens?: number;
   temperature?: number;
+  /** Forwarded so JSON scans are guaranteed to parse. */
+  jsonMode?: boolean;
+  /** Allowlisted vision route key; unknown keys fall back to the default order. */
+  visionRoute?: string;
   /** Ignored: client-supplied model names are never honoured (server allowlist only). */
   model?: string;
 }
@@ -140,6 +144,7 @@ function buildChatPayload(
           : 1024,
     ...(request.tools && request.tools.length > 0 ? { tools: request.tools } : {}),
     ...(request.tool_choice !== undefined ? { tool_choice: request.tool_choice } : {}),
+    ...(request.jsonMode ? { response_format: { type: 'json_object' } } : {}),
   };
 }
 
@@ -167,6 +172,11 @@ const OPENROUTER_VISION_MODELS = [
   'openai/gpt-4o-mini',
   'deepseek/deepseek-v4.1-flash',
 ] as const;
+/** Vision models on OpenCode Go that a scan may ask for. */
+const GO_VISION_ROUTES: Record<string, string> = {
+  deepseek: 'deepseek-v4.1-flash',
+  glm: 'glm-5.3-flash',
+};
 const OPENROUTER_AUDIO_MODEL = 'google/gemini-3.5-flash-lite';
 /** Maximum image/media parts accepted per /ai/analyze or /ai/chat request. */
 export const MAX_MEDIA_PARTS = 4;
@@ -361,6 +371,8 @@ interface UpstreamAttemptConfig {
   headers: Record<string, string>;
   request: UpstreamLlmRequest;
   failures: string[];
+  /** Provider-specific body fields, e.g. switching off hidden reasoning. */
+  extraBody?: Record<string, unknown>;
 }
 
 async function attemptUpstream({
@@ -370,6 +382,7 @@ async function attemptUpstream({
   headers,
   request,
   failures,
+  extraBody,
 }: UpstreamAttemptConfig): Promise<UpstreamLlmResult | null> {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller
@@ -379,7 +392,7 @@ async function attemptUpstream({
     const response = await fetch(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify(buildChatPayload(request, model)),
+      body: JSON.stringify({ ...buildChatPayload(request, model), ...extraBody }),
       ...(controller ? { signal: controller.signal } : {}),
     });
     if (response.ok) {
@@ -459,9 +472,9 @@ export async function callUpstreamLlm(
   const hasAudio = messagesHaveAudio(request.messages);
   const hasVision =
     request.hasVision === true || messagesHaveVision(request.messages);
-  const hasVisionOrAudio = hasVision || hasAudio;
 
-  if (!hasVisionOrAudio && openCodeKey) {
+  const goModel = hasVision && !hasAudio ? GO_VISION_ROUTES[request.visionRoute ?? ''] : OPENCODE_GO_MODEL;
+  if (!hasAudio && goModel && openCodeKey) {
     attempted = true;
     const base = (process.env.OPENCODE_GO_BASE_URL?.trim() || 'https://opencode.ai/zen/go/v1').replace(
       /\/+$/,
@@ -470,7 +483,8 @@ export async function callUpstreamLlm(
     const result = await attemptUpstream({
       url: `${base}/chat/completions`,
       provider: 'opencode_go',
-      model: OPENCODE_GO_MODEL,
+      model: goModel,
+      ...(hasVision || request.jsonMode ? { extraBody: { thinking: { type: 'disabled' } } } : {}),
       headers: {
         Authorization: `Bearer ${openCodeKey}`,
         'Content-Type': 'application/json',
@@ -1413,6 +1427,7 @@ http.route({
         .toISOString()
         .slice(11, 16)} SGT`;
       const upstream = await callUpstreamLlm({
+        jsonMode: true,
         messages: [
           { role: 'system', content: ONBOARDING_SYSTEM_PROMPT },
           {
@@ -1599,7 +1614,7 @@ http.route({
     if (!budget.allowed) {
       return jsonResponse(
         {
-          error: 'Quota exceeded',
+          error: `Quota exceeded: ${budget.reason}`,
           reason: budget.reason,
           tier: budget.tier,
           status: 429,
@@ -1634,6 +1649,9 @@ http.route({
         hasVision,
         maxTokens,
         temperature,
+        jsonMode:
+          isRecord(body.response_format) && body.response_format.type === 'json_object',
+        ...(typeof body.visionRoute === 'string' ? { visionRoute: body.visionRoute } : {}),
       });
       if (stream) return streamResponseFromUpstream(upstream);
       const payload = await readUpstreamJsonBody(upstream);

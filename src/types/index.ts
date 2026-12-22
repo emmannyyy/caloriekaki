@@ -49,6 +49,8 @@ export interface MealItem {
   sourceLabel: string;
   confidence: number; // 0..1
   uncertaintyPct: number; // e.g., 5..10
+  /** Other likely identities from a photo scan, offered as one-tap corrections. */
+  alternatives?: string[];
 }
 
 export interface MealLog {

@@ -81,12 +81,15 @@ import type {
 /*  Constants & Helpers                                                       */
 /* -------------------------------------------------------------------------- */
 
-const QUICK_PROMPTS: readonly string[] = [
-  'What should I eat for lunch?',
-  'How am I doing today?',
-  'High-protein hawker dinner ideas',
-  'Quick 20-min workout for today',
-];
+function quickPrompts(hour: number): string[] {
+  const next = hour < 10 ? 'breakfast' : hour < 14 ? 'lunch' : hour < 21 ? 'dinner' : 'a light supper';
+  return [
+    `What should I eat for ${next}?`,
+    'How am I doing today?',
+    'High-protein hawker ideas',
+    'Quick 20-min workout for today',
+  ];
+}
 
 const MAX_COACH_PHOTOS = 3;
 
@@ -1662,12 +1665,12 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
             </Text>
 
             <View style={styles.promptGrid}>
-              {QUICK_PROMPTS.map((prompt) => (
+              {quickPrompts(new Date().getHours()).map((prompt) => (
                 <Pressable
                   key={prompt}
                   onPress={() => {
                     playTap();
-                    setInputText(prompt);
+                    void handleSend({ text: prompt });
                   }}
                   accessibilityRole="button"
                   accessibilityLabel={prompt}
