@@ -44,8 +44,8 @@ Apple Health data is not on this list because it never leaves the phone.
 The app and server are ready. Upgrade buttons stay hidden until Apple returns these products.
 
 1. Sign the Paid Apps agreement in App Store Connect, with bank and tax details. Owner only.
-2. Create one subscription group with `caloriekaki.pro.monthly` and `caloriekaki.pro.annual`, and set prices. Don't add an introductory offer: the app says the charge is immediate.
-3. Under App Store Server Notifications, set version 2, production and sandbox, to `https://pleasant-schnauzer-634.convex.site/billing/apple-notifications`.
+2. Done 22 December 2026: group "CalorieKaki Pro" with `caloriekaki.pro.annual` and `caloriekaki.pro.monthly`, priced in 175 countries from the Singapore price. No introductory offer: the app says the charge is immediate.
+3. Done: App Store Server Notifications (version 2, production and sandbox) point at `https://pleasant-schnauzer-634.convex.site/billing/apple-notifications`.
 4. Test buying, restoring, cancelling and a refund on TestFlight.
 5. Attach the subscriptions to the app version when submitting. Update `ios/store/review/notes.txt`, which says there are no purchases, and the description.
 
