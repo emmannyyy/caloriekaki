@@ -92,6 +92,12 @@ export function clipIdFor(exerciseId: string): string | undefined {
   return CLIP_BY_EXERCISE.get(exerciseId);
 }
 
+/** True for the exact movement the clip shows, false for a variation that borrows it. */
+export function isClipOwner(exerciseId: string): boolean {
+  const clip = clipIdFor(exerciseId);
+  return clip !== undefined && CLIPS[clip][0] === exerciseId;
+}
+
 export type ClipBody = 'man' | 'woman';
 
 /** The clip and its still picture, or null when there isn't one. */

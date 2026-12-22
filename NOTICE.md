@@ -182,3 +182,10 @@ Every photo below is resized locally to 1000 px wide WebP under 90 KB and is use
 | `assets/routes/west-coast-park-coastal-1.webp` | West Coast Park Coastal Path | Leongyy02 | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Coastal_view_of_West_Coast_Park,_Singapore,_2_May_2022.jpg) |
 | `assets/routes/clementi-stadium-track-1.webp` | Clementi Stadium Track | Wzhkevin | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Clementi_Stadium_with_The_Parc_condominium_in_the_background_-_2022-04-24.jpg) |
 | `assets/routes/jurong-west-stadium-track-1.webp` | Jurong West Stadium Track | Leejiaxin96 | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Jurong_West_Stadium.jpg) |
+
+## Exercise animations
+
+The clips in `assets/exercises/` were rendered for CalorieKaki in Blender 4.5. The bodies, skin, hair, T-shirt and shoes come from
+the MakeHuman Community asset packs (`makehuman_system_assets_cc0`, `shirts01_cc0`), released under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), built with MPFB2. The gym equipment, shorts, leggings, poses and
+muscle highlights are original work.

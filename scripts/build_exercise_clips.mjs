@@ -22,6 +22,18 @@ if (source) {
   }
 }
 
+// The written steps for each clip, kept next to the clips so the two always match.
+const guideDir = source && path.join(source, 'guides');
+if (guideDir && fs.existsSync(guideDir)) {
+  const guides = {};
+  for (const file of fs.readdirSync(guideDir).filter((name) => /^[a-z0-9-]+\.json$/.test(name)).sort()) {
+    const { muscles, breathing, cues, mistake } = JSON.parse(fs.readFileSync(path.join(guideDir, file), 'utf8'));
+    if (!muscles || !breathing || cues?.length !== 3 || !mistake) throw new Error(`Incomplete guide: ${file}`);
+    guides[file.replace('.json', '')] = { muscles, breathing, cues, mistake };
+  }
+  fs.writeFileSync(path.join(ROOT, 'src/data/clipGuides.json'), `${JSON.stringify(guides, null, 1)}\n`);
+}
+
 const files = new Set(fs.readdirSync(TARGET));
 const ids = [...files].flatMap((name) => /^(.+)-man\.webp$/.exec(name)?.[1] ?? []).sort();
 const lines = [];

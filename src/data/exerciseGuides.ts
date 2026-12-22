@@ -1,5 +1,9 @@
 /** Written form cues for every exercise: muscles, breathing, three steps and the common mistake. */
+import clipGuides from './clipGuides.json';
+import { clipIdFor, isClipOwner } from './exerciseClips';
 import { EXERCISES } from './exercises';
+
+type ClipGuide = { muscles: string; breathing: string; cues: string[]; mistake: string };
 
 export type MotionPattern =
   | 'overhead_press'
@@ -532,6 +536,21 @@ export function getExerciseGuide(
   const resolvedMuscle = muscleGroup ?? matched?.muscleGroup;
   const pattern = resolvePattern(title, matched?.id ?? normalized, resolvedMuscle);
   const base = PATTERN_GUIDES[pattern];
+
+  // Steps written for the exact movement in the clip beat the general ones below.
+  // Variations (a hammer curl, say) borrow the clip but not its words.
+  const clipId = isClipOwner(matched?.id ?? normalized) ? clipIdFor(matched?.id ?? normalized) : undefined;
+  const written = clipId ? (clipGuides as Record<string, ClipGuide>)[clipId] : undefined;
+  if (written) {
+    return {
+      pattern,
+      title,
+      targetMuscles: written.muscles,
+      breathingTip: written.breathing,
+      cues: written.cues as [string, string, string],
+      commonMistake: written.mistake,
+    };
+  }
 
   if (pattern === 'generic_cue') {
     const hay = `${matched?.id ?? normalized} ${title}`.toLowerCase();
