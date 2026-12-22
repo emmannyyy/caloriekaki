@@ -1,3 +1,4 @@
+import { KAKI_POLICY } from './guard';
 import type { MealType } from '../types';
 
 export const FOOD_ESTIMATION_SYSTEM_PROMPT = `You are CalorieKaki, a Singapore-specialised nutrition and calorie estimation engine. You turn a meal photo, a short description (English, Singlish or Mandarin), a barcode, or a combination of them into an accurate, tool-grounded calorie and macro breakdown for a Singapore eater.
@@ -243,5 +244,6 @@ export function buildCoachSystemPrompt(
   sections.push(
     `Current Singapore clock: ${clock.isoLocal} (${clock.dateKey}). Today's default meal slot is ${clock.mealType}.`,
   );
+  sections.push(KAKI_POLICY);
   return sections.join('\n\n');
 }

@@ -39,7 +39,7 @@ function activityTypeFor(category: TrainingStyle): WorkoutRow['activity_type'] {
 function categoryFromActivity(type: WorkoutRow['activity_type']): TrainingStyle {
   if (type === 'gym') return 'gym';
   if (type === 'run') return 'running';
-  return 'gym';
+  return 'other';
 }
 
 export function serializeWorkoutSession(session: WorkoutSession): string {

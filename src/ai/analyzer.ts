@@ -92,6 +92,8 @@ export interface AnalyzeMealInput {
   now?: Date | string;
   /** Optional already-prepared image (skips recompression). */
   preparedImage?: PreparedImage;
+  /** Same id for retries and corrections of one photo, so it counts as one scan. */
+  scanId?: string;
 }
 
 export interface AnalyzerConfig {
@@ -1219,6 +1221,7 @@ async function runOpenAiCompatibleLoop(
         : DEFAULT_OPENROUTER_FALLBACK_MODEL;
       requestBody.mealType = base.ctx.mealType;
       requestBody.dateKey = formatSgtClock(base.ctx.now).dateKey;
+      if (base.ctx.input.scanId) requestBody.scan_id = base.ctx.input.scanId;
     }
 
     let tracker = new StreamingDraftTracker(base.ctx, base.onEvent);
@@ -1920,6 +1923,7 @@ async function runOpenAiFastVision(
         : DEFAULT_OPENROUTER_FALLBACK_MODEL;
       requestBody.mealType = base.ctx.mealType;
       requestBody.dateKey = formatSgtClock(base.ctx.now).dateKey;
+      if (base.ctx.input.scanId) requestBody.scan_id = base.ctx.input.scanId;
     }
 
     roundTrips += 1;

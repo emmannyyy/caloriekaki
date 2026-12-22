@@ -37,7 +37,11 @@ yarn-error.*
 *.tsbuildinfo
 
 # generated native folders
-/ios
+# ios/ is generated, except the App Store text and release lanes
+/ios/*
+!/ios/store/
+!/ios/fastlane/
+/ios/fastlane/report.xml
 /android
 site/.vercel
 supabase/.temp

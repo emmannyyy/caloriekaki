@@ -33,6 +33,8 @@ import { applyMealChanges } from '../services/mealEdits';
 import { addDaysToDateKey } from '../db/repository';
 import { KakiMascot } from '../components/KakiMascot';
 import { orderedPlanKeys, useApp, round1 } from '../context/AppContext';
+import { UpgradeSheet } from '../components/UpgradeSheet';
+import { findActivity } from '../data/activities';
 import {
   sendCoachMessage,
   type CoachLogMealInput,
@@ -43,6 +45,8 @@ import {
 import { prepareMealImage } from '../ai/imagePrep';
 import {
   clearCoachHistory,
+  newChatReason,
+  startNewChat,
   createEmptyCoachMemory,
   deleteCoachFact,
   loadCoachMemory,
@@ -188,8 +192,9 @@ function formatFriendlyWarning(rawWarning: string): string {
   if (/^(You’ve reached your|Your (Token Pass|OpenCode Go)|Vercel refused|OpenCode refused|Token Pass isn’t|OpenCode Go isn’t)/.test(rawWarning)) return rawWarning;
   const lower = rawWarning.toLowerCase();
   if (lower.includes('trial') || lower.includes('spend cap') || lower.includes('allowance')) {
-    return "You've used your free trial allowance. Upgrade to Pro to keep chatting!";
+    return 'Your free trial has ended, so I answered offline. I can still log food and answer simple questions.';
   }
+  if (lower.includes('today’s limit') || lower.includes('photo scans for today')) return rawWarning;
   if (lower.includes('rate') || lower.includes('fast') || lower.includes('quota')) {
     return "Kaki's catching a quick breath — I answered offline for now. Try again in a moment!";
   }
@@ -245,9 +250,8 @@ function formatToolPillLabel(action: CoachToolAction): string {
 
 function mapActivityToTrainingStyle(activityType: string): TrainingStyle {
   const lowered = activityType.trim().toLowerCase();
-  if (lowered === 'run' || lowered === 'running' || lowered === 'walk' || lowered === 'cycle' || lowered === 'swim') {
-    return 'running';
-  }
+  if (lowered === 'run' || lowered === 'running') return 'running';
+  if (lowered === 'other' || findActivity(lowered)) return 'other';
   if (lowered === 'hyrox') return 'hyrox';
   if (lowered === 'bft') return 'bft';
   if (lowered === 'revel') return 'revel';
@@ -675,6 +679,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
     biometrics,
     providerState,
     subscriptionPlan,
+    pro,
     developerModeEnabled,
     openRouterKey,
     openRouterMonthlyCap,
@@ -746,7 +751,8 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
   useEffect(() => {
     let active = true;
     (async () => {
-      const loaded = await loadCoachMemory();
+      const stored = await loadCoachMemory();
+      const loaded = newChatReason(stored) === 'idle' ? await startNewChat() : stored;
       if (active) {
         setMemory(loaded);
         setMemoryLoaded(true);
@@ -905,6 +911,9 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
     [repo, todayDateKey],
   );
 
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [showPrevious, setShowPrevious] = useState(false);
+
   const handleUndo = useCallback(async () => {
     if (!undo || undo.state !== 'ready') return;
     playTap();
@@ -948,11 +957,10 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         ...(hasPhotos ? { photoUris: attachedPhotoUris } : {}),
       };
 
-      const baseMemory = memory;
-      setMemory((prev) => ({
-        ...prev,
-        messages: [...prev.messages, optimisticUserMessage],
-      }));
+      const reason = newChatReason(memory);
+      const baseMemory = reason ? await startNewChat({ keepContext: reason === 'long' }) : memory;
+      if (reason) setShowPrevious(false);
+      setMemory({ ...baseMemory, messages: [...baseMemory.messages, optimisticUserMessage] });
       setInputText('');
       if (hasPhotos) {
         setStagedPhotos([]);
@@ -1002,7 +1010,8 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
               return {
                 ...(await repo.getDailySummary(day)),
                 workouts: recentWorkouts
-                  .filter((entry) => entry.dateKey === day)
+                  // Apple Health data stays on the phone, so Kaki isn't sent it.
+                  .filter((entry) => entry.dateKey === day && !entry.health)
                   .map(({ id, title, durationMin, caloriesBurned }) => ({ id, title, durationMin, caloriesBurned })),
               };
             },
@@ -1138,12 +1147,13 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
             },
             logWorkout: async (input: CoachLogWorkoutInput) => {
               const category = mapActivityToTrainingStyle(input.activityType);
+              const activity = category === 'other' ? findActivity(input.activityType) ?? findActivity(input.title) : undefined;
               const durationMin = Math.max(1, Math.round(input.durationMin || 30));
               const weightKg = biometrics?.currentWeightKg ?? 70;
               const caloriesBurned =
                 typeof input.caloriesBurned === 'number' && input.caloriesBurned > 0
                   ? Math.round(input.caloriesBurned)
-                  : estimateWorkoutCalories(category, durationMin, weightKg, 'moderate');
+                  : estimateWorkoutCalories(category, durationMin, weightKg, 'moderate', activity?.met);
               const session: WorkoutSession = {
                 id: `coach-wo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
                 loggedAt: new Date().toISOString(),
@@ -1158,6 +1168,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
                   exercises: [],
                 }),
                 notes: input.notes,
+                ...(activity ? { activity: activity.name } : {}),
                 exercises: [],
               };
               await saveWorkout(session);
@@ -1484,6 +1495,14 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
     }));
   }, []);
 
+  const handleNewChat = useCallback(async () => {
+    playTap();
+    setMemory(await startNewChat());
+    setShowPrevious(false);
+    setSpendWarning(null);
+    setUndo(null);
+  }, []);
+
   const handleClearHistory = useCallback(async () => {
     const next = await clearCoachHistory();
     setMemory(next);
@@ -1692,6 +1711,17 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
           <BrainIcon size={15} color={colors.primaryDark} />
           <Text style={styles.memoryPillText}>Memory ({memory.facts.length})</Text>
         </Pressable>
+        {memory.messages.length > 0 ? (
+          <Pressable
+            onPress={() => void handleNewChat()}
+            disabled={isSending}
+            accessibilityRole="button"
+            accessibilityLabel="Start a new chat"
+            style={({ pressed }) => [styles.newChatBtn, pressed && styles.btnPressed]}
+          >
+            <PlusIcon size={18} color={colors.ink} />
+          </Pressable>
+        ) : null}
       </View>
 
       {/* Spend cap / allowance banner */}
@@ -1699,15 +1729,15 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         <View style={styles.warningBanner}>
           <View style={styles.warningTextCol}>
             <Text style={styles.warningText}>{spendWarning}</Text>
-            {onOpenProfile ? (
+            {onOpenProfile && pro.offers.length > 0 ? (
               <Pressable
                 onPress={() => {
                   playTap();
-                  onOpenProfile();
+                  setUpgradeOpen(true);
                 }}
                 hitSlop={6}
               >
-                <Text style={styles.warningCta}>View Pro plans</Text>
+                <Text style={styles.warningCta}>See Pro plans</Text>
               </Pressable>
             ) : null}
           </View>
@@ -1722,6 +1752,8 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         </View>
       ) : null}
 
+      <UpgradeSheet visible={upgradeOpen} onClose={() => setUpgradeOpen(false)} onBought={() => setSpendWarning(null)} />
+
       {/* Chat Thread */}
       <ScrollView
         ref={scrollRef}
@@ -1730,6 +1762,32 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
+        {memoryLoaded && memory.previous?.length ? (
+          <View style={styles.previous}>
+            <Pressable
+              onPress={() => {
+                playTap();
+                setShowPrevious((open) => !open);
+              }}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: showPrevious }}
+              style={styles.previousToggle}
+            >
+              <Text style={styles.previousToggleText}>{showPrevious ? 'Hide last chat' : 'See last chat'}</Text>
+            </Pressable>
+            {showPrevious ? (
+              <>
+                {memory.previous.map((message) => (
+                  <Text key={message.id} style={styles.previousText}>
+                    <Text style={styles.previousWho}>{message.role === 'user' ? 'You: ' : 'Kaki: '}</Text>
+                    {message.content}
+                  </Text>
+                ))}
+                <View style={styles.previousEnd} />
+              </>
+            ) : null}
+          </View>
+        ) : null}
         {!memoryLoaded ? (
           <View style={styles.loadingState}>
             <ActivityIndicator size="small" color={colors.primary} />
@@ -2087,6 +2145,13 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
 /* -------------------------------------------------------------------------- */
 
 const styles = StyleSheet.create({
+  newChatBtn: { width: 40, height: 40, borderRadius: 20, marginLeft: spacing.sm, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  previous: { gap: spacing.sm },
+  previousToggle: { minHeight: 40, alignItems: 'center', justifyContent: 'center' },
+  previousToggleText: { fontSize: 14, fontWeight: '600', color: colors.primaryDark },
+  previousText: { fontSize: 14, lineHeight: 20, color: colors.inkSecondary },
+  previousWho: { fontWeight: '700' },
+  previousEnd: { height: 1, marginVertical: spacing.sm, backgroundColor: colors.border },
   undoBtn: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 12 },
   undoText: { fontSize: 14, fontWeight: '700', color: colors.primaryDark },
   undoTextDone: { color: colors.inkMuted },

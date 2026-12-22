@@ -31,6 +31,7 @@ import {
 import { AccuracyInfo } from '../components/AccuracyInfo';
 import { CaptureView } from '../components/CaptureView';
 import { MealReview } from '../components/MealReview';
+import { UpgradeSheet } from '../components/UpgradeSheet';
 import { useApp, round1 } from '../context/AppContext';
 import { getSgtClock } from '../db/repository';
 import { lookupBarcode } from '../services/barcode';
@@ -83,13 +84,6 @@ const CHAIN_FILTERS = [
   'Starbucks',
 ];
 
-const QUICK_COST_CHIPS: ReadonlyArray<{ label: string; value: string }> = [
-  { label: '$4', value: '4.00' },
-  { label: '$5', value: '5.00' },
-  { label: '$6.50', value: '6.50' },
-  { label: '$8', value: '8.00' },
-  { label: '$12', value: '12.00' },
-];
 const SEARCH_DEBOUNCE_MS = 140;
 const MAX_SNAP_PHOTOS = 4;
 const MAX_DETECTED_DISH_PILLS = 8;
@@ -111,6 +105,7 @@ type ExtendedMealLog = MealLog & {
 };
 
 interface AnalysisRequestInput {
+  scanId?: string;
   text?: string;
   imageUri?: string;
   imageUris?: string[];
@@ -391,8 +386,10 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     toolDeps,
     selectedDateKey,
     expenseTrackingEnabled,
+    pro,
     saveMeal,
     recordProScanUsed,
+    cloudUsage,
     refreshCloudUsage,
     ensureAndSyncCloudSession,
     subscriptionPlan,
@@ -437,6 +434,8 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     title: string;
     message: string;
     isRetryable: boolean;
+    /** Offer a paid plan, when one is on sale. */
+    upgrade?: boolean;
   } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [scanThumbHeight, setScanThumbHeight] = useState(140);
@@ -447,6 +446,8 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const progressAnim = useRef(new Animated.Value(0)).current;
   const sweepAnim = useRef(new Animated.Value(0)).current;
+
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
 
   const setFriendlyError = useCallback((raw: string) => {
     setAnalysisError(formatFriendlyScanError(raw));
@@ -614,6 +615,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
           barcode: input.barcode,
           notes: input.notes,
           mealType: inferDefaultMealType(),
+          ...(uris.length > 0 && input.scanId ? { scanId: input.scanId } : {}),
           ...(uris.length > 0 ? { imageUri: uris[0], imageUris: uris } : {}),
         };
         const draft = await analyzeMealStream(
@@ -662,11 +664,31 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
           return;
         }
         const quota = err instanceof AiEngineError && err.quotaExceeded;
+        if (quota && !/daily_limit|busy_today/i.test(err.message) && /trial|expired/i.test(err.message + (err.code ?? ''))) {
+          setAnalysisError({
+            title: 'Your free photo scans have ended',
+            message: 'Searching, barcodes and logging by hand are still free.',
+            isRetryable: false,
+            upgrade: true,
+          });
+          return;
+        }
+        if (quota && /daily_limit/i.test(err.message) && cloudUsage?.tier !== 'paid_pro' && uris.length > 0) {
+          setAnalysisError({
+            title: 'That’s your 3 photo scans for today',
+            message: 'You get 3 more tomorrow while your trial lasts. Typing, searching and barcodes still work.',
+            isRetryable: false,
+            upgrade: true,
+          });
+          return;
+        }
         setFriendlyError(
           !quota
             ? err instanceof Error
               ? err.message
               : ''
+            : /daily_limit|busy_today/i.test(err.message + (err.code ?? ''))
+              ? 'That’s all the photo scans for today. They reset within a day. Searching, barcodes and logging by hand still work.'
             : /trial|spend|cap|expired/i.test(err.message + (err.code ?? ''))
               ? 'Your free photo scans have ended. Searching and logging by hand still work, no limits.'
               : 'You’re scanning faster than Kaki can count! Give it a minute, then try again.',
@@ -676,7 +698,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
         if (isCurrent()) setIsAnalyzing(false);
       }
     },
-    [recordProScanUsed, refreshCloudUsage, registerDetectedDish, resolveConfig, setFriendlyError, toolDeps],
+    [cloudUsage?.tier, recordProScanUsed, refreshCloudUsage, registerDetectedDish, resolveConfig, setFriendlyError, toolDeps],
   );
 
   /** A new photo either starts a meal or adds a dish to the one under review. */
@@ -690,12 +712,14 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
           imageUris: [...photoUris, ...uris].slice(0, MAX_SNAP_PHOTOS),
         };
         void runAnalysis(
-          { imageUris: uris },
+          // A side or drink belongs to the same meal, so it isn't a new scan.
+          { imageUris: uris, scanId: lastAnalysisInputRef.current?.scanId },
           { appendTo: finalDraft, share: commonShare(finalDraft.items.filter((item) => !isHawkerModifierItem(item))) ?? 1 },
         );
       } else {
         setPhotoUris(uris);
-        void runAnalysis({ imageUris: uris });
+        // Retries, fixes and extra dishes keep this id, so one meal is one scan.
+        void runAnalysis({ imageUris: uris, scanId: `scan_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}` });
       }
     },
     [finalDraft, photoUris, runAnalysis],
@@ -1111,6 +1135,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
           <CaptureView
             adding={addingPhoto}
             barcodeHint={mode === 'barcode' && !addingPhoto}
+            scansLeft={cloudUsage?.trialActive && !addingPhoto ? cloudUsage.photosLeftToday : undefined}
             onPhoto={(uri) => scanPhotos([uri])}
             onBarcode={(code) => void handleBarcodeLookup(code)}
             onPickLibrary={() => void handlePickGallery()}
@@ -1206,7 +1231,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
               <View style={styles.trialCard}>
                 <Text style={styles.trialTitle}>Let Kaki count this for you</Text>
                 <Text style={styles.trialText}>
-                  Photo scans are free for 3 days. No card needed, and nothing is charged when it ends. Your photo is
+                  You get 3 photo scans a day, free for 3 days. No card needed, and nothing is charged when it ends. Your photo is
                   sent securely to our AI provider to be read.
                 </Text>
                 <Pressable
@@ -1226,6 +1251,43 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                   <Text style={styles.errorTitle}>{analysisError.title}</Text>
                   <Text style={styles.errorText}>{analysisError.message}</Text>
                 </View>
+                {analysisError.upgrade ? (
+                  <View style={styles.errorActionsRow}>
+                    {pro.offers.length > 0 ? (
+                      <Pressable
+                        onPress={() => {
+                          playTap();
+                          setUpgradeOpen(true);
+                        }}
+                        style={({ pressed }) => [styles.errorRetryBtn, pressed && styles.pressedSubtle]}
+                        accessibilityRole="button"
+                      >
+                        <Text style={styles.errorRetryBtnText}>See Pro plans</Text>
+                      </Pressable>
+                    ) : null}
+                    <Pressable
+                      onPress={() => {
+                        playTap();
+                        setAnalysisError(null);
+                        setMode('search');
+                      }}
+                      style={({ pressed }) => [styles.errorSearchBtn, pressed && styles.pressedSubtle]}
+                      accessibilityRole="button"
+                    >
+                      <SearchIcon size={13} color={colors.ink} />
+                      <Text style={styles.errorSearchBtnText}>Search instead</Text>
+                    </Pressable>
+                    <UpgradeSheet
+                      visible={upgradeOpen}
+                      onClose={() => setUpgradeOpen(false)}
+                      onBought={() => {
+                        const last = lastAnalysisInputRef.current;
+                        if (last) void runAnalysis(last);
+                        else setAnalysisError(null);
+                      }}
+                    />
+                  </View>
+                ) : null}
                 {analysisError.isRetryable && (
                   <View style={styles.errorActionsRow}>
                     <Pressable
@@ -1432,70 +1494,8 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                   onCorrect={handleCorrect}
                   onInfo={() => setInfoOpen(true)}
                   onShares={handleShares}
+                  cost={expenseTrackingEnabled ? { value: costInput, onChange: setCostInput } : undefined}
                 />
-
-                {/* Optional Meal Cost (only when expense tracking is enabled) */}
-                {expenseTrackingEnabled && (
-                  <View style={styles.costSection}>
-                    <Text style={styles.fieldLabel}>MEAL COST (OPTIONAL)</Text>
-                    <View style={styles.costInputRow}>
-                      <Text style={styles.costCurrencyPrefix}>S$</Text>
-                      <TextInput
-                        value={costInput}
-                        onChangeText={setCostInput}
-                        placeholder="0.00"
-                        placeholderTextColor={colors.inkMuted}
-                        keyboardType="decimal-pad"
-                        style={styles.costInput}
-                        accessibilityLabel="Optional meal cost in Singapore dollars"
-                      />
-                      {costInput.trim().length > 0 && (
-                        <Pressable
-                          onPress={() => {
-                            playTap();
-                            setCostInput('');
-                          }}
-                          hitSlop={8}
-                          accessibilityRole="button"
-                          accessibilityLabel="Clear meal cost"
-                        >
-                          <XIcon size={15} color={colors.inkMuted} />
-                        </Pressable>
-                      )}
-                    </View>
-                    <View style={styles.costChipsRow}>
-                      {QUICK_COST_CHIPS.map((chip) => {
-                        const active =
-                          parsePositiveCost(costInput) === Number(chip.value);
-                        return (
-                          <Pressable
-                            key={chip.value}
-                            onPress={() => {
-                              playTap();
-                              setCostInput(chip.value);
-                            }}
-                            style={({ pressed }) => [
-                              styles.costChip,
-                              active && styles.costChipActive,
-                              pressed && styles.pressedSubtle,
-                            ]}
-                            accessibilityRole="button"
-                            accessibilityState={{ selected: active }}
-                          >
-                            <Text
-                              style={[
-                                styles.costChipText,
-                                active && styles.costChipTextActive,
-                              ]}
-                            >
-                              {chip.label}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  </View>
-                )}
 
               </View>
             ) : busy ? null : (
@@ -1564,6 +1564,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                           setBarcodeInput(t);
                         }}
                         keyboardType="number-pad"
+                        returnKeyType="done"
                         placeholder="e.g. 8888021200010"
                         placeholderTextColor={colors.inkMuted}
                         style={[styles.input, styles.flex]}
@@ -1701,6 +1702,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                                 if (customFormError) setCustomFormError(null);
                               }}
                               keyboardType="decimal-pad"
+                              returnKeyType="done"
                               placeholder="e.g. 240"
                               placeholderTextColor={colors.inkMuted}
                               style={styles.customInput}
@@ -1712,6 +1714,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                               value={customGrams}
                               onChangeText={setCustomGrams}
                               keyboardType="decimal-pad"
+                              returnKeyType="done"
                               placeholder="e.g. 300"
                               placeholderTextColor={colors.inkMuted}
                               style={styles.customInput}
@@ -1728,6 +1731,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                               value={customProtein}
                               onChangeText={setCustomProtein}
                               keyboardType="decimal-pad"
+                              returnKeyType="done"
                               placeholder="0"
                               placeholderTextColor={colors.inkMuted}
                               style={styles.customInput}
@@ -1741,6 +1745,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                               value={customCarbs}
                               onChangeText={setCustomCarbs}
                               keyboardType="decimal-pad"
+                              returnKeyType="done"
                               placeholder="0"
                               placeholderTextColor={colors.inkMuted}
                               style={styles.customInput}
@@ -1754,6 +1759,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                               value={customFat}
                               onChangeText={setCustomFat}
                               keyboardType="decimal-pad"
+                              returnKeyType="done"
                               placeholder="0"
                               placeholderTextColor={colors.inkMuted}
                               style={styles.customInput}
@@ -2337,65 +2343,6 @@ const styles = StyleSheet.create({
   },
   reviewWrap: {
     gap: spacing.md,
-  },
-  costSection: {
-    backgroundColor: colors.surfaceWarm,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.md,
-    gap: 8,
-  },
-  costInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radii.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 9,
-  },
-  costCurrencyPrefix: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: colors.inkSecondary,
-  },
-  costInput: {
-    flex: 1,
-    fontSize: 15,
-    fontWeight: '600',
-    color: colors.ink,
-    paddingVertical: 0,
-    ...tabularNums,
-  },
-  costChipsRow: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  costChip: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 7,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-  },
-  costChipActive: {
-    backgroundColor: colors.primarySoft,
-    borderColor: colors.primaryBorder,
-  },
-  costChipText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.inkSecondary,
-    ...tabularNums,
-  },
-  costChipTextActive: {
-    color: colors.primaryDark,
-    fontWeight: '700',
   },
   searchMetaRow: {
     flexDirection: 'row',

@@ -10,6 +10,7 @@
  * Every mode runs the same tool-calling loop and persists smart memory.
  */
 
+import { screenMessage } from './guard';
 import { AiPlanError, requestOnPlan, type AiPlanKey } from './aiPlans';
 import type { DailyGoals, MealType, SgFoodItem } from '../types';
 import {
@@ -1314,6 +1315,8 @@ function extractOpenAiAssistant(payload: unknown): NormalizedAssistantMessage {
       })
       .join('');
   }
+  // Some models write a tool call out as text. Never show that to a person.
+  content = content.replace(/<[|｜]{1,2}DSML[\s\S]*$/, '').replace(/<tool_call>[\s\S]*?(<\/tool_call>|$)/g, '').trim();
   const rawCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
   const toolCalls: NormalizedToolCall[] = rawCalls
     .filter(isRecord)
@@ -2567,9 +2570,15 @@ function spendWarningForError(error: unknown): string | undefined {
   if (error.reason?.startsWith('plan_')) return `${error.message} I answered offline for now.`;
   switch (error.reason) {
     case 'trial_expired':
-      return 'Your 3-day free trial has ended — I answered offline instead. Upgrade to Pro or add your own key in Settings.';
+      return 'Your free trial has ended, so I answered offline.';
     case 'spend_cap_reached':
       return "You've reached the AI spend cap — I answered offline instead.";
+    case 'daily_photo_limit':
+      return 'That’s all your photo scans for today. More tomorrow. You can still tell me what you ate and I’ll log it.';
+    case 'daily_limit':
+      return 'You’ve hit today’s limit for Kaki’s AI. It resets within a day. I can still log food and answer simple questions.';
+    case 'busy_today':
+      return 'Kaki’s AI has hit today’s limit for everyone. It resets within a day. I can still log food and answer simple questions.';
     case 'rate_limited':
       return "You're sending messages a bit fast — I answered offline while the AI cools down.";
     case 'onboarding_limit_reached':
@@ -2613,6 +2622,8 @@ function cloneMemory(state: CoachMemoryState): CoachMemoryState {
     facts: state.facts,
     rollingSummary: state.rollingSummary,
     messages: state.messages,
+    previous: state.previous,
+    turns: state.turns,
   });
 }
 
@@ -2680,9 +2691,10 @@ export async function sendCoachMessage(
   const memoryPrompt = keepNotesPrivate
     ? 'Saved notes about this user are not available here. Before suggesting specific food, ask once about allergies or foods they avoid, unless they already said.'
     : buildCoachMemoryPrompt(memoryState);
-  const systemPrompt =
-    buildCoachSystemPrompt(memoryPrompt, now) +
-    (params.systemPromptExtra?.trim() ? `\n\n${params.systemPromptExtra.trim()}` : '');
+  const systemPrompt = buildCoachSystemPrompt(
+    [memoryPrompt, params.systemPromptExtra?.trim()].filter(Boolean).join('\n\n'),
+    now,
+  );
 
   const userDisplayText = text || (isVoice ? '[Voice note]' : hasImages ? '[Meal photo]' : '');
   let history = memoryState.messages.slice(-10).map((message) => ({
@@ -2826,7 +2838,12 @@ export async function sendCoachMessage(
     providerUsed = 'local_fallback';
   };
 
-  if (mode === 'local_fallback') {
+  const guarded = screenMessage(text);
+  if (guarded) {
+    reply = guarded.reply;
+    providerUsed = 'guard';
+    traceNote = `guard_${guarded.kind}`;
+  } else if (mode === 'local_fallback') {
     await runLocal();
   } else {
     const runMode = async (context: ModeRunContext): Promise<{ reply: string; providerUsed: string }> => {
@@ -2921,6 +2938,7 @@ export async function sendCoachMessage(
   let updatedMemory: CoachMemoryState = {
     ...toolCtx.memory,
     messages: [...toolCtx.memory.messages, ...newMessages],
+    turns: (toolCtx.memory.turns ?? 0) + 1,
   };
   updatedMemory = compactConversationIfNeeded(updatedMemory);
   try {

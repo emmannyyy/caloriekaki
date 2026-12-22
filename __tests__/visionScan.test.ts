@@ -29,6 +29,20 @@ describe('photo fusion', () => {
     expect(meal.calories).toBeLessThan(570);
   });
 
+  it('never gives a typed side dish the weight of a whole plate', async () => {
+    const plate = { id: 'p', name: 'Cai fan meat dish', aliases: [], category: 'rice', servingDesc: '1 plate', servingGrams: 716, calories: 931, proteinG: 59, carbsG: 100, fatG: 30, source: 'hpb_sg_foodid' as const };
+    const search = { searchSgFoodDb: async () => [plate] };
+    const typed = (over: Partial<VisionItem>) => fuseVisionItems([item({ name: 'Cai fan meat dish', kcal100: 200, ...over })], search, undefined, true);
+    expect((await typed({ kind: 'component', grams: 90 }))[0].grams).toBe(90);
+    expect((await typed({ kind: 'component', grams: 90 }))[0].calories).toBeLessThan(200);
+    // A whole plate that really is a plate still uses the measured serving.
+    expect((await typed({ kind: 'dish', grams: 600 }))[0].calories).toBe(931);
+    // When the two disagree a lot, it lands in between.
+    const [between] = await typed({ kind: 'dish', grams: 380 });
+    expect(between.grams).toBeGreaterThan(450);
+    expect(between.grams).toBeLessThan(600);
+  });
+
   it('trusts an exact dish name over a high energy guess', async () => {
     const [popiah] = await fuseVisionItems([item({ name: 'Popiah', search: ['Fresh spring roll'], kind: 'dish', grams: 200, kcal100: 200 })], tools);
     expect(popiah.matchedFoodId).toBe(searchSgFoodDb('Popiah', 1)[0].id);

@@ -190,8 +190,9 @@ export async function removeSecureItem(key: SecureKey): Promise<void> {
   memoryFallback.delete(key);
 }
 
+/** The anonymous device id stays, as the privacy page says, so a wipe can't restart the free trial. */
 export async function clearAllSecureKeys(): Promise<void> {
-  await Promise.all(SECURE_KEYS.map((key) => removeSecureItem(key)));
+  await Promise.all(SECURE_KEYS.filter((key) => key !== 'cloud_device_id').map((key) => removeSecureItem(key)));
 }
 
 /* ----------------------------- typed helpers ----------------------------- */

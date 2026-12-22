@@ -243,3 +243,32 @@ export async function rescheduleMealReminders(
 ): Promise<string[]> {
   return scheduleMealReminders(input);
 }
+
+/* ------------------------------- rest timer ------------------------------- */
+
+const REST_ALERT_ID = 'rest-timer';
+
+/** Rings when rest ends with the app in the background. Never asks for permission mid-workout. */
+export async function scheduleRestAlert(endsAt: number): Promise<void> {
+  const seconds = Math.round((endsAt - Date.now()) / 1000);
+  const Notifications = await loadNotifications();
+  if (!Notifications || seconds < 1) return;
+  try {
+    if (!(await Notifications.getPermissionsAsync()).granted) return;
+    await Notifications.scheduleNotificationAsync({
+      identifier: REST_ALERT_ID,
+      content: { title: 'Rest’s up', body: 'Time for your next set.', sound: 'default', data: { kind: 'rest_timer' } },
+      trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds },
+    });
+  } catch {
+    // The in-app timer still works.
+  }
+}
+
+export async function cancelRestAlert(): Promise<void> {
+  try {
+    await (await loadNotifications())?.cancelScheduledNotificationAsync(REST_ALERT_ID);
+  } catch {
+    // Nothing scheduled.
+  }
+}

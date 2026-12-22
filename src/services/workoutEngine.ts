@@ -20,6 +20,7 @@ export const CATEGORY_BASE_MET: Record<TrainingStyle, number> = {
   bft: 8.0,
   revel: 8.5,
   ippt: 8.0,
+  other: 5.0,
 };
 
 export const INTENSITY_MULTIPLIER: Record<WorkoutIntensity, number> = {
@@ -37,9 +38,10 @@ export function estimateWorkoutCalories(
   durationMin: number,
   weightKg: number,
   intensity: WorkoutIntensity = 'moderate',
+  baseMet: number = CATEGORY_BASE_MET[category],
 ): number {
   if (!(durationMin > 0) || !(weightKg > 0)) return 0;
-  const met = CATEGORY_BASE_MET[category] * INTENSITY_MULTIPLIER[intensity];
+  const met = baseMet * INTENSITY_MULTIPLIER[intensity];
   const net = Math.max(met - 1, 0);
   return Math.round(net * weightKg * (durationMin / 60));
 }

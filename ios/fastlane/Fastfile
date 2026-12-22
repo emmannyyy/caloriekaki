@@ -1,0 +1,591 @@
+# App Store shipping lanes (template: ~/.claude/skills/ship-ios-app-store/templates/fastlane/Fastfile).
+#
+# Everything app-specific lives in ../store/ship.json. Run through the skill's wrapper so the API key, fastlane on
+# the SSD, Node 22 and the SSD temp dir are set up:
+#
+#   ~/.claude/skills/ship-ios-app-store/scripts/fl.sh <lane> [key:value ...]      (from apps/ios)
+#
+# Lanes (each one is safe to re-run):
+#   preflight            local checks only, no network to Apple (icon, plist, privacy manifest, metadata, screenshots)
+#   doctor               preflight + API key works + app record / bundle id / builds / version state
+#   bundle_id            register the bundle id with the API key if it is missing
+#   testers              make sure the internal TestFlight group exists (all builds) and holds ASC_INTERNAL_TESTERS
+#   beta                 web build -> archive -> upload to TestFlight (build number = latest on ASC + 1)
+#   screens              regenerate store screenshots (store/ship.json screenshot_command)
+#   metadata             upload text, categories, age rating, review notes, screenshots (never submits)
+#   check_store          Apple's precheck on the uploaded metadata
+#   submit confirm:yes   attach the newest processed build and submit for review (stop point: owner says go)
+#   status               version / review / build states
+#   release confirm:yes  release a version that is "Pending Developer Release"
+#
+# Secrets: the .p8 key is read from ~/.appstoreconnect/private_keys/AuthKey_<ASC_KEY_ID>.p8 (chmod 600) and never
+# printed or copied into the repo. Key id + issuer id come from ~/.appstoreconnect/config.env (loaded by fl.sh).
+
+require 'json'
+require 'open3'
+require 'net/http'
+require 'uri'
+require 'shellwords'
+
+opt_out_usage
+default_platform(:ios)
+
+IOS_ROOT = begin
+  d = Dir.pwd
+  File.basename(d) == 'fastlane' ? File.dirname(d) : d
+end
+CONFIG = JSON.parse(File.read(File.join(IOS_ROOT, 'store', 'ship.json')))
+
+def cfg(key)
+  CONFIG.fetch(key)
+end
+
+def path_of(key)
+  File.expand_path(cfg(key), IOS_ROOT)
+end
+
+def build_root
+  cfg('build_root')
+end
+
+# ---------------------------------------------------------------------------------------------------------------
+# App Store Connect API key (Team key, Admin role: cloud signing needs Admin)
+# ---------------------------------------------------------------------------------------------------------------
+
+def key_path
+  id = ENV['ASC_KEY_ID'].to_s
+  ENV['ASC_KEY_PATH'] || File.expand_path("~/.appstoreconnect/private_keys/AuthKey_#{id}.p8")
+end
+
+def asc_ready?
+  !ENV['ASC_KEY_ID'].to_s.empty? && !ENV['ASC_ISSUER_ID'].to_s.empty? && File.exist?(key_path)
+end
+
+def asc_key
+  unless asc_ready?
+    UI.user_error!('No App Store Connect API key. Run ~/.claude/skills/ship-ios-app-store/scripts/setup-asc-key.sh once ' \
+                   '(needs ASC_KEY_ID + ASC_ISSUER_ID in ~/.appstoreconnect/config.env and the .p8 in ~/.appstoreconnect/private_keys/).')
+  end
+  mode = File.stat(key_path).mode & 0o777
+  UI.important("API key file is mode #{format('%o', mode)}; run chmod 600 on it") if mode & 0o077 != 0
+  @asc_key ||= app_store_connect_api_key(
+    key_id: ENV['ASC_KEY_ID'],
+    issuer_id: ENV['ASC_ISSUER_ID'],
+    key_filepath: key_path,
+    duration: 1200,
+    in_house: false
+  )
+end
+
+def asc_app
+  asc_key
+  Spaceship::ConnectAPI::App.find(cfg('app_identifier'))
+end
+
+def ios_platform
+  Spaceship::ConnectAPI::Platform::IOS
+end
+
+# ---------------------------------------------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------------------------------------------
+
+def plist_json(file)
+  out, status = Open3.capture2('plutil', '-convert', 'json', '-o', '-', file)
+  UI.user_error!("Can't read #{file}") unless status.success?
+  JSON.parse(out)
+end
+
+def build_settings
+  @build_settings ||= begin
+    pbx = File.read(File.join(path_of('xcode_project'), 'project.pbxproj'))
+    pick = ->(k) { pbx.scan(/^\s*#{k} = "?([^";]+)"?;/).flatten.uniq }
+    {
+      'MARKETING_VERSION' => pick.call('MARKETING_VERSION'),
+      'CURRENT_PROJECT_VERSION' => pick.call('CURRENT_PROJECT_VERSION'),
+      'TARGETED_DEVICE_FAMILY' => pick.call('TARGETED_DEVICE_FAMILY'),
+      'DEVELOPMENT_TEAM' => pick.call('DEVELOPMENT_TEAM'),
+      'PRODUCT_BUNDLE_IDENTIFIER' => pick.call('PRODUCT_BUNDLE_IDENTIFIER'),
+      'IPHONEOS_DEPLOYMENT_TARGET' => pick.call('IPHONEOS_DEPLOYMENT_TARGET'),
+      'has_privacy_manifest_in_resources' => pbx.include?('PrivacyInfo.xcprivacy in Resources')
+    }
+  end
+end
+
+def marketing_version
+  v = build_settings['MARKETING_VERSION']
+  UI.user_error!("MARKETING_VERSION differs between configurations: #{v.join(', ')}") if v.length != 1
+  v.first
+end
+
+def url_ok?(url)
+  uri = URI(url)
+  5.times do
+    res = Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == 'https', open_timeout: 10, read_timeout: 15) do |h|
+      h.request(Net::HTTP::Get.new(uri.request_uri, 'User-Agent' => 'ship-ios-app-store preflight'))
+    end
+    return true if res.is_a?(Net::HTTPSuccess)
+    return false unless res.is_a?(Net::HTTPRedirection)
+
+    uri = URI.join(uri.to_s, res['location'])
+  end
+  false
+rescue StandardError
+  false
+end
+
+# PNG/JPEG size + alpha without extra gems (sips ships with macOS).
+def image_info(file)
+  out, = Open3.capture2('sips', '-g', 'pixelWidth', '-g', 'pixelHeight', '-g', 'hasAlpha', file)
+  {
+    w: out[/pixelWidth: (\d+)/, 1].to_i,
+    h: out[/pixelHeight: (\d+)/, 1].to_i,
+    alpha: out[/hasAlpha: (\w+)/, 1] == 'yes'
+  }
+end
+
+SCREEN_SIZES = {
+  'iphone' => [[1320, 2868], [2868, 1320], [1290, 2796], [2796, 1290], [1260, 2736], [2736, 1260]],
+  'ipad' => [[2064, 2752], [2752, 2064], [2048, 2732], [2732, 2048]]
+}.freeze
+
+TEXT_LIMITS = {
+  'name.txt' => 30, 'subtitle.txt' => 30, 'promotional_text.txt' => 170, 'description.txt' => 4000,
+  'release_notes.txt' => 4000
+}.freeze
+
+# Collects pass / warn / fail lines and prints one table at the end.
+class Checks
+  def initialize
+    @rows = []
+  end
+
+  def ok(msg) = @rows << ['ok', msg]
+  def warn(msg) = @rows << ['WARN', msg]
+  def fail(msg) = @rows << ['FAIL', msg]
+
+  def check(cond, good, bad, level: :fail)
+    if cond
+      ok(good)
+    else
+      level == :warn ? warn(bad) : fail(bad)
+    end
+  end
+
+  def report!(title)
+    UI.header(title)
+    @rows.each { |s, m| s == 'FAIL' ? UI.error("[#{s}] #{m}") : (s == 'WARN' ? UI.important("[#{s}] #{m}") : UI.message("[#{s}] #{m}")) }
+    fails = @rows.count { |s, _| s == 'FAIL' }
+    warns = @rows.count { |s, _| s == 'WARN' }
+    UI.user_error!("#{fails} check(s) failed") if fails.positive?
+    UI.success("All checks passed (#{warns} warning(s))")
+  end
+end
+
+# ---------------------------------------------------------------------------------------------------------------
+# Preflight (local only)
+# ---------------------------------------------------------------------------------------------------------------
+
+def run_preflight(for_build: false)
+  c = Checks.new
+  bs = build_settings
+  plist = plist_json(path_of('info_plist'))
+
+  # identity + versions
+  c.check(bs['PRODUCT_BUNDLE_IDENTIFIER'] == [cfg('app_identifier')], "bundle id #{cfg('app_identifier')}",
+          "PRODUCT_BUNDLE_IDENTIFIER is #{bs['PRODUCT_BUNDLE_IDENTIFIER'].inspect}, ship.json says #{cfg('app_identifier')}")
+  c.check(bs['DEVELOPMENT_TEAM'] == [cfg('team_id')], "team #{cfg('team_id')}",
+          "DEVELOPMENT_TEAM is #{bs['DEVELOPMENT_TEAM'].inspect} (want #{cfg('team_id')}); the build passes it anyway", level: :warn)
+  c.check(bs['MARKETING_VERSION'].length == 1 && bs['MARKETING_VERSION'].first =~ /\A\d+\.\d+(\.\d+)?\z/,
+          "version #{bs['MARKETING_VERSION'].first}", "MARKETING_VERSION #{bs['MARKETING_VERSION'].inspect} must be one x.y[.z] value")
+  c.check(plist['CFBundleShortVersionString'] == '$(MARKETING_VERSION)' && plist['CFBundleVersion'] == '$(CURRENT_PROJECT_VERSION)',
+          'Info.plist reads version + build from build settings', 'Info.plist hard-codes the version or build number')
+  target = bs['IPHONEOS_DEPLOYMENT_TARGET'].map(&:to_f).min
+  c.check(target && target >= 13.0, "deployment target iOS #{target}", 'deployment target below iOS 13 (App Store minimum since 9 Sep 2026)')
+
+  # device family + orientation
+  fam = bs['TARGETED_DEVICE_FAMILY'].uniq
+  want_fam = cfg('device_family') == 'iphone' ? ['1'] : ['1,2']
+  c.check(fam == want_fam, "device family #{fam.join} (#{cfg('device_family')})",
+          "TARGETED_DEVICE_FAMILY is #{fam.inspect}, ship.json says #{cfg('device_family')} " \
+          '(iPad support needs 13" iPad screenshots and cannot be removed after release)')
+  orients = Array(plist['UISupportedInterfaceOrientations'])
+  if cfg('orientation') == 'landscape'
+    c.check(!orients.empty? && orients.all? { |o| o.include?('Landscape') }, 'landscape only', "orientations #{orients.inspect}")
+  end
+  c.check(plist['UILaunchStoryboardName'].to_s != '', 'launch storyboard set', 'UILaunchStoryboardName missing')
+  c.check(plist.key?('ITSAppUsesNonExemptEncryption'), "ITSAppUsesNonExemptEncryption = #{plist['ITSAppUsesNonExemptEncryption']}",
+          'ITSAppUsesNonExemptEncryption missing (every TestFlight build will ask the export question)')
+  c.check(plist['CFBundleDisplayName'].to_s.length.between?(1, 30), "display name #{plist['CFBundleDisplayName']}", 'CFBundleDisplayName missing')
+  c.check(plist['UIRequiredDeviceCapabilities'].nil? || plist['UIRequiredDeviceCapabilities'].is_a?(Array), 'device capabilities list',
+          'UIRequiredDeviceCapabilities malformed')
+
+  # icon
+  icon = path_of('app_icon')
+  if File.exist?(icon)
+    i = image_info(icon)
+    c.check(i[:w] == 1024 && i[:h] == 1024 && !i[:alpha], 'app icon 1024x1024, no alpha', "app icon #{i[:w]}x#{i[:h]} alpha=#{i[:alpha]}")
+  else
+    c.fail("app icon missing: #{icon}")
+  end
+
+  # privacy manifest
+  pm = path_of('privacy_manifest')
+  if File.exist?(pm)
+    m = plist_json(pm)
+    c.check(m['NSPrivacyTracking'] == false, 'privacy manifest: no tracking', 'privacy manifest: NSPrivacyTracking is not false', level: :warn)
+    c.check(bs['has_privacy_manifest_in_resources'], 'privacy manifest is in Copy Bundle Resources', 'PrivacyInfo.xcprivacy not in the target resources')
+    analytics = analytics_key_present?
+    if analytics
+      c.check(!Array(m['NSPrivacyCollectedDataTypes']).empty?, 'analytics on and declared in the manifest',
+              'an analytics key is set for this build but the manifest declares no collected data; update it AND the App Privacy answers')
+    else
+      c.ok('no analytics key in the build env: App Privacy answer = "Data Not Collected"')
+    end
+  else
+    c.fail("privacy manifest missing: #{pm}")
+  end
+
+  # build env
+  Array(cfg('forbidden_build_env')).each do |k|
+    c.check(ENV[k].to_s.empty?, "#{k} not set", "#{k} is set: a store build must not point at a dev server")
+  end
+  node_major = `node -v 2>/dev/null`[/v(\d+)/, 1].to_i
+  c.check(node_major >= cfg('min_node_major').to_i, "node #{node_major}", "node #{node_major} < #{cfg('min_node_major')} (Capacitor 8); fl.sh puts node@22 first")
+  xcode = `xcodebuild -version 2>/dev/null`[/Xcode ([\d.]+)/, 1].to_s
+  c.check(xcode.to_f >= 26, "Xcode #{xcode} (iOS 26 SDK, accepted for uploads until Apple's next SDK deadline)",
+          "Xcode #{xcode}: uploads need Xcode 26+ since 28 Apr 2026")
+  if for_build
+    synced = path_of('synced_capacitor_config')
+    if File.exist?(synced)
+      cap = JSON.parse(File.read(synced))
+      c.check(cap.dig('server', 'url').nil?, 'synced capacitor.config.json has no server.url', 'synced capacitor.config.json has server.url (dev live reload)')
+    end
+  end
+
+  # disk
+  [build_root, '/'].uniq.each do |vol|
+    dir = vol
+    dir = File.dirname(dir) until File.exist?(dir)
+    free_gb = `df -k #{dir.shellescape} | tail -1`.split[3].to_i / 1024.0 / 1024
+    need = vol == '/' ? 2 : 8
+    c.check(free_gb >= need, format('%.1f GB free on %s', free_gb, dir), format('only %.1f GB free on %s (want %d+)', free_gb, dir, need), level: :warn)
+  end
+
+  check_metadata(c)
+  check_screenshots(c)
+  c.report!('Preflight')
+end
+
+def analytics_key_present?
+  keys = Array(cfg('analytics_env'))
+  return true if keys.any? { |k| !ENV[k].to_s.empty? }
+
+  Array(cfg('analytics_env_files')).any? do |f|
+    p = File.expand_path(f, IOS_ROOT)
+    File.exist?(p) && File.readlines(p).any? { |l| keys.any? { |k| l =~ /\A\s*#{k}\s*=\s*\S/ } }
+  end
+end
+
+def check_metadata(c)
+  meta = path_of('metadata_path')
+  Dir.glob(File.join(meta, '*')).select { |d| File.directory?(d) && File.basename(d) =~ /\A[a-z]{2}(-[A-Za-z]+)?\z/ }.each do |loc|
+    lang = File.basename(loc)
+    TEXT_LIMITS.each do |file, max|
+      p = File.join(loc, file)
+      next unless File.exist?(p)
+
+      n = File.read(p).strip.length
+      c.check(n <= max && n.positive?, "#{lang}/#{file} #{n}/#{max}", "#{lang}/#{file} is #{n} chars (max #{max})")
+    end
+    kw = File.join(loc, 'keywords.txt')
+    if File.exist?(kw)
+      t = File.read(kw).strip
+      c.check(t.bytesize <= 100, "#{lang}/keywords #{t.bytesize}/100 bytes", "#{lang}/keywords.txt is #{t.bytesize} bytes (max 100)")
+      name_words = File.read(File.join(loc, 'name.txt')).downcase.split rescue []
+      dup = t.downcase.split(',').map(&:strip) & name_words
+      c.check(dup.empty?, "#{lang}/keywords skip words already in the name", "#{lang}/keywords repeat the app name: #{dup.join(', ')}", level: :warn)
+    end
+    %w[name.txt subtitle.txt description.txt keywords.txt privacy_url.txt support_url.txt].each do |f|
+      c.check(File.exist?(File.join(loc, f)), "#{lang}/#{f} present", "#{lang}/#{f} missing")
+    end
+    c.check(!File.exist?(File.join(loc, 'release_notes.txt')) || marketing_version != '1.0',
+            "#{lang}: no release notes for 1.0", "#{lang}/release_notes.txt exists but version 1.0 has no What's New field", level: :warn)
+    %w[privacy_url.txt support_url.txt marketing_url.txt].each do |f|
+      p = File.join(loc, f)
+      next unless File.exist?(p)
+
+      url = File.read(p).strip
+      c.check(url_ok?(url), "#{lang}/#{f} #{url} reachable", "#{lang}/#{f} #{url} does not load", level: f == 'marketing_url.txt' ? :warn : :fail)
+    end
+  end
+  notes = path_of('review_notes')
+  c.check(File.exist?(notes) && File.read(notes).strip.length.between?(50, 4000), 'review notes present (<= 4000 chars)',
+          'store/review/notes.txt missing or over 4000 chars')
+  %w[ASC_REVIEW_FIRST_NAME ASC_REVIEW_LAST_NAME ASC_REVIEW_EMAIL ASC_REVIEW_PHONE].each do |k|
+    c.check(!ENV[k].to_s.empty?, "#{k} set", "#{k} not set in ~/.appstoreconnect/config.env (review contact)", level: :warn)
+  end
+  c.check(File.exist?(path_of('age_rating')), 'age rating answers present', 'store/age_rating.json missing')
+end
+
+def check_screenshots(c)
+  root = path_of('screenshots_path')
+  langs = Dir.glob(File.join(root, '*')).select { |d| File.directory?(d) }
+  if langs.empty?
+    c.fail("no screenshots under #{root}/<lang>/ (run the screens lane)")
+    return
+  end
+  langs.each do |dir|
+    files = Dir.glob(File.join(dir, '*.{png,jpg,jpeg}')).sort
+    groups = Hash.new(0)
+    files.each do |f|
+      i = image_info(f)
+      kind = SCREEN_SIZES.find { |_, sizes| sizes.include?([i[:w], i[:h]]) }&.first
+      if kind.nil?
+        c.fail("#{File.basename(f)} is #{i[:w]}x#{i[:h]}: not an accepted 6.9\" iPhone / 13\" iPad size")
+      elsif i[:alpha]
+        c.fail("#{File.basename(f)} has an alpha channel")
+      else
+        groups[kind] += 1
+      end
+    end
+    c.check(groups['iphone'].between?(1, 10), "#{File.basename(dir)}: #{groups['iphone']} iPhone 6.9\" screenshots", "#{File.basename(dir)}: #{groups['iphone']} iPhone screenshots (need 1-10)")
+    if cfg('device_family') == 'iphone+ipad'
+      c.check(groups['ipad'].between?(1, 10), "#{File.basename(dir)}: #{groups['ipad']} iPad 13\" screenshots", 'iPad app needs 13" iPad screenshots')
+    end
+  end
+end
+
+# ---------------------------------------------------------------------------------------------------------------
+# Lanes
+# ---------------------------------------------------------------------------------------------------------------
+
+platform :ios do
+  desc 'Local checks: plist, icon, privacy manifest, metadata limits + URLs, screenshots, toolchain, disk'
+  lane :preflight do
+    run_preflight
+  end
+
+  desc 'Preflight + App Store Connect: key works, bundle id, app record, builds, version state'
+  lane :doctor do
+    run_preflight
+    asc_key
+    UI.header('App Store Connect')
+    bid = Spaceship::ConnectAPI::BundleId.find(cfg('app_identifier'))
+    UI.message(bid ? "bundle id registered: #{bid.identifier}" : 'bundle id NOT registered: run `fl.sh bundle_id`')
+    app = Spaceship::ConnectAPI::App.find(cfg('app_identifier'))
+    if app.nil?
+      UI.important("No app record for #{cfg('app_identifier')} yet. Owner: App Store Connect > Apps > + > New App " \
+                   "(iOS, name \"#{cfg('app_name')}\", English, bundle id #{cfg('app_identifier')}, SKU #{cfg('sku')}). The API cannot create apps.")
+      next
+    end
+    UI.message("app record: #{app.name} (Apple ID #{app.id})")
+    builds = Spaceship::ConnectAPI::Build.all(app_id: app.id, sort: '-uploadedDate', limit: 5)
+    builds.each { |b| UI.message("build #{b.app_version} (#{b.version}) #{b.processing_state} uploaded #{b.uploaded_date}") }
+    UI.message('no builds uploaded yet') if builds.empty?
+    v = app.get_edit_app_store_version(platform: ios_platform) || app.get_latest_app_store_version(platform: ios_platform)
+    UI.message(v ? "App Store version #{v.version_string}: #{v.app_version_state || v.app_store_state}" : 'no App Store version yet')
+    groups = app.get_beta_groups.select(&:is_internal_group)
+    UI.message("internal TestFlight groups: #{groups.map(&:name).join(', ').then { |s| s.empty? ? 'none (run `fl.sh testers`)' : s }}")
+  end
+
+  desc 'Register the bundle id with the API key if it does not exist (needs an Admin key)'
+  lane :bundle_id do
+    asc_key
+    if (bid = Spaceship::ConnectAPI::BundleId.find(cfg('app_identifier')))
+      UI.success("Already registered: #{bid.identifier}")
+    else
+      Spaceship::ConnectAPI::BundleId.create(name: cfg('app_name'), platform: Spaceship::ConnectAPI::BundleIdPlatform::IOS,
+                                            identifier: cfg('app_identifier'))
+      UI.success("Registered #{cfg('app_identifier')}")
+    end
+  end
+
+  desc 'Internal TestFlight group with access to every build, plus testers from ASC_INTERNAL_TESTERS (comma-separated emails of App Store Connect users)'
+  lane :testers do
+    app = asc_app || UI.user_error!('No app record yet (owner step 2 in docs)')
+    name = cfg('internal_group')
+    group = app.get_beta_groups.find { |g| g.is_internal_group && g.name == name }
+    group ||= app.create_beta_group(group_name: name, is_internal_group: true, has_access_to_all_builds: true)
+    UI.success("Internal group \"#{group.name}\" ready (every new build goes to it automatically)")
+    ENV['ASC_INTERNAL_TESTERS'].to_s.split(',').map(&:strip).reject(&:empty?).each do |email|
+      existing = Spaceship::ConnectAPI::BetaTester.find(email: email)
+      if existing && Array(existing.beta_groups).any? { |g| g.id == group.id }
+        UI.message("#{email} already in #{name}")
+        next
+      end
+      begin
+        Spaceship::ConnectAPI.post_beta_tester_assignment(beta_group_ids: [group.id], attributes: { email: email })
+        UI.success("Added #{email} to #{name}")
+      rescue StandardError => e
+        UI.important("Could not add #{email}: #{e.message.lines.first}. Internal testers must be App Store Connect users " \
+                     '(Users and Access); add them once in the web UI under TestFlight > ' + name)
+      end
+    end
+  end
+
+  desc 'Web build, archive with automatic (cloud) signing, upload to TestFlight. Options: wait:yes to wait for processing'
+  lane :beta do |options|
+    key = asc_key
+    app = asc_app || UI.user_error!('No app record yet: owner creates it once in App Store Connect (see docs)')
+    sh("cd #{IOS_ROOT.shellescape} && #{cfg('web_build')}")
+    run_preflight(for_build: true)
+
+    version = marketing_version
+    latest = latest_testflight_build_number(api_key: key, app_identifier: cfg('app_identifier'), initial_build_number: 0)
+    build = [latest.to_i, build_settings['CURRENT_PROJECT_VERSION'].map(&:to_i).max.to_i].max + 1
+    UI.message("Building #{cfg('app_name')} #{version} (#{build})")
+
+    root = build_root
+    FileUtils.mkdir_p(root)
+    auth = "-allowProvisioningUpdates -authenticationKeyPath #{key_path.shellescape} " \
+           "-authenticationKeyID #{ENV['ASC_KEY_ID']} -authenticationKeyIssuerID #{ENV['ASC_ISSUER_ID']}"
+    build_target = cfg('xcode_workspace') ? { workspace: path_of('xcode_workspace') } : { project: path_of('xcode_project') }
+    ipa = build_app(
+      **build_target,
+      scheme: cfg('scheme'),
+      configuration: cfg('configuration'),
+      export_method: 'app-store',
+      clean: true,
+      derived_data_path: File.join(root, 'DerivedData'),
+      cloned_source_packages_path: File.join(root, 'SourcePackages'),
+      archive_path: File.join(root, 'archives', "#{cfg('scheme')}-#{version}-#{build}.xcarchive"),
+      output_directory: File.join(root, 'ipa'),
+      output_name: "#{cfg('sku')}-#{version}-#{build}",
+      buildlog_path: File.join(root, 'logs'),
+      xcargs: "#{auth} -packageAuthorizationProvider netrc DEVELOPMENT_TEAM=#{cfg('team_id')} CURRENT_PROJECT_VERSION=#{build}",
+      # no export_xcargs: gym already reuses xcargs for -exportArchive (passing auth twice fails)
+      export_team_id: cfg('team_id'),
+      export_options: { signingStyle: 'automatic', teamID: cfg('team_id'), uploadSymbols: true, manageAppVersionAndBuildNumber: false }
+    )
+
+    wait = options[:wait].to_s == 'yes'
+    whats_new = File.exist?(path_of('whats_new')) ? File.read(path_of('whats_new')).strip : nil
+    upload_to_testflight(
+      api_key: key,
+      app_identifier: cfg('app_identifier'),
+      ipa: ipa,
+      skip_waiting_for_build_processing: !wait,
+      changelog: wait ? whats_new : nil,
+      distribute_external: false,
+      uses_non_exempt_encryption: false,
+      wait_processing_timeout_duration: 3600
+    )
+    UI.success("Uploaded #{version} (#{build}). Processing takes ~5-30 min; internal group \"#{cfg('internal_group')}\" gets it automatically. " \
+               'Check with `fl.sh status`.')
+  end
+
+  desc 'Regenerate store screenshots (runs ship.json screenshot_command from apps/ios)'
+  lane :screens do
+    sh("cd #{IOS_ROOT.shellescape} && #{cfg('screenshot_command')}")
+    c = Checks.new
+    check_screenshots(c)
+    c.report!('Screenshots')
+  end
+
+  desc 'Upload metadata, categories, age rating, review info and screenshots. Never submits.'
+  lane :metadata do |options|
+    key = asc_key
+    asc_app || UI.user_error!('No app record yet')
+    run_preflight
+    deliver(
+      api_key: key,
+      app_identifier: cfg('app_identifier'),
+      app_version: marketing_version,
+      platform: 'ios',
+      metadata_path: path_of('metadata_path'),
+      screenshots_path: path_of('screenshots_path'),
+      skip_binary_upload: true,
+      skip_screenshots: options[:screenshots].to_s == 'no',
+      overwrite_screenshots: true,
+      app_rating_config_path: path_of('age_rating'),
+      app_review_information: review_information,
+      submit_for_review: false,
+      automatic_release: cfg('release')['automatic'],
+      phased_release: cfg('release')['phased'],
+      run_precheck_before_submit: false,
+      force: true
+    )
+    UI.success('Metadata + screenshots uploaded. Nothing was submitted.')
+  end
+
+  desc "Apple's precheck rules on the uploaded metadata"
+  lane :check_store do
+    precheck(api_key: asc_key, app_identifier: cfg('app_identifier'), default_rule_level: :error, include_in_app_purchases: false)
+  end
+
+  desc 'Attach the newest processed build of this version and submit for review. Stop point: needs confirm:yes'
+  lane :submit do |options|
+    UI.user_error!('Submitting sends the app to Apple. Re-run with confirm:yes once the owner has approved.') unless %w[yes true].include?(options[:confirm].to_s)
+    key = asc_key
+    app = asc_app || UI.user_error!('No app record yet')
+    run_preflight
+    version = marketing_version
+    build = Spaceship::ConnectAPI::Build.all(app_id: app.id, version: version, processing_states: 'VALID', sort: '-uploadedDate', limit: 1).first
+    UI.user_error!("No processed (VALID) build of #{version} on App Store Connect yet. Run `fl.sh beta`, then `fl.sh status`.") unless build
+    UI.message("Submitting #{version} (#{build.version})")
+    deliver(
+      api_key: key,
+      app_identifier: cfg('app_identifier'),
+      app_version: version,
+      build_number: build.version,
+      platform: 'ios',
+      metadata_path: path_of('metadata_path'),
+      screenshots_path: path_of('screenshots_path'),
+      skip_binary_upload: true,
+      skip_screenshots: true,
+      app_rating_config_path: path_of('age_rating'),
+      app_review_information: review_information,
+      submission_information: cfg('submission_information').transform_keys(&:to_sym),
+      automatic_release: cfg('release')['automatic'],
+      phased_release: cfg('release')['phased'],
+      submit_for_review: true,
+      reject_if_possible: false,
+      run_precheck_before_submit: true,
+      precheck_include_in_app_purchases: false,
+      force: true
+    )
+    UI.success("Submitted. Typical review time is 24-48 h. Watch with `fl.sh status`; Apple also emails the account holder.")
+  end
+
+  desc 'Show version, review and build states'
+  lane :status do
+    app = asc_app || UI.user_error!('No app record yet')
+    UI.header("#{app.name} (#{cfg('app_identifier')})")
+    Spaceship::ConnectAPI::Build.all(app_id: app.id, sort: '-uploadedDate', limit: 5).each do |b|
+      UI.message("build #{b.app_version} (#{b.version}): #{b.processing_state}, uploaded #{b.uploaded_date}")
+    end
+    app.get_app_store_versions(filter: { platform: ios_platform }, limit: 3).each do |v|
+      UI.message("version #{v.version_string}: #{v.app_version_state || v.app_store_state} (release: #{v.release_type})")
+    end
+    app.get_review_submissions(filter: { platform: ios_platform }, limit: 3).each do |s|
+      UI.message("review submission #{s.id}: #{s.state} #{s.submitted_date}")
+    end
+  rescue StandardError => e
+    UI.important("status: #{e.message.lines.first}")
+  end
+
+  desc 'Release a version waiting in "Pending Developer Release". Stop point: needs confirm:yes'
+  lane :release do |options|
+    UI.user_error!('Releasing puts the app on the App Store. Re-run with confirm:yes.') unless %w[yes true].include?(options[:confirm].to_s)
+    app = asc_app || UI.user_error!('No app record yet')
+    v = app.get_pending_release_app_store_version(platform: ios_platform)
+    UI.user_error!('No version is waiting in Pending Developer Release') unless v
+    v.create_app_store_version_release_request
+    UI.success("Release requested for #{v.version_string}. It appears on the store within ~1-24 h.")
+  end
+end
+
+def review_information
+  missing = %w[ASC_REVIEW_FIRST_NAME ASC_REVIEW_LAST_NAME ASC_REVIEW_EMAIL ASC_REVIEW_PHONE].select { |k| ENV[k].to_s.empty? }
+  UI.user_error!("Fill #{missing.join(', ')} in ~/.appstoreconnect/config.env (App Review contact)") unless missing.empty?
+  {
+    first_name: ENV['ASC_REVIEW_FIRST_NAME'].to_s,
+    last_name: ENV['ASC_REVIEW_LAST_NAME'].to_s,
+    phone_number: ENV['ASC_REVIEW_PHONE'].to_s,
+    email_address: ENV['ASC_REVIEW_EMAIL'].to_s,
+    demo_user: '',
+    demo_password: '',
+    notes: File.read(path_of('review_notes')).strip
+  }
+end

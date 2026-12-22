@@ -28,10 +28,15 @@ import {
 } from '../components/AppIcons';
 import {
   ExerciseGuideModal,
-  ExerciseMotionSvg,
-  getExerciseGuide,
 } from '../components/ExerciseMotionGuide';
+import { bodyFor, ExerciseMotion } from '../components/ExerciseMotion';
+import { HealthCard } from '../components/train/HealthCard';
+import { ProgressView } from '../components/train/ProgressView';
+import { RestTimer } from '../components/train/RestTimer';
+import { SessionSheet } from '../components/train/SessionSheet';
 import { useApp } from '../context/AppContext';
+import { RunningHub } from '../features/running';
+import { ACTIVITIES } from '../data/activities';
 import {
   BFT_CLASSES,
   EXERCISES,
@@ -41,7 +46,6 @@ import {
   searchExercises,
   type HyroxDivision,
 } from '../data/exercises';
-import { addDaysToDateKey } from '../db/repository';
 import {
   playGoalComplete,
   playStreakEvolve,
@@ -65,6 +69,15 @@ import {
   RACE_DISTANCES_KM,
   type WorkoutIntensity,
 } from '../services/workoutEngine';
+import {
+  describeSet,
+  gymMinutes,
+  lastPerformance,
+  suggestNext,
+  targetReps,
+  weeklyTotals,
+} from '../services/trainProgress';
+import { loadTrainStore, updateTrainStore, type GymDraft } from '../services/trainStore';
 import { colors, radii, shadows, spacing, tabularNums } from '../theme/tokens';
 import type {
   BftSessionMetrics,
@@ -108,6 +121,7 @@ const DISCIPLINES: ReadonlyArray<{ key: TrainingStyle; label: string }> = [
   { key: 'bft', label: 'BFT' },
   { key: 'revel', label: 'Revel' },
   { key: 'ippt', label: 'IPPT' },
+  { key: 'other', label: 'Other' },
 ];
 
 const DISCIPLINE_BADGE_META: Record<
@@ -150,7 +164,20 @@ const DISCIPLINE_BADGE_META: Record<
     fg: colors.protein,
     border: colors.proteinBorder,
   },
+  other: {
+    label: 'SPORT',
+    bg: colors.surfaceSubtle,
+    fg: colors.inkSecondary,
+    border: colors.border,
+  },
 };
+
+const REST_CHOICES = [0, 60, 90, 120, 180];
+const EFFORTS: ReadonlyArray<{ key: WorkoutIntensity; label: string }> = [
+  { key: 'low', label: 'Easy' },
+  { key: 'moderate', label: 'Moderate' },
+  { key: 'high', label: 'Hard' },
+];
 
 type RunPresetKey = '5k' | '10k' | 'half_marathon' | 'marathon' | 'custom';
 
@@ -412,7 +439,6 @@ interface GymSetDraft {
   repsText: string;
   durationText: string;
   completed: boolean;
-  manualPr: boolean;
 }
 
 interface GymExerciseDraft {
@@ -428,7 +454,6 @@ function createSetDraft(weightText = '', repsText = '10', durationText = '60'): 
     repsText,
     durationText,
     completed: false,
-    manualPr: false,
   };
 }
 
@@ -457,8 +482,20 @@ function parseDraftSet(
     reps: trackingType === 'time_only' ? undefined : validReps,
     durationSec: trackingType === 'time_only' ? validDur : undefined,
     completed: set.completed,
-    isPr: set.manualPr || isAutoPr,
+    isPr: isAutoPr,
   };
+}
+
+/** Last time's sets when there is a last time, otherwise three sets at the target reps. */
+function startingSets(def: ExerciseDefinition, history: readonly WorkoutSession[]): GymSetDraft[] {
+  const last = lastPerformance(history, def.id);
+  if (last) {
+    return last.sets.map((set) =>
+      createSetDraft(set.weightKg ? String(set.weightKg) : '', String(set.reps ?? 10), String(set.durationSec ?? 45)),
+    );
+  }
+  const reps = String(targetReps(def.defaultTarget)?.high ?? 10);
+  return Array.from({ length: 3 }, () => createSetDraft('', reps, '45'));
 }
 
 /* -------------------------------------------------------------------------- */
@@ -476,6 +513,8 @@ function ExercisePickerModal({
   onClose: () => void;
   onSelect: (exercise: ExerciseDefinition) => void;
 }) {
+  const { biometrics } = useApp();
+  const body = bodyFor(biometrics?.sex);
   const [query, setQuery] = useState('');
   const [muscleFilter, setMuscleFilter] = useState<string>('All');
   const [equipmentFilter, setEquipmentFilter] = useState<'all' | EquipmentType>('all');
@@ -499,7 +538,6 @@ function ExercisePickerModal({
   const renderItem = useCallback(
     ({ item }: { item: ExerciseDefinition }) => {
       const added = existingIds.has(item.id);
-      const guide = getExerciseGuide(item.id, item.muscleGroup);
       return (
         <View style={styles.pickerRow}>
           <Pressable
@@ -511,7 +549,7 @@ function ExercisePickerModal({
             accessibilityLabel={`Preview form guide for ${item.name}`}
             style={({ pressed }) => [styles.pickerThumbBtn, pressed && { opacity: 0.72 }]}
           >
-            <ExerciseMotionSvg pattern={guide.pattern} size={40} animated={false} />
+            <ExerciseMotion exerciseId={item.id} body={body} size={44} />
           </Pressable>
 
           <Pressable
@@ -568,7 +606,7 @@ function ExercisePickerModal({
         </View>
       );
     },
-    [existingIds, onSelect],
+    [body, existingIds, onSelect],
   );
 
   return (
@@ -804,11 +842,15 @@ export function TrainScreen({
   onSaveWorkout = noopSave,
   onDeleteWorkout = noopDelete,
 }: TrainScreenProps) {
-  const {
-    streakDays: appStreakDays,
-  } = useApp();
+  const { streakDays: appStreakDays, todayDateKey, biometrics } = useApp();
+  const body = bodyFor(biometrics?.sex);
   const unifiedStreakDays = appStreakDays ?? strictStreakDays;
-  const [discipline, setDiscipline] = useState<TrainingStyle>('gym');
+  const [view, setView] = useState<'log' | 'progress'>('log');
+  const [pickedDiscipline, setDiscipline] = useState<TrainingStyle | null>(null);
+  const [openSession, setOpenSession] = useState<WorkoutSession | null>(null);
+  const [weeklyGoal, setWeeklyGoal] = useState(4);
+  const [restSec, setRestSec] = useState(90);
+  const [restEndsAt, setRestEndsAt] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [guideExercise, setGuideExercise] = useState<{
@@ -855,11 +897,13 @@ export function TrainScreen({
     return { count: workoutsToday.length, kcal };
   }, [workoutsToday]);
 
-  const weeklyWorkoutsCount = useMemo(() => {
-    const weekStart = addDaysToDateKey(dateKey, -6);
-    return allSessions.filter((s) => s.dateKey >= weekStart && s.dateKey <= dateKey).length;
-  }, [allSessions, dateKey]);
+  const weeklyWorkoutsCount = useMemo(
+    () => weeklyTotals(allSessions, todayDateKey, 1)[0].workouts,
+    [allSessions, todayDateKey],
+  );
 
+  // Open on whatever was logged last, so regulars never have to switch.
+  const discipline = pickedDiscipline ?? allSessions.find((s) => !s.health?.imported)?.category ?? 'gym';
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -896,11 +940,13 @@ export function TrainScreen({
         }
         showToast(
           hasPr
-            ? `New PB! Logged ${session.title} · ${session.caloriesBurned} kcal burned`
+            ? `New personal best! Logged ${session.title} · ${session.caloriesBurned} kcal burned`
             : `Logged ${session.title} · ${session.durationMin} min · ${session.caloriesBurned} kcal burned`,
         );
+        return true;
       } catch {
         Alert.alert('Could not save workout', 'Please try again in a moment.');
+        return false;
       } finally {
         setSaving(false);
       }
@@ -908,10 +954,21 @@ export function TrainScreen({
     [onSaveWorkout, showToast],
   );
 
+  // A live run keeps its draft unless the save really worked, so a failure has to throw.
+  const saveLiveRun = useCallback(
+    async (session: WorkoutSession) => {
+      if (!(await persistWorkout(session))) throw new Error('Run was not saved');
+    },
+    [persistWorkout],
+  );
+  const [runView, setRunView] = useState<'routes' | 'manual'>('routes');
+
   /* ----------------------------- 1. GYM STATE ------------------------------ */
 
   const [gymTitle, setGymTitle] = useState('');
-  const [gymDurationMin, setGymDurationMin] = useState(55);
+  const [manualMin, setManualMin] = useState<number | null>(null);
+  const [gymStartedAt, setGymStartedAt] = useState<number | null>(null);
+  const [clock, setClock] = useState(Date.now());
   const [gymExercises, setGymExercises] = useState<GymExerciseDraft[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
 
@@ -920,54 +977,123 @@ export function TrainScreen({
     [gymExercises],
   );
 
+  // Bring back a workout that was still open when the app closed.
+  const draftReady = useRef(false);
+  useEffect(() => {
+    void loadTrainStore().then(({ draft, weeklyGoal: goal, restSec: rest }) => {
+      setWeeklyGoal(goal);
+      setRestSec(rest);
+      if (draft && draft.exercises.length > 0) {
+        setDiscipline('gym');
+        setGymTitle(draft.title);
+        setGymStartedAt(draft.startedAt);
+        setManualMin(draft.manualMin);
+        setGymExercises(
+          draft.exercises.flatMap(({ id, sets }) => {
+            const definition = EXERCISES.find((e) => e.id === id);
+            return definition
+              ? [{
+                  key: makeId('ex'),
+                  definition,
+                  sets: sets.map((set) => ({ ...createSetDraft(set.weight, set.reps, set.seconds), completed: set.done })),
+                }]
+              : [];
+          }),
+        );
+      }
+      draftReady.current = true;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!draftReady.current) return;
+    const draft: GymDraft | null =
+      gymExercises.length === 0
+        ? null
+        : {
+            title: gymTitle,
+            startedAt: gymStartedAt,
+            manualMin,
+            exercises: gymExercises.map(({ definition, sets }) => ({
+              id: definition.id,
+              sets: sets.map((set) => ({ weight: set.weightText, reps: set.repsText, seconds: set.durationText, done: set.completed })),
+            })),
+          };
+    const timer = setTimeout(() => void updateTrainStore(() => ({ draft })), 400);
+    return () => clearTimeout(timer);
+  }, [gymExercises, gymTitle, gymStartedAt, manualMin]);
+
+  const gymOpen = gymExercises.length > 0;
+  useEffect(() => {
+    if (!gymOpen) return;
+    setGymStartedAt((started) => started ?? Date.now());
+    setClock(Date.now());
+    const timer = setInterval(() => setClock(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, [gymOpen]);
+
+  const clearGym = useCallback(() => {
+    setGymExercises([]);
+    setGymTitle('');
+    setManualMin(null);
+    setGymStartedAt(null);
+    setRestEndsAt(null);
+  }, []);
+
   const handleAddExercise = useCallback(
     (def: ExerciseDefinition) => {
-      setGymExercises((prev) => {
-        if (prev.some((item) => item.definition.id === def.id)) return prev;
-        // Pre-fill last used weight from history when available
-        let lastWeight = '';
-        for (const s of allSessions) {
-          const found = s.exercises.find((e) => e.exerciseId === def.id);
-          if (found) {
-            const lastSet = [...found.sets].reverse().find((st) => st.weightKg && st.weightKg > 0);
-            if (lastSet?.weightKg) {
-              lastWeight = String(lastSet.weightKg);
-              break;
-            }
-          }
-        }
-        const defaultSets =
-          def.trackingType === 'weight_reps'
-            ? [createSetDraft(lastWeight, '10'), createSetDraft(lastWeight, '10'), createSetDraft(lastWeight, '8')]
-            : [createSetDraft('', '12', '45'), createSetDraft('', '12', '45'), createSetDraft('', '12', '45')];
-        return [...prev, { key: makeId('ex'), definition: def, sets: defaultSets }];
-      });
+      setGymExercises((prev) =>
+        prev.some((item) => item.definition.id === def.id)
+          ? prev
+          : [...prev, { key: makeId('ex'), definition: def, sets: startingSets(def, allSessions) }],
+      );
       setPickerOpen(false);
     },
     [allSessions],
   );
 
-  const applyGymTemplate = useCallback(
-    (label: string, exerciseIds: string[]) => {
+  const startGym = useCallback(
+    (title: string, exerciseIds: string[]) => {
       playTap();
-      const defs = exerciseIds
-        .map((id) => EXERCISES.find((e) => e.id === id))
-        .filter((e): e is ExerciseDefinition => Boolean(e));
-      setGymTitle(`${label} Day`);
-      setGymExercises(
-        defs.map((def) => ({
-          key: makeId('ex'),
-          definition: def,
-          sets: [
-            createSetDraft('', '10'),
-            createSetDraft('', '10'),
-            createSetDraft('', '8'),
-          ],
-        })),
-      );
+      const begin = () => {
+        clearGym();
+        setDiscipline('gym');
+        setView('log');
+        setGymTitle(title);
+        setGymExercises(
+          exerciseIds.flatMap((id) => {
+            const definition = EXERCISES.find((e) => e.id === id);
+            return definition ? [{ key: makeId('ex'), definition, sets: startingSets(definition, allSessions) }] : [];
+          }),
+        );
+      };
+      if (!gymExercises.some((ex) => ex.sets.some((set) => set.completed))) {
+        begin();
+        return;
+      }
+      Alert.alert('Replace your current workout?', 'The sets you’ve ticked will be lost.', [
+        { text: 'Keep going', style: 'cancel' },
+        { text: 'Replace', style: 'destructive', onPress: begin },
+      ]);
     },
-    [],
+    [allSessions, clearGym, gymExercises],
   );
+
+  /** Workouts to start in one tap: their own first, then the basics. */
+  const quickStarts = useMemo(() => {
+    const own: Array<{ label: string; title: string; exerciseIds: string[] }> = [];
+    for (const session of allSessions) {
+      const title = session.title.trim();
+      if (session.category !== 'gym' || session.exercises.length === 0) continue;
+      if (own.some((item) => item.title.toLowerCase() === title.toLowerCase())) continue;
+      own.push({ label: title, title, exerciseIds: session.exercises.map((e) => e.exerciseId) });
+      if (own.length === 3) break;
+    }
+    const basics = GYM_TEMPLATES.filter(
+      ({ label }) => !own.some((item) => item.title.toLowerCase() === `${label} day`.toLowerCase()),
+    ).map(({ label, exerciseIds }) => ({ label, title: `${label} Day`, exerciseIds }));
+    return [...own, ...basics];
+  }, [allSessions]);
 
   const updateGymSet = useCallback(
     (exKey: string, setKey: string, patch: Partial<GymSetDraft>) => {
@@ -1037,6 +1163,7 @@ export function TrainScreen({
       (acc, ex) => acc + ex.sets.filter((s) => s.completed && s.isPr).length,
       0,
     );
+    const gymDurationMin = gymMinutes({ startedAt: gymStartedAt, now: clock, completedSets, manual: manualMin });
     const intensity: WorkoutIntensity =
       totalVolumeKg >= 6000 || prCount > 0 ? 'high' : 'moderate';
     const caloriesBurned =
@@ -1047,8 +1174,15 @@ export function TrainScreen({
       totalVolumeKg,
       exercises: logs,
     });
-    return { logs, totalVolumeKg, totalSets, completedSets, prCount, caloriesBurned, xpEarned };
-  }, [gymExercises, gymDurationMin, historicalBest1RmByExercise, safeWeightKg]);
+    return { logs, totalVolumeKg, totalSets, completedSets, prCount, caloriesBurned, xpEarned, durationMin: gymDurationMin };
+  }, [clock, gymExercises, gymStartedAt, historicalBest1RmByExercise, manualMin, safeWeightKg]);
+  const gymDurationMin = gymComputed.durationMin;
+
+  const toggleSet = (exKey: string, set: GymSetDraft) => {
+    playTap();
+    updateGymSet(exKey, set.key, { completed: !set.completed });
+    if (!set.completed && restSec > 0) setRestEndsAt(Date.now() + restSec * 1000);
+  };
 
   const handleLogGym = async () => {
     if (gymExercises.length === 0) {
@@ -1084,9 +1218,7 @@ export function TrainScreen({
       xpEarned: gymComputed.xpEarned,
       exercises: gymComputed.logs,
     };
-    await persistWorkout(session);
-    setGymExercises([]);
-    setGymTitle('');
+    if (await persistWorkout(session)) clearGym();
   };
 
   /* ----------------------------- 2. RUN STATE ------------------------------ */
@@ -1439,6 +1571,43 @@ export function TrainScreen({
     await persistWorkout(session);
   };
 
+  /* ----------------------------- 7. OTHER SPORTS --------------------------- */
+
+  const [activity, setActivity] = useState(ACTIVITIES[0]);
+  const [activityMin, setActivityMin] = useState(30);
+  const [effort, setEffort] = useState<WorkoutIntensity>('moderate');
+  const activityKcal = estimateWorkoutCalories('other', activityMin, safeWeightKg, effort, activity.met);
+
+  const handleLogActivity = async () => {
+    await persistWorkout({
+      id: makeId('wo_other'),
+      loggedAt: new Date().toISOString(),
+      dateKey,
+      category: 'other',
+      activity: activity.name,
+      title: activity.name,
+      durationMin: activityMin,
+      caloriesBurned: activityKcal,
+      xpEarned: computeWorkoutXp({ category: 'other', durationMin: activityMin }),
+      exercises: [],
+    });
+  };
+
+  const changeWeeklyGoal = () => {
+    playTap();
+    const next = weeklyGoal >= 7 ? 1 : weeklyGoal + 1;
+    setWeeklyGoal(next);
+    void updateTrainStore(() => ({ weeklyGoal: next }));
+  };
+
+  const changeRest = () => {
+    playTap();
+    const next = REST_CHOICES[(REST_CHOICES.indexOf(restSec) + 1) % REST_CHOICES.length];
+    setRestSec(next);
+    if (next === 0) setRestEndsAt(null);
+    void updateTrainStore(() => ({ restSec: next }));
+  };
+
   /* --------------------------- Delete Confirmation ------------------------- */
 
   const confirmDelete = (session: WorkoutSession) => {
@@ -1449,6 +1618,7 @@ export function TrainScreen({
         style: 'destructive',
         onPress: () => {
           playTap();
+          setOpenSession(null);
           void onDeleteWorkout(session.id);
         },
       },
@@ -1458,12 +1628,12 @@ export function TrainScreen({
   /* --------------------------------- Render -------------------------------- */
 
   const awardTone = getAwardTone(ipptResult.award);
-  const weeklyGoal = 4;
   const weeklyFilled = Math.min(weeklyGoal, weeklyWorkoutsCount);
 
   return (
     <View style={styles.screen}>
       <ScrollView
+        automaticallyAdjustKeyboardInsets
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -1497,31 +1667,59 @@ export function TrainScreen({
           </View>
         </View>
 
-        <View style={styles.weeklyCard}>
-          <View style={styles.weeklyBody}>
-            <Text style={styles.weeklyTitle}>
-              {weeklyWorkoutsCount} of {weeklyGoal} workouts this week
-            </Text>
-            <View style={styles.weeklySegmentsRow}>
-              {Array.from({ length: weeklyGoal }).map((_, idx) => {
-                const filled = idx < weeklyFilled;
-                return (
-                  <View
-                    key={idx}
-                    style={[
-                      styles.weeklySegment,
-                      filled && {
-                        backgroundColor:
-                          weeklyWorkoutsCount >= weeklyGoal ? colors.protein : colors.primary,
-                      },
-                    ]}
-                  />
-                );
-              })}
-            </View>
-
-          </View>
+        <View style={styles.viewSwitch} accessibilityRole="tablist">
+          {(['log', 'progress'] as const).map((key) => (
+            <Pressable
+              key={key}
+              onPress={() => {
+                playTap();
+                setView(key);
+              }}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: view === key }}
+              style={[styles.viewTab, view === key && styles.viewTabActive]}
+            >
+              <Text style={[styles.viewTabText, view === key && styles.viewTabTextActive]}>
+                {key === 'log' ? 'Log' : 'Progress'}
+              </Text>
+            </Pressable>
+          ))}
         </View>
+
+        {view === 'log' && gymOpen && discipline === 'gym' ? null : (
+        <>
+        <Pressable
+          onPress={changeWeeklyGoal}
+          style={({ pressed }) => [styles.weeklyCard, pressed && { opacity: 0.8 }]}
+          accessibilityRole="button"
+          accessibilityLabel={`${weeklyWorkoutsCount} of ${weeklyGoal} workouts this week. Tap to change your goal.`}
+        >
+          <View style={styles.weeklyBody}>
+            <View style={styles.weeklyTop}>
+              <Text style={styles.weeklyTitle}>
+                {weeklyWorkoutsCount} of {weeklyGoal} workouts this week
+              </Text>
+              <Text style={styles.weeklyEdit}>Change goal</Text>
+            </View>
+            <View style={styles.weeklySegmentsRow}>
+              {Array.from({ length: weeklyGoal }).map((_, idx) => (
+                <View
+                  key={idx}
+                  style={[
+                    styles.weeklySegment,
+                    idx < weeklyFilled && {
+                      backgroundColor: weeklyWorkoutsCount >= weeklyGoal ? colors.protein : colors.primary,
+                    },
+                  ]}
+                />
+              ))}
+            </View>
+          </View>
+        </Pressable>
+
+        <HealthCard compact />
+        </>
+        )}
 
         {/* Toast feedback banner */}
         {toast ? (
@@ -1533,7 +1731,11 @@ export function TrainScreen({
           </View>
         ) : null}
 
-        {/* 2. Clean 6-Discipline Segmented Strip */}
+        {view === 'progress' ? (
+          <ProgressView sessions={allSessions} todayKey={todayDateKey} weeklyGoal={weeklyGoal} />
+        ) : (
+        <>
+        {/* 2. Discipline strip */}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -1565,7 +1767,8 @@ export function TrainScreen({
         {/* ---------------------------- GYM MODE ---------------------------- */}
         {discipline === 'gym' && (
           <View style={styles.sectionStack}>
-            {/* Obsidian live metrics bar */}
+            {/* Live totals, once a workout is open */}
+            {gymOpen ? (
             <View style={styles.obsidianHero}>
               <View style={styles.heroStatsRow}>
                 <View style={styles.heroStatCell}>
@@ -1601,7 +1804,8 @@ export function TrainScreen({
                 />
                 <View style={styles.heroDurationControl}>
                   <Pressable
-                    onPress={() => setGymDurationMin((d) => Math.max(10, d - 5))}
+                    onPress={() => setManualMin(Math.max(5, gymDurationMin - 5))}
+                    accessibilityLabel="5 minutes less"
                     style={styles.heroStepBtn}
                     hitSlop={6}
                   >
@@ -1609,7 +1813,8 @@ export function TrainScreen({
                   </Pressable>
                   <Text style={styles.heroDurationText}>{gymDurationMin}m</Text>
                   <Pressable
-                    onPress={() => setGymDurationMin((d) => Math.min(240, d + 5))}
+                    onPress={() => setManualMin(Math.min(240, gymDurationMin + 5))}
+                    accessibilityLabel="5 minutes more"
                     style={styles.heroStepBtn}
                     hitSlop={6}
                   >
@@ -1618,8 +1823,8 @@ export function TrainScreen({
                 </View>
               </View>
             </View>
+            ) : null}
 
-            {/* Quick actions row */}
             <View style={styles.gymQuickRow}>
               <Pressable
                 onPress={() => {
@@ -1629,17 +1834,29 @@ export function TrainScreen({
                 style={({ pressed }) => [styles.addExBtn, pressed && { opacity: 0.85 }]}
               >
                 <PlusIcon size={15} color={colors.inkInverse} strokeWidth={2.4} />
-                <Text style={styles.addExBtnText}>Add Exercise</Text>
+                <Text style={styles.addExBtnText}>Add exercise</Text>
               </Pressable>
-              {GYM_TEMPLATES.map((tpl) => (
+              {gymExercises.length === 0
+                ? quickStarts.map((item) => (
+                    <Pressable
+                      key={item.label}
+                      onPress={() => startGym(item.title, item.exerciseIds)}
+                      accessibilityLabel={`Start ${item.title}`}
+                      style={({ pressed }) => [styles.tplChip, pressed && styles.pressedSubtle]}
+                    >
+                      <Text style={styles.tplChipText} numberOfLines={1}>{item.label}</Text>
+                    </Pressable>
+                  ))
+                : null}
+              {gymExercises.length > 0 ? (
                 <Pressable
-                  key={tpl.label}
-                  onPress={() => applyGymTemplate(tpl.label, tpl.exerciseIds)}
+                  onPress={changeRest}
+                  accessibilityLabel={`Rest timer ${restSec === 0 ? 'off' : `${restSec} seconds`}. Tap to change.`}
                   style={({ pressed }) => [styles.tplChip, pressed && styles.pressedSubtle]}
                 >
-                  <Text style={styles.tplChipText}>{tpl.label}</Text>
+                  <Text style={styles.tplChipText}>Rest: {restSec === 0 ? 'off' : `${restSec}s`}</Text>
                 </Pressable>
-              ))}
+              ) : null}
             </View>
 
             {gymExercises.length === 0 ? (
@@ -1649,15 +1866,16 @@ export function TrainScreen({
                 </View>
                 <Text style={styles.emptyTitle}>Build your session</Text>
                 <Text style={styles.emptyDesc}>
-                  Search {EXERCISES.length}+ exercises or tap Push, Pull or Legs to pre-load a session.
+                  Pick a workout above or add exercises one by one. We’ll fill in what you lifted last time.
                 </Text>
               </View>
             ) : (
               gymExercises.map((ex) => {
                 const histBest = historicalBest1RmByExercise.get(ex.definition.id) ?? 0;
+                const last = lastPerformance(allSessions, ex.definition.id);
+                const nextStep = last ? suggestNext(ex.definition, last.sets) : null;
                 const isWeighted = ex.definition.trackingType === 'weight_reps';
                 const isTimed = ex.definition.trackingType === 'time_only';
-                const guide = getExerciseGuide(ex.definition.id, ex.definition.muscleGroup);
                 let sessionBest1Rm = 0;
                 let hasPr = false;
                 for (const s of ex.sets) {
@@ -1665,7 +1883,7 @@ export function TrainScreen({
                   const r = Number.parseInt(s.repsText, 10) || 0;
                   const e1 = isWeighted && w > 0 && r > 0 ? calculateEpley1RM(w, r) : 0;
                   if (s.completed && e1 > sessionBest1Rm) sessionBest1Rm = e1;
-                  if (s.completed && (s.manualPr || (histBest > 0 && e1 > histBest))) hasPr = true;
+                  if (s.completed && histBest > 0 && e1 > histBest) hasPr = true;
                 }
 
                 return (
@@ -1683,7 +1901,7 @@ export function TrainScreen({
                         accessibilityLabel={`Open animated form guide for ${ex.definition.name}`}
                         style={({ pressed }) => [styles.exMotionThumb, pressed && { opacity: 0.72 }]}
                       >
-                        <ExerciseMotionSvg pattern={guide.pattern} size={48} animated={false} />
+                        <ExerciseMotion exerciseId={ex.definition.id} body={body} size={56} />
                       </Pressable>
 
                       <View style={styles.exHeaderCopy}>
@@ -1694,14 +1912,14 @@ export function TrainScreen({
                           {hasPr ? (
                             <View style={styles.prBadge}>
                               <SparklesIcon size={10} color={colors.primaryDark} strokeWidth={2.2} />
-                              <Text style={styles.prBadgeText}>PB</Text>
+                              <Text style={styles.prBadgeText}>New best</Text>
                             </View>
                           ) : null}
                         </View>
                         <Text style={styles.exMeta}>
-                          {ex.definition.muscleGroup} · {ex.definition.equipment}
+                          {ex.definition.muscleGroup} · {ex.definition.equipment.charAt(0).toUpperCase() + ex.definition.equipment.slice(1)}
                           {sessionBest1Rm > 0
-                            ? ` · Best Est. Lift ${sessionBest1Rm.toFixed(1)} kg`
+                            ? ` · Est. max ${sessionBest1Rm.toFixed(1)} kg`
                             : ''}
                         </Text>
                         <Pressable
@@ -1731,33 +1949,19 @@ export function TrainScreen({
                       </Pressable>
                     </View>
 
+                    {nextStep ? <Text style={styles.nextStep}>{nextStep}</Text> : null}
+
                     {/* Set table header */}
                     <View style={styles.setHeaderRow}>
                       <Text style={[styles.setColHead, styles.colSet]}>SET</Text>
-                      {isWeighted ? (
-                        <Text style={[styles.setColHead, styles.colInput]}>KG</Text>
-                      ) : null}
-                      <Text style={[styles.setColHead, styles.colInput]}>
-                        {isTimed ? 'SEC' : 'REPS'}
-                      </Text>
-                      {isWeighted ? (
-                        <Text
-                          style={[styles.setColHead, styles.col1Rm]}
-                          accessibilityLabel="Best Est. Lift"
-                        >
-                          EST
-                        </Text>
-                      ) : null}
-                      <Text style={[styles.setColHead, styles.colPr]}>PB</Text>
-                      <Text style={[styles.setColHead, styles.colDone]}>OK</Text>
+                      <Text style={[styles.setColHead, styles.colLast]}>LAST TIME</Text>
+                      {isWeighted ? <Text style={[styles.setColHead, styles.colInput]}>KG</Text> : null}
+                      <Text style={[styles.setColHead, styles.colInput]}>{isTimed ? 'SEC' : 'REPS'}</Text>
+                      <Text style={[styles.setColHead, styles.colDone]}>DONE</Text>
                     </View>
 
                     {ex.sets.map((s, idx) => {
-                      const w = Number.parseFloat(s.weightText) || 0;
-                      const r = Number.parseInt(s.repsText, 10) || 0;
-                      const e1rm = isWeighted && w > 0 && r > 0 ? calculateEpley1RM(w, r) : 0;
-                      const autoPr = histBest > 0 && e1rm > histBest;
-                      const prActive = s.manualPr || autoPr;
+                      const before = last?.sets[idx];
 
                       return (
                         <View
@@ -1774,15 +1978,21 @@ export function TrainScreen({
                             <Text style={styles.setNumText}>{idx + 1}</Text>
                           </Pressable>
 
+                          <Text style={[styles.lastText, styles.colLast]} numberOfLines={1}>
+                            {before ? describeSet(before) : '–'}
+                          </Text>
+
                           {isWeighted ? (
                             <View style={styles.colInput}>
                               <TextInput
                                 value={s.weightText}
                                 onChangeText={(val) => updateGymSet(ex.key, s.key, { weightText: val })}
                                 keyboardType="decimal-pad"
+                                returnKeyType="done"
                                 placeholder="0"
                                 placeholderTextColor={colors.inkMuted}
                                 style={styles.setInput}
+                                selectTextOnFocus
                               />
                             </View>
                           ) : null}
@@ -1798,47 +2008,21 @@ export function TrainScreen({
                                 )
                               }
                               keyboardType="number-pad"
+                              returnKeyType="done"
                               placeholder={isTimed ? '45' : '10'}
                               placeholderTextColor={colors.inkMuted}
                               style={styles.setInput}
+                              selectTextOnFocus
                             />
-                          </View>
-
-                          {isWeighted ? (
-                            <Text style={[styles.set1RmText, styles.col1Rm]}>
-                              {e1rm > 0 ? e1rm.toFixed(0) : '—'}
-                            </Text>
-                          ) : null}
-
-                          <View style={styles.colPr}>
-                            <Pressable
-                              onPress={() => {
-                                if (!s.manualPr) {
-                                  playStreakEvolve();
-                                } else {
-                                  playTap();
-                                }
-                                updateGymSet(ex.key, s.key, { manualPr: !s.manualPr });
-                              }}
-                              style={[styles.prToggle, prActive && styles.prToggleActive]}
-                            >
-                              <Text
-                                style={[
-                                  styles.prToggleText,
-                                  prActive && styles.prToggleTextActive,
-                                ]}
-                              >
-                                PB
-                              </Text>
-                            </Pressable>
                           </View>
 
                           <View style={styles.colDone}>
                             <Pressable
-                              onPress={() => {
-                                playTap();
-                                updateGymSet(ex.key, s.key, { completed: !s.completed });
-                              }}
+                              onPress={() => toggleSet(ex.key, s)}
+                              hitSlop={8}
+                              accessibilityRole="checkbox"
+                              accessibilityLabel={`${ex.definition.name}, set ${idx + 1} done`}
+                              accessibilityState={{ checked: s.completed }}
                               style={[
                                 styles.doneCheck,
                                 s.completed && styles.doneCheckActive,
@@ -1877,12 +2061,12 @@ export function TrainScreen({
               })
             )}
 
+            {gymOpen ? (
             <Pressable
-              disabled={saving || gymExercises.length === 0}
+              disabled={saving}
               onPress={() => void handleLogGym()}
               style={({ pressed }) => [
                 styles.primaryCta,
-                gymExercises.length === 0 && styles.primaryCtaDisabled,
                 pressed && styles.primaryCtaPressed,
               ]}
             >
@@ -1895,11 +2079,119 @@ export function TrainScreen({
                 </View>
               ) : null}
             </Pressable>
+            ) : null}
+          </View>
+        )}
+
+        {discipline === 'gym' && gymExercises.length > 0 ? (
+          <Pressable
+            onPress={() =>
+              Alert.alert('Discard this workout?', 'Nothing will be saved.', [
+                { text: 'Keep going', style: 'cancel' },
+                { text: 'Discard', style: 'destructive', onPress: clearGym },
+              ])
+            }
+            style={styles.discard}
+            accessibilityRole="button"
+          >
+            <Text style={styles.discardText}>Discard workout</Text>
+          </Pressable>
+        ) : null}
+
+        {/* -------------------------- OTHER SPORTS -------------------------- */}
+        {discipline === 'other' && (
+          <View style={styles.sectionStack}>
+            <View style={styles.card}>
+              <Text style={styles.otherTitle}>What did you do?</Text>
+              <View style={styles.pillWrapRow}>
+                {ACTIVITIES.map((item) => {
+                  const active = item.name === activity.name;
+                  return (
+                    <Pressable
+                      key={item.name}
+                      onPress={() => {
+                        playTap();
+                        setActivity(item);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      style={[styles.subPill, active && styles.subPillActive]}
+                    >
+                      <Text style={[styles.subPillText, active && styles.subPillTextActive]}>{item.name}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+            <StepperRow
+              label="Minutes"
+              valueText={String(activityMin)}
+              smallStep={5}
+              largeStep={15}
+              onStep={(delta) => setActivityMin((m) => Math.min(600, Math.max(5, m + delta)))}
+            />
+            <View style={styles.vocationBar}>
+              {EFFORTS.map((item) => {
+                const active = effort === item.key;
+                return (
+                  <Pressable
+                    key={item.key}
+                    onPress={() => {
+                      playTap();
+                      setEffort(item.key);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    style={[styles.vocationSeg, active && styles.vocationSegActive]}
+                  >
+                    <Text style={[styles.vocationText, active && styles.vocationTextActive]}>{item.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Pressable
+              disabled={saving}
+              onPress={() => void handleLogActivity()}
+              style={({ pressed }) => [styles.primaryCta, pressed && styles.primaryCtaPressed]}
+            >
+              <Text style={styles.primaryCtaText}>{saving ? 'Saving...' : `Log ${activity.name}`}</Text>
+              <View style={styles.ctaMetaPill}>
+                <Text style={styles.ctaMetaText}>{activityKcal} kcal</Text>
+              </View>
+            </Pressable>
           </View>
         )}
 
         {/* ---------------------------- RUN MODE ---------------------------- */}
         {discipline === 'running' && (
+          <View style={styles.viewSwitch} accessibilityRole="tablist">
+            {(['routes', 'manual'] as const).map((key) => (
+              <Pressable
+                key={key}
+                onPress={() => {
+                  playTap();
+                  setRunView(key);
+                }}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: runView === key }}
+                style={[styles.viewTab, runView === key && styles.viewTabActive]}
+              >
+                <Text style={[styles.viewTabText, runView === key && styles.viewTabTextActive]}>
+                  {key === 'routes' ? 'Routes' : 'Add a past run'}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+        {discipline === 'running' && runView === 'routes' && (
+          <RunningHub
+            recentWorkouts={allSessions}
+            userWeightKg={safeWeightKg}
+            dateKey={todayDateKey}
+            onSaveWorkout={saveLiveRun}
+          />
+        )}
+        {discipline === 'running' && runView === 'manual' && (
           <View style={styles.sectionStack}>
             <View style={styles.pillWrapRow}>
               {RUN_PRESETS.map((p) => {
@@ -1959,6 +2251,7 @@ export function TrainScreen({
                       if (runPreset !== 'custom') setRunPreset('custom');
                     }}
                     keyboardType="decimal-pad"
+                    returnKeyType="done"
                     placeholder="5.0"
                     placeholderTextColor={colors.inkMuted}
                     style={styles.cleanInput}
@@ -1970,6 +2263,7 @@ export function TrainScreen({
                     value={runAvgHrText}
                     onChangeText={setRunAvgHrText}
                     keyboardType="number-pad"
+                    returnKeyType="done"
                     placeholder="162 bpm"
                     placeholderTextColor={colors.inkMuted}
                     style={styles.cleanInput}
@@ -1986,6 +2280,7 @@ export function TrainScreen({
                     value={runHoursText}
                     onChangeText={setRunHoursText}
                     keyboardType="number-pad"
+                    returnKeyType="done"
                     placeholder="0"
                     placeholderTextColor={colors.inkMuted}
                     style={styles.timeInput}
@@ -1998,6 +2293,7 @@ export function TrainScreen({
                     value={runMinsText}
                     onChangeText={setRunMinsText}
                     keyboardType="number-pad"
+                    returnKeyType="done"
                     placeholder="27"
                     placeholderTextColor={colors.inkMuted}
                     style={styles.timeInput}
@@ -2010,6 +2306,7 @@ export function TrainScreen({
                     value={runSecsText}
                     onChangeText={setRunSecsText}
                     keyboardType="number-pad"
+                    returnKeyType="done"
                     placeholder="30"
                     placeholderTextColor={colors.inkMuted}
                     style={styles.timeInput}
@@ -2466,6 +2763,7 @@ export function TrainScreen({
                       value={revelOutputText}
                       onChangeText={setRevelOutputText}
                       keyboardType="number-pad"
+                      returnKeyType="done"
                       placeholder="185"
                       placeholderTextColor={colors.inkMuted}
                       style={styles.cleanInput}
@@ -2477,6 +2775,7 @@ export function TrainScreen({
                       value={revelCadenceText}
                       onChangeText={setRevelCadenceText}
                       keyboardType="number-pad"
+                      returnKeyType="done"
                       placeholder="84"
                       placeholderTextColor={colors.inkMuted}
                       style={styles.cleanInput}
@@ -2490,6 +2789,7 @@ export function TrainScreen({
                     value={revelRoundsText}
                     onChangeText={setRevelRoundsText}
                     keyboardType="number-pad"
+                    returnKeyType="done"
                     placeholder="6"
                     placeholderTextColor={colors.inkMuted}
                     style={styles.cleanInput}
@@ -2791,9 +3091,15 @@ export function TrainScreen({
                   ex.sets.some((st) => st.completed && st.isPr),
                 );
                 return (
-                  <View
+                  <Pressable
                     key={session.id}
-                    style={[styles.recentRow, idx > 0 && styles.recentRowBorder]}
+                    onPress={() => {
+                      playTap();
+                      setOpenSession(session);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${session.title}, ${session.durationMin} minutes. Open details.`}
+                    style={({ pressed }) => [styles.recentRow, idx > 0 && styles.recentRowBorder, pressed && styles.pressedSubtle]}
                   >
                     <View style={styles.recentRowLeft}>
                       <View style={styles.recentTopLine}>
@@ -2820,33 +3126,38 @@ export function TrainScreen({
                         {session.title}
                       </Text>
                       <Text style={styles.recentMeta} numberOfLines={1}>
-                        {session.caloriesBurned} kcal burned
+                        {session.caloriesBurned} kcal
                         {detail ? ` · ${detail}` : ''}
+                        {session.health ? ` · ${session.health.source}` : ''}
                       </Text>
                     </View>
 
-                    <View style={styles.recentRowRight}>
-                      <View style={styles.activeSessionPill}>
-                        <Text style={styles.activeSessionPillText}>
-                          Active · {session.durationMin} min
-                        </Text>
-                      </View>
-                      <Pressable
-                        onPress={() => confirmDelete(session)}
-                        hitSlop={10}
-                        accessibilityLabel={`Delete ${session.title}`}
-                        style={styles.deleteBtn}
-                      >
-                        <TrashIcon size={15} color={colors.inkMuted} strokeWidth={1.8} />
-                      </Pressable>
-                    </View>
-                  </View>
+                    <Text style={styles.recentMinutes}>{session.durationMin} min</Text>
+                  </Pressable>
                 );
               })}
             </View>
           )}
         </View>
+        </>
+        )}
       </ScrollView>
+
+      {restEndsAt !== null ? (
+        <View style={styles.restWrap}>
+          <RestTimer endsAt={restEndsAt} onChange={setRestEndsAt} />
+        </View>
+      ) : null}
+
+      <SessionSheet
+        session={openSession}
+        onClose={() => setOpenSession(null)}
+        onRepeat={(session) => {
+          setOpenSession(null);
+          startGym(session.title, session.exercises.map((e) => e.exerciseId));
+        }}
+        onDelete={confirmDelete}
+      />
 
       <ExercisePickerModal
         visible={pickerOpen}
@@ -2964,6 +3275,22 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     backgroundColor: colors.surfaceSubtle,
   },
+
+  weeklyTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm },
+  weeklyEdit: { fontSize: 13, fontWeight: '600', color: colors.primaryDark },
+  viewSwitch: { flexDirection: 'row', padding: 4, borderRadius: radii.md, backgroundColor: colors.surfaceSubtle },
+  viewTab: { flex: 1, minHeight: 40, borderRadius: radii.sm, alignItems: 'center', justifyContent: 'center' },
+  viewTabActive: { backgroundColor: colors.surface, ...shadows.soft },
+  viewTabText: { fontSize: 15, fontWeight: '600', color: colors.inkSecondary },
+  viewTabTextActive: { color: colors.ink },
+  restWrap: { position: 'absolute', left: spacing.lg, right: spacing.lg, bottom: 112 },
+  nextStep: { fontSize: 14, lineHeight: 20, color: colors.inkSecondary, ...tabularNums },
+  colLast: { flex: 1, textAlign: 'center' },
+  lastText: { fontSize: 14, color: colors.inkSecondary, ...tabularNums },
+  discard: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  discardText: { fontSize: 15, fontWeight: '600', color: colors.danger },
+  otherTitle: { fontSize: 16, fontWeight: '700', color: colors.ink },
+  recentMinutes: { fontSize: 14, fontWeight: '600', color: colors.inkSecondary, ...tabularNums },
 
   /* Toast */
   toastBanner: {
@@ -3172,10 +3499,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     ...shadows.button,
   },
-  primaryCtaDisabled: {
-    opacity: 0.42,
-    shadowOpacity: 0,
-  },
   primaryCtaPressed: {
     backgroundColor: colors.primaryDark,
     transform: [{ scale: 0.99 }],
@@ -3254,11 +3577,14 @@ const styles = StyleSheet.create({
   /* Gym */
   gymQuickRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 7,
   },
   addExBtn: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: 190,
+    minHeight: 46,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -3274,15 +3600,17 @@ const styles = StyleSheet.create({
     color: colors.inkInverse,
   },
   tplChip: {
-    paddingHorizontal: 13,
-    paddingVertical: 10,
+    maxWidth: '100%',
+    minHeight: 46,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
     borderRadius: radii.pill,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
   },
   tplChipText: {
-    fontSize: 12.5,
+    fontSize: 14,
     fontWeight: '600',
     color: colors.ink,
   },
@@ -3378,7 +3706,6 @@ const styles = StyleSheet.create({
   exMeta: {
     fontSize: 12,
     color: colors.inkMuted,
-    textTransform: 'capitalize',
     ...tabularNums,
   },
   prBadge: {
@@ -3423,16 +3750,8 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingHorizontal: 4,
   },
-  col1Rm: {
-    width: 46,
-    textAlign: 'center',
-  },
-  colPr: {
-    width: 38,
-    alignItems: 'center',
-  },
   colDone: {
-    width: 34,
+    width: 44,
     alignItems: 'center',
   },
   setRow: {
@@ -3462,32 +3781,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.ink,
     ...tabularNums,
-  },
-  set1RmText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: colors.inkSecondary,
-    ...tabularNums,
-  },
-  prToggle: {
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    borderRadius: radii.xs,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  prToggleActive: {
-    backgroundColor: colors.primarySoft,
-    borderColor: colors.primaryBorder,
-  },
-  prToggleText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: colors.inkMuted,
-  },
-  prToggleTextActive: {
-    color: colors.primaryDark,
   },
   doneCheck: {
     width: 26,
@@ -4231,11 +4524,6 @@ const styles = StyleSheet.create({
     color: colors.inkSecondary,
     ...tabularNums,
   },
-  recentRowRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
   recentPbBadge: {
     paddingHorizontal: 6,
     paddingVertical: 2,
@@ -4248,23 +4536,6 @@ const styles = StyleSheet.create({
     fontSize: 9.5,
     fontWeight: '800',
     color: colors.primaryDark,
-  },
-  activeSessionPill: {
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: radii.pill,
-    backgroundColor: colors.proteinSoft,
-    borderWidth: 1,
-    borderColor: colors.proteinBorder,
-  },
-  activeSessionPillText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: colors.protein,
-    ...tabularNums,
-  },
-  deleteBtn: {
-    padding: 4,
   },
 
   /* Picker Modal */

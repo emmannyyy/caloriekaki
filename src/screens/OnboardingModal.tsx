@@ -29,6 +29,7 @@ import {
   UtensilsIcon,
   XIcon,
 } from '../components/AppIcons';
+import { UpgradeSheet } from '../components/UpgradeSheet';
 import { KakiMascot } from '../components/KakiMascot';
 import { useApp } from '../context/AppContext';
 import {
@@ -540,6 +541,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
     saveProviderSettings,
     ensureAndSyncCloudSession,
     completeOnboarding,
+    pro,
   } = useApp();
 
   const [step, setStep] = useState<OnboardingStep>(0);
@@ -996,6 +998,16 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
         userTier: 'paid_pro',
         subscriptionPlan: 'trial',
       });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const handleBoughtPro = async () => {
+    setSaving(true);
+    try {
+      await persistAndComplete({ mode: 'local_heuristic', userTier: 'paid_pro', subscriptionPlan: 'pro_monthly' });
     } finally {
       setSaving(false);
     }
@@ -2138,7 +2150,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                   <Text style={styles.overline}>STEP 6 · GET STARTED</Text>
                   <Text style={styles.title}>Try Kaki AI free for 3 days</Text>
                   <Text style={styles.subtitle}>
-                    No payment now. Free for 3 days. Snap any hawker plate or local meal for instant calories &amp; macros, plus daily coaching made for Singapore.
+                    No payment now. Get 3 photo scans a day for 3 days, for instant calories &amp; macros on any hawker plate or local meal, plus daily coaching made for Singapore.
                   </Text>
                 </View>
 
@@ -2175,6 +2187,21 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                     Kaki are processed by our AI providers.
                   </Text>
                 </View>
+
+                {pro.offers.length > 0 ? (
+                  <Pressable
+                    onPress={() => {
+                      playTap();
+                      setUpgradeOpen(true);
+                    }}
+                    disabled={saving}
+                    style={({ pressed }) => [styles.offlineLinkBtn, pressed && { opacity: 0.65 }]}
+                    accessibilityRole="button"
+                  >
+                    <Text style={[styles.offlineLinkText, { color: colors.primaryDark }]}>Already sure? See Pro plans</Text>
+                  </Pressable>
+                ) : null}
+                <UpgradeSheet visible={upgradeOpen} onClose={() => setUpgradeOpen(false)} onBought={() => void handleBoughtPro()} />
 
                 <Pressable
                   onPress={() => void handleContinueOffline()}

@@ -1,0 +1,79 @@
+/** Small Train settings and the unfinished workout, kept in one file on the phone. */
+import type { HealthDay } from './health';
+
+export interface GymDraftSet {
+  weight: string;
+  reps: string;
+  seconds: string;
+  done: boolean;
+}
+
+export interface GymDraft {
+  title: string;
+  startedAt: number | null;
+  manualMin: number | null;
+  exercises: Array<{ id: string; sets: GymDraftSet[] }>;
+}
+
+export interface TrainStore {
+  weeklyGoal: number;
+  /** Rest between sets in seconds; 0 turns the timer off. */
+  restSec: number;
+  draft: GymDraft | null;
+  health: {
+    connected: boolean;
+    lastSync: number | null;
+    /** Imported workouts deleted here, so they stay deleted. */
+    ignored: string[];
+    day: HealthDay | null;
+  };
+}
+
+export const DEFAULT_TRAIN_STORE: TrainStore = {
+  weeklyGoal: 4,
+  restSec: 90,
+  draft: null,
+  health: { connected: false, lastSync: null, ignored: [], day: null },
+};
+
+const FILE = 'train.json';
+let cache: TrainStore | null = null;
+let writing: Promise<void> = Promise.resolve();
+
+export async function loadTrainStore(): Promise<TrainStore> {
+  if (cache) return cache;
+  let saved: Partial<TrainStore> = {};
+  try {
+    const fs = await import('expo-file-system/legacy');
+    saved = JSON.parse(await fs.readAsStringAsync(`${fs.documentDirectory}${FILE}`)) as Partial<TrainStore>;
+  } catch {
+    // First run, or nothing readable.
+  }
+  cache ??= {
+    ...DEFAULT_TRAIN_STORE,
+    ...saved,
+    health: { ...DEFAULT_TRAIN_STORE.health, ...saved.health },
+  };
+  return cache;
+}
+
+export async function updateTrainStore(change: (store: TrainStore) => Partial<TrainStore>): Promise<TrainStore> {
+  const current = await loadTrainStore();
+  const next = { ...(cache ?? current), ...change(cache ?? current) };
+  cache = next;
+  // One write at a time, so an older snapshot can never land last.
+  writing = writing.then(async () => {
+    try {
+      const fs = await import('expo-file-system/legacy');
+      await fs.writeAsStringAsync(`${fs.documentDirectory}${FILE}`, JSON.stringify(cache ?? DEFAULT_TRAIN_STORE));
+    } catch {
+      // Kept in memory for this session.
+    }
+  });
+  await writing;
+  return next;
+}
+
+export async function clearTrainStore(): Promise<void> {
+  await updateTrainStore(() => DEFAULT_TRAIN_STORE);
+}

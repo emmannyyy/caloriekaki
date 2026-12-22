@@ -16,6 +16,9 @@ import {
 } from 'react-native';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { AiPlanCard } from '../components/AiPlanCard';
+import { HealthCard } from '../components/train/HealthCard';
+import { UpgradeSheet } from '../components/UpgradeSheet';
+import { manageSubscription } from '../services/purchases';
 import {
   BellIcon,
   CheckIcon,
@@ -25,7 +28,6 @@ import {
   DownloadIcon,
   ExternalLinkIcon,
   EyeIcon,
-  HeartIcon,
   KeyIcon,
   MinusIcon,
   PlusIcon,
@@ -43,7 +45,6 @@ import {
   getAiTraces,
   type AiTraceEntry,
 } from '../services/aiTrace';
-import { buildAppleHealthPayload } from '../services/exportData';
 import {
   getSoundEnabled,
   playGoalComplete,
@@ -174,13 +175,14 @@ const TRAINING_STYLE_LABELS: Record<TrainingStyle, string> = {
   bft: 'BFT',
   revel: 'Revel',
   ippt: 'IPPT',
+  other: 'Other sports',
 };
 
 const PLAN_BADGE_LABELS: Record<SubscriptionPlan, string> = {
   none: 'Free',
   trial: '3-Day Trial',
-  pro_monthly: 'Pro Monthly',
-  pro_annual: 'Pro Annual',
+  pro_monthly: 'Pro',
+  pro_annual: 'Pro',
   byok_dev: 'Developer Key',
 };
 
@@ -384,10 +386,10 @@ export function SettingsScreen({
   const {
     providerState,
     goals,
-    todaySummary,
     biometrics,
     streakDays,
     subscriptionPlan,
+    pro,
     developerModeEnabled,
     openRouterKey,
     openRouterMonthlyCap,
@@ -434,7 +436,6 @@ export function SettingsScreen({
   const [devExpanded, setDevExpanded] = useState(false);
   const [traceEntries, setTraceEntries] = useState<AiTraceEntry[]>([]);
   const [mcpClient, setMcpClient] = useState<McpClientTab>('claude');
-  const [healthPreviewOpen, setHealthPreviewOpen] = useState(false);
   const [exportBusy, setExportBusy] = useState<'json' | 'csv' | null>(null);
   const [selectedMode, setSelectedMode] = useState<AiProviderMode>(providerState.preferredMode);
   const [devModeSwitch, setDevModeSwitch] = useState<boolean>(developerModeEnabled);
@@ -518,14 +519,9 @@ export function SettingsScreen({
     );
   }, [mcpClient, activeToken, providerState.supabaseUrl]);
 
-  const healthPreviewJson = useMemo(() => {
-    const sampleMeal = todaySummary.meals[0];
-    if (!sampleMeal) return '';
-    return JSON.stringify(buildAppleHealthPayload(sampleMeal), null, 2);
-  }, [todaySummary.meals]);
-
+  const trialOver = Boolean(cloudUsage && cloudUsage.tier === 'byok_free' && cloudUsage.trialExpiresAt > 0 && !cloudUsage.trialActive);
   const isTrialActive =
-    subscriptionPlan === 'trial' || Boolean(cloudUsage?.trialActive && subscriptionPlan === 'none');
+    (subscriptionPlan === 'trial' && !trialOver) || Boolean(cloudUsage?.trialActive && subscriptionPlan === 'none');
   const isPaidPro =
     subscriptionPlan === 'pro_annual' || subscriptionPlan === 'pro_monthly';
   const isProActive = isTrialActive || isPaidPro;
@@ -540,6 +536,8 @@ export function SettingsScreen({
 
   // Paid plans need App Store purchases, which are not wired up yet, so the
   // free trial is the only plan that can be started here.
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
+
   const handleActivatePlan = async () => {
     setSavingPlan(true);
     try {
@@ -670,18 +668,19 @@ export function SettingsScreen({
 
   const handleResetData = () => {
     Alert.alert(
-      'Reset all local data?',
-      'This deletes your logged meals, workouts, habits, biometrics, and Keychain API keys from this device. Export JSON first if you want a backup.',
+      'Delete all your data?',
+      'Your meals, workouts, habits, physique photos and keys are deleted from this phone, along with anything saved on our server. This can’t be undone. Workouts already in Apple Health stay there.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Reset Everything',
+          text: 'Delete everything',
           style: 'destructive',
           onPress: () => {
             void (async () => {
-              await resetAllLocalData();
+              const done = await resetAllLocalData();
               playTap();
-              Alert.alert('Cleared', 'All local CalorieKaki data has been reset.');
+              if (done) Alert.alert('Deleted', 'All your CalorieKaki data is gone.');
+              else Alert.alert('Nothing was deleted', 'We couldn’t reach our server. Check your connection and try again.');
             })();
           },
         },
@@ -820,12 +819,22 @@ export function SettingsScreen({
                   ? `${cloudUsage ? formatTrialDaysRemaining(cloudUsage.trialExpiresAt) : 'Included with your free trial'}`
                   : isPaidPro
                     ? `${PLAN_BADGE_LABELS[subscriptionPlan]} · Smart meal scans & coaching active`
-                    : '3-day free trial · Ready right away'}
+                    : trialOver ? 'Your free trial has ended. Logging by hand is still free.' : '3-day free trial · Ready right away'}
               </Text>
             </View>
           </View>
 
-          {isProActive && (
+          {isTrialActive && cloudUsage?.photosLeftToday !== undefined ? (
+            <View style={styles.allowanceBox}>
+              <View style={styles.allowanceHeader}>
+                <Text style={styles.allowanceLabel}>Photo scans left today</Text>
+                <Text style={styles.allowancePct}>{cloudUsage.photosLeftToday} of 3</Text>
+              </View>
+              <Text style={styles.allowanceHint}>Fixing a scan or adding a drink to the same meal doesn’t use another one.</Text>
+            </View>
+          ) : null}
+
+          {isPaidPro && (
             <View style={styles.allowanceBox}>
               <View style={styles.allowanceHeader}>
                 <Text style={styles.allowanceLabel}>Smart allowance remaining</Text>
@@ -863,7 +872,7 @@ export function SettingsScreen({
             </View>
           )}
 
-          {!isProActive && (
+          {!isProActive && !trialOver && (
             <>
               <Pressable
                 onPress={() => void handleActivatePlan()}
@@ -879,9 +888,34 @@ export function SettingsScreen({
               <Text style={styles.trialSubNote}>No card needed. Nothing is charged when it ends.</Text>
             </>
           )}
+
+          {isPaidPro ? (
+            <Pressable
+              onPress={() => {
+                playTap();
+                void manageSubscription().catch(() => Linking.openURL('https://apps.apple.com/account/subscriptions'));
+              }}
+              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedSubtle]}
+              accessibilityRole="button"
+            >
+              <Text style={styles.secondaryBtnText}>Manage plan</Text>
+            </Pressable>
+          ) : pro.offers.length > 0 ? (
+            <Pressable
+              onPress={() => {
+                playTap();
+                setUpgradeOpen(true);
+              }}
+              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedSubtle]}
+              accessibilityRole="button"
+            >
+              <Text style={styles.secondaryBtnText}>{isTrialActive ? 'Keep Pro after your trial' : 'See Pro plans'}</Text>
+            </Pressable>
+          ) : null}
+          <UpgradeSheet visible={upgradeOpen} onClose={() => setUpgradeOpen(false)} />
         </View>
 
-        <AiPlanCard />
+        <HealthCard />
 
         {/* 3. Private Physique Vault Card */}
         {onOpenPhysique && (
@@ -1045,6 +1079,7 @@ export function SettingsScreen({
                 value={kcalInput}
                 onChangeText={setKcalInput}
                 keyboardType="number-pad"
+                returnKeyType="done"
                 style={styles.input}
               />
             </View>
@@ -1054,6 +1089,7 @@ export function SettingsScreen({
                 value={proteinInput}
                 onChangeText={setProteinInput}
                 keyboardType="number-pad"
+                returnKeyType="done"
                 style={styles.input}
               />
             </View>
@@ -1063,6 +1099,7 @@ export function SettingsScreen({
                 value={carbsInput}
                 onChangeText={setCarbsInput}
                 keyboardType="number-pad"
+                returnKeyType="done"
                 style={styles.input}
               />
             </View>
@@ -1072,6 +1109,7 @@ export function SettingsScreen({
                 value={fatInput}
                 onChangeText={setFatInput}
                 keyboardType="number-pad"
+                returnKeyType="done"
                 style={styles.input}
               />
             </View>
@@ -1346,7 +1384,7 @@ export function SettingsScreen({
           </View>
 
           <Text style={styles.privacyBodyText}>
-            Your meals and workouts are saved on your phone, and private Physique Vault photos never leave your device. Only the food photos or chat questions you send to Kaki AI are processed to calculate calories.
+            Your meals and workouts are saved on your phone, and private Physique Vault photos never leave your device. What you read in from Apple Health stays here too. Only the food photos and messages you send to Kaki AI leave your phone.
           </Text>
 
           <Pressable
@@ -1360,6 +1398,14 @@ export function SettingsScreen({
             <InfoCircleIcon size={13} color={colors.protein} />
             <Text style={styles.privacyLearnText}>Learn how we protect you</Text>
           </Pressable>
+          <View style={styles.dataRow}>
+            <Pressable onPress={() => void handleExport('csv')} disabled={exportBusy !== null} style={[styles.secondaryBtn, styles.flex]} accessibilityRole="button">
+              <Text style={styles.secondaryBtnText}>{exportBusy === 'csv' ? 'Exporting…' : 'Export meals'}</Text>
+            </Pressable>
+            <Pressable onPress={handleResetData} style={[styles.secondaryBtn, styles.flex]} accessibilityRole="button">
+              <Text style={[styles.secondaryBtnText, { color: colors.danger }]}>Delete my data</Text>
+            </Pressable>
+          </View>
         </View>
 
         <View style={styles.sourcesCard}>
@@ -1399,8 +1445,8 @@ export function SettingsScreen({
             <View style={styles.devHeaderLeft}>
               <KeyIcon size={15} color={colors.inkMuted} />
               <View>
-                <Text style={styles.devHeaderTitle}>Developer &amp; Advanced</Text>
-                <Text style={styles.devHeaderSub}>Optional power-user settings</Text>
+                <Text style={styles.devHeaderTitle}>Developer options</Text>
+                <Text style={styles.devHeaderSub}>Your own AI plan, API keys and MCP</Text>
               </View>
             </View>
             <View
@@ -1415,6 +1461,7 @@ export function SettingsScreen({
           {devExpanded && (
             <View style={styles.devBody}>
               <View style={styles.divider} />
+              <AiPlanCard />
 
               {/* Sub-section A: Developer API Keys */}
               <View style={styles.devSubsection}>
@@ -1715,14 +1762,14 @@ export function SettingsScreen({
 
               <View style={styles.divider} />
 
-              {/* Sub-section C: Data Portability (JSON / CSV / HealthKit / Reset) */}
+              {/* Sub-section C: Data Portability (JSON / CSV) */}
               <View style={styles.devSubsection}>
                 <View style={styles.devSubHead}>
                   <DownloadIcon size={15} color={colors.ink} />
                   <View style={styles.flex}>
                     <Text style={styles.devSubTitle}>Data Export &amp; Reset</Text>
                     <Text style={styles.devSubCaption}>
-                      Export local SQLite logs or preview HealthKit payloads
+                      Everything in your diary as a file
                     </Text>
                   </View>
                 </View>
@@ -1756,38 +1803,6 @@ export function SettingsScreen({
                     </Text>
                   </Pressable>
                 </View>
-
-                <Pressable
-                  onPress={() => {
-                    playTap();
-                    setHealthPreviewOpen((v) => !v);
-                  }}
-                  style={styles.healthRow}
-                >
-                  <HeartIcon size={16} color={colors.danger} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.switchTitle}>Apple HealthKit Preview</Text>
-                    <Text style={styles.switchSub}>
-                      {healthPreviewOpen
-                        ? 'Tap to hide payload'
-                        : 'Inspect DietaryEnergyConsumed payload'}
-                    </Text>
-                  </View>
-                </Pressable>
-
-                {healthPreviewOpen && (
-                  <View style={styles.codeBlock}>
-                    <Text style={styles.codeText} selectable>
-                      {healthPreviewJson ||
-                        'Log at least one meal to preview the HealthKit DietaryEnergyConsumed & macros payload.'}
-                    </Text>
-                  </View>
-                )}
-
-                <Pressable onPress={handleResetData} style={styles.resetBtn}>
-                  <TrashIcon size={14} color={colors.danger} />
-                  <Text style={styles.resetBtnText}>Reset Local Data</Text>
-                </Pressable>
               </View>
 
               <View style={styles.divider} />
@@ -1889,7 +1904,6 @@ export function SettingsScreen({
         </View>
       </ScrollView>
 
-
       {/* Plan Science Explainer Modal (only when user taps "How it works") */}
       <Modal
         visible={planInfoModalOpen}
@@ -1984,7 +1998,7 @@ export function SettingsScreen({
               <View style={styles.infoCard}>
                 <Text style={styles.infoCardTitle}>Stored safely on your phone</Text>
                 <Text style={styles.infoCardBody}>
-                  Your meals and workouts are saved on your phone, and private Physique Vault photos never leave your device. Only the food photos or chat questions you send to Kaki AI are processed to calculate calories.
+                  Your meals and workouts are saved on your phone, and private Physique Vault photos never leave your device. What you read in from Apple Health stays here too. Only the food photos and messages you send to Kaki AI leave your phone.
                 </Text>
               </View>
               <View style={styles.infoCard}>
@@ -2008,6 +2022,7 @@ export function SettingsScreen({
 }
 
 const styles = StyleSheet.create({
+  dataRow: { flexDirection: 'row', gap: spacing.sm },
   sourcesCard: { backgroundColor: colors.surface, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, padding: spacing.lg, gap: spacing.sm },
   sourceLink: { minHeight: 36, justifyContent: 'center' },
   sourceLinkText: { fontSize: 14, fontWeight: '600', color: colors.primaryDark },

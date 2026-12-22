@@ -11,6 +11,8 @@ export interface CaptureViewProps {
   adding?: boolean;
   /** Barcode-first wording; the camera reads barcodes either way. */
   barcodeHint?: boolean;
+  /** Photo scans left today on the free trial. */
+  scansLeft?: number;
   onPhoto: (uri: string) => void;
   onBarcode: (code: string) => void;
   onPickLibrary: () => void;
@@ -25,6 +27,7 @@ export interface CaptureViewProps {
 export function CaptureView({
   adding = false,
   barcodeHint = false,
+  scansLeft,
   onPhoto,
   onBarcode,
   onPickLibrary,
@@ -153,7 +156,11 @@ export function CaptureView({
             ? 'Snap the next dish or drink'
             : barcodeHint
               ? 'Point at the barcode'
-              : 'Fit the whole plate in the frame'}
+              : scansLeft !== undefined
+                ? scansLeft === 0
+                  ? 'No photo scans left today. Barcodes still work.'
+                  : `${scansLeft} photo ${scansLeft === 1 ? 'scan' : 'scans'} left today`
+                : 'Fit the whole plate in the frame'}
         </Text>
 
         <View style={styles.shutterRow}>

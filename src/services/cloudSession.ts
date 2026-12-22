@@ -57,6 +57,7 @@ export interface CloudUsage {
   spendUsedUsd: number;
   remainingUsd: number;
   onboardingPlansUsed: number;
+  photosLeftToday?: number;
 }
 
 export interface CloudRequestOptions {
@@ -242,6 +243,7 @@ export async function fetchCloudUsage(
       tier: data.tier === 'paid_pro' ? 'paid_pro' : 'byok_free',
       trialActive: data.trialActive === true,
       trialExpiresAt: finiteNumber(data.trialExpiresAt, 0),
+      ...(typeof data.photosLeftToday === 'number' ? { photosLeftToday: data.photosLeftToday } : {}),
       spendCapUsd,
       spendUsedUsd,
       remainingUsd,
@@ -543,5 +545,25 @@ export async function getCachedOnboardingPlan(): Promise<PersonalizedAiPlan | nu
     return null;
   } catch {
     return null;
+  }
+}
+
+/** Deletes everything our server holds for this person. True when there is nothing left. */
+export async function deleteCloudData(options?: CloudRequestOptions): Promise<boolean> {
+  const token = await getCloudSessionToken();
+  if (!token) return true;
+  const fetchFn = resolveFetch(options);
+  if (!fetchFn) return false;
+  try {
+    const response = await fetchWithTimeout(
+      fetchFn,
+      `${DEFAULT_CONVEX_SITE_URL}/api/account`,
+      { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } },
+      options?.timeoutMs ?? 20000,
+    );
+    // An unknown token means the data behind it is already gone.
+    return response.ok || response.status === 401;
+  } catch {
+    return false;
   }
 }

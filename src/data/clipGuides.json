@@ -1,0 +1,762 @@
+{
+ "ab-wheel": {
+  "muscles": "Abs, side core, upper back",
+  "breathing": "Breathe in as you roll forward, and breathe out firmly as you pull back to your knees.",
+  "cues": [
+   "Start kneeling with straight arms directly over the wheel and your stomach braced tight.",
+   "Roll forward smoothly, keeping your hips moving forward with your shoulders in one line.",
+   "Pull back using your stomach and lats while keeping your arms straight throughout."
+  ],
+  "mistake": "Arching your lower back towards the floor or bending your elbows as you extend."
+ },
+ "back-squat": {
+  "muscles": "Front thighs, glutes, back of thighs, core",
+  "breathing": "Take a deep breath in at the top, hold it down and up, then breathe out as you finish standing.",
+  "cues": [
+   "Rest the bar comfortably across your upper back and grip just outside your shoulders.",
+   "Sit your hips back and down until your thighs are level with the floor.",
+   "Keep your chest proud, heels flat, and push your knees out over your toes as you stand."
+  ],
+  "mistake": "Letting your heels lift or your knees cave inwards at the bottom; keep your weight centred over mid-foot."
+ },
+ "barbell-curl": {
+  "muscles": "Biceps, forearms",
+  "breathing": "Breathe out as you curl the bar up, and breathe in as you lower it slowly.",
+  "cues": [
+   "Stand tall with an underhand shoulder-width grip and your elbows tucked to your sides.",
+   "Curl the bar smoothly up towards your chest while keeping your upper arms still.",
+   "Lower the bar all the way down under control without swinging your body."
+  ],
+  "mistake": "Swinging your lower back or letting your elbows drift far forward as you lift."
+ },
+ "barbell-row": {
+  "muscles": "Upper back, lats, biceps",
+  "breathing": "Breathe out as you pull the bar up, and breathe in as you lower it with control.",
+  "cues": [
+   "Hinge forward at the hips with soft knees and keep your back flat throughout.",
+   "Pull the bar towards your lower ribs while driving your elbows back past your sides.",
+   "Pause briefly at the top, then lower the bar until your arms hang straight."
+  ],
+  "mistake": "Standing up and swinging your torso to heave the bar instead of staying still."
+ },
+ "bench-press": {
+  "muscles": "Chest, front shoulders, back of arms",
+  "breathing": "Breathe in as you lower the bar to your chest, and breathe out as you press it back up.",
+  "cues": [
+   "Lie flat with your feet planted firmly on the floor and grip the bar slightly wider than your shoulders.",
+   "Lower the bar under control to the middle of your chest with your elbows angled slightly below your shoulders.",
+   "Press the bar straight back up until your arms are straight without lifting your hips off the bench."
+  ],
+  "mistake": "Bouncing the bar off your chest or flaring your elbows straight out to the sides."
+ },
+ "bicycle-crunch": {
+  "muscles": "Side core, abs, hip flexors",
+  "breathing": "Breathe out briskly on each twist as your shoulder turns towards the opposite knee.",
+  "cues": [
+   "Keep your fingertips lightly behind your ears with your shoulder blades lifted off the mat.",
+   "Rotate your chest towards your tucked knee while extending the other leg low and straight.",
+   "Move smoothly from side to side in a steady pedalling rhythm without rushing."
+  ],
+  "mistake": "Pulling on your neck with your hands or flapping your elbows instead of twisting your ribs."
+ },
+ "burpee-broad-jump": {
+  "muscles": "Front thighs, glutes, chest, front shoulders, core, calves",
+  "breathing": "Breathe out as you press up and again as you leap, breathing in on the squat down.",
+  "cues": [
+   "Plant your hands flat, kick both feet back and lower your chest smoothly towards the mat.",
+   "Press up, snap your feet forward into a low crouch and swing your arms back to load.",
+   "Launch explosively forward and upward, then land softly with bent knees to absorb impact."
+  ],
+  "mistake": "Landing with straight, stiff legs or rushing the floor phase with a sagging lower back."
+ },
+ "cable-crossover": {
+  "muscles": "Chest, front shoulders",
+  "breathing": "Breathe out as you draw the handles together in front of you, and breathe in as you open back up.",
+  "cues": [
+   "Take a steady split stance with a slight forward lean and hold the high handles with soft elbows.",
+   "Sweep your arms downward and inwards in a wide arc until your hands meet in front of your lower chest.",
+   "Control the handles smoothly back out to shoulder height without letting your shoulders roll forward."
+  ],
+  "mistake": "Bending and straightening your elbows to push the handles instead of keeping one wide hugging arc."
+ },
+ "cable-crunch": {
+  "muscles": "Abs, side core",
+  "breathing": "Breathe out deeply as you curl down, and breathe in as you slowly uncurl.",
+  "cues": [
+   "Kneel facing the cable stack and hold the rope ends steady beside your temples.",
+   "Keep your hips still over your knees and round your upper back to bring elbows towards thighs.",
+   "Pause briefly at the bottom squeeze, then uncurl smoothly under control."
+  ],
+  "mistake": "Sitting your hips back towards your heels instead of curling through your stomach."
+ },
+ "cable-curl": {
+  "muscles": "Biceps, forearms",
+  "breathing": "Breathe out as you curl the bar up, and breathe in as you lower it down.",
+  "cues": [
+   "Stand facing the low pulley with an underhand grip on the straight bar.",
+   "Keep your elbows tucked steady at your sides and curl the bar up to shoulder height.",
+   "Lower the bar smoothly back towards your thighs while keeping the cable tight."
+  ],
+  "mistake": "Leaning back against the cable or pulling your elbows behind your ribs."
+ },
+ "chest-fly": {
+  "muscles": "Chest, front shoulders",
+  "breathing": "Breathe in as you open your arms wide, and breathe out as you hug the dumbbells back together.",
+  "cues": [
+   "Hold the dumbbells over your chest with palms facing each other and a gentle bend in your elbows.",
+   "Keep that same soft elbow bend as you lower your arms out in a wide arc to chest level.",
+   "Squeeze your chest to bring the dumbbells smoothly back up in the same wide hugging arc."
+  ],
+  "mistake": "Dropping your arms too far past shoulder level or turning the movement into a narrow press."
+ },
+ "chest-supported-row": {
+  "muscles": "Upper back, lats, biceps",
+  "breathing": "Breathe out as you row both dumbbells up, and breathe in as you lower them.",
+  "cues": [
+   "Rest your chest flat against the incline bench with your feet braced behind you.",
+   "Let your arms hang straight down, then pull both dumbbells back towards your hips.",
+   "Squeeze your shoulder blades together at the top before lowering slowly."
+  ],
+  "mistake": "Lifting your chest off the pad to swing the weights up."
+ },
+ "cycling": {
+  "muscles": "Front thighs, glutes, back of thighs, calves",
+  "breathing": "Breathe evenly in a smooth rhythm matched to your steady pedalling cadence.",
+  "cues": [
+   "Sit solidly on the saddle with a flat forward lean and light, relaxed hands on the bars.",
+   "Keep your knees tracking straight ahead over your feet through each full pedal circle.",
+   "Push smoothly across the top and down through the stroke rather than bouncing in the saddle."
+  ],
+  "mistake": "Rocking your hips side to side or letting your knees flare outward while pedalling."
+ },
+ "dead-bug": {
+  "muscles": "Abs, side core, hip flexors",
+  "breathing": "Breathe out slowly as opposite arm and leg reach out, and breathe in as they return.",
+  "cues": [
+   "Lie flat with arms straight above your shoulders and knees bent at right angles over your hips.",
+   "Press your lower back gently into the mat before extending one arm and the opposite leg.",
+   "Hover your extended heel and hand just above the mat, then switch sides smoothly."
+  ],
+  "mistake": "Letting your lower back arch off the mat as your leg lowers towards the floor."
+ },
+ "deadlift": {
+  "muscles": "Hamstrings, glutes, back, thighs",
+  "breathing": "Take a steady breath in before you lift, and breathe out once you stand tall.",
+  "cues": [
+   "Stand with your feet hip-width apart and the bar over the middle of your feet.",
+   "Keep your back flat and arms straight as you push the floor away to stand up.",
+   "Lower the bar close to your legs until the plates touch the floor softly."
+  ],
+  "mistake": "Rounding your lower back or letting the bar drift away from your shins."
+ },
+ "dip": {
+  "muscles": "Back of arms, chest, front shoulders",
+  "breathing": "Breathe in as you lower yourself between the bars, and breathe out as you press back up.",
+  "cues": [
+   "Support yourself on straight arms with a slight forward lean and knees bent smoothly behind you.",
+   "Lower under control until your upper arms are roughly level with the floor.",
+   "Press smoothly back to the top without shrugging your shoulders up around your neck."
+  ],
+  "mistake": "Dropping far too deep so your shoulders roll forward, or swinging your legs for momentum."
+ },
+ "dumbbell-bench-press": {
+  "muscles": "Chest, front shoulders, back of arms",
+  "breathing": "Breathe in as you lower the dumbbells beside your chest, and breathe out as you press them back up.",
+  "cues": [
+   "Lie flat on the bench with feet firmly on the floor and dumbbells held over your chest.",
+   "Lower both dumbbells smoothly to chest height with your elbows tucked slightly below your shoulders.",
+   "Drive them straight back up until your arms are straight without banging the weights together."
+  ],
+  "mistake": "Flaring your elbows straight out to the sides or letting your wrists bend backwards under the weight."
+ },
+ "dumbbell-curl": {
+  "muscles": "Biceps, forearms",
+  "breathing": "Breathe out as you curl the dumbbells up, and breathe in as you lower them.",
+  "cues": [
+   "Start with dumbbells at your sides and palms facing in, keeping your elbows close.",
+   "Curl both dumbbells up while turning your palms upwards towards your shoulders.",
+   "Lower slowly back to the start without rocking your torso."
+  ],
+  "mistake": "Using momentum from your hips or letting your elbows swing forward."
+ },
+ "dumbbell-row": {
+  "muscles": "Lats, upper back, biceps",
+  "breathing": "Breathe out as you pull the dumbbell up, and breathe in as you lower it down.",
+  "cues": [
+   "Place one hand and knee firmly on the bench with your other foot planted wide.",
+   "Keep your back flat and pull the dumbbell smoothly up towards your hip.",
+   "Lower the weight slowly until your working arm hangs straight underneath you."
+  ],
+  "mistake": "Twisting your chest open to the side or shrugging your shoulder towards your ear."
+ },
+ "face-pull": {
+  "muscles": "Rear shoulders, upper back",
+  "breathing": "Breathe out as you pull the rope to your face, and breathe in as you extend.",
+  "cues": [
+   "Set the pulley around shoulder height and hold the rope with both hands.",
+   "Pull the rope towards your face while spreading your hands apart and keeping elbows high.",
+   "Pause with your hands beside your ears, then let the rope glide smoothly back."
+  ],
+  "mistake": "Dropping your elbows low or leaning far back instead of pulling with your upper back."
+ },
+ "farmers-carry": {
+  "muscles": "Upper back, core, front thighs, calves, glutes",
+  "breathing": "Take short, steady breaths into a braced stomach as you walk smoothly.",
+  "cues": [
+   "Hold a kettlebell firmly in each hand at your sides with arms straight and clear of your legs.",
+   "Stand tall with shoulders pulled down and back, chest proud and eyes looking straight ahead.",
+   "Take brisk, controlled steps while keeping your torso upright without leaning side to side."
+  ],
+  "mistake": "Shrugging your shoulders towards your ears or letting the weights sway into your legs."
+ },
+ "front-raise": {
+  "muscles": "Front shoulders, core",
+  "breathing": "Breathe out as you raise the dumbbells forward, and breathe in as you lower them.",
+  "cues": [
+   "Stand tall with dumbbells resting in front of your thighs and a soft bend in your elbows.",
+   "Lift both arms smoothly straight ahead until they reach shoulder height.",
+   "Pause briefly at the top, then lower the weights slowly without leaning back."
+  ],
+  "mistake": "Leaning backwards to swing the dumbbells higher than your shoulders."
+ },
+ "front-squat": {
+  "muscles": "Thighs, glutes, core",
+  "breathing": "Breathe in as you lower into the squat, and breathe out as you stand back up.",
+  "cues": [
+   "Rest the bar across the front of your shoulders with your elbows pointing high.",
+   "Keep your chest tall and drop your hips down until your thighs are level.",
+   "Push evenly through your whole foot to stand back up without dropping your elbows."
+  ],
+  "mistake": "Letting your elbows drop down, which tips the bar and your chest forward."
+ },
+ "goblet-squat": {
+  "muscles": "Thighs, glutes, core",
+  "breathing": "Breathe in on the way down, and breathe out as you push up to standing.",
+  "cues": [
+   "Cup one end of the dumbbell close to your chest with your elbows tucked in.",
+   "Stand slightly wider than shoulder-width and sit your hips down between your knees.",
+   "Keep your heels flat on the floor and stand tall at the top of each rep."
+  ],
+  "mistake": "Holding the dumbbell out in front of you or letting your heels lift off the floor."
+ },
+ "hack-squat": {
+  "muscles": "Front thighs, glutes",
+  "breathing": "Breathe in as you lower into the squat, and breathe out as you drive back up.",
+  "cues": [
+   "Rest your back flat on the pad, shoulders snug under the pads, and plant your feet comfortably on the plate.",
+   "Bend your knees smoothly to lower the sled until your thighs are at least level with the footplate.",
+   "Push through your whole foot to stand back up while keeping your lower back pressed into the pad."
+  ],
+  "mistake": "Lifting your heels off the footplate at the bottom or letting your knees cave inwards."
+ },
+ "hanging-leg-raise": {
+  "muscles": "Abs, side core, hip flexors",
+  "breathing": "Breathe out as you raise your legs up, and breathe in as you lower them slowly.",
+  "cues": [
+   "Hang with straight arms and pull your shoulders gently down away from your ears.",
+   "Raise your straight legs together until they pass hip height while curling your pelvis slightly.",
+   "Lower your legs with full control so your body stays still without swinging."
+  ],
+  "mistake": "Swinging your body back and forth to kick your legs up with momentum."
+ },
+ "hip-thrust": {
+  "muscles": "Glutes, back of thighs, front thighs",
+  "breathing": "Breathe in as you lower your hips, and breathe out as you drive them up to the top.",
+  "cues": [
+   "Rest your upper back across the bench edge, keep your chin gently tucked, and steady the padded bar on your hips.",
+   "Drive through your heels until your body forms a flat line from shoulders to knees with shins upright.",
+   "Squeeze your glutes firmly at the top, then hinge smoothly back down as one unit."
+  ],
+  "mistake": "Throwing your head back and arching your lower back instead of keeping your ribs down and chin tucked."
+ },
+ "hollow-hold": {
+  "muscles": "Abs, side core, hip flexors",
+  "breathing": "Take shallow, steady breaths while keeping your ribs tucked down and stomach tight.",
+  "cues": [
+   "Press your lower back firmly into the mat and curl your shoulder blades just off the floor.",
+   "Extend your arms straight past your ears and hold your straight legs hovering low together.",
+   "Maintain a smooth dish shape without letting your lower back lift away from the mat."
+  ],
+  "mistake": "Lifting your lower back off the mat or letting your legs bend as you hold."
+ },
+ "incline-press": {
+  "muscles": "Upper chest, front shoulders, back of arms",
+  "breathing": "Breathe in as you lower the dumbbells towards your upper chest, and breathe out as you press them up.",
+  "cues": [
+   "Lie back on the incline bench with feet planted flat and dumbbells held just outside your upper chest.",
+   "Press both dumbbells straight up until your arms are nearly straight, bringing them gently closer at the top.",
+   "Lower under control with elbows angled slightly below your shoulders rather than flared straight out."
+  ],
+  "mistake": "Arching your lower back far off the bench or letting the dumbbells drift forward over your stomach."
+ },
+ "inverted-row": {
+  "muscles": "Upper and middle back, lats, rear shoulders, front of arms",
+  "breathing": "Breathe out as you pull your chest up to the bar, and breathe in as you lower yourself down.",
+  "cues": [
+   "Hang under the low bar with straight arms, heels on the floor, and a straight line from head to ankles.",
+   "Pull your chest straight up to meet the bar by driving your elbows back and squeezing your shoulder blades.",
+   "Lower yourself smoothly until your arms are straight without letting your hips drop."
+  ],
+  "mistake": "Letting your hips sag towards the floor or craning your chin forward to reach the bar."
+ },
+ "kettlebell-clean-press": {
+  "muscles": "Shoulders, back of arms, glutes, core",
+  "breathing": "Breathe out as you snap the bell to your chest and again as you press it overhead.",
+  "cues": [
+   "Hinge back slightly, snap your hips and pull the bell close to your body into a tight chest rack.",
+   "Keep your elbow tucked against your ribs, then press the bell straight up until your arm locks.",
+   "Lower back to the rack under control before dropping smoothly into the next hinge."
+  ],
+  "mistake": "Swinging the kettlebell wide out in front so it bangs hard onto the back of your wrist."
+ },
+ "kettlebell-swing": {
+  "muscles": "Glutes, back of thighs, core, upper back",
+  "breathing": "Breathe in as the kettlebell hikes back, and breathe out sharply as you snap your hips.",
+  "cues": [
+   "Hinge your hips back with a flat back and soft knees, letting the bell pass high between thighs.",
+   "Snap your hips forward to stand tall, letting momentum float the bell to chest height.",
+   "Keep your arms straight like ropes and squeeze your glutes and stomach at the top."
+  ],
+  "mistake": "Squatting down low and lifting the bell up with your arms instead of driving with your hips."
+ },
+ "landmine-press": {
+  "muscles": "Front shoulders, upper chest, back of arms, core",
+  "breathing": "Breathe out as you press the bar up and forward, and breathe in as you lower it to your chest.",
+  "cues": [
+   "Stand in a steady split stance, clasp the end of the bar at your upper chest, and brace your core.",
+   "Press the bar smoothly upward and forward along its natural arc until your arms are straight.",
+   "Lower the bar under control back to your upper chest without leaning backwards."
+  ],
+  "mistake": "Leaning way back from your lower back to push the bar higher instead of keeping your ribs stacked."
+ },
+ "lat-pulldown": {
+  "muscles": "Upper and middle back, lats, front of arms",
+  "breathing": "Breathe out as you pull the bar down to your upper chest, and breathe in as you control it back up.",
+  "cues": [
+   "Tuck your thighs snugly under the pads and hold the angled bar about one-and-a-half times shoulder width.",
+   "Lean back slightly and pull your elbows down towards your sides until the bar meets your upper chest.",
+   "Pause briefly at the bottom, then let your arms stretch smoothly overhead without shrugging."
+  ],
+  "mistake": "Swinging way back to yank the bar down to your stomach instead of stopping cleanly at the upper chest."
+ },
+ "lateral-raise": {
+  "muscles": "Side shoulders, upper back",
+  "breathing": "Breathe out as you lift your arms out, and breathe in as you lower them slowly.",
+  "cues": [
+   "Stand tall holding dumbbells at your sides with a slight, steady bend in your elbows.",
+   "Raise both arms out to the sides until your hands reach shoulder height.",
+   "Keep your shoulders relaxed and lower the weights slowly back to your sides."
+  ],
+  "mistake": "Shrugging your shoulders up towards your ears or swinging the weights with your hips."
+ },
+ "leg-extension": {
+  "muscles": "Front thighs",
+  "breathing": "Breathe out as you straighten your legs, and breathe in as you lower the roller under control.",
+  "cues": [
+   "Sit back firmly against the pad, grip the side handles, and align your knees with the machine pivot.",
+   "Rest the roller across the front of your ankles and extend your legs smoothly until straight.",
+   "Pause briefly at the top squeeze, then lower slowly without letting the weight stack bang."
+  ],
+  "mistake": "Kicking the roller up with momentum or letting your hips lift off the seat."
+ },
+ "leg-press": {
+  "muscles": "Front thighs, glutes, back of thighs",
+  "breathing": "Breathe in as you lower the sled towards your chest, and breathe out as you press it back up.",
+  "cues": [
+   "Sit firmly into the seat with your lower back flat against the pad and feet shoulder-width on the plate.",
+   "Lower the platform smoothly until your knees reach roughly a right angle.",
+   "Push evenly through your whole foot back to straight legs, stopping just short of locking your knees."
+  ],
+  "mistake": "Letting your hips curl off the pad at the bottom or snapping your knees straight at the top."
+ },
+ "lying-leg-curl": {
+  "muscles": "Back of thighs, calves, glutes",
+  "breathing": "Breathe out as you curl your heels up, and breathe in as you lower them smoothly down.",
+  "cues": [
+   "Lie face down with your knees just past the pad edge, the roller behind your ankles, and hands on the grips.",
+   "Curl your heels steadily up towards your glutes while keeping your hips pressed flat into the bench.",
+   "Lower the roller slowly until your legs are nearly straight without jerking at the bottom."
+  ],
+  "mistake": "Lifting your hips off the pad to swing the weight up instead of isolating the back of your thighs."
+ },
+ "machine-chest-press": {
+  "muscles": "Chest, front shoulders, back of arms",
+  "breathing": "Breathe out as you push the handles forward, and breathe in as you bring them back under control.",
+  "cues": [
+   "Sit tall with your back and shoulders pressed smoothly against the pad and feet flat on the floor.",
+   "Grip the handles at mid-chest height and push straight forward until your arms are nearly straight.",
+   "Return smoothly until your hands reach outer chest level without letting the weight stack slam."
+  ],
+  "mistake": "Rounding your shoulders off the backrest at the front or locking your elbows harshly."
+ },
+ "mountain-climber": {
+  "muscles": "Abs, side core, hip flexors",
+  "breathing": "Keep a brisk, even breathing rhythm matched to your alternating knee drives.",
+  "cues": [
+   "Start in a straight high plank with your shoulders stacked directly over flat palms.",
+   "Drive one knee swiftly towards your chest while keeping your back leg straight and strong.",
+   "Switch legs rapidly in a smooth rhythm while keeping your hips low and steady."
+  ],
+  "mistake": "Bouncing your hips high up into the air or letting your shoulders drift behind your hands."
+ },
+ "overhead-press": {
+  "muscles": "Shoulders, triceps, upper back",
+  "breathing": "Breathe out as you press the bar overhead, and breathe in as you lower it.",
+  "cues": [
+   "Start with the bar resting across your upper chest and your elbows slightly in front.",
+   "Brace your stomach and press the bar straight up until your arms lock out overhead.",
+   "Lower the bar under control back to your collarbones without leaning back."
+  ],
+  "mistake": "Arching your lower back sharply to push the bar up in front of your face."
+ },
+ "overhead-triceps-extension": {
+  "muscles": "Triceps",
+  "breathing": "Breathe out as you straighten your arms, and breathe in as you bend them back.",
+  "cues": [
+   "Face away from the pulley with one foot in front of the other and hold the rope behind your head.",
+   "Keep your upper arms steady beside your ears and straighten your elbows forward and up.",
+   "Lower the rope slowly behind your head until you feel a clear stretch in your triceps."
+  ],
+  "mistake": "Letting your elbows flare wide apart or arching your lower back as you extend."
+ },
+ "pallof-press": {
+  "muscles": "Side core, abs, deep core",
+  "breathing": "Breathe out as you press the handle straight out, and breathe in as you draw it back.",
+  "cues": [
+   "Stand side-on to the cable in an athletic stance with knees soft and handle at chest centre.",
+   "Press both hands straight forward and hold briefly while stopping the cable from turning you.",
+   "Keep your shoulders, hips and chest squared straight ahead for the entire rep."
+  ],
+  "mistake": "Letting the sideways cable pull twist your chest or pull your hands off centre."
+ },
+ "pec-deck": {
+  "muscles": "Chest, front shoulders",
+  "breathing": "Breathe out as you bring the handles together, and breathe in as you open them back out.",
+  "cues": [
+   "Sit upright against the pad with feet flat and hold the vertical handles with a slight elbow bend.",
+   "Draw both arms smoothly forward in a wide arc until the handles nearly meet in front of your chest.",
+   "Pause briefly at the squeeze, then open back out until you feel a comfortable stretch across your chest."
+  ],
+  "mistake": "Shrugging your shoulders up towards your ears or letting your chest collapse away from the backrest."
+ },
+ "plank": {
+  "muscles": "Abs, side core, deep core",
+  "breathing": "Take slow, steady breaths through your nose and mouth while keeping your stomach braced.",
+  "cues": [
+   "Place your elbows directly beneath your shoulders with forearms flat and parallel.",
+   "Squeeze your thighs and glutes so your body forms one straight line from head to heels.",
+   "Keep your neck long and gaze down between your hands rather than lifting your chin."
+  ],
+  "mistake": "Letting your hips sag towards the mat or hiking them too high above shoulder level."
+ },
+ "power-clean": {
+  "muscles": "Glutes, thighs, back of thighs, upper back, shoulders",
+  "breathing": "Breathe in tight before lifting, and breathe out sharply as you catch and stand.",
+  "cues": [
+   "Lift the bar smoothly close to your shins with a flat back and straight arms.",
+   "Extend hips, knees and ankles explosively, shrug up, then drop quickly under the bar.",
+   "Punch your elbows high and forward to catch the bar across your front shoulders, then stand tall."
+  ],
+  "mistake": "Bending your arms too early during the pull or catching with low elbows pointing down."
+ },
+ "preacher-curl": {
+  "muscles": "Front of arms, forearms",
+  "breathing": "Breathe out as you curl the bar up, and breathe in as you lower it smoothly down.",
+  "cues": [
+   "Sit with the backs of your upper arms resting flat along the angled pad and hold the EZ bar comfortably.",
+   "Curl the bar smoothly up towards your shoulders while keeping your elbows pinned on the pad.",
+   "Lower the bar slowly until your arms are nearly straight without letting your shoulders hunch."
+  ],
+  "mistake": "Lifting your elbows off the pad or dropping the bar quickly into locked elbows at the bottom."
+ },
+ "pull-up": {
+  "muscles": "Upper and middle back, lats, front of arms",
+  "breathing": "Breathe out as you pull your chest towards the bar, and breathe in as you lower yourself down.",
+  "cues": [
+   "Hang with straight arms slightly wider than your shoulders and bend your knees gently behind you.",
+   "Draw your shoulders down first, then pull your elbows towards your sides until your chin clears the bar.",
+   "Lower yourself slowly back to a full controlled hang without swinging."
+  ],
+  "mistake": "Kicking your legs for momentum or cutting the bottom short before your arms straighten."
+ },
+ "push-up": {
+  "muscles": "Chest, back of arms, front shoulders, core",
+  "breathing": "Breathe in as you lower your chest towards the mat, and breathe out as you push back up.",
+  "cues": [
+   "Place your hands just outside shoulder width and keep a straight line from your head to your heels.",
+   "Lower your whole body together with elbows angled gently back until your chest hovers near the mat.",
+   "Push the floor away smoothly until your arms are straight without letting your hips sag."
+  ],
+  "mistake": "Letting your lower back dip towards the mat or flaring your elbows straight out to the sides."
+ },
+ "rear-delt-fly": {
+  "muscles": "Rear shoulders, upper back",
+  "breathing": "Breathe out as you open your arms wide, and breathe in as you lower them.",
+  "cues": [
+   "Hinge forward at the hips with a flat back and let the dumbbells hang under your chest.",
+   "Keep a gentle bend in your elbows and raise both arms out wide to shoulder level.",
+   "Squeeze the backs of your shoulders at the top, then lower smoothly under control."
+  ],
+  "mistake": "Bobbing your torso up and down to bounce the dumbbells out to the sides."
+ },
+ "romanian-deadlift": {
+  "muscles": "Hamstrings, glutes, lower back",
+  "breathing": "Breathe in as you push your hips back, and breathe out as you stand back up.",
+  "cues": [
+   "Hold the bar in front of your thighs with a slight, steady bend in your knees.",
+   "Push your hips straight back while sliding the bar close down your legs.",
+   "Stop around mid-shin when you feel a stretch, then drive your hips forward."
+  ],
+  "mistake": "Bending your knees too much like a squat instead of hinging at the hips."
+ },
+ "row-erg": {
+  "muscles": "Front thighs, lats, upper back, front of arms, core",
+  "breathing": "Breathe out during the drive and finish pull, and breathe in smoothly on the recovery slide.",
+  "cues": [
+   "Start with shins upright, arms straight and torso angled forward, then push hard with your legs.",
+   "Once legs straighten, lean back slightly and pull the handle level into your lower ribs.",
+   "Recover in reverse order: extend arms first, hinge forward, then bend knees to slide in."
+  ],
+  "mistake": "Bending your knees too early on the return so your hands have to lift over them."
+ },
+ "running": {
+  "muscles": "Front thighs, back of thighs, glutes, calves",
+  "breathing": "Keep a steady, rhythmic breath in through your nose and mouth every two or three strides.",
+  "cues": [
+   "Lean slightly forward from your ankles with your head up and shoulders relaxed.",
+   "Bend your elbows near ninety degrees and swing your arms forward and back in time with opposite legs.",
+   "Land lightly underneath your hips and push smoothly off the ball of each foot."
+  ],
+  "mistake": "Overstriding with a stiff front leg or swinging your arms across the front of your body."
+ },
+ "russian-twist": {
+  "muscles": "Side core, abs",
+  "breathing": "Breathe out on each twist to the side, and breathe in as you pass through the middle.",
+  "cues": [
+   "Sit back at a steady angle with knees bent and heels lifted clear of the mat.",
+   "Hold the dumbbell in front of your stomach and rotate your ribs and shoulders side to side.",
+   "Follow the weight with your eyes while keeping your legs as still as possible."
+  ],
+  "mistake": "Only swinging your arms from side to side without actually turning your upper body."
+ },
+ "sandbag-lunge": {
+  "muscles": "Front thighs, glutes, back of thighs, core",
+  "breathing": "Breathe in as you step and lower your back knee, and breathe out as you push back up.",
+  "cues": [
+   "Rest the sandbag evenly across your upper back and grip the ends firmly to keep it settled.",
+   "Step smoothly and lower your hips straight down until your back knee hovers just off the floor.",
+   "Keep your chest upright and drive through your front heel to stand tall, then switch legs."
+  ],
+  "mistake": "Leaning too far forward under the bag or letting your front heel lift off the floor."
+ },
+ "seated-cable-row": {
+  "muscles": "Upper and middle back, lats, rear shoulders, front of arms",
+  "breathing": "Breathe out as you pull the handle to your lower chest, and breathe in as you extend forward.",
+  "cues": [
+   "Plant your feet firmly on the footplates with a slight bend in your knees and sit tall.",
+   "Pull the handle smoothly towards your lower ribs while driving your elbows straight back.",
+   "Squeeze your shoulder blades together briefly, then let your arms straighten under control."
+  ],
+  "mistake": "Rocking your torso far backwards and forward instead of letting your back muscles do the pull."
+ },
+ "seated-calf-raise": {
+  "muscles": "Calves",
+  "breathing": "Breathe out as you raise your heels, and breathe in as you lower them into the stretch.",
+  "cues": [
+   "Sit tall with the balls of your feet on the foot block and the knee pads resting just above your knees.",
+   "Drop your heels smoothly below the block until you feel a comfortable stretch along your calves.",
+   "Push high onto the balls of your feet, hold the squeeze for a beat, then lower under control."
+  ],
+  "mistake": "Rushing short, bouncy reps instead of pausing cleanly at both the bottom stretch and top squeeze."
+ },
+ "seated-leg-curl": {
+  "muscles": "Back of thighs, calves",
+  "breathing": "Breathe out as you curl the roller under the seat, and breathe in as you extend forward.",
+  "cues": [
+   "Sit upright with the lap pad snug over your thighs and the lower roller behind your ankles.",
+   "Curl your heels smoothly back underneath the seat as far as comfortable.",
+   "Pause briefly at full squeeze, then straighten your legs slowly under control."
+  ],
+  "mistake": "Letting your torso lean forward off the backrest or releasing the weight too quickly."
+ },
+ "seated-shoulder-press": {
+  "muscles": "Shoulders, triceps, upper back",
+  "breathing": "Breathe out as you press the dumbbells up, and breathe in as you lower them.",
+  "cues": [
+   "Sit tall against the upright bench with your feet flat and dumbbells at ear height.",
+   "Press both dumbbells smoothly overhead until your arms are straight above your shoulders.",
+   "Lower slowly back to ear height with your elbows slightly forward of your body."
+  ],
+  "mistake": "Flaring your elbows straight back or letting your lower back peel off the pad."
+ },
+ "shrug": {
+  "muscles": "Upper back, neck and shoulders",
+  "breathing": "Breathe out as you lift your shoulders up, and breathe in as you lower them.",
+  "cues": [
+   "Stand tall holding the bar just outside your thighs with your arms completely straight.",
+   "Lift your shoulders straight up towards your ears without bending your elbows.",
+   "Hold the squeeze for a brief beat at the top, then lower your shoulders slowly."
+  ],
+  "mistake": "Rolling your shoulders in circles or bending your elbows to pull the bar up."
+ },
+ "side-plank": {
+  "muscles": "Side core, abs, supporting shoulder",
+  "breathing": "Breathe steadily without holding your breath while keeping your waist lifted.",
+  "cues": [
+   "Stack your elbow directly under your bottom shoulder with your forearm pointing forward.",
+   "Lift your hips until your ears, shoulders, hips and ankles form a straight diagonal line.",
+   "Rest your top hand on your hip and keep your chest facing straight ahead."
+  ],
+  "mistake": "Letting your bottom hip drop towards the mat or rolling your top shoulder forward."
+ },
+ "sit-up": {
+  "muscles": "Abs, side core, hip flexors",
+  "breathing": "Breathe out as you curl up to seated, and breathe in as you roll slowly back down.",
+  "cues": [
+   "Plant your feet flat on the mat with knees bent and cross your arms lightly over your chest.",
+   "Curl your upper back off the mat first, then rise smoothly until your torso sits tall.",
+   "Lower yourself back down one steady section at a time instead of flopping onto the mat."
+  ],
+  "mistake": "Jerking up with momentum or letting your heels lift off the mat as you rise."
+ },
+ "ski-erg": {
+  "muscles": "Lats, core, back of arms, glutes",
+  "breathing": "Breathe in as you reach tall overhead, and breathe out forcefully as you pull down.",
+  "cues": [
+   "Start tall reaching both handles high with a slight lift through your chest and heels.",
+   "Crunch your core and hinge your hips back as you pull both handles smoothly down past your thighs.",
+   "Keep your arms long through the finish, then rise smoothly back up to reset."
+  ],
+  "mistake": "Squatting straight down without hinging at the hips or pulling only with your arms."
+ },
+ "skull-crusher": {
+  "muscles": "Triceps",
+  "breathing": "Breathe in as you lower the bar, and breathe out as you press it back up.",
+  "cues": [
+   "Lie flat on the bench holding the EZ bar straight above your chest with steady upper arms.",
+   "Bend only at the elbows to lower the bar smoothly just above your forehead.",
+   "Press the bar straight back up to full arm lockout without flaring your elbows wide."
+  ],
+  "mistake": "Letting your elbows flare far apart or rocking your upper arms back and forth."
+ },
+ "sled-pull": {
+  "muscles": "Lats, upper back, front of arms, glutes, core",
+  "breathing": "Breathe out rhythmically as each arm pulls back, keeping your core braced throughout.",
+  "cues": [
+   "Set a low, wide athletic stance with soft knees and lean slightly back against the rope.",
+   "Reach forward hand over hand, gripping firmly and pulling each stroke straight back to your hip.",
+   "Keep your back flat and let your lats and upper back drive the steady hand-over-hand rhythm."
+  ],
+  "mistake": "Standing straight up with locked knees or rounding your shoulders forward on the reach."
+ },
+ "sled-push": {
+  "muscles": "Front thighs, glutes, calves, core, front shoulders",
+  "breathing": "Take strong, rhythmic breaths matched to your driving steps while bracing your stomach.",
+  "cues": [
+   "Grip the upright poles firmly and lean your body forward into a strong driving angle.",
+   "Keep your spine straight from head to heel and drive each knee forward powerfully.",
+   "Push through the balls of your feet with full extension behind you on every stride."
+  ],
+  "mistake": "Standing too upright or letting your lower back arch as your legs push behind you."
+ },
+ "split-squat": {
+  "muscles": "Thighs, glutes, hamstrings",
+  "breathing": "Breathe in as you lower your hips, and breathe out as you drive back up.",
+  "cues": [
+   "Rest the top of your back foot on the bench and hold a dumbbell in each hand.",
+   "Lean slightly forward and drop your hips until your front thigh is level.",
+   "Push smoothly through your front foot to stand tall, keeping your knee steady."
+  ],
+  "mistake": "Standing too close to the bench so your front heel lifts off the floor."
+ },
+ "standing-calf-raise": {
+  "muscles": "Calves",
+  "breathing": "Breathe out as you press onto your tiptoes, and breathe in as you lower your heels.",
+  "cues": [
+   "Stand with the balls of your feet on the block, heels free, and shoulders tucked snugly under the pads.",
+   "Lower your heels smoothly below the block for a full stretch while keeping your legs straight.",
+   "Drive straight up as high onto your tiptoes as you can and pause briefly at the top."
+  ],
+  "mistake": "Bouncing quickly at the bottom or bending your knees to help lift the shoulder pads."
+ },
+ "straight-arm-pulldown": {
+  "muscles": "Lats, upper back, back of arms, core",
+  "breathing": "Breathe out as you sweep the bar down to your thighs, and breathe in as you raise it back up.",
+  "cues": [
+   "Stand a step back from the high pulley, hinge slightly at your hips, and grip the bar shoulder width.",
+   "Keep a soft fixed bend in your elbows as you sweep the bar in a wide arc down to your thighs.",
+   "Pause briefly at the bottom, then guide the bar smoothly back up to eye level."
+  ],
+  "mistake": "Bending your elbows to push the bar down like a tricep press instead of keeping your arms long."
+ },
+ "thruster": {
+  "muscles": "Front thighs, glutes, front shoulders, back of arms, core",
+  "breathing": "Breathe in as you squat down, and breathe out strongly as you drive the weights overhead.",
+  "cues": [
+   "Hold both dumbbells resting at your front shoulders with elbows lifted slightly forward.",
+   "Squat down smoothly until your thighs reach parallel, keeping your chest tall and heels flat.",
+   "Drive up rapidly out of the squat and carry that momentum straight into an overhead lockout."
+  ],
+  "mistake": "Pausing at the top of the squat before pressing, or letting your knees cave inward."
+ },
+ "triceps-pushdown": {
+  "muscles": "Triceps",
+  "breathing": "Breathe out as you push the rope down, and breathe in as you return it.",
+  "cues": [
+   "Stand facing the high pulley with a slight forward lean and elbows pinned to your sides.",
+   "Push the rope down until your arms straighten, spreading the ends slightly at the bottom.",
+   "Let your forearms rise smoothly back to chest height while keeping your upper arms still."
+  ],
+  "mistake": "Letting your elbows lift up and forward or leaning your bodyweight over the rope."
+ },
+ "turkish-get-up": {
+  "muscles": "Core, shoulders, glutes, thighs",
+  "breathing": "Take calm, deliberate breaths at each position while keeping your stomach braced.",
+  "cues": [
+   "Keep your loaded arm locked straight towards the ceiling and watch the kettlebell throughout.",
+   "Roll onto your free elbow, press onto your palm, bridge up and sweep your straight leg to kneel.",
+   "Rise tall into a lunge, stand up steadily, then reverse every step cleanly back to the mat."
+  ],
+  "mistake": "Rushing between positions or letting your overhead arm drift forward out of vertical."
+ },
+ "upright-row": {
+  "muscles": "Shoulders, upper back, biceps",
+  "breathing": "Breathe out as you pull the bar up, and breathe in as you lower it down.",
+  "cues": [
+   "Stand tall holding the bar with hands just inside shoulder-width in front of your thighs.",
+   "Lead with your elbows and pull the bar close along your body up to chest height.",
+   "Keep your elbows higher than your wrists, then lower the bar smoothly back down."
+  ],
+  "mistake": "Pulling the bar too high near your chin or letting the bar swing out away from you."
+ },
+ "walking-lunge": {
+  "muscles": "Thighs, glutes, hamstrings, calves",
+  "breathing": "Breathe in as you drop into each lunge, and breathe out as you step through.",
+  "cues": [
+   "Hold a dumbbell in each hand with your arms relaxed and your chest upright.",
+   "Step forward and lower your back knee towards the floor until both knees bend to right angles.",
+   "Push through your front foot and bring your back leg cleanly through to the next step."
+  ],
+  "mistake": "Taking short steps that push your front knee far past your toes."
+ },
+ "wall-ball": {
+  "muscles": "Front thighs, glutes, front shoulders, back of arms, core",
+  "breathing": "Breathe in as you squat down, and breathe out explosively as you throw the ball up.",
+  "cues": [
+   "Cup the medicine ball at chest height with elbows tucked and drop into a full, balanced squat.",
+   "Drive up powerfully through your legs and extend your arms to toss the ball to the high target.",
+   "Watch the ball rebound, catch it softly with raised hands and flow straight into the next squat."
+  ],
+  "mistake": "Dropping your chest forward in the squat or catching the ball with stiff, locked legs."
+ },
+ "wrist-curl": {
+  "muscles": "Forearms",
+  "breathing": "Breathe out as you curl your wrists up, and breathe in as you lower them.",
+  "cues": [
+   "Sit leaning slightly forward with your forearms resting flat along your thighs, palms up.",
+   "Let your wrists hang just past your knees and lower the dumbbells with control.",
+   "Curl the weights smoothly upwards using only your wrists while keeping your forearms still."
+  ],
+  "mistake": "Lifting your forearms off your thighs instead of isolating the movement at your wrists."
+ }
+}

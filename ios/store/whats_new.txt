@@ -1,0 +1,13 @@
+CalorieKaki 1.0 (15)
+Exercises
+- New 3D animations for every exercise, with a man or a woman. The muscles being worked glow red.
+- New step-by-step form notes that match each animation.
+Running (Train > Run), all free
+- 29 running routes across Singapore, with photos, maps, toilets, water points and how car-free each one is.
+- See whether the heat, rain and haze suit a run right now.
+- Near me sorts routes by distance. Start run records distance, pace and splits, and keeps going with the screen locked.
+- Please try this on a real run outdoors: does the distance match what you expect?
+Plans
+- The 3-day free trial has 3 photo scans a day. After that, AI needs Pro. Searching, barcodes, logging by hand, workouts and running stay free.
+Fixed
+- A workout left open no longer keeps adding calories.

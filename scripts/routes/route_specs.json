@@ -1,0 +1,1234 @@
+[
+  {
+    "id": "marina-bay-loop",
+    "name": "Marina Bay Loop",
+    "area": "central",
+    "kind": "loop",
+    "publishedDistanceKm": 3.5,
+    "publishedSource": "NParks / Marina Bay Promenade loop (3.5 km)",
+    "startName": "Merlion Park / One Fullerton",
+    "waypoints": [
+      [
+        1.2868,
+        103.8545
+      ],
+      [
+        1.2896,
+        103.8559
+      ],
+      [
+        1.2894,
+        103.8602
+      ],
+      [
+        1.2869,
+        103.8602
+      ],
+      [
+        1.2838,
+        103.8586
+      ],
+      [
+        1.2823,
+        103.8543
+      ],
+      [
+        1.2852,
+        103.854
+      ]
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "Brightly lit waterfront promenade all evening.",
+    "shadeEstimate": "low",
+    "shadeNote": "Exposed harbourfront with little tree cover.",
+    "crowdLevel": "busy",
+    "crowdNote": "Very busy on weekday evenings and weekends with walkers and tourists.",
+    "description": "Flat, scenic loop around Marina Bay past the Merlion, Esplanade, Helix Bridge and Marina Bay Sands.",
+    "whoItSuits": "Beginners, evening shakeouts and anyone chasing an easy flat loop near the CBD.",
+    "bestTimes": "Before 7:30 am or after 7 pm for cooler air; quieter before 7 am.",
+    "commonsCategories": [
+      "Category:Marina_Bay,_Singapore",
+      "Category:The_Helix_Bridge",
+      "Category:Merlion_Park"
+    ],
+    "excludePhotoTitles": [
+      "Kawasan light show"
+    ],
+    "elevationHint": "flat"
+  },
+  {
+    "id": "bay-east-marina-barrage",
+    "name": "Bay East Garden & Marina Barrage",
+    "area": "central",
+    "kind": "out_and_back",
+    "startName": "Marina Barrage Promenade",
+    "waypoints": [
+      [
+        1.28046,
+        103.87094
+      ],
+      [
+        1.28166,
+        103.8729
+      ],
+      [
+        1.2865,
+        103.8695
+      ],
+      [
+        1.2938,
+        103.8669
+      ]
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "Usually lit along Marina Barrage and the Bay East waterfront.",
+    "shadeEstimate": "low",
+    "shadeNote": "Open waterfront exposure most of the way.",
+    "crowdLevel": "moderate",
+    "crowdNote": "Popular with city runners at sunset; Bay East is calmer than the bayfront.",
+    "description": "Flat waterfront out-and-back ending at Marina Barrage along Bay East Garden promenade with skyline views across the bay.",
+    "whoItSuits": "Easy flat runs, sunrise miles and wide waterside paths.",
+    "bestTimes": "Early morning or evening for cooler sea breeze.",
+    "commonsCategories": [
+      "Category:Gardens_by_the_Bay_East",
+      "Category:Marina_Barrage"
+    ],
+    "preferWayNames": [
+      "Gardens by the Bay"
+    ],
+    "maxPhotos": 1,
+    "elevationHint": "flat"
+  },
+  {
+    "id": "kallang-basin-loop",
+    "name": "Kallang Basin & Marina Barrage Loop",
+    "area": "central",
+    "kind": "loop",
+    "startName": "Singapore Sports Hub Promenade",
+    "waypoints": [
+      [
+        1.3022,
+        103.8729
+      ],
+      [
+        1.2975,
+        103.867
+      ],
+      [
+        1.2865,
+        103.8695
+      ],
+      [
+        1.28046,
+        103.87094
+      ],
+      [
+        1.2845,
+        103.8618
+      ],
+      [
+        1.2886,
+        103.8604
+      ],
+      [
+        1.2981,
+        103.864
+      ],
+      [
+        1.306,
+        103.8675
+      ],
+      [
+        1.3045,
+        103.8722
+      ]
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "Continuously lit around Stadium, Kallang Riverside and Marina Bay.",
+    "shadeEstimate": "low",
+    "shadeNote": "Mostly open waterside paths with short tree-lined stretches at Kallang Riverside Park.",
+    "crowdLevel": "moderate",
+    "crowdNote": "Steady mix of runners and cyclists along the park connector.",
+    "description": "Waterside loop from the Sports Hub around Kallang Basin, past Gardens by the Bay and over Marina Barrage.",
+    "whoItSuits": "Runners ready for a flat 11 km without much traffic to stop for.",
+    "bestTimes": "Early morning or after sunset.",
+    "commonsCategories": [
+      "Category:Tanjong_Rhu"
+    ],
+    "excludePhotoTitles": [
+      "Pebble Bay",
+      "Camelot by the Bay"
+    ],
+    "maxPhotos": 1,
+    "preferWayNames": [
+      "Tanjong Rhu Promenade",
+      "Gardens by the Bay",
+      "Marina Promenade",
+      "Kallang Riverside Park",
+      "Stadium Park Connector"
+    ],
+    "elevationHint": "flat"
+  },
+  {
+    "id": "singapore-river-quays",
+    "name": "Singapore River Quays Loop",
+    "area": "central",
+    "kind": "loop",
+    "startName": "Boat Quay / Elgin Bridge",
+    "waypoints": [
+      [
+        1.2896,
+        103.8495
+      ],
+      [
+        1.2898,
+        103.8463
+      ],
+      [
+        1.2911,
+        103.8415
+      ],
+      [
+        1.2903,
+        103.8358
+      ],
+      [
+        1.2894,
+        103.8357
+      ],
+      [
+        1.2892,
+        103.8421
+      ],
+      [
+        1.289,
+        103.8468
+      ],
+      [
+        1.2877,
+        103.8498
+      ]
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "Well-lit along both banks from Robertson Quay to Boat Quay.",
+    "shadeEstimate": "moderate",
+    "shadeNote": "Buildings and river trees give partial shade in the mornings.",
+    "crowdLevel": "busy",
+    "crowdNote": "Lively dining crowds near Clarke Quay and Boat Quay in the evenings.",
+    "description": "Flat loop crossing the footbridges along Boat Quay, Clarke Quay and Robertson Quay.",
+    "whoItSuits": "Easy recovery runs and post-work loops straight from central offices.",
+    "bestTimes": "Early morning before 8 am for empty quayside paths.",
+    "commonsCategories": [
+      "Category:Singapore_River",
+      "Category:Robertson_Quay",
+      "Category:Clarke_Quay",
+      "Category:Boat_Quay"
+    ],
+    "elevationHint": "flat"
+  },
+  {
+    "id": "botanic-gardens-loop",
+    "name": "Singapore Botanic Gardens",
+    "area": "central",
+    "kind": "out_and_back",
+    "startName": "Tanglin Gate / Swan Lake",
+    "waypoints": [
+      [
+        1.3075,
+        103.818
+      ],
+      [
+        1.3156,
+        103.8168
+      ],
+      [
+        1.321,
+        103.8152
+      ]
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "Main spine paths are usually lit in the evening.",
+    "shadeEstimate": "high",
+    "shadeNote": "Wide tree canopy shades large stretches of the garden.",
+    "crowdLevel": "moderate",
+    "crowdNote": "Busy on weekend mornings with families and runners.",
+    "description": "Gently rolling shaded out-and-back through the heart of Singapore Botanic Gardens from Tanglin Gate to Eco Lake.",
+    "whoItSuits": "Easy aerobic runs, stroller-friendly jogs and shaded morning miles.",
+    "bestTimes": "Early morning or late afternoon.",
+    "commonsCategories": [
+      "Category:Singapore_Botanic_Gardens",
+      "Category:Swan_Lake,_Singapore_Botanic_Gardens"
+    ]
+  },
+  {
+    "id": "macritchie-boardwalk-5k",
+    "name": "MacRitchie Boardwalk 5K",
+    "area": "central",
+    "kind": "out_and_back",
+    "targetDistanceKm": 5.0,
+    "startName": "MacRitchie Reservoir Park Carpark",
+    "waypoints": [
+      [
+        1.34269,
+        103.82952
+      ],
+      [
+        1.3437,
+        103.82645
+      ],
+      [
+        1.33834,
+        103.81724
+      ],
+      [
+        1.3446,
+        103.8065
+      ]
+    ],
+    "litAtNightEstimate": false,
+    "litNote": "Unlit forest boardwalks and trails after 7 pm. Daytime only.",
+    "shadeEstimate": "high",
+    "shadeNote": "Dense forest canopy covers most of the water-edge boardwalks.",
+    "crowdLevel": "moderate",
+    "crowdNote": "Popular with hikers and trail runners on weekend mornings.",
+    "description": "Out-and-back along MacRitchie's Prunus and Petai waterside boardwalks with soft forest views and gentle climbs.",
+    "whoItSuits": "Runners trying MacRitchie without committing to the full 11 km loop.",
+    "bestTimes": "Daylight hours; timber boardwalks can be slippery after rain.",
+    "commonsCategories": [
+      "Category:MacRitchie_Reservoir_Park",
+      "Category:MacRitchie_Reservoir"
+    ],
+    "excludePhotoTitles": [
+      "12422135173"
+    ],
+    "maxPhotos": 1,
+    "elevationHint": "unknown"
+  },
+  {
+    "id": "macritchie-perimeter-loop",
+    "name": "MacRitchie Nature Trail (11 km)",
+    "area": "central",
+    "kind": "loop",
+    "publishedDistanceKm": 11.0,
+    "publishedSource": "NParks MacRitchie Nature Trail loop (11 km)",
+    "startName": "MacRitchie Reservoir Park",
+    "waypoints": [
+      [
+        1.34269,
+        103.82952
+      ],
+      [
+        1.3437,
+        103.82645
+      ],
+      [
+        1.3474,
+        103.8105
+      ],
+      [
+        1.35684,
+        103.81258
+      ],
+      [
+        1.3525,
+        103.822
+      ]
+    ],
+    "litAtNightEstimate": false,
+    "litNote": "Unlit jungle trails after dusk. Finish before 7 pm.",
+    "shadeEstimate": "high",
+    "shadeNote": "Over 80% under thick rainforest canopy.",
+    "crowdLevel": "busy",
+    "crowdNote": "Singapore's busiest trail loop on Saturday and Sunday mornings.",
+    "description": "Classic shaded 11 km loop circling MacRitchie Reservoir via Lornie Trail, Chemperai, Jering, Golf Link, Sime Track, Terentang Trail and MacRitchie Nature Trail.",
+    "whoItSuits": "Trail runners, marathon base builders and humid-day long runs under shade.",
+    "bestTimes": "Morning daylight hours; bring water for the back half.",
+    "commonsCategories": [
+      "Category:MacRitchie_Reservoir",
+      "Category:MacRitchie_Reservoir_Park"
+    ],
+    "maxPhotos": 1,
+    "preferWayNames": [
+      "MacRitchie Nature Trail",
+      "Sime Track",
+      "Terentang Trail",
+      "Lornie Trail",
+      "Chemperai Trail",
+      "Jering Trail",
+      "Golf Link"
+    ],
+    "whitelistedRestrictedPolys": [
+      37586157
+    ]
+  },
+  {
+    "id": "kallang-practice-track",
+    "name": "Kallang Practice Track",
+    "area": "central",
+    "kind": "track",
+    "laps": 6,
+    "publishedDistanceKm": 2.4,
+    "publishedSource": "Standard 6 × 400 m public athletics track (2.40 km)",
+    "startName": "Kallang Practice Track (Stadium MRT)",
+    "trackCenter": [
+      1.30561,
+      103.87765
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "Popular open public track with evening lighting; check scheduled closures.",
+    "crowdLevel": "busy",
+    "crowdNote": "Lively running groups on Tuesday, Wednesday and Thursday evenings.",
+    "description": "Open-access 400 m synthetic track beside the Sports Hub. Six laps equal 2.4 km for IPPT practice or intervals.",
+    "whoItSuits": "IPPT 2.4 km pacing, interval workouts and exact split checks.",
+    "bestTimes": "Early morning or after 6:30 pm.",
+    "commonsCategories": [],
+    "excludePhotoTitles": [
+      "Kallang Wave",
+      "panoramio (39)"
+    ],
+    "maxPhotos": 1,
+    "commonsFiles": []
+  },
+  {
+    "id": "southern-ridges",
+    "name": "Southern Ridges",
+    "area": "south",
+    "kind": "one_way",
+    "startName": "Marang Trail (HarbourFront MRT)",
+    "waypoints": [
+      [
+        1.2681,
+        103.8213
+      ],
+      [
+        1.2747,
+        103.8205
+      ],
+      [
+        1.2784,
+        103.8154
+      ],
+      [
+        1.2792,
+        103.8012
+      ],
+      [
+        1.2878,
+        103.7842
+      ]
+    ],
+    "litAtNightEstimate": false,
+    "litNote": "Henderson Waves is lit, but Forest Walk and Kent Ridge trails are dark after 7 pm.",
+    "shadeEstimate": "high",
+    "shadeNote": "Shaded hilltop parks and elevated canopy walks cover most of the ridge.",
+    "crowdLevel": "moderate",
+    "crowdNote": "Busy on weekend mornings around Henderson Waves and Marang Trail steps.",
+    "description": "Point-to-point hilly run linking Mount Faber, Henderson Waves, Telok Blangah Hill, HortPark and Kent Ridge Park.",
+    "whoItSuits": "Strength building on hills, stairs and scenic weekend long runs.",
+    "bestTimes": "Morning daylight hours; start at HarbourFront and finish at Kent Ridge Park.",
+    "commonsCategories": [
+      "Category:Southern_Ridges",
+      "Category:Henderson_Waves",
+      "Category:Mount_Faber"
+    ]
+  },
+  {
+    "id": "labrador-keppel-waterfront",
+    "name": "Labrador & Berlayer Creek",
+    "area": "south",
+    "kind": "out_and_back",
+    "targetDistanceKm": 5.5,
+    "startName": "Labrador Park MRT / Berlayer Creek",
+    "waypoints": [
+      [
+        1.2722,
+        103.8025
+      ],
+      [
+        1.2683,
+        103.8029
+      ],
+      [
+        1.2647,
+        103.8058
+      ],
+      [
+        1.2636,
+        103.8098
+      ],
+      [
+        1.2647,
+        103.8147
+      ],
+      [
+        1.2656,
+        103.8191
+      ]
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "Boardwalk lights run until late evening; quieter after 9 pm.",
+    "shadeEstimate": "moderate",
+    "shadeNote": "Mangroves shade Berlayer Creek; Bukit Chermin seafront is exposed.",
+    "crowdLevel": "moderate",
+    "crowdNote": "Calm on weekday mornings; busier at sunset with walkers.",
+    "description": "Flat 5.5 km coastal out-and-back from Labrador Park MRT along Berlayer Creek mangroves and the Bukit Chermin boardwalk.",
+    "whoItSuits": "Easy flat coastal run with harbour views and soft timber boardwalk stretches.",
+    "bestTimes": "Early morning or golden hour from 5:45 pm.",
+    "commonsCategories": [
+      "Category:Labrador_Nature_Reserve",
+      "Category:Reflections_at_Keppel_Bay"
+    ],
+    "excludePhotoTitles": [
+      "Labrador cliff"
+    ],
+    "maxPhotos": 1,
+    "elevationHint": "unknown"
+  },
+  {
+    "id": "sentosa-beach-promenade",
+    "name": "Sentosa Beach Promenade",
+    "area": "south",
+    "kind": "out_and_back",
+    "startName": "Siloso Beach (West End)",
+    "waypoints": [
+      [
+        1.2588,
+        103.8087
+      ],
+      [
+        1.2557,
+        103.8126
+      ],
+      [
+        1.2512,
+        103.818
+      ],
+      [
+        1.2485,
+        103.8232
+      ],
+      [
+        1.2448,
+        103.8266
+      ]
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "Beachfront paths are lit until late evening.",
+    "shadeEstimate": "low",
+    "shadeNote": "Open seaside promenade with scattered palm trees.",
+    "crowdLevel": "busy",
+    "crowdNote": "Crowded on weekend afternoons; peaceful before 8 am.",
+    "description": "Flat beachfront out-and-back linking Siloso, Palawan and Tanjong beaches with steady sea breeze.",
+    "whoItSuits": "Easy coastal miles and flat tempo runs early in the morning.",
+    "bestTimes": "Before 8 am or after 6:30 pm.",
+    "commonsCategories": [
+      "Category:Siloso_Beach",
+      "Category:Palawan_Beach",
+      "Category:Tanjong_Beach"
+    ],
+    "excludePhotoTitles": [
+      "Cafe del Mar",
+      "Beach bar Sentosa"
+    ],
+    "maxPhotos": 1,
+    "elevationHint": "flat"
+  },
+  {
+    "id": "alexandra-canal-pcn",
+    "name": "Alexandra Canal Linear Park",
+    "area": "south",
+    "kind": "out_and_back",
+    "targetDistanceKm": 6.0,
+    "startName": "Queenstown MRT / Commonwealth",
+    "waypoints": [
+      [
+        1.2948,
+        103.8058
+      ],
+      [
+        1.2945,
+        103.8105
+      ],
+      [
+        1.29246,
+        103.81549
+      ],
+      [
+        1.29187,
+        103.82246
+      ],
+      [
+        1.29227,
+        103.82597
+      ],
+      [
+        1.2928,
+        103.833
+      ]
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "Park connector is lit throughout the evening.",
+    "shadeEstimate": "moderate",
+    "shadeNote": "Canal-side trees and nearby flats give partial shade morning and evening.",
+    "crowdLevel": "moderate",
+    "crowdNote": "Popular commuter link connecting Queenstown, Redhill and Zion Road.",
+    "description": "Straight, flat 6 km out-and-back park connector along Alexandra Canal heading towards Zion Road.",
+    "whoItSuits": "Flat out-and-back daily runs with MRT stations right beside the path.",
+    "bestTimes": "Early morning or after 6:30 pm.",
+    "commonsCategories": [],
+    "preferWayNames": [
+      "Alexandra Canal Linear Park",
+      "Alexandra Park Connector"
+    ],
+    "elevationHint": "flat"
+  },
+  {
+    "id": "bedok-reservoir-loop",
+    "name": "Bedok Reservoir Loop",
+    "area": "east",
+    "kind": "loop",
+    "publishedDistanceKm": 4.3,
+    "publishedSource": "NParks / PUB Bedok Reservoir loop (4.3 km)",
+    "startName": "Bedok Reservoir Park Carpark A",
+    "waypoints": [
+      [
+        1.3396,
+        103.9248
+      ],
+      [
+        1.3422,
+        103.9312
+      ],
+      [
+        1.3458,
+        103.9278
+      ],
+      [
+        1.3425,
+        103.9205
+      ]
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "Flat perimeter path is lit in the evenings.",
+    "shadeEstimate": "low",
+    "shadeNote": "Exposed gravel perimeter with minimal overhead tree cover.",
+    "crowdLevel": "busy",
+    "crowdNote": "Very popular east-side loop every evening and weekend morning.",
+    "description": "Flat 4.3 km gravel-and-paved perimeter loop circling Bedok Reservoir with water views all the way round.",
+    "whoItSuits": "Consistent pacing, marathon lap stacking and gentle impact on gravel.",
+    "bestTimes": "Before 7:30 am or after 6:30 pm (very hot at midday).",
+    "commonsCategories": [
+      "Category:Bedok_Reservoir",
+      "Category:Bedok_Reservoir_Park"
+    ],
+    "elevationHint": "flat"
+  },
+  {
+    "id": "east-coast-park-5k",
+    "name": "East Coast Park 5K",
+    "area": "east",
+    "kind": "out_and_back",
+    "targetDistanceKm": 5.0,
+    "publishedDistanceKm": 5.0,
+    "publishedSource": "Exact 2.5 km out-and-back from Parkland Green",
+    "startName": "Parkland Green (Area C)",
+    "waypoints": [
+      [
+        1.2988,
+        103.9056
+      ],
+      [
+        1.3125,
+        103.968
+      ]
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "Well-lit coastal footpath and cycling park connector.",
+    "shadeEstimate": "moderate",
+    "shadeNote": "Casuarina and rain trees shade sections alongside the sea breeze.",
+    "crowdLevel": "busy",
+    "crowdNote": "Very lively on weekend mornings and evenings; keep to the footpath lane.",
+    "description": "Dead-flat seaside 5 km out-and-back east from Parkland Green with constant breeze and regular water points.",
+    "whoItSuits": "5K time trials, beginners and easy evening runs by the sea.",
+    "bestTimes": "Before 7:30 am or after 6:30 pm.",
+    "commonsCategories": [
+      "Category:East_Coast_Park"
+    ],
+    "excludePhotoTitles": [
+      "2023 002"
+    ],
+    "preferWayNames": [
+      "East Coast Park"
+    ],
+    "elevationHint": "flat"
+  },
+  {
+    "id": "east-coast-park-10k",
+    "name": "East Coast Park 10K",
+    "area": "east",
+    "kind": "out_and_back",
+    "targetDistanceKm": 10.0,
+    "publishedDistanceKm": 10.0,
+    "publishedSource": "Exact 5.0 km out-and-back from Parkland Green",
+    "startName": "Parkland Green (Area C)",
+    "waypoints": [
+      [
+        1.2988,
+        103.9056
+      ],
+      [
+        1.3125,
+        103.968
+      ]
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "Continuously lit past Bedok Jetty and East Coast Lagoon.",
+    "shadeEstimate": "moderate",
+    "shadeNote": "Patches of coastal tree shade; bring a cap after 8 am.",
+    "crowdLevel": "busy",
+    "crowdNote": "Busy around Areas C–E; opens up beyond Bedok Jetty.",
+    "description": "Flat 10 km coastal out-and-back from Parkland Green past Marine Cove, Bedok Jetty and East Coast Lagoon.",
+    "whoItSuits": "10K race-pace workouts, progression runs and reliable long-run flats.",
+    "bestTimes": "Sunrise or evening after 6:30 pm.",
+    "commonsCategories": [
+      "Category:Bedok_Jetty",
+      "Category:East_Coast_Park"
+    ],
+    "preferWayNames": [
+      "East Coast Park"
+    ],
+    "maxPhotos": 1,
+    "elevationHint": "flat"
+  },
+  {
+    "id": "east-coast-marina-half",
+    "name": "East Coast to Marina Barrage Half",
+    "area": "east",
+    "kind": "out_and_back",
+    "targetDistanceKm": 21.1,
+    "publishedDistanceKm": 21.1,
+    "publishedSource": "Half-marathon distance (21.1 km) coastal out-and-back",
+    "startName": "Marina Barrage Promenade",
+    "waypoints": [
+      [
+        1.28046,
+        103.87094
+      ],
+      [
+        1.3125,
+        103.968
+      ]
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "Mostly lit along East Coast Park and Marina Barrage.",
+    "shadeEstimate": "low",
+    "shadeNote": "Long exposed coastal run — start before dawn in Singapore heat.",
+    "crowdLevel": "moderate",
+    "crowdNote": "Very popular with marathon training groups on Saturday mornings.",
+    "description": "Flat 21.1 km out-and-back starting at Marina Barrage, crossing Bay East Garden and Fort Road Bridge straight onto East Coast Park.",
+    "whoItSuits": "Half-marathon and marathon long runs with zero traffic light interruptions.",
+    "bestTimes": "Start 5:30 am to 6:15 am to beat heat and sun.",
+    "commonsCategories": [
+      "Category:Marina_Barrage"
+    ],
+    "excludePhotoTitles": [
+      "2023 004",
+      "2023 003",
+      "2023 005"
+    ],
+    "maxPhotos": 1,
+    "preferWayNames": [
+      "Gardens by the Bay",
+      "Fort Road Bridge",
+      "East Coast Park"
+    ],
+    "elevationHint": "flat"
+  },
+  {
+    "id": "pasir-ris-park-coastal",
+    "name": "Pasir Ris Park Coastal Path",
+    "area": "east",
+    "kind": "out_and_back",
+    "startName": "Pasir Ris Park (Carpark C / Beach)",
+    "waypoints": [
+      [
+        1.3879,
+        103.9394
+      ],
+      [
+        1.3835,
+        103.9435
+      ],
+      [
+        1.38045,
+        103.95124
+      ],
+      [
+        1.3792,
+        103.9578
+      ],
+      [
+        1.3778,
+        103.9628
+      ]
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "Coastal park paths are lit; mangrove boardwalks are dimmer at night.",
+    "shadeEstimate": "high",
+    "shadeNote": "Good coastal tree canopy across much of the park.",
+    "crowdLevel": "moderate",
+    "crowdNote": "Relaxed on weekdays; lively with cyclists and families on weekends.",
+    "description": "Flat coastal out-and-back strictly inside Pasir Ris Park alongside the beach and mangrove boardwalks.",
+    "whoItSuits": "Relaxed east-side runs away from housing streets.",
+    "bestTimes": "Early morning or late afternoon.",
+    "commonsCategories": [
+      "Category:Pasir_Ris_Park"
+    ],
+    "preferWayNames": [
+      "Pasir Ris Park"
+    ],
+    "maxPhotos": 1,
+    "elevationHint": "flat"
+  },
+  {
+    "id": "changi-beach-boardwalk",
+    "name": "Changi Point & Beach Park",
+    "area": "east",
+    "kind": "out_and_back",
+    "startName": "Changi Point Coastal Walk",
+    "waypoints": [
+      [
+        1.3914,
+        103.9835
+      ],
+      [
+        1.3855,
+        104.0007
+      ]
+    ],
+    "litAtNightEstimate": false,
+    "litNote": "Quiet and dimmer beyond Changi Village; best during daylight.",
+    "shadeEstimate": "moderate",
+    "shadeNote": "Shade trees along Changi Beach Park, open across the wooden coastal walk.",
+    "crowdLevel": "quiet",
+    "crowdNote": "Peaceful on weekday mornings with planes gliding overhead.",
+    "description": "Scenic far-east out-and-back following the timber Changi Point Coastal Walk onto Changi Beach Park.",
+    "whoItSuits": "Relaxed coastal jogs away from central city crowds.",
+    "bestTimes": "6:30 am to 8:30 am or late afternoon.",
+    "commonsCategories": [
+      "Category:Changi_Beach_Park",
+      "Category:Changi_Point_Coastal_Walk"
+    ],
+    "excludePhotoTitles": [
+      "Bicycles in Changi Beach Park"
+    ],
+    "preferWayNames": [
+      "Changi Point Coastal Walk",
+      "Changi Beach Park"
+    ],
+    "elevationHint": "unknown"
+  },
+  {
+    "id": "serangoon-stadium-track",
+    "name": "Serangoon Stadium Track",
+    "area": "east",
+    "kind": "track",
+    "laps": 6,
+    "publishedDistanceKm": 2.4,
+    "publishedSource": "Standard 6 × 400 m public athletics track (2.40 km)",
+    "startName": "Serangoon Stadium",
+    "trackCenter": [
+      1.35601,
+      103.87495
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "ActiveSG public stadium with floodlights during evening hours.",
+    "crowdLevel": "moderate",
+    "crowdNote": "Steady local running groups on weekday evenings.",
+    "description": "Public 400 m athletics track at Serangoon Stadium. Six laps equal 2.4 km for IPPT practice or intervals.",
+    "whoItSuits": "IPPT 2.4 km pacing, interval workouts and exact 400 m splits.",
+    "bestTimes": "Early morning or evening when floodlit.",
+    "commonsCategories": [],
+    "commonsFiles": [
+      "File:Serangoon_stadium_on_a_Sunday_morning.jpg"
+    ]
+  },
+  {
+    "id": "punggol-waterway-promenade",
+    "name": "Punggol Waterway Promenade",
+    "area": "north",
+    "kind": "out_and_back",
+    "startName": "SAFRA Punggol / Waterway Point",
+    "waypoints": [
+      [
+        1.4095,
+        103.8965
+      ],
+      [
+        1.411,
+        103.903
+      ],
+      [
+        1.408,
+        103.9082
+      ],
+      [
+        1.4021,
+        103.9168
+      ]
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "Well-lit along the full length of both waterway banks.",
+    "shadeEstimate": "low",
+    "shadeNote": "Mostly open waterside paths with sheltered rest pods along the way.",
+    "crowdLevel": "moderate",
+    "crowdNote": "Steady joggers and cyclists evenings and weekends.",
+    "description": "Flat, car-free out-and-back along the Punggol Waterway promenade past scenic bridges and wetlands.",
+    "whoItSuits": "Smooth ~7 km aerobic runs, beginner long runs and evening sessions.",
+    "bestTimes": "Before 7:30 am or 6:30 pm to 9:30 pm.",
+    "commonsCategories": [
+      "Category:Punggol_Waterway_Park"
+    ],
+    "preferWayNames": [
+      "Punggol Waterway"
+    ],
+    "maxPhotos": 1,
+    "elevationHint": "flat"
+  },
+  {
+    "id": "coney-island-run",
+    "name": "Coney Island Trail",
+    "area": "north",
+    "kind": "out_and_back",
+    "startName": "Coney Island West Entrance",
+    "waypoints": [
+      [
+        1.4176,
+        103.9102
+      ],
+      [
+        1.4067,
+        103.9267
+      ]
+    ],
+    "litAtNightEstimate": false,
+    "litNote": "Unlit forest trail; best run in daylight.",
+    "shadeEstimate": "high",
+    "shadeNote": "Casuarina woods shade the island gravel track.",
+    "crowdLevel": "moderate",
+    "crowdNote": "Popular with cyclists and nature walkers on weekends.",
+    "description": "Flat rustic gravel out-and-back through Coney Island Park from the West Entrance to the East Entrance.",
+    "whoItSuits": "Easy soft-surface trail miles away from city traffic.",
+    "bestTimes": "Daylight hours (morning is cooler).",
+    "commonsCategories": [
+      "Category:Pulau_Serangoon"
+    ],
+    "excludePhotoTitles": [
+      "Coney Island 07-08-2025(1).jpg",
+      "07-08-2025(11)"
+    ],
+    "preferWayNames": [
+      "Coney Island Park"
+    ],
+    "maxPhotos": 1,
+    "elevationHint": "flat"
+  },
+  {
+    "id": "rowers-bay-yishun-dam",
+    "name": "Rower's Bay & Yishun Dam",
+    "area": "north",
+    "kind": "out_and_back",
+    "startName": "Rower's Bay Park Boardwalk",
+    "waypoints": [
+      [
+        1.41604,
+        103.86041
+      ],
+      [
+        1.4182,
+        103.86136
+      ],
+      [
+        1.4215,
+        103.862
+      ],
+      [
+        1.4235,
+        103.8628
+      ],
+      [
+        1.4256,
+        103.8568
+      ]
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "Main park waterfront and Rower's Bay are lit in the evenings.",
+    "shadeEstimate": "low",
+    "shadeNote": "Wide open reservoir frontage with little tree cover.",
+    "crowdLevel": "quiet",
+    "crowdNote": "Calm and uncrowded compared to central parks.",
+    "description": "Flat northern waterfront out-and-back along Rower's Bay Park and the Yishun Dam park connector.",
+    "whoItSuits": "Quiet flat runs and sunrise views over Lower Seletar Reservoir.",
+    "bestTimes": "Sunrise or late afternoon.",
+    "commonsCategories": [
+      "Category:Lower_Seletar_Reservoir",
+      "Category:Lower_Seletar_Reservoir_Park"
+    ],
+    "excludePhotoTitles": [
+      "with Selet"
+    ],
+    "preferWayNames": [
+      "Rower's Bay",
+      "Yishun Dam Park Connector"
+    ],
+    "maxPhotos": 1,
+    "elevationHint": "flat"
+  },
+  {
+    "id": "hougang-stadium-track",
+    "name": "Hougang Stadium Track",
+    "area": "north",
+    "kind": "track",
+    "laps": 6,
+    "publishedDistanceKm": 2.4,
+    "publishedSource": "Standard 6 × 400 m public athletics track (2.40 km)",
+    "startName": "Hougang Stadium",
+    "trackCenter": [
+      1.36909,
+      103.8863
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "ActiveSG public stadium with floodlights during evening opening hours.",
+    "crowdLevel": "moderate",
+    "crowdNote": "Popular with north-east runners on weekday evenings.",
+    "description": "Public 400 m synthetic oval at Hougang Stadium. Six laps give 2.4 km for timed runs or interval reps.",
+    "whoItSuits": "IPPT 2.4 km practice and structured speed sessions.",
+    "bestTimes": "Early morning or evening when floodlit.",
+    "commonsCategories": []
+  },
+  {
+    "id": "rail-corridor-central",
+    "name": "Rail Corridor Central",
+    "area": "west",
+    "kind": "one_way",
+    "publishedDistanceKm": 10.0,
+    "publishedSource": "NParks Rail Corridor Central (~10 km Commonwealth–Bukit Panjang span)",
+    "startName": "Rail Corridor (Commonwealth / Ghim Moh)",
+    "waypoints": [
+      [
+        1.3005,
+        103.795
+      ],
+      [
+        1.37901,
+        103.76011
+      ]
+    ],
+    "litAtNightEstimate": false,
+    "litNote": "Most of the green corridor is unlit at night to protect wildlife.",
+    "shadeEstimate": "moderate",
+    "shadeNote": "Tree-lined sides with open sun through the middle of the gravel track.",
+    "crowdLevel": "busy",
+    "crowdNote": "One of Singapore's most popular weekend morning routes; watch for cyclists.",
+    "description": "Car-free gravel corridor running north from Buona Vista past Bukit Timah Railway Station towards Hillview.",
+    "whoItSuits": "Long straight aerobic runs, half-marathon prep and gentle gravel underfoot.",
+    "bestTimes": "Before 8:30 am (best in daylight; bring hydration).",
+    "commonsCategories": [
+      "Category:Bukit_Timah_Railway_Station"
+    ],
+    "commonsFiles": [
+      "File:Bukit_Timah_railway_station_following_closure_-_long_shot.jpg"
+    ],
+    "preferWayNames": [
+      "Rail Corridor"
+    ],
+    "maxPhotos": 1,
+    "elevationHint": "unknown"
+  },
+  {
+    "id": "rail-corridor-south",
+    "name": "Rail Corridor South",
+    "area": "west",
+    "kind": "one_way",
+    "startName": "Rail Corridor (Bukit Merah / Spooner)",
+    "waypoints": [
+      [
+        1.28061,
+        103.8181
+      ],
+      [
+        1.28384,
+        103.81124
+      ],
+      [
+        1.2845,
+        103.802
+      ],
+      [
+        1.2895,
+        103.799
+      ],
+      [
+        1.298,
+        103.796
+      ],
+      [
+        1.3071,
+        103.792
+      ]
+    ],
+    "litAtNightEstimate": false,
+    "litNote": "Limited lighting in sections between Kampong Bahru and Queensway.",
+    "shadeEstimate": "moderate",
+    "shadeNote": "Partial tree cover along the old rail bed.",
+    "crowdLevel": "moderate",
+    "crowdNote": "Calmer than the central Bukit Timah stretch.",
+    "description": "Point-to-point flat run strictly along the southern Rail Corridor from near Bukit Merah to Buona Vista MRT.",
+    "whoItSuits": "Easy point-to-point runs between central and west MRT lines.",
+    "bestTimes": "Morning daylight hours.",
+    "commonsCategories": [],
+    "commonsFiles": [],
+    "preferWayNames": [
+      "Rail Corridor"
+    ],
+    "elevationHint": "flat"
+  },
+  {
+    "id": "jurong-lake-gardens",
+    "name": "Jurong Lake Gardens (Lakeside)",
+    "area": "west",
+    "kind": "out_and_back",
+    "startName": "Lakeside Garden (Yuan Ching Rd)",
+    "waypoints": [
+      [
+        1.3418,
+        103.7248
+      ],
+      [
+        1.3375,
+        103.7268
+      ],
+      [
+        1.3324,
+        103.7282
+      ],
+      [
+        1.3282,
+        103.728
+      ]
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "Main Lakeside Garden paths are well-lit at night.",
+    "shadeEstimate": "low",
+    "shadeNote": "Open lakeside promenade with small shaded pockets near Rasau Walk.",
+    "crowdLevel": "busy",
+    "crowdNote": "Lively with west-side runners and families on evenings and weekends.",
+    "description": "Flat waterfront out-and-back staying strictly inside Lakeside Garden along Rasau Walk and the lake promenade.",
+    "whoItSuits": "Easy flat west-side runs and stroller-friendly jogs away from streets.",
+    "bestTimes": "Before 7:30 am or 6:30 pm to 9 pm.",
+    "commonsCategories": [
+      "Category:Jurong_Lake_Gardens",
+      "Category:Lakeside_Garden,_Singapore"
+    ],
+    "excludePhotoTitles": [
+      "10-11-2023(1)"
+    ],
+    "commonsFiles": [
+      "File:Jurong_Lake_Gardens_-_Flickr_-_cattan2011.jpg",
+      "File:001_View_of_the_Chinese_Gardens_(40466795291).jpg"
+    ],
+    "preferWayNames": [
+      "Jurong Lake Gardens",
+      "Rasau Walk"
+    ],
+    "maxPhotos": 1,
+    "elevationHint": "flat"
+  },
+  {
+    "id": "west-coast-park-coastal",
+    "name": "West Coast Park Coastal Path",
+    "area": "west",
+    "kind": "out_and_back",
+    "startName": "West Coast Park (West End)",
+    "waypoints": [
+      [
+        1.298,
+        103.7588
+      ],
+      [
+        1.29044,
+        103.76833
+      ]
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "Main coastal park paths are lit in the evening.",
+    "shadeEstimate": "moderate",
+    "shadeNote": "Tree-lined lawns soften morning sun alongside harbour breeze.",
+    "crowdLevel": "moderate",
+    "crowdNote": "Relaxed on weekdays; busier near the playgrounds on weekends.",
+    "description": "Flat coastal out-and-back staying strictly inside West Coast Park along the lawn and marsh boardwalk.",
+    "whoItSuits": "Easy flat runs, short ~3 km shakeouts and beginners.",
+    "bestTimes": "Before 8 am or after 6 pm.",
+    "commonsCategories": [
+      "Category:West_Coast_Park"
+    ],
+    "preferWayNames": [
+      "West Coast Park"
+    ],
+    "elevationHint": "flat"
+  },
+  {
+    "id": "clementi-stadium-track",
+    "name": "Clementi Stadium Track",
+    "area": "west",
+    "kind": "track",
+    "laps": 6,
+    "publishedDistanceKm": 2.4,
+    "publishedSource": "Standard 6 × 400 m public athletics track (2.40 km)",
+    "startName": "Clementi Stadium",
+    "trackCenter": [
+      1.30977,
+      103.76312
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "ActiveSG public stadium with floodlights during evening hours.",
+    "crowdLevel": "moderate",
+    "crowdNote": "Busy with university and west-side runners on weekday evenings.",
+    "description": "Public 400 m synthetic track at Clementi Stadium. Six laps equal 2.4 km for IPPT practice or intervals.",
+    "whoItSuits": "IPPT 2.4 km pacing, interval workouts and exact 400 m splits.",
+    "bestTimes": "Early morning or evening when floodlit.",
+    "commonsCategories": [
+      "Category:Clementi_Stadium"
+    ],
+    "commonsFiles": [
+      "File:Clementi_Stadium_with_The_Parc_condominium_in_the_background_-_2022-04-24.jpg"
+    ]
+  },
+  {
+    "id": "jurong-west-stadium-track",
+    "name": "Jurong West Stadium Track",
+    "area": "west",
+    "kind": "track",
+    "laps": 6,
+    "publishedDistanceKm": 2.4,
+    "publishedSource": "Standard 6 × 400 m public athletics track (2.40 km)",
+    "startName": "Jurong West Stadium",
+    "trackCenter": [
+      1.33853,
+      103.69484
+    ],
+    "litAtNightEstimate": true,
+    "litNote": "ActiveSG stadium floodlights stay on during evening opening hours.",
+    "crowdLevel": "moderate",
+    "crowdNote": "Active running community on weekday evenings.",
+    "description": "Synthetic 400 m running oval in Jurong West. Six laps equal 2.4 km for IPPT practice or intervals.",
+    "whoItSuits": "IPPT 2.4 km pacing, interval workouts and west-side track sessions.",
+    "bestTimes": "Early morning or evening when floodlit.",
+    "commonsCategories": [],
+    "commonsFiles": [
+      "File:Jurong_West_Stadium.jpg",
+      "File:Jurong_West_Stadium_Night_030419.jpg"
+    ],
+    "maxPhotos": 1
+  }
+]
