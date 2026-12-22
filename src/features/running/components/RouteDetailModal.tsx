@@ -74,7 +74,7 @@ export function RouteDetailModal({
 }) {
   const insets = useSafeAreaInsets();
   const [mapStyle, setMapStyle] = useState<MapStyleMode>('standard');
-  const [showPois, setShowPois] = useState(true);
+  const [showPois, setShowPois] = useState(false);
   const [photoIndex, setPhotoIndex] = useState(0);
   const [verdict, setVerdict] = useState<ConditionsVerdict | null>(null);
   const [loadingWeather, setLoadingWeather] = useState(false);
@@ -270,7 +270,7 @@ export function RouteDetailModal({
                 style={[styles.poiToggle, showPois && styles.poiToggleActive]}
               >
                 <Text style={[styles.poiToggleText, showPois && styles.poiToggleTextActive]}>
-                  {showPois ? 'Water & toilets on' : 'Show water & toilets'}
+                  {showPois ? 'Hide water & toilets' : 'Show water & toilets'}
                 </Text>
               </Pressable>
             </View>

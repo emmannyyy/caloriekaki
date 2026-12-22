@@ -264,8 +264,8 @@ export function LiveRunModal({
       `${km} km in ${time}. Save to your workout log and Apple Health if connected?`,
       [
         { text: 'Keep going', style: 'cancel' },
-        { text: 'Discard', style: 'destructive', onPress: () => void performDiscard() },
         { text: 'Save run', onPress: () => void performSave() },
+        { text: 'Discard', style: 'destructive', onPress: () => void performDiscard() },
       ],
     );
   };

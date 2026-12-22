@@ -363,7 +363,7 @@
   },
   {
     "id": "kallang-practice-track",
-    "name": "Kallang Practice Track (2.4 km)",
+    "name": "Kallang Practice Track",
     "area": "central",
     "kind": "track",
     "laps": 6,
@@ -830,7 +830,7 @@
   },
   {
     "id": "serangoon-stadium-track",
-    "name": "Serangoon Stadium Track (2.4 km)",
+    "name": "Serangoon Stadium Track",
     "area": "east",
     "kind": "track",
     "laps": 6,
@@ -986,7 +986,7 @@
   },
   {
     "id": "hougang-stadium-track",
-    "name": "Hougang Stadium Track (2.4 km)",
+    "name": "Hougang Stadium Track",
     "area": "north",
     "kind": "track",
     "laps": 6,
@@ -1179,7 +1179,7 @@
   },
   {
     "id": "clementi-stadium-track",
-    "name": "Clementi Stadium Track (2.4 km)",
+    "name": "Clementi Stadium Track",
     "area": "west",
     "kind": "track",
     "laps": 6,
@@ -1206,7 +1206,7 @@
   },
   {
     "id": "jurong-west-stadium-track",
-    "name": "Jurong West Stadium Track (2.4 km)",
+    "name": "Jurong West Stadium Track",
     "area": "west",
     "kind": "track",
     "laps": 6,

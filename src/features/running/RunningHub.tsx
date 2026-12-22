@@ -95,6 +95,7 @@ export function RunningHub({
   const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
   const [mapStyle, setMapStyle] = useState<MapStyleMode>('standard');
   const [filters, setFilters] = useState<RouteFilters>(DEFAULT_FILTERS);
+  const [moreFilters, setMoreFilters] = useState(false);
   const [selectedRoute, setSelectedRoute] = useState<RunningRoute | null>(null);
   const [mapSelectedId, setMapSelectedId] = useState<string | null>(null);
 
@@ -142,6 +143,8 @@ export function RunningHub({
     (filters.surface !== 'all' ? 1 : 0) +
     (filters.carFreeOnly ? 1 : 0) +
     (filters.litOnly ? 1 : 0);
+
+  const hiddenFilterCount = activeFilterCount - (filters.distance !== 'all' ? 1 : 0);
 
   const selectedMapItem = useMemo(
     () =>
@@ -349,6 +352,16 @@ export function RunningHub({
       {/* Filter strips */}
       <View style={styles.filtersBlock}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+          <Pressable
+            onPress={() => setMoreFilters((open) => !open)}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: moreFilters }}
+            style={[styles.chip, hiddenFilterCount > 0 && styles.chipActive]}
+          >
+            <Text style={[styles.chipText, hiddenFilterCount > 0 && styles.chipTextActive]}>
+              {hiddenFilterCount > 0 ? `Filters (${hiddenFilterCount})` : moreFilters ? 'Fewer filters' : 'Filters'}
+            </Text>
+          </Pressable>
           {DISTANCE_CHIPS.map((c) => {
             const active = filters.distance === c.key;
             return (
@@ -365,6 +378,8 @@ export function RunningHub({
           })}
         </ScrollView>
 
+        {moreFilters ? (
+        <>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
           {AREA_CHIPS.map((c) => {
             const active = filters.area === c.key;
@@ -418,6 +433,8 @@ export function RunningHub({
             </Text>
           </Pressable>
         </ScrollView>
+        </>
+        ) : null}
       </View>
 
       <View style={styles.countRow}>

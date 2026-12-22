@@ -39,9 +39,6 @@ export function ElevationChart({
           <Text style={styles.stat}>Mostly flat</Text>
           <Text style={styles.meta}>Estimate</Text>
         </View>
-        <Text style={styles.flatNote}>
-          Flat waterfront, park or track route. Satellite surface data counts buildings and trees, so climb is hidden here.
-        </Text>
       </View>
     );
   }

@@ -211,9 +211,9 @@ export function cameraForCoordinates(
   const latSpan = Math.max(0.0015, (maxLat - minLat) * viewportRatio);
   const lngSpan = Math.max(0.0015, (maxLng - minLng) * viewportRatio);
 
-  // Estimate Web Mercator zoom for ~360pt viewport
-  const zoomLat = Math.log2(180 / latSpan);
-  const zoomLng = Math.log2(360 / lngSpan);
+  // Web Mercator zoom: 256pt shows 360 / 2^zoom degrees. Our maps are about 260pt tall and 325pt wide.
+  const zoomLat = Math.log2((360 * 260) / 256 / latSpan);
+  const zoomLng = Math.log2((360 * 325) / 256 / lngSpan);
   const zoom = Math.max(10.5, Math.min(17.2, Math.min(zoomLat, zoomLng)));
   return { latitude: centerLat, longitude: centerLng, zoom: Math.round(zoom * 100) / 100 };
 }

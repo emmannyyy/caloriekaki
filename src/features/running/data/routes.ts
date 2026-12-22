@@ -82,7 +82,9 @@ export function filterAndSortRoutes(
         a.route.distanceKm - b.route.distanceKm,
     );
   } else {
-    enriched.sort((a, b) => a.route.distanceKm - b.route.distanceKm || a.route.name.localeCompare(b.route.name));
+    // Best first look: scenic routes with a photo, in library order. Stadium tracks go last.
+    const rank = (r: RunningRoute) => (r.kind === 'track' ? 2 : r.photos.length > 0 ? 0 : 1);
+    enriched.sort((a, b) => rank(a.route) - rank(b.route));
   }
 
   return enriched;
