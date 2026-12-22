@@ -1684,7 +1684,7 @@ describe('gemini_byok fast single-shot vision mode', () => {
       thinkingConfig?: { thinkingBudget?: number };
     };
     expect(generationConfig.responseMimeType).toBe('application/json');
-    expect(generationConfig.thinkingConfig).toEqual({ thinkingBudget: 0 });
+    expect(generationConfig.thinkingConfig).toBeUndefined();
 
     expect(searchSgFoodDb).toHaveBeenCalledWith('Roasted Chicken Rice', 3);
     expect(draft.items).toHaveLength(1);
@@ -1717,13 +1717,13 @@ describe('gemini_byok fast single-shot vision mode', () => {
     expect(traces[0].durationMs).toBeGreaterThanOrEqual(0);
   });
 
-  it('retries without thinkingConfig when Gemini returns HTTP 400 for it', async () => {
+  it('retries without thinkingConfig when Gemini returns generic HTTP 400 INVALID_ARGUMENT', async () => {
     const fetchMock = jest.fn(
       async (_url: string, _init?: RequestInit): Promise<Response> => {
         if (fetchMock.mock.calls.length === 1) {
           return new Response(
             JSON.stringify({
-              error: { code: 400, message: 'Unknown field: thinkingConfig in generationConfig' },
+              error: { code: 400, status: 'INVALID_ARGUMENT', message: 'Request contains an invalid argument.' },
             }),
             { status: 400, headers: { 'content-type': 'application/json' } },
           );
@@ -1770,7 +1770,7 @@ describe('gemini_byok fast single-shot vision mode', () => {
       {
         mode: 'gemini_byok',
         geminiApiKey: 'test-gemini-key',
-        geminiModel: 'gemini-3.5-flash-lite',
+        geminiModel: 'gemini-2.5-flash',
         fastVisionMode: true,
         fetchImpl: fetchMock,
       },

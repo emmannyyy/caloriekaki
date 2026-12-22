@@ -1719,7 +1719,11 @@ async function runGeminiFastVision(base: LoopBase): Promise<LoopResult> {
   const modelChain = buildGeminiModelChain(base.model);
   let modelIndex = 0;
   let currentModel = modelChain[0] ?? base.model;
-  let includeThinkingConfig = supportsGeminiThinkingConfig(currentModel);
+  // Only Gemini 2.5 supports thinkingBudget: 0; Gemini 3.x rejects it with generic HTTP 400.
+  const allowsThinkingBudgetZero = (m: string) =>
+    /^gemini-2\.5-/i.test(m.trim().replace(/^models\//i, ''));
+  let includeThinkingConfig = allowsThinkingBudgetZero(currentModel);
+  let includeResponseMimeType = true;
   let roundTrips = 0;
   let httpStatus: number | undefined;
   let fallbackUsed = false;
@@ -1728,12 +1732,11 @@ async function runGeminiFastVision(base: LoopBase): Promise<LoopResult> {
     const generationConfig: Record<string, unknown> = {
       temperature: base.temperature,
       maxOutputTokens: base.maxOutputTokens ?? 2048,
-      responseMimeType: 'application/json',
+      ...(includeResponseMimeType ? { responseMimeType: 'application/json' } : {}),
       ...(includeThinkingConfig ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
     };
     const requestBody: Record<string, unknown> = {
       systemInstruction: {
-        role: 'system',
         parts: [{ text: `${base.systemPrompt}${FAST_VISION_SYSTEM_SUFFIX}` }],
       },
       contents: [{ role: 'user', parts: userParts }],
@@ -1786,23 +1789,37 @@ async function runGeminiFastVision(base: LoopBase): Promise<LoopResult> {
       if (base.trace && error instanceof AiEngineError && error.status !== undefined) {
         base.trace.httpStatus = error.status;
       }
-      // Older/newer Gemini models without thinking support reject the field
-      // with HTTP 400; retry the same model immediately without it.
+      // Gemini models that reject thinkingConfig or responseMimeType often return a generic
+      // HTTP 400 ("Request contains an invalid argument.") without naming the field.
+      // Progressively strip optional generationConfig flags before falling back.
       if (
         includeThinkingConfig &&
         error instanceof AiEngineError &&
-        error.status === 400 &&
-        /thinking(?:config|budget)/i.test(error.message)
+        error.status === 400
       ) {
         includeThinkingConfig = false;
         if (base.trace) base.trace.note = 'fast_single_shot;thinkingConfig omitted';
         continue;
       }
-      if (shouldFallbackGeminiModel(error) && modelIndex + 1 < modelChain.length) {
+      if (
+        includeResponseMimeType &&
+        error instanceof AiEngineError &&
+        error.status === 400
+      ) {
+        includeResponseMimeType = false;
+        if (base.trace) base.trace.note = 'fast_single_shot;responseMimeType omitted';
+        continue;
+      }
+      if (
+        (shouldFallbackGeminiModel(error) ||
+          (error instanceof AiEngineError && error.status === 400)) &&
+        modelIndex + 1 < modelChain.length
+      ) {
         modelIndex += 1;
         currentModel = modelChain[modelIndex];
         fallbackUsed = true;
-        includeThinkingConfig = supportsGeminiThinkingConfig(currentModel);
+        includeThinkingConfig = allowsThinkingBudgetZero(currentModel);
+        includeResponseMimeType = true;
         if (base.trace) {
           base.trace.fallbackUsed = true;
           base.trace.model = currentModel;

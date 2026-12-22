@@ -9,6 +9,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -16,6 +17,7 @@ import {
 import Svg, { Circle, Line, Path } from 'react-native-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
+  BellIcon,
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -41,12 +43,14 @@ import {
   playStreakEvolve,
   playTap,
 } from '../services/feedback';
-import { colors, radii, shadows, spacing, tabularNums } from '../theme/tokens';
+import { scheduleMealReminders } from '../services/notifications';
+import { colors, mealTypeMeta, radii, shadows, spacing, tabularNums } from '../theme/tokens';
 import type {
   ActivityLevel,
   BiologicalSex,
   DailyGoals,
   FitnessGoalType,
+  MealReminderConfig,
   TrainingStyle,
   UserBiometrics,
 } from '../types';
@@ -157,6 +161,81 @@ const TRAINING_STYLE_OPTIONS: Array<{ id: TrainingStyle; label: string }> = [
   { id: 'revel', label: 'Revel' },
   { id: 'ippt', label: 'SG IPPT' },
 ];
+
+type ReminderMealKey = 'breakfast' | 'lunch' | 'dinner';
+
+const REMINDER_MEAL_ORDER: readonly ReminderMealKey[] = [
+  'breakfast',
+  'lunch',
+  'dinner',
+];
+
+const DEFAULT_MEAL_REMINDERS: MealReminderConfig = {
+  breakfast: { enabled: true, hour: 8, minute: 30 },
+  lunch: { enabled: true, hour: 12, minute: 30 },
+  dinner: { enabled: true, hour: 19, minute: 0 },
+};
+
+const REMINDER_PRESETS: Record<
+  ReminderMealKey,
+  ReadonlyArray<{ hour: number; minute: number }>
+> = {
+  breakfast: [
+    { hour: 7, minute: 30 },
+    { hour: 8, minute: 0 },
+    { hour: 8, minute: 30 },
+    { hour: 9, minute: 0 },
+    { hour: 10, minute: 0 },
+  ],
+  lunch: [
+    { hour: 11, minute: 30 },
+    { hour: 12, minute: 0 },
+    { hour: 12, minute: 30 },
+    { hour: 13, minute: 0 },
+    { hour: 13, minute: 30 },
+  ],
+  dinner: [
+    { hour: 18, minute: 0 },
+    { hour: 18, minute: 30 },
+    { hour: 19, minute: 0 },
+    { hour: 19, minute: 30 },
+    { hour: 20, minute: 0 },
+  ],
+};
+
+function cloneReminders(source?: MealReminderConfig): MealReminderConfig {
+  return {
+    breakfast: { ...(source?.breakfast ?? DEFAULT_MEAL_REMINDERS.breakfast) },
+    lunch: { ...(source?.lunch ?? DEFAULT_MEAL_REMINDERS.lunch) },
+    dinner: { ...(source?.dinner ?? DEFAULT_MEAL_REMINDERS.dinner) },
+  };
+}
+
+function formatReminderTime24(hour: number, minute: number): string {
+  const hh = String(((Math.floor(hour) % 24) + 24) % 24).padStart(2, '0');
+  const mm = String(((Math.floor(minute) % 60) + 60) % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function formatReminderTime12(hour: number, minute: number): string {
+  const normHour = ((Math.floor(hour) % 24) + 24) % 24;
+  const normMin = ((Math.floor(minute) % 60) + 60) % 60;
+  const period = normHour >= 12 ? 'PM' : 'AM';
+  const h12 = normHour % 12 === 0 ? 12 : normHour % 12;
+  return `${h12}:${String(normMin).padStart(2, '0')} ${period}`;
+}
+
+function shiftReminderTime(
+  hour: number,
+  minute: number,
+  deltaMinutes: number,
+): { hour: number; minute: number } {
+  const total = (((hour * 60 + minute + deltaMinutes) % 1440) + 1440) % 1440;
+  return {
+    hour: Math.floor(total / 60),
+    minute: total % 60,
+  };
+}
 
 function InfoCircleIcon({
   size = 14,
@@ -486,9 +565,13 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
   const [hasEditedTargetWeight, setHasEditedTargetWeight] = useState<boolean>(false);
   const [paceKgPerWeek, setPaceKgPerWeek] = useState<number>(0.5);
 
-  // Step 4 — Activity & Training
+  // Step 4 — Activity, Training & Meal Reminder Timings
   const [activityLevel, setActivityLevel] = useState<ActivityLevel>('moderate');
   const [trainingStyles, setTrainingStyles] = useState<TrainingStyle[]>(['gym', 'running']);
+  const [customReminders, setCustomReminders] = useState<MealReminderConfig>(() =>
+    cloneReminders(goals.reminders),
+  );
+  const [expandedReminder, setExpandedReminder] = useState<ReminderMealKey | null>(null);
 
   // Step 5 — Animated AI Analysis & Personalized Plan Reveal
   const [analysisPhase, setAnalysisPhase] = useState<'analyzing' | 'ready'>('analyzing');
@@ -513,6 +596,8 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
       setCompletedAnalysisSteps(0);
       setAiPlan(null);
       setShowScienceModal(false);
+      setCustomReminders(cloneReminders(goals.reminders));
+      setExpandedReminder(null);
       if (biometrics) {
         const nextAge = clamp(Math.round(biometrics.age), 16, 75);
         const nextHeight = clamp(Math.round(biometrics.heightCm), 130, 230);
@@ -540,7 +625,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
       }
     }
     wasVisibleRef.current = visible;
-  }, [biometrics, visible]);
+  }, [biometrics, goals.reminders, visible]);
 
   useEffect(() => {
     Animated.timing(progressAnim, {
@@ -606,8 +691,9 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
       carbsG: plan.carbsG,
       fatG: plan.fatG,
       waterMl: plan.waterMl,
+      reminders: customReminders,
     }),
-    [goals, plan],
+    [customReminders, goals, plan],
   );
 
   const previewMascotStyle = useMemo(() => resolveMascotStyleFromSex(sex), [sex]);
@@ -828,6 +914,44 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
     );
   };
 
+  const handleToggleOnboardingReminder = (meal: ReminderMealKey, enabled: boolean) => {
+    playTap();
+    setCustomReminders((prev) => ({
+      ...prev,
+      [meal]: { ...prev[meal], enabled },
+    }));
+  };
+
+  const handleSetOnboardingReminderTime = (
+    meal: ReminderMealKey,
+    hour: number,
+    minute: number,
+  ) => {
+    playTap();
+    setCustomReminders((prev) => ({
+      ...prev,
+      [meal]: { ...prev[meal], hour, minute },
+    }));
+  };
+
+  const handleShiftOnboardingReminder = (
+    meal: ReminderMealKey,
+    deltaMinutes: number,
+  ) => {
+    playTap();
+    setCustomReminders((prev) => {
+      const shifted = shiftReminderTime(
+        prev[meal].hour,
+        prev[meal].minute,
+        deltaMinutes,
+      );
+      return {
+        ...prev,
+        [meal]: { ...prev[meal], hour: shifted.hour, minute: shifted.minute },
+      };
+    });
+  };
+
   const persistAndComplete = async (options: {
     mode: 'local_heuristic' | 'gemini_byok' | 'openrouter_paid';
     geminiKey?: string;
@@ -836,9 +960,11 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
   }) => {
     setSaving(true);
     try {
+      const finalGoals: DailyGoals = { ...builtGoals, reminders: customReminders };
       await saveBiometrics(builtBiometrics);
       await setMascotStyle(previewMascotStyle);
-      await saveGoals(builtGoals, { syncReminders: false });
+      await saveGoals(finalGoals, { syncReminders: false });
+      void scheduleMealReminders(customReminders);
       if (options.subscriptionPlan) {
         await saveSubscriptionPlan(options.subscriptionPlan);
       } else if (options.userTier) {
@@ -847,7 +973,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
       await completeOnboarding({
         mode: options.mode,
         geminiKey: options.geminiKey,
-        goals: builtGoals,
+        goals: finalGoals,
       });
     } finally {
       setSaving(false);
@@ -1551,6 +1677,192 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                         </Pressable>
                       );
                     })}
+                  </View>
+                </View>
+
+                <View style={styles.section}>
+                  <View style={styles.reminderCard}>
+                    <View style={styles.reminderCardHead}>
+                      <View style={styles.reminderBellBox}>
+                        <BellIcon size={16} color={colors.protein} />
+                      </View>
+                      <View style={styles.reminderCardHeadText}>
+                        <Text style={styles.reminderCardTitle}>Daily Meal Nudges</Text>
+                        <Text style={styles.reminderCardSub}>
+                          When do you usually eat?
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.reminderCardHintRow}>
+                      <Text style={styles.reminderMicroLabel}>
+                        TAP ±15M OR A TIME FOR PRESETS
+                      </Text>
+                    </View>
+
+                    <View style={styles.reminderRows}>
+                      {REMINDER_MEAL_ORDER.map((mealKey, idx) => {
+                        const cfg = customReminders[mealKey];
+                        const meta = mealTypeMeta[mealKey];
+                        const time24 = formatReminderTime24(cfg.hour, cfg.minute);
+                        const time12 = formatReminderTime12(cfg.hour, cfg.minute);
+                        const isExpanded = expandedReminder === mealKey;
+                        const presets = REMINDER_PRESETS[mealKey];
+
+                        return (
+                          <View key={mealKey}>
+                            {idx > 0 && <View style={styles.hairlineDivider} />}
+                            <View style={styles.reminderRow}>
+                              <View style={styles.reminderMealLeft}>
+                                <View
+                                  style={[
+                                    styles.reminderDot,
+                                    {
+                                      backgroundColor: cfg.enabled
+                                        ? meta.accentColor
+                                        : colors.borderStrong,
+                                    },
+                                  ]}
+                                />
+                                <View style={styles.reminderLabelStack}>
+                                  <Text
+                                    style={[
+                                      styles.reminderMealTitle,
+                                      !cfg.enabled && styles.reminderMealTitleMuted,
+                                    ]}
+                                    numberOfLines={1}
+                                  >
+                                    {meta.label}
+                                  </Text>
+                                  <Text style={styles.reminderMealSub}>
+                                    {cfg.enabled ? time12 : 'Off'}
+                                  </Text>
+                                </View>
+                              </View>
+
+                              <View style={styles.reminderRowRight}>
+                                <View
+                                  style={[
+                                    styles.inlineTimePill,
+                                    isExpanded && styles.inlineTimePillActive,
+                                    !cfg.enabled && styles.inlineTimePillMuted,
+                                  ]}
+                                >
+                                  <Pressable
+                                    onPress={() =>
+                                      handleShiftOnboardingReminder(mealKey, -15)
+                                    }
+                                    hitSlop={4}
+                                    style={({ pressed }) => [
+                                      styles.inlineTimeStepBtn,
+                                      pressed && styles.cardPressed,
+                                    ]}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Move ${meta.label} reminder 15 minutes earlier`}
+                                  >
+                                    <MinusIcon size={12} color={colors.ink} />
+                                  </Pressable>
+
+                                  <Pressable
+                                    onPress={() => {
+                                      playTap();
+                                      setExpandedReminder((prev) =>
+                                        prev === mealKey ? null : mealKey,
+                                      );
+                                    }}
+                                    style={({ pressed }) => [
+                                      styles.inlineTimeValueBtn,
+                                      pressed && styles.cardPressed,
+                                    ]}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ expanded: isExpanded }}
+                                    accessibilityLabel={`Toggle quick presets for ${meta.label}, currently ${time12}`}
+                                  >
+                                    <Text
+                                      style={[
+                                        styles.inlineTimeValue,
+                                        isExpanded && styles.inlineTimeValueActive,
+                                      ]}
+                                    >
+                                      {time24}
+                                    </Text>
+                                  </Pressable>
+
+                                  <Pressable
+                                    onPress={() =>
+                                      handleShiftOnboardingReminder(mealKey, 15)
+                                    }
+                                    hitSlop={4}
+                                    style={({ pressed }) => [
+                                      styles.inlineTimeStepBtn,
+                                      pressed && styles.cardPressed,
+                                    ]}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Move ${meta.label} reminder 15 minutes later`}
+                                  >
+                                    <PlusIcon size={12} color={colors.ink} />
+                                  </Pressable>
+                                </View>
+
+                                <Switch
+                                  value={cfg.enabled}
+                                  onValueChange={(v) =>
+                                    handleToggleOnboardingReminder(mealKey, v)
+                                  }
+                                  trackColor={{
+                                    false: colors.borderStrong,
+                                    true: colors.primary,
+                                  }}
+                                  thumbColor="#FFFFFF"
+                                />
+                              </View>
+                            </View>
+
+                            {isExpanded && (
+                              <View style={styles.reminderPresetsTray}>
+                                {presets.map((preset) => {
+                                  const label = formatReminderTime24(
+                                    preset.hour,
+                                    preset.minute,
+                                  );
+                                  const active =
+                                    cfg.hour === preset.hour &&
+                                    cfg.minute === preset.minute;
+                                  return (
+                                    <Pressable
+                                      key={label}
+                                      onPress={() =>
+                                        handleSetOnboardingReminderTime(
+                                          mealKey,
+                                          preset.hour,
+                                          preset.minute,
+                                        )
+                                      }
+                                      style={({ pressed }) => [
+                                        styles.reminderPresetChip,
+                                        active && styles.reminderPresetChipActive,
+                                        pressed && styles.cardPressed,
+                                      ]}
+                                      accessibilityRole="button"
+                                      accessibilityState={{ selected: active }}
+                                    >
+                                      <Text
+                                        style={[
+                                          styles.reminderPresetText,
+                                          active && styles.reminderPresetTextActive,
+                                        ]}
+                                      >
+                                        {label}
+                                      </Text>
+                                    </Pressable>
+                                  );
+                                })}
+                              </View>
+                            )}
+                          </View>
+                        );
+                      })}
+                    </View>
                   </View>
                 </View>
 
@@ -2519,6 +2831,173 @@ const styles = StyleSheet.create({
   },
   styleChipTextActive: {
     color: colors.inkInverse,
+  },
+
+  /* Step 4 Daily Meal Nudges Card */
+  reminderCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.xl,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.lg,
+    gap: spacing.sm + 2,
+    ...shadows.soft,
+  },
+  reminderCardHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  reminderBellBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: colors.proteinSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reminderCardHeadText: {
+    flex: 1,
+    gap: 1,
+  },
+  reminderCardTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.ink,
+    letterSpacing: -0.2,
+  },
+  reminderCardSub: {
+    fontSize: 12.5,
+    color: colors.inkSecondary,
+  },
+  reminderCardHintRow: {
+    paddingTop: 2,
+  },
+  reminderMicroLabel: {
+    fontSize: 9.5,
+    fontWeight: '700',
+    letterSpacing: 0.75,
+    color: colors.inkMuted,
+  },
+  reminderRows: {
+    gap: 2,
+  },
+  reminderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.xs + 2,
+    paddingVertical: 10,
+  },
+  reminderMealLeft: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  reminderDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    flexShrink: 0,
+  },
+  reminderLabelStack: {
+    flexShrink: 1,
+    gap: 1,
+  },
+  reminderMealTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.ink,
+  },
+  reminderMealTitleMuted: {
+    color: colors.inkMuted,
+  },
+  reminderMealSub: {
+    fontSize: 11.5,
+    color: colors.inkMuted,
+    ...tabularNums,
+  },
+  reminderRowRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    flexShrink: 0,
+  },
+  inlineTimePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.pill,
+    paddingHorizontal: 3,
+    paddingVertical: 3,
+    gap: 2,
+  },
+  inlineTimePillActive: {
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primaryBorder,
+  },
+  inlineTimePillMuted: {
+    opacity: 0.55,
+  },
+  inlineTimeStepBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: colors.surfaceSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inlineTimeValueBtn: {
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inlineTimeValue: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: colors.ink,
+    ...tabularNums,
+  },
+  inlineTimeValueActive: {
+    color: colors.primaryDark,
+  },
+  reminderPresetsTray: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    paddingBottom: 10,
+    paddingTop: 2,
+  },
+  reminderPresetChip: {
+    flexGrow: 1,
+    minWidth: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    borderRadius: radii.pill,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  reminderPresetChipActive: {
+    backgroundColor: colors.ink,
+    borderColor: colors.ink,
+  },
+  reminderPresetText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: colors.inkSecondary,
+    ...tabularNums,
+  },
+  reminderPresetTextActive: {
+    color: colors.inkInverse,
+    fontWeight: '700',
   },
 
   /* Step 5 Animated Analysis Sequence */
