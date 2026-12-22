@@ -15,7 +15,6 @@ import {
   View,
 } from 'react-native';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
-import { numberPadDone, NumberPadDone } from '../components/NumberPadDone';
 import { AiPlanCard } from '../components/AiPlanCard';
 import { HealthCard } from '../components/train/HealthCard';
 import { UpgradeSheet } from '../components/UpgradeSheet';
@@ -1070,7 +1069,7 @@ export function SettingsScreen({
                 value={kcalInput}
                 onChangeText={setKcalInput}
                 keyboardType="number-pad"
-                inputAccessoryViewID={numberPadDone('settings')}
+                returnKeyType="done"
                 style={styles.input}
               />
             </View>
@@ -1080,7 +1079,7 @@ export function SettingsScreen({
                 value={proteinInput}
                 onChangeText={setProteinInput}
                 keyboardType="number-pad"
-                inputAccessoryViewID={numberPadDone('settings')}
+                returnKeyType="done"
                 style={styles.input}
               />
             </View>
@@ -1090,7 +1089,7 @@ export function SettingsScreen({
                 value={carbsInput}
                 onChangeText={setCarbsInput}
                 keyboardType="number-pad"
-                inputAccessoryViewID={numberPadDone('settings')}
+                returnKeyType="done"
                 style={styles.input}
               />
             </View>
@@ -1100,7 +1099,7 @@ export function SettingsScreen({
                 value={fatInput}
                 onChangeText={setFatInput}
                 keyboardType="number-pad"
-                inputAccessoryViewID={numberPadDone('settings')}
+                returnKeyType="done"
                 style={styles.input}
               />
             </View>
@@ -1894,7 +1893,6 @@ export function SettingsScreen({
           )}
         </View>
       </ScrollView>
-      <NumberPadDone screen="settings" />
 
       {/* Plan Science Explainer Modal (only when user taps "How it works") */}
       <Modal

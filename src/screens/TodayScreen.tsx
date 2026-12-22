@@ -11,7 +11,6 @@ import {
   View,
 } from 'react-native';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
-import { numberPadDone, NumberPadDone } from '../components/NumberPadDone';
 import {
   BanIcon,
   BrandBowlMark,
@@ -1488,7 +1487,7 @@ export function TodayScreen({
                       placeholder="0.00"
                       placeholderTextColor={colors.inkMuted}
                       keyboardType="decimal-pad"
-                      inputAccessoryViewID={numberPadDone('today')}
+                      returnKeyType="done"
                       style={styles.costInput}
                       accessibilityLabel="Meal cost in Singapore dollars"
                     />
@@ -1536,7 +1535,6 @@ export function TodayScreen({
                 </Pressable>
               </View>
             </View>
-            <NumberPadDone screen="today" />
           </View>
         )}
       </Modal>

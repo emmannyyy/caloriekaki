@@ -1,4 +1,4 @@
-CalorieKaki 1.0 (13)
+CalorieKaki 1.0 (14)
 Train
 - Last time's weights and reps are filled in, with a suggestion for what to try next.
 - Rest timer, a clock that runs by itself, and an open workout is still there if you close the app.
@@ -14,3 +14,5 @@ Coach
 Profile
 - Token Pass and OpenCode Go moved to Developer options.
 - Delete my data now also clears our server.
+
+Build 14: fixes the top bar sometimes going blank after typing a meal in build 13.

@@ -20,7 +20,7 @@ Last checked 22 December 2026.
 - [ ] Give the app its own OpenRouter key with a monthly limit. The current key looks shared with other projects.
 - [ ] Turn on Pro (see below), or decide what happens after the 3-day trial without it. Photo scans and Kaki's AI stop then.
 - [ ] Fill in App Privacy in App Store Connect with the answers below.
-- [ ] New screenshots.
+- [x] New screenshots and store text, uploaded 22 December 2026.
 - [ ] Try a watch sync and a photo scan on a real iPhone.
 
 ## App Privacy answers

@@ -13,7 +13,6 @@ import {
   View,
 } from 'react-native';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
-import { numberPadDone, NumberPadDone } from '../components/NumberPadDone';
 import {
   CheckCircleIcon,
   CheckIcon,
@@ -1979,7 +1978,7 @@ export function TrainScreen({
                                 value={s.weightText}
                                 onChangeText={(val) => updateGymSet(ex.key, s.key, { weightText: val })}
                                 keyboardType="decimal-pad"
-                                inputAccessoryViewID={numberPadDone('train')}
+                                returnKeyType="done"
                                 placeholder="0"
                                 placeholderTextColor={colors.inkMuted}
                                 style={styles.setInput}
@@ -1999,7 +1998,7 @@ export function TrainScreen({
                                 )
                               }
                               keyboardType="number-pad"
-                              inputAccessoryViewID={numberPadDone('train')}
+                              returnKeyType="done"
                               placeholder={isTimed ? '45' : '10'}
                               placeholderTextColor={colors.inkMuted}
                               style={styles.setInput}
@@ -2214,7 +2213,7 @@ export function TrainScreen({
                       if (runPreset !== 'custom') setRunPreset('custom');
                     }}
                     keyboardType="decimal-pad"
-                    inputAccessoryViewID={numberPadDone('train')}
+                    returnKeyType="done"
                     placeholder="5.0"
                     placeholderTextColor={colors.inkMuted}
                     style={styles.cleanInput}
@@ -2226,7 +2225,7 @@ export function TrainScreen({
                     value={runAvgHrText}
                     onChangeText={setRunAvgHrText}
                     keyboardType="number-pad"
-                    inputAccessoryViewID={numberPadDone('train')}
+                    returnKeyType="done"
                     placeholder="162 bpm"
                     placeholderTextColor={colors.inkMuted}
                     style={styles.cleanInput}
@@ -2243,7 +2242,7 @@ export function TrainScreen({
                     value={runHoursText}
                     onChangeText={setRunHoursText}
                     keyboardType="number-pad"
-                    inputAccessoryViewID={numberPadDone('train')}
+                    returnKeyType="done"
                     placeholder="0"
                     placeholderTextColor={colors.inkMuted}
                     style={styles.timeInput}
@@ -2256,7 +2255,7 @@ export function TrainScreen({
                     value={runMinsText}
                     onChangeText={setRunMinsText}
                     keyboardType="number-pad"
-                    inputAccessoryViewID={numberPadDone('train')}
+                    returnKeyType="done"
                     placeholder="27"
                     placeholderTextColor={colors.inkMuted}
                     style={styles.timeInput}
@@ -2269,7 +2268,7 @@ export function TrainScreen({
                     value={runSecsText}
                     onChangeText={setRunSecsText}
                     keyboardType="number-pad"
-                    inputAccessoryViewID={numberPadDone('train')}
+                    returnKeyType="done"
                     placeholder="30"
                     placeholderTextColor={colors.inkMuted}
                     style={styles.timeInput}
@@ -2726,7 +2725,7 @@ export function TrainScreen({
                       value={revelOutputText}
                       onChangeText={setRevelOutputText}
                       keyboardType="number-pad"
-                      inputAccessoryViewID={numberPadDone('train')}
+                      returnKeyType="done"
                       placeholder="185"
                       placeholderTextColor={colors.inkMuted}
                       style={styles.cleanInput}
@@ -2738,7 +2737,7 @@ export function TrainScreen({
                       value={revelCadenceText}
                       onChangeText={setRevelCadenceText}
                       keyboardType="number-pad"
-                      inputAccessoryViewID={numberPadDone('train')}
+                      returnKeyType="done"
                       placeholder="84"
                       placeholderTextColor={colors.inkMuted}
                       style={styles.cleanInput}
@@ -2752,7 +2751,7 @@ export function TrainScreen({
                     value={revelRoundsText}
                     onChangeText={setRevelRoundsText}
                     keyboardType="number-pad"
-                    inputAccessoryViewID={numberPadDone('train')}
+                    returnKeyType="done"
                     placeholder="6"
                     placeholderTextColor={colors.inkMuted}
                     style={styles.cleanInput}
@@ -3111,8 +3110,6 @@ export function TrainScreen({
           <RestTimer endsAt={restEndsAt} onChange={setRestEndsAt} />
         </View>
       ) : null}
-
-      <NumberPadDone screen="train" />
 
       <SessionSheet
         session={openSession}

@@ -16,7 +16,6 @@ import {
   View,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { numberPadDone, NumberPadDone } from '../components/NumberPadDone';
 import { StatusBar } from 'expo-status-bar';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -1550,7 +1549,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                           setBarcodeInput(t);
                         }}
                         keyboardType="number-pad"
-                        inputAccessoryViewID={numberPadDone('scan')}
+                        returnKeyType="done"
                         placeholder="e.g. 8888021200010"
                         placeholderTextColor={colors.inkMuted}
                         style={[styles.input, styles.flex]}
@@ -1688,7 +1687,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                                 if (customFormError) setCustomFormError(null);
                               }}
                               keyboardType="decimal-pad"
-                              inputAccessoryViewID={numberPadDone('scan')}
+                              returnKeyType="done"
                               placeholder="e.g. 240"
                               placeholderTextColor={colors.inkMuted}
                               style={styles.customInput}
@@ -1700,7 +1699,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                               value={customGrams}
                               onChangeText={setCustomGrams}
                               keyboardType="decimal-pad"
-                              inputAccessoryViewID={numberPadDone('scan')}
+                              returnKeyType="done"
                               placeholder="e.g. 300"
                               placeholderTextColor={colors.inkMuted}
                               style={styles.customInput}
@@ -1717,7 +1716,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                               value={customProtein}
                               onChangeText={setCustomProtein}
                               keyboardType="decimal-pad"
-                              inputAccessoryViewID={numberPadDone('scan')}
+                              returnKeyType="done"
                               placeholder="0"
                               placeholderTextColor={colors.inkMuted}
                               style={styles.customInput}
@@ -1731,7 +1730,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                               value={customCarbs}
                               onChangeText={setCustomCarbs}
                               keyboardType="decimal-pad"
-                              inputAccessoryViewID={numberPadDone('scan')}
+                              returnKeyType="done"
                               placeholder="0"
                               placeholderTextColor={colors.inkMuted}
                               style={styles.customInput}
@@ -1745,7 +1744,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                               value={customFat}
                               onChangeText={setCustomFat}
                               keyboardType="decimal-pad"
-                              inputAccessoryViewID={numberPadDone('scan')}
+                              returnKeyType="done"
                               placeholder="0"
                               placeholderTextColor={colors.inkMuted}
                               style={styles.customInput}
@@ -1837,7 +1836,6 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
               </Pressable>
             </View>
           )}
-          <NumberPadDone screen="scan" />
         </KeyboardAvoidingView>
       </SafeAreaView>
       )}

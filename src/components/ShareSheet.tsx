@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, KeyboardAvoidingView, Platform } from 'react-native';
-import { numberPadDone, NumberPadDone } from './NumberPadDone';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { formatShare, shareOf, wholeOf } from '../services/sharing';
 import { colors, radii, spacing, tabularNums } from '../theme/tokens';
@@ -95,7 +94,6 @@ export function ShareSheet({ visible, items, onClose, onApply }: ShareSheetProps
                     }}
                     onBlur={() => setPercentText(null)}
                     keyboardType="number-pad"
-                    inputAccessoryViewID={numberPadDone('share')}
                     returnKeyType="done"
                     selectTextOnFocus
                     maxLength={4}
@@ -145,7 +143,6 @@ export function ShareSheet({ visible, items, onClose, onApply }: ShareSheetProps
             </Text>
           </Pressable>
         </View>
-        <NumberPadDone screen="share" />
       </KeyboardAvoidingView>
     </Modal>
   );

@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { MealDraft, MealItem, MealType } from '../types';
-import { numberPadDone, NumberPadDone } from './NumberPadDone';
 import { colors, mealTypeMeta, radii, spacing, tabularNums } from '../theme/tokens';
 import { commonShare, formatShare, shareOf } from '../services/sharing';
 import { MealPhoto } from './MealPhoto';
@@ -131,7 +130,6 @@ function ItemRow({
               onBlur={commit}
               onSubmitEditing={commit}
               keyboardType="number-pad"
-              inputAccessoryViewID={numberPadDone('meal')}
               returnKeyType="done"
               selectTextOnFocus
               maxLength={5}
@@ -279,7 +277,7 @@ export function MealReview(props: MealReviewProps) {
               placeholder="0.00"
               placeholderTextColor={colors.inkMuted}
               keyboardType="decimal-pad"
-              inputAccessoryViewID={numberPadDone('meal')}
+              returnKeyType="done"
               selectTextOnFocus
               maxLength={7}
               style={styles.costInput}
@@ -393,7 +391,6 @@ export function MealReview(props: MealReviewProps) {
       ) : null}
 
       {draft.reasoning ? <Text style={styles.note}>{draft.reasoning}</Text> : null}
-      <NumberPadDone screen="meal" />
     </View>
   );
 }
