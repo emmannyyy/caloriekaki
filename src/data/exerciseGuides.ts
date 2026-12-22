@@ -518,8 +518,25 @@ function resolvePattern(name: string, id: string, muscleGroup?: string): MotionP
   return 'squat';
 }
 
+/** Labels used on the HYROX and IPPT screens that aren't exercise names. */
+export const GUIDE_ALIASES: Record<string, string> = {
+  running: 'run-easy',
+  '2.4km run': 'ippt-2400m-time-trial',
+  'push-ups': 'gym-push-up',
+  'sit-ups': 'gym-sit-up',
+  skierg: 'hyrox-skierg',
+  'sled push': 'hyrox-sled-push',
+  'sled pull': 'hyrox-sled-pull',
+  'burpee broad jumps': 'hyrox-burpee-broad-jumps',
+  rowing: 'hyrox-rowing',
+  'farmers carry': 'hyrox-farmers-carry',
+  'sandbag lunges': 'hyrox-sandbag-lunges',
+  'wall balls': 'hyrox-wall-balls',
+};
+
 export function findExerciseId(nameOrId: string): string {
-  const wanted = nameOrId.trim().toLowerCase();
+  const label = nameOrId.trim().toLowerCase();
+  const wanted = GUIDE_ALIASES[label] ?? label;
   return EXERCISES.find((item) => item.id.toLowerCase() === wanted || item.name.toLowerCase() === wanted)?.id ?? wanted;
 }
 
@@ -539,7 +556,8 @@ export function getExerciseGuide(
 
   // Steps written for the exact movement in the clip beat the general ones below.
   // Variations (a hammer curl, say) borrow the clip but not its words.
-  const clipId = isClipOwner(matched?.id ?? normalized) ? clipIdFor(matched?.id ?? normalized) : undefined;
+  const exerciseId = matched?.id ?? findExerciseId(normalized);
+  const clipId = isClipOwner(exerciseId) ? clipIdFor(exerciseId) : undefined;
   const written = clipId ? (clipGuides as Record<string, ClipGuide>)[clipId] : undefined;
   if (written) {
     return {

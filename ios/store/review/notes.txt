@@ -9,7 +9,7 @@ HOW TO USE IT (about 2 minutes)
 5. Coach tab: ask "What can I eat for dinner?"
 
 SUBSCRIPTION
-Profile > CalorieKaki Pro shows both plans, Restore Purchases and links to the terms and privacy policy. Pro adds AI photo scans after the trial. Logging by hand, search, barcodes, workouts and running routes stay free.
+Profile > CalorieKaki Pro shows both plans, Restore Purchases and links to the terms and privacy policy. AI features need Pro after the trial. Logging by hand, search, barcodes, workouts and running routes stay free.
 
 RUNNING AND LOCATION
 Train tab > Run > Routes. The route library works without location. "Near me" sorts routes by distance. "Start run" records distance, pace and path, and asks for While Using the App permission only. The background location mode is used only while the person is recording a run they started, so it keeps measuring when the screen locks. iOS shows the blue location indicator, and it stops when they tap Finish. Run paths stay on the device. To test without going outside: open a route, tap "Start run", then set Features > Location > City Run in Simulator.

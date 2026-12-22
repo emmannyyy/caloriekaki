@@ -1,18 +1,13 @@
-CalorieKaki 1.0 (14)
-Train
-- Last time's weights and reps are filled in, with a suggestion for what to try next.
-- Rest timer, a clock that runs by itself, and an open workout is still there if you close the app.
-- New Progress tab: weekly workouts, strength, personal bests, sets per muscle, running.
-- New: log badminton, swimming, yoga and other sports.
-- New: Connect your watch, through Apple Health. Please try this with a real watch.
-Meals
-- Tracking expenses? The cost box is now near the top when you check a meal.
-- Number keypads have a Done button.
-- Fixed: "cai fan 1 meat 2 veg" counting as almost 1,300 kcal.
-Coach
-- Stays on food and fitness, and starts a new chat after a break or a long one. Tap + to start one yourself.
-Profile
-- Token Pass and OpenCode Go moved to Developer options.
-- Delete my data now also clears our server.
-
-Build 14: fixes the top bar sometimes going blank after typing a meal in build 13.
+CalorieKaki 1.0 (15)
+Exercises
+- New 3D animations for every exercise, with a man or a woman. The muscles being worked glow red.
+- New step-by-step form notes that match each animation.
+Running (Train > Run), all free
+- 29 running routes across Singapore, with photos, maps, toilets, water points and how car-free each one is.
+- See whether the heat, rain and haze suit a run right now.
+- Near me sorts routes by distance. Start run records distance, pace and splits, and keeps going with the screen locked.
+- Please try this on a real run outdoors: does the distance match what you expect?
+Plans
+- The 3-day free trial has 3 photo scans a day. After that, AI needs Pro. Searching, barcodes, logging by hand, workouts and running stay free.
+Fixed
+- A workout left open no longer keeps adding calories.

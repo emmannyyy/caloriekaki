@@ -272,11 +272,12 @@ export function runHistory(sessions: readonly WorkoutSession[]): RunPoint[] {
 
 /**
  * Minutes for a gym session. Uses the clock when sets were ticked off live, and
- * about three minutes a set when someone fills it in afterwards.
+ * about three minutes a set when someone fills it in afterwards. The clock can't
+ * run far past the work done, so a workout left open doesn't burn calories all day.
  */
 export function gymMinutes(input: { startedAt: number | null; now: number; completedSets: number; manual: number | null }): number {
   if (input.manual !== null) return input.manual;
   const elapsed = input.startedAt === null ? 0 : Math.floor((input.now - input.startedAt) / 60000);
   const live = elapsed >= input.completedSets && elapsed <= 240;
-  return live ? elapsed : Math.max(1, Math.round(input.completedSets * 3));
+  return live ? Math.min(elapsed, 15 + input.completedSets * 8) : Math.max(1, Math.round(input.completedSets * 3));
 }

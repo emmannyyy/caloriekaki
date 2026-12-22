@@ -80,6 +80,7 @@ describe('gymMinutes', () => {
   it('uses the clock live, an estimate afterwards, and a typed value above both', () => {
     expect(at(48, 12)).toBe(48);
     expect(at(1, 12)).toBe(36);
+    expect(at(207, 2)).toBe(31); // left open after two sets
     expect(at(900, 10)).toBe(30); // left open overnight
     expect(at(48, 12, 55)).toBe(55);
   });
