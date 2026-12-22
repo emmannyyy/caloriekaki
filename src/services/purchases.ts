@@ -46,6 +46,8 @@ export function buildOffers(products: ReadonlyArray<Pick<ProductSubscriptionIOS,
     if (perMonth) {
       try {
         perMonthText = new Intl.NumberFormat('en-SG', { style: 'currency', currency: annual.currency }).format(perMonth);
+        // Match the App Store, which writes S$ in Singapore.
+        if (annual.currency === 'SGD') perMonthText = perMonthText.replace(/^\$/, 'S$');
       } catch {
         // Without a known currency, show only the App Store's price.
       }

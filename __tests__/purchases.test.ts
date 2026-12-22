@@ -71,7 +71,7 @@ describe('offers', () => {
   it('works out the yearly saving from real store prices', () => {
     const [year, month] = buildOffers([monthly, annual]);
     expect(year).toMatchObject({ period: 'year', price: 'S$60.00', saving: 50 });
-    expect(year.perMonth).toContain('5.00');
+    expect(year.perMonth).toBe('S$5.00');
     expect(month).toEqual({ id: PRO_MONTHLY, period: 'month', price: 'S$10.00' });
   });
   it('never claims a saving that isn’t there', () => {

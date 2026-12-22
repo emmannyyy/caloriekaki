@@ -1,9 +1,16 @@
-CalorieKaki 1.0 (12)
-- New in Profile: "Use your own AI plan". Connect Vercel Token Pass or OpenCode Go with your own key.
-- Fixed: dishes named correctly but matched to the wrong food, such as popiah.
-
-From build 11:
-- Sharing a meal? Tap Split: choose how many people, any percentage, or a different share for each dish. You can change it after logging.
-- 130 more Malaysian, Indonesian, Thai, Vietnamese, Filipino, Chinese and other Asian dishes, marked "Estimate".
-- Local names now work in search: har cheong gai, orh luak, tau huay and more.
-- Fixed: cramped "Snap a meal" button, and blank squares where an old photo was missing.
+CalorieKaki 1.0 (13)
+Train
+- Last time's weights and reps are filled in, with a suggestion for what to try next.
+- Rest timer, a clock that runs by itself, and an open workout is still there if you close the app.
+- New Progress tab: weekly workouts, strength, personal bests, sets per muscle, running.
+- New: log badminton, swimming, yoga and other sports.
+- New: Connect your watch, through Apple Health. Please try this with a real watch.
+Meals
+- Tracking expenses? The cost box is now near the top when you check a meal.
+- Number keypads have a Done button.
+- Fixed: "cai fan 1 meat 2 veg" counting as almost 1,300 kcal.
+Coach
+- Stays on food and fitness, and starts a new chat after a break or a long one. Tap + to start one yourself.
+Profile
+- Token Pass and OpenCode Go moved to Developer options.
+- Delete my data now also clears our server.
