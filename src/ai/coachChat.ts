@@ -65,8 +65,6 @@ export type CoachFetchLike = (input: string, init?: RequestInit) => Promise<Resp
 export const COACH_GEMINI_FALLBACK_MODELS: readonly string[] = [
   'gemini-3.5-flash-lite',
   'gemini-3.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-2.5-flash',
 ];
 export const COACH_DEFAULT_OPENROUTER_MODEL = 'deepseek/deepseek-v4.1-flash';
 export const COACH_VISION_FALLBACK_MODELS: readonly string[] = [

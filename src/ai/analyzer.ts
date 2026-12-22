@@ -1400,12 +1400,10 @@ function shouldFallbackModel(error: unknown): boolean {
   return false;
 }
 
-/** Gemini model fallback chain, preserving any explicit primary model first. */
+/** Backup Gemini models, tried in order. Google closed the 2.5 models to new keys, so they only add dead ends. */
 export const GEMINI_FALLBACK_MODEL_CHAIN: readonly string[] = [
   'gemini-3.5-flash-lite',
   'gemini-3.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-2.5-flash',
 ];
 
 export function buildGeminiModelChain(primary?: string): string[] {

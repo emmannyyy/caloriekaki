@@ -219,13 +219,10 @@ describe('Gemini 3.5-flash-lite defaults and key testing', () => {
       'gemini-2.5-flash',
       'gemini-3.5-flash-lite',
       'gemini-3.5-flash',
-      'gemini-2.5-flash-lite',
     ]);
     expect(buildGeminiModelChain('gemini-3.5-flash-lite')).toEqual([
       'gemini-3.5-flash-lite',
       'gemini-3.5-flash',
-      'gemini-2.5-flash-lite',
-      'gemini-2.5-flash',
     ]);
     expect(
       shouldFallbackGeminiModel(
