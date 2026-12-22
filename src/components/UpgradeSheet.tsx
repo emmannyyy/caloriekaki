@@ -7,7 +7,7 @@ import { colors, radii, spacing, tabularNums } from '../theme/tokens';
 import { CheckIcon, XIcon } from './AppIcons';
 import { KakiMascot } from './KakiMascot';
 
-const PRO = ['Snap meals every day', 'Chat with Kaki, by text or voice', 'Kaki logs, fixes and plans for you'];
+const PRO = ['Snap every meal, not just 3 a day', 'Chat with Kaki, by text or voice', 'Kaki logs, fixes and plans for you'];
 const FREE = 'Search, barcodes, logging by hand, workouts and progress charts stay free either way.';
 
 export function UpgradeSheet({ visible, onClose, onBought }: { visible: boolean; onClose: () => void; onBought?: () => void }) {

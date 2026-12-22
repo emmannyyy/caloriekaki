@@ -53,7 +53,7 @@ The app and server are ready. Upgrade buttons stay hidden until Apple returns th
 
 | Guard | Limit |
 |---|---|
-| Per person | 20 requests a minute; 40 scans and 150 chat requests a day on the trial, 120 and 400 on Pro |
+| Per person | 20 requests a minute; on the trial, 3 photo scans, 40 typed meals and 150 chat requests a day; on Pro, 120, 120 and 400. Retries and fixes of one photo count once, and failures on our side are given back |
 | Everyone | About US$40 of estimated AI a day, then AI pauses. Change with `AI_DAILY_BUDGET_USD` |
 | New devices | 5 an hour per device, 40 an hour per network |
 | Size | 12,000 characters a message, 60,000 a request, 1,024 tokens per chat reply |

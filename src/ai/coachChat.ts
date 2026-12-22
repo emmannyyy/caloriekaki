@@ -2570,9 +2570,11 @@ function spendWarningForError(error: unknown): string | undefined {
   if (error.reason?.startsWith('plan_')) return `${error.message} I answered offline for now.`;
   switch (error.reason) {
     case 'trial_expired':
-      return 'Your 3-day free trial has ended — I answered offline instead. Upgrade to Pro or add your own key in Settings.';
+      return 'Your free trial has ended, so I answered offline.';
     case 'spend_cap_reached':
       return "You've reached the AI spend cap — I answered offline instead.";
+    case 'daily_photo_limit':
+      return 'That’s all your photo scans for today. More tomorrow. You can still tell me what you ate and I’ll log it.';
     case 'daily_limit':
       return 'You’ve hit today’s limit for Kaki’s AI. It resets within a day. I can still log food and answer simple questions.';
     case 'busy_today':

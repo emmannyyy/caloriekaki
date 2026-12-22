@@ -824,7 +824,17 @@ export function SettingsScreen({
             </View>
           </View>
 
-          {isProActive && (
+          {isTrialActive && cloudUsage?.photosLeftToday !== undefined ? (
+            <View style={styles.allowanceBox}>
+              <View style={styles.allowanceHeader}>
+                <Text style={styles.allowanceLabel}>Photo scans left today</Text>
+                <Text style={styles.allowancePct}>{cloudUsage.photosLeftToday} of 3</Text>
+              </View>
+              <Text style={styles.allowanceHint}>Fixing a scan or adding a drink to the same meal doesn’t use another one.</Text>
+            </View>
+          ) : null}
+
+          {isPaidPro && (
             <View style={styles.allowanceBox}>
               <View style={styles.allowanceHeader}>
                 <Text style={styles.allowanceLabel}>Smart allowance remaining</Text>

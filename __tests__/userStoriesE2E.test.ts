@@ -2027,7 +2027,7 @@ test('US-18: Cloud proxy uses Bearer session token, executes tools, and handles 
   expect(expiredFetch).toHaveBeenCalledTimes(1);
   expect(expired.providerUsed).toBe('local_fallback');
   expect(expired.spendWarning).toContain('trial');
-  expect(expired.spendWarning).toContain('3-day free trial');
+  expect(expired.spendWarning).toContain('free trial has ended');
   expect(expired.reply).toContain('643 kcal');
   expect(expired.toolActions).toEqual([
     expect.objectContaining({ tool: 'get_daily_summary', ok: true }),

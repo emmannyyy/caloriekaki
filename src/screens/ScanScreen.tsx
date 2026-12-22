@@ -105,6 +105,7 @@ type ExtendedMealLog = MealLog & {
 };
 
 interface AnalysisRequestInput {
+  scanId?: string;
   text?: string;
   imageUri?: string;
   imageUris?: string[];
@@ -388,6 +389,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     pro,
     saveMeal,
     recordProScanUsed,
+    cloudUsage,
     refreshCloudUsage,
     ensureAndSyncCloudSession,
     subscriptionPlan,
@@ -613,6 +615,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
           barcode: input.barcode,
           notes: input.notes,
           mealType: inferDefaultMealType(),
+          ...(uris.length > 0 && input.scanId ? { scanId: input.scanId } : {}),
           ...(uris.length > 0 ? { imageUri: uris[0], imageUris: uris } : {}),
         };
         const draft = await analyzeMealStream(
@@ -670,6 +673,15 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
           });
           return;
         }
+        if (quota && /daily_limit/i.test(err.message) && cloudUsage?.tier !== 'paid_pro' && uris.length > 0) {
+          setAnalysisError({
+            title: 'That’s your 3 photo scans for today',
+            message: 'You get 3 more tomorrow while your trial lasts. Typing, searching and barcodes still work.',
+            isRetryable: false,
+            upgrade: true,
+          });
+          return;
+        }
         setFriendlyError(
           !quota
             ? err instanceof Error
@@ -686,7 +698,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
         if (isCurrent()) setIsAnalyzing(false);
       }
     },
-    [recordProScanUsed, refreshCloudUsage, registerDetectedDish, resolveConfig, setFriendlyError, toolDeps],
+    [cloudUsage?.tier, recordProScanUsed, refreshCloudUsage, registerDetectedDish, resolveConfig, setFriendlyError, toolDeps],
   );
 
   /** A new photo either starts a meal or adds a dish to the one under review. */
@@ -700,12 +712,14 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
           imageUris: [...photoUris, ...uris].slice(0, MAX_SNAP_PHOTOS),
         };
         void runAnalysis(
-          { imageUris: uris },
+          // A side or drink belongs to the same meal, so it isn't a new scan.
+          { imageUris: uris, scanId: lastAnalysisInputRef.current?.scanId },
           { appendTo: finalDraft, share: commonShare(finalDraft.items.filter((item) => !isHawkerModifierItem(item))) ?? 1 },
         );
       } else {
         setPhotoUris(uris);
-        void runAnalysis({ imageUris: uris });
+        // Retries, fixes and extra dishes keep this id, so one meal is one scan.
+        void runAnalysis({ imageUris: uris, scanId: `scan_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}` });
       }
     },
     [finalDraft, photoUris, runAnalysis],
@@ -1121,6 +1135,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
           <CaptureView
             adding={addingPhoto}
             barcodeHint={mode === 'barcode' && !addingPhoto}
+            scansLeft={cloudUsage?.trialActive && !addingPhoto ? cloudUsage.photosLeftToday : undefined}
             onPhoto={(uri) => scanPhotos([uri])}
             onBarcode={(code) => void handleBarcodeLookup(code)}
             onPickLibrary={() => void handlePickGallery()}
@@ -1216,7 +1231,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
               <View style={styles.trialCard}>
                 <Text style={styles.trialTitle}>Let Kaki count this for you</Text>
                 <Text style={styles.trialText}>
-                  Photo scans are free for 3 days. No card needed, and nothing is charged when it ends. Your photo is
+                  You get 3 photo scans a day, free for 3 days. No card needed, and nothing is charged when it ends. Your photo is
                   sent securely to our AI provider to be read.
                 </Text>
                 <Pressable

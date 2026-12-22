@@ -2150,7 +2150,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                   <Text style={styles.overline}>STEP 6 · GET STARTED</Text>
                   <Text style={styles.title}>Try Kaki AI free for 3 days</Text>
                   <Text style={styles.subtitle}>
-                    No payment now. Free for 3 days. Snap any hawker plate or local meal for instant calories &amp; macros, plus daily coaching made for Singapore.
+                    No payment now. Get 3 photo scans a day for 3 days, for instant calories &amp; macros on any hawker plate or local meal, plus daily coaching made for Singapore.
                   </Text>
                 </View>
 

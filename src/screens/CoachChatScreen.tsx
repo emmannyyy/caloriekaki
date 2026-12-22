@@ -194,7 +194,7 @@ function formatFriendlyWarning(rawWarning: string): string {
   if (lower.includes('trial') || lower.includes('spend cap') || lower.includes('allowance')) {
     return 'Your free trial has ended, so I answered offline. I can still log food and answer simple questions.';
   }
-  if (lower.includes('today’s limit')) return rawWarning;
+  if (lower.includes('today’s limit') || lower.includes('photo scans for today')) return rawWarning;
   if (lower.includes('rate') || lower.includes('fast') || lower.includes('quota')) {
     return "Kaki's catching a quick breath — I answered offline for now. Try again in a moment!";
   }

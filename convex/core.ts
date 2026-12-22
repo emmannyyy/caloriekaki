@@ -1,4 +1,4 @@
-import { internalMutation, internalQuery, type MutationCtx } from './_generated/server';
+import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from './_generated/server';
 import { v } from 'convex/values';
 
 declare const process: { env: Record<string, string | undefined> };
@@ -33,6 +33,9 @@ export const RATE_LIMIT_WINDOW_MS = 60_000;
 export const RATE_LIMIT_MAX_REQUESTS = 20;
 /** AI requests one person can make in 24 hours. One Coach message can take a few. */
 export const DAILY_AI_LIMITS: Record<string, { byok_free: number; paid_pro: number }> = {
+  /** Meals scanned by photo. */
+  photo: { byok_free: 3, paid_pro: 120 },
+  /** Meals typed in. */
   scan: { byok_free: 40, paid_pro: 120 },
   chat: { byok_free: 150, paid_pro: 400 },
 };
@@ -45,6 +48,8 @@ export const GLOBAL_DAILY_BUDGET_USD = 40;
 /** Split so people using AI at the same moment don't block each other. */
 const BUDGET_SHARDS = 8;
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Tries one photo can have before it counts again: automatic retries and "something off?" fixes. */
+const TRIES_PER_PHOTO = 4;
 export const DEVICE_SESSION_WINDOW_MS = 60 * 60 * 1000;
 /** Per device. */
 export const DEVICE_SESSION_MAX_PER_DEVICE = 5;
@@ -591,6 +596,7 @@ export const getUsage = internalQuery({
         spendUsedUsd: 0,
         remainingUsd: TRIAL_SPEND_CAP_USD,
         onboardingPlansUsed: 0,
+        photosLeftToday: DAILY_AI_LIMITS.photo.byok_free,
       };
     }
     const tier = tierOf(profile, now);
@@ -609,6 +615,7 @@ export const getUsage = internalQuery({
       spendUsedUsd,
       remainingUsd,
       onboardingPlansUsed: profile.onboardingPlansUsed ?? 0,
+      photosLeftToday: Math.max(0, DAILY_AI_LIMITS.photo[tier] - (await readWindow(ctx, `day:photo:${args.userKey}`, now))),
     };
   },
 });
@@ -682,6 +689,28 @@ async function takeFromWindow(ctx: MutationCtx, key: string, amount: number, lim
   return true;
 }
 
+async function readWindow(ctx: QueryCtx, key: string, now: number): Promise<number> {
+  const row = await ctx.db.query('rate_limits').withIndex('by_key', (q) => q.eq('key', key)).first();
+  return row && now - row.windowStartMs < DAY_MS ? row.count : 0;
+}
+
+/** Gives a photo scan back when our AI failed to answer. */
+export const refundPhoto = internalMutation({
+  args: { userKey: v.string(), scanId: v.optional(v.string()) },
+  handler: async (ctx, { userKey, scanId }) => {
+    const now = Date.now();
+    if (scanId) {
+      const key = `try:${userKey}:${scanId}`;
+      const tries = await readWindow(ctx, key, now);
+      if (tries > 0) await takeFromWindow(ctx, key, -1, TRIES_PER_PHOTO, now);
+      // Earlier tries got an answer, so the scan itself was used.
+      if (tries > 1) return;
+    }
+    const key = `day:photo:${userKey}`;
+    if ((await readWindow(ctx, key, now)) > 0) await takeFromWindow(ctx, key, -1, Infinity, now);
+  },
+});
+
 async function takeGlobalBudget(ctx: MutationCtx, usd: number, now: number): Promise<boolean> {
   const configured = Number(process.env.AI_DAILY_BUDGET_USD);
   const budget = Number.isFinite(configured) && configured > 0 ? configured : GLOBAL_DAILY_BUDGET_USD;
@@ -699,6 +728,8 @@ export const consumeBudgetAndRateLimit = internalMutation({
     userKey: v.string(),
     endpoint: v.string(),
     estimatedUsd: v.number(),
+    /** Ties retries and corrections to the photo they belong to. */
+    scanId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const now = Date.now();
@@ -844,8 +875,13 @@ export const consumeBudgetAndRateLimit = internalMutation({
       return denied('spend_cap_reached');
     }
     const daily = DAILY_AI_LIMITS[endpoint];
-    if (daily && !(await takeFromWindow(ctx, `day:${endpoint}:${args.userKey}`, 1, daily[tier], now))) {
-      return denied('daily_limit');
+    if (daily) {
+      const window = `day:${endpoint}:${args.userKey}`;
+      const tries = args.scanId ? `try:${args.userKey}:${args.scanId}` : null;
+      const seen = tries ? await readWindow(ctx, tries, now) : 0;
+      const sameScan = seen > 0 && seen < TRIES_PER_PHOTO;
+      if (!sameScan && !(await takeFromWindow(ctx, window, 1, daily[tier], now))) return denied('daily_limit');
+      if (tries) await takeFromWindow(ctx, tries, sameScan ? 1 : 1 - seen, TRIES_PER_PHOTO, now);
     }
     if (!(await takeGlobalBudget(ctx, estimatedUsd, now))) return denied('busy_today', { status: 503 });
     const nextSpendUsed = round6(spendUsedUsd + estimatedUsd);

@@ -1591,16 +1591,21 @@ http.route({
       );
     }
 
+    // A photo sent to Coach is a photo scan. The follow-up rounds of the same answer are chat.
+    const newPhoto = messages[messages.length - 1].role === 'user' && messagesHaveVision(messages);
+    const giveBack = async () => {
+      if (newPhoto) await ctx.runMutation(internal.core.refundPhoto, { userKey: auth.userKey });
+    };
     const budget = await ctx.runMutation(internal.core.consumeBudgetAndRateLimit, {
       userKey: auth.userKey,
-      endpoint: 'chat',
+      endpoint: newPhoto ? 'photo' : 'chat',
       estimatedUsd: 0.015,
     });
     if (!budget.allowed) {
       return jsonResponse(
         {
           error: 'AI chat quota exceeded',
-          reason: budget.reason,
+          reason: newPhoto && budget.reason === 'daily_limit' ? 'daily_photo_limit' : budget.reason,
           tier: budget.tier,
           status: budget.status,
           spendCapUsd: budget.spendCapUsd,
@@ -1670,6 +1675,7 @@ http.route({
       if (stream) return streamResponseFromUpstream(upstream);
       const payload = await readUpstreamJsonBody(upstream);
       if (payload === null) {
+        await giveBack();
         return jsonResponse({ error: 'Upstream returned an invalid response' }, 503);
       }
       return jsonResponse(payload, 200, {
@@ -1677,6 +1683,7 @@ http.route({
         'x-caloriekaki-model': upstream.model,
       });
     } catch (error) {
+      await giveBack();
       if (error instanceof UpstreamConfigError) {
         return jsonResponse({ error: 'No upstream AI provider configured' }, 503);
       }
@@ -1715,11 +1722,24 @@ http.route({
     if (textTooLong(messages)) return jsonResponse({ error: 'Description too long' }, 413);
     messages = withPolicy(messages, SCAN_POLICY);
 
+    const hasVision =
+      body.hasVision === true ||
+      Boolean(body.image || body.imageBase64 || body.imageUrl) ||
+      Array.isArray(body.imagesBase64) ||
+      Array.isArray(body.images) ||
+      messagesHaveVision(messages);
+    const scanId =
+      hasVision && typeof body.scan_id === 'string' && /^[\w-]{8,64}$/.test(body.scan_id) ? body.scan_id : undefined;
+
     const budget = await ctx.runMutation(internal.core.consumeBudgetAndRateLimit, {
       userKey: auth.userKey,
-      endpoint: 'scan',
+      endpoint: hasVision ? 'photo' : 'scan',
       estimatedUsd: 0.02,
+      ...(scanId ? { scanId } : {}),
     });
+    const giveBack = async () => {
+      if (hasVision) await ctx.runMutation(internal.core.refundPhoto, { userKey: auth.userKey, ...(scanId ? { scanId } : {}) });
+    };
     if (!budget.allowed) {
       return jsonResponse(
         {
@@ -1739,12 +1759,6 @@ http.route({
     const tools = allowedTools(body.tools);
     const toolChoice = body.tool_choice ?? body.toolChoice;
     const stream = body.stream !== false;
-    const hasVision =
-      body.hasVision === true ||
-      Boolean(body.image || body.imageBase64 || body.imageUrl) ||
-      Array.isArray(body.imagesBase64) ||
-      Array.isArray(body.images) ||
-      messagesHaveVision(messages);
     const maxTokens = clampRequestMaxTokens(body);
     const temperature = typeof body.temperature === 'number' ? body.temperature : undefined;
 
@@ -1772,6 +1786,7 @@ http.route({
       if (stream) return streamResponseFromUpstream(upstream);
       const payload = await readUpstreamJsonBody(upstream);
       if (payload === null) {
+        await giveBack();
         return jsonResponse({ error: 'Upstream returned an invalid response' }, 503);
       }
       return jsonResponse(payload, 200, {
@@ -1779,6 +1794,7 @@ http.route({
         'x-caloriekaki-model': upstream.model,
       });
     } catch (error) {
+      await giveBack();
       if (error instanceof UpstreamConfigError) {
         return jsonResponse({ error: 'No upstream AI provider configured' }, 503);
       }

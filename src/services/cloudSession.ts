@@ -57,6 +57,7 @@ export interface CloudUsage {
   spendUsedUsd: number;
   remainingUsd: number;
   onboardingPlansUsed: number;
+  photosLeftToday?: number;
 }
 
 export interface CloudRequestOptions {
@@ -242,6 +243,7 @@ export async function fetchCloudUsage(
       tier: data.tier === 'paid_pro' ? 'paid_pro' : 'byok_free',
       trialActive: data.trialActive === true,
       trialExpiresAt: finiteNumber(data.trialExpiresAt, 0),
+      ...(typeof data.photosLeftToday === 'number' ? { photosLeftToday: data.photosLeftToday } : {}),
       spendCapUsd,
       spendUsedUsd,
       remainingUsd,
