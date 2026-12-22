@@ -243,7 +243,7 @@ import {
   formatDuration,
   predictRaceTimeRiegel,
 } from '../src/services/workoutEngine';
-import { getExerciseGuide } from '../src/components/ExerciseMotionGuide';
+import { getExerciseGuide } from '../src/data/exerciseGuides';
 import type {
   ExportBundle,
   FoodSource,

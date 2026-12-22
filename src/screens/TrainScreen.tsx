@@ -28,9 +28,8 @@ import {
 } from '../components/AppIcons';
 import {
   ExerciseGuideModal,
-  ExerciseMotionSvg,
-  getExerciseGuide,
 } from '../components/ExerciseMotionGuide';
+import { bodyFor, ExerciseMotion } from '../components/ExerciseMotion';
 import { HealthCard } from '../components/train/HealthCard';
 import { ProgressView } from '../components/train/ProgressView';
 import { RestTimer } from '../components/train/RestTimer';
@@ -513,6 +512,8 @@ function ExercisePickerModal({
   onClose: () => void;
   onSelect: (exercise: ExerciseDefinition) => void;
 }) {
+  const { biometrics } = useApp();
+  const body = bodyFor(biometrics?.sex);
   const [query, setQuery] = useState('');
   const [muscleFilter, setMuscleFilter] = useState<string>('All');
   const [equipmentFilter, setEquipmentFilter] = useState<'all' | EquipmentType>('all');
@@ -536,7 +537,6 @@ function ExercisePickerModal({
   const renderItem = useCallback(
     ({ item }: { item: ExerciseDefinition }) => {
       const added = existingIds.has(item.id);
-      const guide = getExerciseGuide(item.id, item.muscleGroup);
       return (
         <View style={styles.pickerRow}>
           <Pressable
@@ -548,7 +548,7 @@ function ExercisePickerModal({
             accessibilityLabel={`Preview form guide for ${item.name}`}
             style={({ pressed }) => [styles.pickerThumbBtn, pressed && { opacity: 0.72 }]}
           >
-            <ExerciseMotionSvg pattern={guide.pattern} size={40} animated={false} />
+            <ExerciseMotion exerciseId={item.id} body={body} size={44} />
           </Pressable>
 
           <Pressable
@@ -605,7 +605,7 @@ function ExercisePickerModal({
         </View>
       );
     },
-    [existingIds, onSelect],
+    [body, existingIds, onSelect],
   );
 
   return (
@@ -841,7 +841,8 @@ export function TrainScreen({
   onSaveWorkout = noopSave,
   onDeleteWorkout = noopDelete,
 }: TrainScreenProps) {
-  const { streakDays: appStreakDays, todayDateKey } = useApp();
+  const { streakDays: appStreakDays, todayDateKey, biometrics } = useApp();
+  const body = bodyFor(biometrics?.sex);
   const unifiedStreakDays = appStreakDays ?? strictStreakDays;
   const [view, setView] = useState<'log' | 'progress'>('log');
   const [pickedDiscipline, setDiscipline] = useState<TrainingStyle | null>(null);
@@ -1865,7 +1866,6 @@ export function TrainScreen({
                 const nextStep = last ? suggestNext(ex.definition, last.sets) : null;
                 const isWeighted = ex.definition.trackingType === 'weight_reps';
                 const isTimed = ex.definition.trackingType === 'time_only';
-                const guide = getExerciseGuide(ex.definition.id, ex.definition.muscleGroup);
                 let sessionBest1Rm = 0;
                 let hasPr = false;
                 for (const s of ex.sets) {
@@ -1891,7 +1891,7 @@ export function TrainScreen({
                         accessibilityLabel={`Open animated form guide for ${ex.definition.name}`}
                         style={({ pressed }) => [styles.exMotionThumb, pressed && { opacity: 0.72 }]}
                       >
-                        <ExerciseMotionSvg pattern={guide.pattern} size={48} animated={false} />
+                        <ExerciseMotion exerciseId={ex.definition.id} body={body} size={56} />
                       </Pressable>
 
                       <View style={styles.exHeaderCopy}>
