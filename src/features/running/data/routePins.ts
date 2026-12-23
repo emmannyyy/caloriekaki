@@ -1,0 +1,40 @@
+// Round 50pt map pins cut from the route photos in assets/routes.
+export const ROUTE_PINS: Record<string, number> = {
+  'marina-bay-loop-1': require('../../../../assets/routes/pins/marina-bay-loop-1.png'),
+  'bay-east-marina-barrage-2': require('../../../../assets/routes/pins/bay-east-marina-barrage-2.png'),
+  'singapore-river-quays-1': require('../../../../assets/routes/pins/singapore-river-quays-1.png'),
+  'singapore-river-quays-2': require('../../../../assets/routes/pins/singapore-river-quays-2.png'),
+  'botanic-gardens-loop-1': require('../../../../assets/routes/pins/botanic-gardens-loop-1.png'),
+  'macritchie-perimeter-loop-1': require('../../../../assets/routes/pins/macritchie-perimeter-loop-1.png'),
+  'southern-ridges-1': require('../../../../assets/routes/pins/southern-ridges-1.png'),
+  'southern-ridges-2': require('../../../../assets/routes/pins/southern-ridges-2.png'),
+  'sentosa-beach-promenade-1': require('../../../../assets/routes/pins/sentosa-beach-promenade-1.png'),
+  'bedok-reservoir-loop-2': require('../../../../assets/routes/pins/bedok-reservoir-loop-2.png'),
+  'east-coast-park-5k-2': require('../../../../assets/routes/pins/east-coast-park-5k-2.png'),
+  'east-coast-park-10k-1': require('../../../../assets/routes/pins/east-coast-park-10k-1.png'),
+  'changi-beach-boardwalk-1': require('../../../../assets/routes/pins/changi-beach-boardwalk-1.png'),
+  'punggol-waterway-promenade-2': require('../../../../assets/routes/pins/punggol-waterway-promenade-2.png'),
+  'coney-island-run-1': require('../../../../assets/routes/pins/coney-island-run-1.png'),
+  'rail-corridor-central-2': require('../../../../assets/routes/pins/rail-corridor-central-2.png'),
+  'jurong-lake-gardens-1': require('../../../../assets/routes/pins/jurong-lake-gardens-1.png'),
+};
+
+/** Direction badges, clockwise from north in 22.5 degree steps. */
+export const ARROW_PINS: readonly number[] = [
+  require('../../../../assets/routes/arrows/0.png'),
+  require('../../../../assets/routes/arrows/1.png'),
+  require('../../../../assets/routes/arrows/2.png'),
+  require('../../../../assets/routes/arrows/3.png'),
+  require('../../../../assets/routes/arrows/4.png'),
+  require('../../../../assets/routes/arrows/5.png'),
+  require('../../../../assets/routes/arrows/6.png'),
+  require('../../../../assets/routes/arrows/7.png'),
+  require('../../../../assets/routes/arrows/8.png'),
+  require('../../../../assets/routes/arrows/9.png'),
+  require('../../../../assets/routes/arrows/10.png'),
+  require('../../../../assets/routes/arrows/11.png'),
+  require('../../../../assets/routes/arrows/12.png'),
+  require('../../../../assets/routes/arrows/13.png'),
+  require('../../../../assets/routes/arrows/14.png'),
+  require('../../../../assets/routes/arrows/15.png'),
+];

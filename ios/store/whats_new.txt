@@ -1,18 +1,22 @@
-CalorieKaki 1.0 (18)
+CalorieKaki 1.0 (19)
 New in this build
-- Easier to paste an AI key in Profile: the keyboard no longer covers the box, and iPhone no longer suggests a password.
-- Tester codes: go to Profile, paste your code under "Have a tester code?" and you get more photo scans.
-- Fixed a long wait and a confusing error when Gemini was slow or the connection dropped.
+Running has a new look (Train > Run)
+- Start run now opens a full map first. Nothing records until you tap Start and the countdown ends.
+- Every route has a green START label, arrows for which way to go, and how far the start is from you.
+- See what a route looks like: photos pinned where they were taken, and street views you can look around in.
+- Time, distance and pace stay under the map while you run. Tap them for the big view. Pause first, then Finish.
+- Please try it on a real run outdoors: is the start easy to find, and does the distance match?
 
 Also new recently
+AI keys
+- Easier to paste an AI key in Profile. Tester codes give you more photo scans.
 Exercises
 - New 3D animations for every exercise, with a man or a woman. The muscles being worked glow red.
 - New step-by-step form notes that match each animation.
 Running (Train > Run), all free
 - 29 running routes across Singapore, with photos, maps, toilets, water points and how car-free each one is.
 - See whether the heat, rain and haze suit a run right now.
-- Near me sorts routes by distance. Start run records distance, pace and splits, and keeps going with the screen locked.
-- Please try this on a real run outdoors: does the distance match what you expect?
+- Near me sorts routes by distance. Recording keeps going with the screen locked.
 Plans
 - The 3-day free trial has 3 photo scans a day. After that, AI needs Pro. Searching, barcodes, logging by hand, workouts and running stay free.
 Fixed
