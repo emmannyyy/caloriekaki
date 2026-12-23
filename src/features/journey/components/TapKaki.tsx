@@ -81,6 +81,6 @@ export function TapKaki({ size, pose, mood, cue, moving }: { size: number; pose:
 
 const styles = StyleSheet.create({
   press: { alignItems: 'center' },
-  bubble: { position: 'absolute', top: 0, alignSelf: 'center', paddingHorizontal: spacing.md, paddingVertical: 6, borderRadius: radii.pill, backgroundColor: colors.surface, ...shadows.soft },
+  bubble: { position: 'absolute', top: -10, alignSelf: 'center', paddingHorizontal: spacing.md, paddingVertical: 6, borderRadius: radii.pill, backgroundColor: colors.surface, ...shadows.soft },
   say: { fontSize: 15, lineHeight: 20, fontWeight: '700', color: colors.primaryDark },
 });
