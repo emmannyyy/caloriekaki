@@ -258,7 +258,7 @@ export class InMemoryRepository implements StorageAdapter {
   async exportAllData(): Promise<ExportBundle> {
     return {
       schemaVersion: '1.0.0',
-      app: 'CalorieKaki',
+      app: 'Otterly Fit',
       exportedAt: new Date().toISOString(),
       goals: await this.getGoals(),
       meals: Array.from(this.meals.values())
@@ -817,7 +817,7 @@ export class ExpoSqliteRepository implements StorageAdapter {
     );
     return {
       schemaVersion: '1.0.0',
-      app: 'CalorieKaki',
+      app: 'Otterly Fit',
       exportedAt: new Date().toISOString(),
       goals: await this.getGoals(),
       meals: mealRows.map(rowToMeal),

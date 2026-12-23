@@ -78,7 +78,7 @@ export function planHeaders(plan: AiPlanId, key: string): Record<string, string>
     'Content-Type': 'application/json',
     Accept: 'application/json',
     Authorization: `Bearer ${key.trim()}`,
-    'User-Agent': 'CalorieKaki/1.0',
+    'User-Agent': 'OtterlyFit/1.0',
     ...(plan === 'opencode_go' ? { 'x-opencode-session': sessionId() } : {}),
   };
 }

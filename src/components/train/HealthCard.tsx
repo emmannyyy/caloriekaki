@@ -141,7 +141,7 @@ export function HealthCard({ compact = false }: { compact?: boolean }) {
               <View style={styles.block}>
                 <Text style={styles.heading}>Something missing?</Text>
                 <Text style={styles.text}>
-                  In the Health app, tap your picture, then Privacy, then Apps, then CalorieKaki, and turn on what you want to share.
+                  In the Health app, tap your picture, then Privacy, then Apps, then Otterly Fit, and turn on what you want to share.
                 </Text>
                 <Pressable onPress={() => void Linking.openURL('x-apple-health://')} style={styles.link} accessibilityRole="button">
                   <Text style={styles.linkText}>Open the Health app</Text>

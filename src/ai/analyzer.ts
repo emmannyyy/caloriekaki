@@ -729,7 +729,7 @@ export function parseMealDraftFromModelText(
   }
 
   throw new AiEngineError(
-    'CalorieKaki AI returned an invalid meal breakdown. Please try again.',
+    'Otterly Fit AI returned an invalid meal breakdown. Please try again.',
     { code: 'invalid_model_output', provider: ctx.aiProvider },
   );
 }
@@ -1186,8 +1186,8 @@ async function runOpenAiCompatibleLoop(
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
         Authorization: `Bearer ${apiKey}`,
-        'HTTP-Referer': 'https://caloriekaki.app',
-        'X-Title': 'CalorieKaki',
+        'HTTP-Referer': 'https://otterlyfit.emmanbuilds.com',
+        'X-Title': 'Otterly Fit',
       };
       providerLabel = 'OpenRouter';
     } else {
@@ -1200,7 +1200,7 @@ async function runOpenAiCompatibleLoop(
         base.config.authToken ?? base.config.accessToken ?? base.config.supabaseAnonKey;
       if (bearer) headers.Authorization = `Bearer ${bearer}`;
       if (base.config.supabaseAnonKey) headers.apikey = base.config.supabaseAnonKey;
-      providerLabel = 'CalorieKaki AI proxy';
+      providerLabel = 'Otterly Fit AI proxy';
     }
 
     const requestBody: Record<string, unknown> = {
@@ -1865,8 +1865,8 @@ async function runOpenAiFastVision(
       'Content-Type': 'application/json',
       Accept: 'application/json',
       Authorization: `Bearer ${apiKey}`,
-      'HTTP-Referer': 'https://caloriekaki.app',
-      'X-Title': 'CalorieKaki',
+      'HTTP-Referer': 'https://otterlyfit.emmanbuilds.com',
+      'X-Title': 'Otterly Fit',
     };
     providerLabel = 'OpenRouter';
     providerTag = 'openrouter_byok';
@@ -1880,7 +1880,7 @@ async function runOpenAiFastVision(
       base.config.authToken ?? base.config.accessToken ?? base.config.supabaseAnonKey;
     if (bearer) headers.Authorization = `Bearer ${bearer}`;
     if (base.config.supabaseAnonKey) headers.apikey = base.config.supabaseAnonKey;
-    providerLabel = 'CalorieKaki AI proxy';
+    providerLabel = 'Otterly Fit AI proxy';
     providerTag = 'openrouter_proxy';
   }
 
@@ -2115,7 +2115,7 @@ export function resolveProxyUrl(config: AnalyzerConfig): string {
     return `${base}/${AI_PROXY_FUNCTION_NAME}`;
   }
   throw new AiEngineError(
-    'Supabase URL is required for the CalorieKaki AI proxy. Set supabaseUrl or proxyUrl in Settings.',
+    'Supabase URL is required for the Otterly Fit AI proxy. Set supabaseUrl or proxyUrl in Settings.',
     { code: 'missing_proxy_config', provider: 'openrouter_proxy' },
   );
 }
@@ -2473,8 +2473,8 @@ async function analyzeMealStreamInternal(
     onEvent({
       type: 'status',
       message: hasImages
-        ? `Inspecting ${photoNoun} with CalorieKaki AI…`
-        : 'Asking CalorieKaki AI to analyse your meal…',
+        ? `Inspecting ${photoNoun} with Otterly Fit AI…`
+        : 'Asking Otterly Fit AI to analyse your meal…',
     });
   }
 
@@ -2492,7 +2492,7 @@ async function analyzeMealStreamInternal(
 
   if (!result.text || !result.text.trim()) {
     throw new AiEngineError(
-      'CalorieKaki AI did not return a meal breakdown. Please try again.',
+      'Otterly Fit AI did not return a meal breakdown. Please try again.',
       { code: 'empty_model_output', provider: mode },
     );
   }

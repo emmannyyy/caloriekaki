@@ -260,7 +260,7 @@ describe('Export / wipe / import round-trip', () => {
 
     const exported = await repo.exportAllData();
     expect(exported.schemaVersion).toBe('1.0.0');
-    expect(exported.app).toBe('CalorieKaki');
+    expect(exported.app).toBe('Otterly Fit');
     expect(exported.meals).toHaveLength(2);
     expect(exported.habits).toHaveLength(5);
     expect(exported.habitLogs).toHaveLength(2);
@@ -428,7 +428,7 @@ describe('Apple Health payload', () => {
   it('builds nutrition samples for energy, protein, carbs and fat', () => {
     const meal = makeMeal();
     const payload = buildAppleHealthPayload(meal);
-    expect(payload.source).toBe('CalorieKaki');
+    expect(payload.source).toBe('Otterly Fit');
     expect(payload.mealId).toBe(meal.id);
     expect(payload.samples.map((s) => s.type)).toEqual([
       'HKQuantityTypeIdentifierDietaryEnergyConsumed',
@@ -439,7 +439,7 @@ describe('Apple Health payload', () => {
     expect(payload.samples.map((s) => s.value)).toEqual([620, 32, 78, 18]);
     expect(payload.samples.map((s) => s.unit)).toEqual(['kcal', 'g', 'g', 'g']);
     expect(payload.samples[0].metadata).toMatchObject({
-      app: 'CalorieKaki',
+      app: 'Otterly Fit',
       mealId: meal.id,
       mealType: 'lunch',
       title: 'Chicken Rice',

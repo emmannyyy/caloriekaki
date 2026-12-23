@@ -492,7 +492,7 @@ export function SettingsScreen({
       return JSON.stringify(
         {
           mcp_servers: {
-            caloriekaki: {
+            otterlyfit: {
               url: endpoint,
               headers: {
                 Authorization: `Bearer ${activeToken}`,
@@ -507,7 +507,7 @@ export function SettingsScreen({
     return JSON.stringify(
       {
         mcpServers: {
-          caloriekaki: {
+          otterlyfit: {
             url: endpoint,
             headers: {
               Authorization: `Bearer ${activeToken}`,
@@ -681,7 +681,7 @@ export function SettingsScreen({
             void (async () => {
               const done = await resetAllLocalData();
               playTap();
-              if (done) Alert.alert('Deleted', 'All your CalorieKaki data is gone.');
+              if (done) Alert.alert('Deleted', 'All your Otterly Fit data is gone.');
               else Alert.alert('Nothing was deleted', 'We couldn’t reach our server. Check your connection and try again.');
             })();
           },
@@ -809,7 +809,7 @@ export function SettingsScreen({
           </View>
         </View>
 
-        {/* 2. CalorieKaki Pro / 3-Day Free Trial Card */}
+        {/* 2. Otterly Fit Pro / 3-Day Free Trial Card */}
         <View style={[styles.card, styles.proCard]}>
           <View style={styles.cardHead}>
             <View style={[styles.cardIcon, { backgroundColor: colors.primarySoft }]}>
@@ -817,7 +817,7 @@ export function SettingsScreen({
             </View>
             <View style={styles.cardHeadText}>
               <Text style={styles.cardTitle}>
-                {testerName ? 'Tester access' : isTrialActive ? '3-Day Free Trial Active' : 'CalorieKaki Pro'}
+                {testerName ? 'Tester access' : isTrialActive ? '3-Day Free Trial Active' : 'Otterly Fit Pro'}
               </Text>
               <Text style={styles.cardSub}>
                 {testerName
@@ -1763,7 +1763,7 @@ export function SettingsScreen({
 
                 <Pressable
                   onPress={() =>
-                    void copyOrShareText(mcpSnippet, `CalorieKaki ${mcpClient} MCP config`)
+                    void copyOrShareText(mcpSnippet, `Otterly Fit ${mcpClient} MCP config`)
                   }
                   style={styles.secondaryBtn}
                 >

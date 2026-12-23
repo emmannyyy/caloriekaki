@@ -1,4 +1,4 @@
-CalorieKaki 1.0 (19)
+Otterly Fit 1.0 (19)
 New in this build
 Running has a new look (Train > Run)
 - Start run now opens a full map first. Nothing records until you tap Start and the countdown ends.

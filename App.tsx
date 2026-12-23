@@ -11,7 +11,7 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  BrandBowlMark,
+  OtterMark,
   ChatBubbleIcon,
   DumbbellIcon,
   HomeIcon,
@@ -186,8 +186,10 @@ function MainShell() {
 
   useEffect(() => {
     const handleUrl = async (rawUrl: string | null | undefined) => {
-      if (!rawUrl || !rawUrl.startsWith('caloriekaki://')) return;
-      const cleaned = rawUrl.replace('caloriekaki://', '');
+      // The old name still opens the app from links saved before the rename.
+      const link = /^(?:otterlyfit|caloriekaki):\/\//;
+      if (!rawUrl || !link.test(rawUrl)) return;
+      const cleaned = rawUrl.replace(link, '');
       const [routePart, queryPart = ''] = cleaned.split('?');
       const route = routePart.replace(/\/+$/, '').toLowerCase();
       const params = new URLSearchParams(queryPart);
@@ -236,8 +238,8 @@ function MainShell() {
   if (isLoading) {
     return (
       <View style={styles.splash}>
-        <BrandBowlMark size={52} />
-        <Text style={styles.splashTitle}>CalorieKaki</Text>
+        <OtterMark size={52} />
+        <Text style={styles.splashTitle}>Otterly Fit</Text>
         <ActivityIndicator size="small" color={colors.primary} style={{ marginTop: spacing.sm }} />
       </View>
     );

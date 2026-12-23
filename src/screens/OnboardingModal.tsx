@@ -1101,7 +1101,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                     </View>
                   </View>
 
-                  <Text style={styles.welcomeEyebrow}>CALORIEKAKI · SINGAPORE</Text>
+                  <Text style={styles.welcomeEyebrow}>OTTERLY FIT · SINGAPORE</Text>
                   <Text style={styles.welcomeTitle}>
                     Singapore&apos;s smartest food &amp; fitness companion.
                   </Text>

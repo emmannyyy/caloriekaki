@@ -56,7 +56,7 @@ export function UpgradeSheet({ visible, onClose, onBought }: { visible: boolean;
         <ScrollView contentContainerStyle={[styles.body, { paddingBottom: insets.bottom + spacing.xl }]}>
           <View style={styles.hero}>
             <KakiMascot size={96} />
-            <Text style={styles.title}>CalorieKaki Pro</Text>
+            <Text style={styles.title}>Otterly Fit Pro</Text>
           </View>
 
           <View style={styles.perks}>
@@ -112,7 +112,7 @@ export function UpgradeSheet({ visible, onClose, onBought }: { visible: boolean;
             <Pressable onPress={() => void Linking.openURL('https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')} style={styles.link} accessibilityRole="link">
               <Text style={styles.linkText}>Terms</Text>
             </Pressable>
-            <Pressable onPress={() => void Linking.openURL('https://caloriekaki.emmanbuilds.com/privacy')} style={styles.link} accessibilityRole="link">
+            <Pressable onPress={() => void Linking.openURL('https://otterlyfit.emmanbuilds.com/privacy')} style={styles.link} accessibilityRole="link">
               <Text style={styles.linkText}>Privacy</Text>
             </Pressable>
           </View>

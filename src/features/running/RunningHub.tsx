@@ -74,7 +74,7 @@ function getDefaultSgtDateKey(): string {
 }
 
 /**
- * Self-contained entry component for CalorieKaki's Singapore running experience.
+ * Self-contained entry component for Otterly Fit's Singapore running experience.
  * Drop into the Run tab of `TrainScreen` with no restructuring required.
  */
 export function RunningHub({

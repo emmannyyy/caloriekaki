@@ -24,7 +24,7 @@ Each tester gets a named code to type in Profile. It gives Pro limits for 90 day
 
 ## Must be done before submitting
 
-- [ ] Move CalorieKaki AI off the owner's Token Pass and OpenCode Go plans before public launch (remove `TOKEN_PASS_API_KEY` and `OPENCODE_GO_API_KEY`). Both plans' terms bar serving other people. Testing only.
+- [ ] Move Otterly Fit AI off the owner's Token Pass and OpenCode Go plans before public launch (remove `TOKEN_PASS_API_KEY` and `OPENCODE_GO_API_KEY`). Both plans' terms bar serving other people. Testing only.
 - [ ] Set `TESTER_CODES_ENABLED` to `false` in `src/components/TesterCodeCard.tsx`. Apple doesn't allow codes that unlock paid features.
 - [ ] Top up OpenRouter. Photo scans fail while the balance is below zero.
 - [ ] Give the app its own OpenRouter key with a monthly limit. The current key looks shared with other projects.
@@ -54,7 +54,7 @@ Apple Health data is not on this list because it never leaves the phone.
 The app and server are ready. Upgrade buttons stay hidden until Apple returns these products.
 
 1. Sign the Paid Apps agreement in App Store Connect, with bank and tax details. Owner only.
-2. Done 22 December 2026: group "CalorieKaki Pro" with `caloriekaki.pro.annual` and `caloriekaki.pro.monthly`, priced in 175 countries from the Singapore price. No introductory offer: the app says the charge is immediate.
+2. Done 22 December 2026: group "Otterly Fit Pro" with `caloriekaki.pro.annual` and `caloriekaki.pro.monthly`, priced in 175 countries from the Singapore price. No introductory offer: the app says the charge is immediate.
 3. Done: App Store Server Notifications (version 2, production and sandbox) point at `https://pleasant-schnauzer-634.convex.site/billing/apple-notifications`.
 4. Test buying, restoring, cancelling and a refund on TestFlight.
 5. Attach the subscriptions to the app version when submitting. Update `ios/store/review/notes.txt`, which says there are no purchases, and the description.

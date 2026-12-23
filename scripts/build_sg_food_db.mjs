@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Build the offline CalorieKaki Singapore food index.
+ * Build the offline Otterly Fit Singapore food index.
  *
  * Sources:
  *  1. HPB SG FoodID (~2,690 items) via the MIT-licensed theepicflyer/bao mirror

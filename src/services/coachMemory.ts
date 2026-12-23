@@ -1,5 +1,5 @@
 /**
- * Smart persistent Coach memory for CalorieKaki v3.0.
+ * Smart persistent Coach memory for Otterly Fit v3.0.
  *
  * Persists long-term facts + recent conversation history in `expo-secure-store`,
  * sharded into safely-small (<1.8KB) chunks so iOS Keychain limits are never

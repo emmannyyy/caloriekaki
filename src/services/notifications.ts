@@ -158,7 +158,7 @@ async function cancelMealNudgesWith(Notifications: NotificationsModule): Promise
   }
 }
 
-/** Cancels only CalorieKaki meal nudges, leaving any other notifications alone. */
+/** Cancels only Otterly Fit meal nudges, leaving any other notifications alone. */
 export async function cancelMealReminders(): Promise<void> {
   const Notifications = await loadNotifications();
   if (!Notifications) {

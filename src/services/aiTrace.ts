@@ -1,5 +1,5 @@
 /**
- * Privacy-safe AI diagnostic trace for CalorieKaki.
+ * Privacy-safe AI diagnostic trace for Otterly Fit.
  *
  * Keeps the last 25 in-memory trace entries and best-effort persists the last
  * 12 entries (capped under 1.8KB) to `expo-secure-store` under

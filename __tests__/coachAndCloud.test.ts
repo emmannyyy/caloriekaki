@@ -1576,7 +1576,7 @@ describe('convex callUpstreamLlm routing and key redaction', () => {
     expect(fetchMock.mock.calls[0][0]).toBe('https://opencode.ai/inference/go/openai/v1/chat/completions');
     const headers = (fetchMock.mock.calls[0][1] as RequestInit).headers as Record<string, string>;
     expect(headers.Authorization).toBe('Bearer ocg-secret');
-    expect(headers['User-Agent']).toBe('caloriekaki/1.0');
+    expect(headers['User-Agent']).toBe('otterlyfit/1.0');
     expect(headers['x-opencode-session']).toBe('caloriekaki');
     const body = JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body)) as {
       model: string;

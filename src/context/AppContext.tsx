@@ -1287,14 +1287,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const exportDataJson = useCallback(async () => {
     const bundle = await ensureRepo().exportAllData();
     const json = exportBundleToJson(bundle);
-    const filename = `caloriekaki-backup-${todayDateKey}.json`;
+    const filename = `otterly-fit-backup-${todayDateKey}.json`;
     return exportAndShareFile(json, filename, 'application/json');
   }, [ensureRepo, todayDateKey]);
 
   const exportDataCsv = useCallback(async () => {
     const bundle = await ensureRepo().exportAllData();
     const csv = exportMealsToCsv(bundle.meals);
-    const filename = `caloriekaki-meals-${todayDateKey}.csv`;
+    const filename = `otterly-fit-meals-${todayDateKey}.csv`;
     return exportAndShareFile(csv, filename, 'text/csv');
   }, [ensureRepo, todayDateKey]);
 

@@ -1,5 +1,5 @@
 /**
- * CalorieKaki Pro, bought through the App Store. The phone never decides who is
+ * Otterly Fit Pro, bought through the App Store. The phone never decides who is
  * Pro: Apple signs each purchase and our server checks it.
  */
 import { Platform } from 'react-native';

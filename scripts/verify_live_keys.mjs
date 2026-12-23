@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * CalorieKaki v3.0 — Multi-Key Live Verification Script
+ * Otterly Fit v3.0 — Multi-Key Live Verification Script
  *
  * Safely checks live connectivity for:
  *   1. Convex production proxy (OpenCode Go / OpenRouter)
@@ -46,7 +46,7 @@ const LOCAL_ENV_CANDIDATES = [
 ];
 
 function printHelp() {
-  console.log(`CalorieKaki live key verification
+  console.log(`Otterly Fit live key verification
 
 Usage:
   node scripts/verify_live_keys.mjs [--auto-local]
@@ -398,7 +398,7 @@ async function checkOpenCodeGoDirect() {
         'Content-Type': 'application/json',
         Accept: 'application/json',
         Authorization: `Bearer ${key}`,
-        'User-Agent': 'caloriekaki/1.0',
+        'User-Agent': 'otterlyfit/1.0',
         'x-opencode-session': 'caloriekaki',
       },
       body: JSON.stringify({
@@ -484,8 +484,8 @@ async function checkOpenRouterKey() {
           'Content-Type': 'application/json',
           Accept: 'application/json',
           Authorization: `Bearer ${key}`,
-          'HTTP-Referer': 'https://caloriekaki.emmanbuilds.com',
-          'X-Title': 'CalorieKaki',
+          'HTTP-Referer': 'https://otterlyfit.emmanbuilds.com',
+          'X-Title': 'Otterly Fit',
         },
         body: JSON.stringify({
           model,
@@ -559,7 +559,7 @@ function printTable(rows) {
     cells.map((cell, index) => String(cell ?? '').padEnd(widths[index])).join(' | ');
   const divider = widths.map((width) => '-'.repeat(width)).join('-+-');
 
-  console.log('\nCalorieKaki live verification summary');
+  console.log('\nOtterly Fit live verification summary');
   console.log(divider);
   console.log(formatRow(headers));
   console.log(divider);

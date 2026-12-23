@@ -13,7 +13,7 @@ import {
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import {
   BanIcon,
-  BrandBowlMark,
+  OtterMark,
   CameraIcon,
   CheckIcon,
   ChevronLeftIcon,
@@ -666,8 +666,8 @@ export function TodayScreen({
         {/* Minimal Brand Header + Optional Physique Vault Pill + Streak Pill */}
         <View style={styles.header}>
           <View style={styles.brandRow}>
-            <BrandBowlMark size={28} />
-            <Text maxFontSizeMultiplier={1.2} style={styles.brandTitle}>CalorieKaki</Text>
+            <OtterMark size={28} />
+            <Text maxFontSizeMultiplier={1.2} style={styles.brandTitle}>Otterly Fit</Text>
           </View>
 
           <View style={styles.headerActions}>

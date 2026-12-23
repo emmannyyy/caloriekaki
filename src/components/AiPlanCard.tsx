@@ -81,7 +81,7 @@ export function AiPlanCard() {
       <Text style={styles.title}>Use your own AI plan</Text>
       <Text style={styles.text}>
         {aiPlans.active
-          ? `Photos, typed meals and Coach use your ${AI_PLANS[aiPlans.active].name}.${both ? ' If it runs out, your other plan takes over.' : ''} Voice notes still use CalorieKaki AI.`
+          ? `Photos, typed meals and Coach use your ${AI_PLANS[aiPlans.active].name}.${both ? ' If it runs out, your other plan takes over.' : ''} Voice notes still use Otterly Fit AI.`
           : 'Already have one of these? Connect it with your own key. The key stays on this phone.'}
       </Text>
 
@@ -114,7 +114,7 @@ export function AiPlanCard() {
                   accessibilityRole="button"
                 >
                   <Text style={[styles.buttonText, active && styles.buttonTextQuiet]}>
-                    {active ? 'Go back to CalorieKaki AI' : `Use ${AI_PLANS[id].name}`}
+                    {active ? 'Go back to Otterly Fit AI' : `Use ${AI_PLANS[id].name}`}
                   </Text>
                 </Pressable>
                 <Pressable onPress={() => disconnect(id)} style={styles.link} accessibilityRole="button">

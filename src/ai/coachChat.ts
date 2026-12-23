@@ -1,5 +1,5 @@
 /**
- * CalorieKaki v3.0 conversational Coach engine.
+ * Otterly Fit v3.0 conversational Coach engine.
  *
  * Supports four execution modes:
  *  - cloud_proxy      Convex `/ai/chat` (OpenCode Go / OpenRouter server-side)
@@ -1660,7 +1660,7 @@ async function runLocalCoachFallback(
     return "I can't read meal photos offline right now — type what's in the photo (for example 'log chicken rice') and I'll log it right away!";
   }
   if (!trimmed) {
-    return "Hey! I'm Kaki, your CalorieKaki coach. Tell me what you ate, ask 'how am I doing?', or say 'remember I'm vegetarian'.";
+    return "Hey! I'm Kaki, your Otterly Fit coach. Tell me what you ate, ask 'how am I doing?', or say 'remember I'm vegetarian'.";
   }
 
   // Remember a lasting fact.
@@ -2007,7 +2007,7 @@ async function runLocalCoachFallback(
   }
 
   if (/^(hi|hello|hey|yo|good (morning|afternoon|evening)|help|what can you do)\b/i.test(lowered)) {
-    return "Hey! I'm Kaki, your CalorieKaki coach. Try 'log chicken rice', 'how am I doing?', 'drank 2 glasses of water', 'set my goal to 1800 calories', or 'remember I'm vegetarian'.";
+    return "Hey! I'm Kaki, your Otterly Fit coach. Try 'log chicken rice', 'how am I doing?', 'drank 2 glasses of water', 'set my goal to 1800 calories', or 'remember I'm vegetarian'.";
   }
 
   // Light fallback so every message gets a helpful answer even offline.
@@ -2452,8 +2452,8 @@ async function runOpenRouterByokMode(ctx: ModeRunContext): Promise<{ reply: stri
                 'Content-Type': 'application/json',
                 Accept: 'application/json',
                 Authorization: `Bearer ${apiKey}`,
-                'HTTP-Referer': 'https://caloriekaki.app',
-                'X-Title': 'CalorieKaki Coach',
+                'HTTP-Referer': 'https://otterlyfit.emmanbuilds.com',
+                'X-Title': 'Otterly Fit Coach',
               },
               body: JSON.stringify({
                 model: activeOpenRouterModel,
