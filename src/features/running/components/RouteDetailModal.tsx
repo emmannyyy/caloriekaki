@@ -85,6 +85,7 @@ export function RouteDetailModal({
   recordings,
   hasLocationPermission,
   userCoord,
+  onLocateMe,
   onClose,
   onStartRun,
   onOpenRecording,
@@ -94,6 +95,7 @@ export function RouteDetailModal({
   recordings: readonly RecordedRun[];
   hasLocationPermission: boolean;
   userCoord: LatLng | null;
+  onLocateMe: () => Promise<LatLng | null>;
   onClose: () => void;
   onStartRun: (route: RunningRoute) => void;
   onOpenRecording: (recording: RecordedRun, route: RunningRoute) => void;
@@ -214,6 +216,7 @@ export function RouteDetailModal({
             toilets={s.toilets}
             waterPoints={s.waterPoints}
             showUserLocation={hasLocationPermission}
+            onLocateMe={onLocateMe}
             focusCoords={coords}
             controlsBottom={spacing.xl}
             topCover={insets.top + 48}

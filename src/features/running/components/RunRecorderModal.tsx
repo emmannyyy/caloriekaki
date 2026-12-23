@@ -40,8 +40,8 @@ import {
   startLiveRunLocation,
   stopLiveRunLocation,
   watchReadyLocation,
-  type LocationAccuracyLevel,
 } from '../services/locationService';
+import type { LocationAccessControl } from '../services/useLocationAccess';
 import {
   clearActiveRunDraft,
   createDraftWriteScheduler,
@@ -50,7 +50,7 @@ import {
 } from '../storage/activeRunStore';
 import { saveRunRecording } from '../storage/runRecordings';
 import type { FinishedRunResult, LatLng, RunningRoute } from '../types';
-import { ApproximateAccuracyBanner } from './LocationRationaleModal';
+import { ApproximateAccuracyBanner, TurnOnLocationCard } from './LocationBanners';
 import { ChevronDownIcon, PauseIcon, RouteIcon } from './RunIcons';
 import { RouteShape } from './RouteShape';
 import { RunningMap, type MapLabel } from './RunningMap';
@@ -84,7 +84,7 @@ function gpsStrength(fix: Fix | null): { text: string; color: string } {
  */
 export function RunRecorderModal({
   session,
-  accuracyLevel,
+  location,
   userWeightKg,
   dateKey,
   onSaveWorkout,
@@ -92,7 +92,7 @@ export function RunRecorderModal({
   onClose,
 }: {
   session: RecorderSession | null;
-  accuracyLevel: LocationAccuracyLevel;
+  location: LocationAccessControl;
   userWeightKg: number;
   dateKey: string;
   onSaveWorkout?: (session: WorkoutSession) => Promise<void>;
@@ -101,6 +101,7 @@ export function RunRecorderModal({
   onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
+  const hasLocation = location.access === 'granted';
   const [route, setRoute] = useState<RunningRoute | null>(null);
   const [state, setState] = useState<RunTrackerState | null>(null);
   const stateRef = useRef<RunTrackerState | null>(null);
@@ -146,7 +147,7 @@ export function RunRecorderModal({
 
   // Before the run: position for the map, GPS strength and distance to the start.
   useEffect(() => {
-    if (!session || runId) return;
+    if (!session || runId || !hasLocation) return;
     let active = true;
     let stop: (() => void) | null = null;
     void watchReadyLocation((next) => {
@@ -159,7 +160,7 @@ export function RunRecorderModal({
       active = false;
       stop?.();
     };
-  }, [session, runId]);
+  }, [session, runId, hasLocation]);
 
   // During the run: GPS, clock and crash-safe draft.
   useEffect(() => {
@@ -217,14 +218,17 @@ export function RunRecorderModal({
       scheduler.cancel();
       void stopLiveRunLocation();
     };
-  }, [runId]);
+    // Reconnects GPS if location is turned on partway through a resumed run.
+  }, [runId, hasLocation]);
 
   // 3, 2, 1, then recording starts.
   useEffect(() => {
     if (countdown === null) return;
     if (countdown === 0) {
       setCountdown(null);
-      setFollowing(true);
+      // Follow the runner, unless they first need to see the way to the start.
+      const toStart = route && fix ? guideToStart(fix, route.start) : null;
+      setFollowing(!toStart || toStart.atStart || !toStart.walkable);
       const started = createRunState({
         id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         startedAtMs: Date.now(),
@@ -239,11 +243,14 @@ export function RunRecorderModal({
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     const timer = setTimeout(() => setCountdown(countdown - 1), 1000);
     return () => clearTimeout(timer);
+    // Reads the latest fix when it fires. New fixes must not restart the count.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [countdown, route, autoPause]);
 
   useEffect(() => {
     if (state && !reachedRoute && state.offRouteMeters !== null && state.offRouteMeters <= OFF_ROUTE_CLEAR_M) {
       setRouteFromM(state.distanceM);
+      setFollowing(true);
     }
   }, [state, reachedRoute]);
 
@@ -288,10 +295,12 @@ export function RunRecorderModal({
   const nearEnough = guidance !== null && guidance.distanceM <= WALKABLE_M;
   const focusCoords = useMemo(() => {
     if (routeCoords.length < 2) return undefined;
+    // Started away from the route: keep the runner and START both in view on the way there.
+    if (runId && !reachedRoute && nearEnough && fix) return [routeCoords[0], { lat: fix.lat, lng: fix.lng }];
     return !runId && nearEnough && fix ? [...routeCoords, { lat: fix.lat, lng: fix.lng }] : routeCoords;
     // Only the first nearby fix should move the camera, not every GPS update.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeCoords, runId, nearEnough]);
+  }, [routeCoords, runId, nearEnough, reachedRoute]);
 
   if (!session) return null;
 
@@ -299,6 +308,17 @@ export function RunRecorderModal({
     stateRef.current = next;
     setState(next);
     void schedulerRef.current.flush({ state: next, pendingSamples: [], savedAtMs: Date.now() });
+  };
+
+  const locateMe = async () => {
+    if (!(await location.turnOn())) return null;
+    setFollowing(true);
+    return me;
+  };
+
+  /** Start always does something: it counts down, or gets location on first. */
+  const handleStart = async () => {
+    if (hasLocation || (await location.turnOn())) setCountdown(3);
   };
 
   const handleTogglePause = () => {
@@ -386,7 +406,8 @@ export function RunRecorderModal({
   };
 
   const paused = Boolean(state?.manualPaused);
-  const gps = gpsStrength(fix);
+  const gps =
+    hasLocation || location.access === 'checking' ? gpsStrength(fix) : { text: 'Location is off', color: colors.inkMuted };
   const sheetPad = { paddingBottom: Math.max(spacing.lg, insets.bottom + spacing.xs) };
   const status = !state
     ? null
@@ -398,6 +419,9 @@ export function RunRecorderModal({
 
   const renderBanner = () => {
     if (saveError) return <Banner tone="danger" title="Save failed" text={saveError} />;
+    if (state && !hasLocation && location.access !== 'checking') {
+      return <TurnOnLocationCard access={location.access} onTurnOn={() => void location.turnOn()} />;
+    }
     if (!state || !route) return null;
     if (!reachedRoute && guidance && !guidance.atStart) {
       return <Banner tone="info" title="Head to the start" text={`${guidance.where}. We’re already recording.`} />;
@@ -436,6 +460,8 @@ export function RunRecorderModal({
         <Text style={styles.link}>{route ? 'Change' : 'Choose'}</Text>
       </Pressable>
 
+      <TurnOnLocationCard access={location.access} onTurnOn={() => void location.turnOn()} />
+
       {route && guidance ? (
         <View style={[styles.startCard, guidance.atStart && styles.startCardHere]}>
           <View style={styles.flex}>
@@ -468,7 +494,7 @@ export function RunRecorderModal({
       </View>
 
       <View style={styles.actionRow}>
-        <RoundButton label="Start" tone="primary" onPress={() => setCountdown(3)} />
+        <RoundButton label="Start" tone="primary" onPress={() => void handleStart()} />
       </View>
     </View>
   );
@@ -569,9 +595,9 @@ export function RunRecorderModal({
             toilets={route?.suitability.toilets}
             waterPoints={route?.suitability.waterPoints}
             focusCoords={focusCoords}
-            showUserLocation
+            showUserLocation={hasLocation}
             followCenter={followCenter}
-            onLocateMe={() => setFollowing(true)}
+            onLocateMe={locateMe}
             controlsBottom={spacing.xl}
             topCover={insets.top + 48}
           />
@@ -600,7 +626,7 @@ export function RunRecorderModal({
                 </Text>
               </View>
             </View>
-            {accuracyLevel === 'reduced' ? (
+            {location.accuracy === 'reduced' && hasLocation ? (
               <ApproximateAccuracyBanner onOpenSettings={() => void openAppSettings()} />
             ) : null}
             {renderBanner()}

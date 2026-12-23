@@ -5,7 +5,6 @@ import { formatRunTime } from '../../services/ippt';
 import { formatDuration } from '../../services/workoutEngine';
 import { colors, radii, spacing, tabularNums } from '../../theme/tokens';
 import type { WorkoutSession } from '../../types';
-import { LocationRationaleModal } from './components/LocationRationaleModal';
 import { RouteCard } from './components/RouteCard';
 import { RouteDetailModal } from './components/RouteDetailModal';
 import { RouteMapModal } from './components/RouteMapModal';
@@ -18,12 +17,9 @@ import {
 } from './data/routes';
 import { reconcilePendingSamples, type RunTrackerState } from './engine/runTracker';
 import {
-  getLocationPermissionState,
   getOneShotLocation,
-  openAppSettings,
-  requestWhileInUseLocation,
-  type LocationAccuracyLevel,
 } from './services/locationService';
+import { useLocationAccess } from './services/useLocationAccess';
 import {
   clearActiveRunDraft,
   loadActiveRunDraft,
@@ -99,15 +95,8 @@ export function RunningHub({
   const [userCoord, setUserCoord] = useState<LatLng | null>(null);
   /** Position used only on a route's page, so opening one doesn't re-sort the list. */
   const [detailCoord, setDetailCoord] = useState<LatLng | null>(null);
-  const [hasPermission, setHasPermission] = useState(false);
-  const [accuracyLevel, setAccuracyLevel] = useState<LocationAccuracyLevel>('unknown');
-  const [rationale, setRationale] = useState<{
-    visible: boolean;
-    mode: 'ask' | 'denied';
-    purpose: string;
-    afterGrant: 'sort' | 'free_run' | 'route_run';
-    route?: RunningRoute;
-  } | null>(null);
+  const location = useLocationAccess();
+  const hasPermission = location.access === 'granted';
 
   const [activeDraft, setActiveDraft] = useState<ActiveRunDraft | null>(null);
   const [recorder, setRecorder] = useState<RecorderSession | null>(null);
@@ -118,15 +107,9 @@ export function RunningHub({
 
   useEffect(() => {
     void (async () => {
-      const [draft, savedRecs, perm] = await Promise.all([
-        loadActiveRunDraft(),
-        listRunRecordings(),
-        getLocationPermissionState(),
-      ]);
+      const [draft, savedRecs] = await Promise.all([loadActiveRunDraft(), listRunRecordings()]);
       setActiveDraft(draft);
       setRecordings(savedRecs);
-      setHasPermission(perm.status === 'granted');
-      setAccuracyLevel(perm.accuracy);
     })();
   }, []);
 
@@ -162,73 +145,26 @@ export function RunningHub({
     setRecorder({ route, resume: existing });
   }, []);
 
-  const ensureLocationThen = useCallback(
-    async (action: 'sort' | 'free_run' | 'route_run', route?: RunningRoute) => {
-      const current = await getLocationPermissionState();
-      setAccuracyLevel(current.accuracy);
-      if (current.status === 'granted') {
-        setHasPermission(true);
-        if (action === 'sort') {
-          const coord = await getOneShotLocation();
-          if (coord) setUserCoord(coord);
-        } else if (action === 'free_run') {
-          openRecorder(null);
-        } else if (route) {
-          openRecorder(route);
-        }
-        return;
-      }
+  /** For the maps' "show where I am" button. */
+  const locateMe = useCallback(async () => {
+    if (!(await location.turnOn())) return null;
+    const coord = await getOneShotLocation();
+    if (coord) setDetailCoord(coord);
+    return coord;
+  }, [location]);
 
-      if (current.status === 'denied' && !current.canAskAgain) {
-        setRationale({
-          visible: true,
-          mode: 'denied',
-          purpose: '',
-          afterGrant: action,
-          route,
-        });
-        return;
-      }
-
-      setRationale({
-        visible: true,
-        mode: 'ask',
-        purpose:
-          action === 'sort'
-            ? 'CalorieKaki uses your location once to sort routes by distance from you.'
-            : 'CalorieKaki uses your location to measure your distance, pace and path during this run.',
-        afterGrant: action,
-        route,
-      });
-    },
-    [openRecorder],
-  );
-
-  const handleRationaleAllow = async () => {
-    const req = rationale;
-    setRationale(null);
-    if (!req) return;
-    const perm = await requestWhileInUseLocation();
-    setAccuracyLevel(perm.accuracy);
-    if (perm.status !== 'granted') {
-      setHasPermission(false);
-      setRationale({
-        visible: true,
-        mode: 'denied',
-        purpose: '',
-        afterGrant: req.afterGrant,
-        route: req.route,
-      });
+  const [locating, setLocating] = useState(false);
+  const handleNearMe = async () => {
+    if (userCoord) {
+      setUserCoord(null);
       return;
     }
-    setHasPermission(true);
-    if (req.afterGrant === 'sort') {
-      const coord = await getOneShotLocation();
+    setLocating(true);
+    try {
+      const coord = await locateMe();
       if (coord) setUserCoord(coord);
-    } else if (req.afterGrant === 'free_run') {
-      openRecorder(null);
-    } else if (req.route) {
-      openRecorder(req.route);
+    } finally {
+      setLocating(false);
     }
   };
 
@@ -302,17 +238,17 @@ export function RunningHub({
         </Pressable>
 
         <Pressable
-          onPress={() => void ensureLocationThen('sort')}
+          onPress={() => void handleNearMe()}
           accessibilityRole="button"
           style={[styles.nearBtn, userCoord && styles.nearBtnActive]}
         >
           <Text style={[styles.nearText, userCoord && styles.nearTextActive]}>
-            {userCoord ? 'Near you' : 'Near me'}
+            {locating ? 'Finding you…' : 'Near me'}
           </Text>
         </Pressable>
 
         <Pressable
-          onPress={() => void ensureLocationThen('free_run')}
+          onPress={() => openRecorder(null)}
           accessibilityRole="button"
           style={({ pressed }) => [styles.freeRunBtn, pressed && styles.pressed]}
         >
@@ -486,6 +422,7 @@ export function RunningHub({
         items={filteredRoutes}
         selectedId={mapSelectedId}
         showUserLocation={hasPermission}
+        onLocateMe={locateMe}
         onSelect={setMapSelectedId}
         onOpen={setSelectedRoute}
         onClose={() => setMapOpen(false)}
@@ -497,8 +434,9 @@ export function RunningHub({
         recordings={recordings}
         hasLocationPermission={hasPermission}
         userCoord={userCoord ?? detailCoord}
+        onLocateMe={locateMe}
         onClose={() => setSelectedRoute(null)}
-        onStartRun={(route) => void ensureLocationThen('route_run', route)}
+        onStartRun={openRecorder}
         onOpenRecording={(rec) => {
           setSelectedRoute(null);
           setSummarySession(null);
@@ -508,7 +446,7 @@ export function RunningHub({
 
       <RunRecorderModal
         session={recorder}
-        accuracyLevel={accuracyLevel}
+        location={location}
         userWeightKg={userWeightKg}
         dateKey={effectiveDateKey}
         onSaveWorkout={onSaveWorkout}
@@ -525,22 +463,11 @@ export function RunningHub({
         session={summarySession}
         recentWorkouts={recentWorkouts}
         recordings={recordings}
+        onLocateMe={locateMe}
         onClose={() => {
           setSummaryRecording(null);
           setSummarySession(null);
         }}
-      />
-
-      <LocationRationaleModal
-        visible={Boolean(rationale?.visible)}
-        mode={rationale?.mode ?? 'ask'}
-        purpose={rationale?.purpose ?? ''}
-        onAllow={() => void handleRationaleAllow()}
-        onOpenSettings={() => {
-          setRationale(null);
-          void openAppSettings();
-        }}
-        onCancel={() => setRationale(null)}
       />
     </View>
   );
