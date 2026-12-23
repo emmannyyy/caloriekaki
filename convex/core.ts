@@ -607,7 +607,9 @@ export const getUsage = internalQuery({
       (tier === 'paid_pro' ? DEFAULT_PRO_SPEND_CAP_USD : TRIAL_SPEND_CAP_USD);
     const spendUsedUsd = profile.spendUsedUsd ?? 0;
     const remainingUsd = round6(Math.max(0, spendCapUsd - spendUsedUsd));
+    const tester = tier === 'paid_pro' && profile.testerId ? await ctx.db.get(profile.testerId) : null;
     return {
+      ...(tester?.active ? { testerName: tester.name } : {}),
       tier,
       trialActive,
       trialExpiresAt,
@@ -679,7 +681,7 @@ export const applyPurchase = internalMutation({
 });
 
 /** Adds to a 24-hour total, or returns false and adds nothing if it would pass the limit. */
-async function takeFromWindow(ctx: MutationCtx, key: string, amount: number, limit: number, now: number): Promise<boolean> {
+export async function takeFromWindow(ctx: MutationCtx, key: string, amount: number, limit: number, now: number): Promise<boolean> {
   const row = await ctx.db.query('rate_limits').withIndex('by_key', (q) => q.eq('key', key)).first();
   const fresh = !row || now - row.windowStartMs >= DAY_MS;
   const total = round6((fresh ? 0 : row.count) + amount);
@@ -875,17 +877,24 @@ export const consumeBudgetAndRateLimit = internalMutation({
       return denied('spend_cap_reached');
     }
     const daily = DAILY_AI_LIMITS[endpoint];
+    let isRetry = false;
     if (daily) {
       const window = `day:${endpoint}:${args.userKey}`;
       const tries = args.scanId ? `try:${args.userKey}:${args.scanId}` : null;
       const seen = tries ? await readWindow(ctx, tries, now) : 0;
       const sameScan = seen > 0 && seen < TRIES_PER_PHOTO;
+      isRetry = sameScan;
       if (!sameScan && !(await takeFromWindow(ctx, window, 1, daily[tier], now))) return denied('daily_limit');
       if (tries) await takeFromWindow(ctx, tries, sameScan ? 1 : 1 - seen, TRIES_PER_PHOTO, now);
     }
     if (!(await takeGlobalBudget(ctx, estimatedUsd, now))) return denied('busy_today', { status: 503 });
     const nextSpendUsed = round6(spendUsedUsd + estimatedUsd);
     await ctx.db.patch(profile._id, { spendUsedUsd: nextSpendUsed });
+    const tester = profile.testerId ? await ctx.db.get(profile.testerId) : null;
+    if (tester) {
+      const counter = endpoint === 'photo' ? 'photos' : endpoint === 'scan' ? 'typedMeals' : 'coachRequests';
+      await ctx.db.patch(tester._id, { lastUsedAt: now, [counter]: tester[counter] + (isRetry ? 0 : 1) });
+    }
     return {
       allowed: true,
       reason: 'ok',

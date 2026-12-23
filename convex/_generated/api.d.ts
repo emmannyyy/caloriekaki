@@ -12,6 +12,8 @@ import type * as core from "../core.js";
 import type * as foods from "../foods.js";
 import type * as http from "../http.js";
 import type * as purchases from "../purchases.js";
+import type * as testerCode from "../testerCode.js";
+import type * as testers from "../testers.js";
 
 import type {
   ApiFromModules,
@@ -24,6 +26,8 @@ declare const fullApi: ApiFromModules<{
   foods: typeof foods;
   http: typeof http;
   purchases: typeof purchases;
+  testerCode: typeof testerCode;
+  testers: typeof testers;
 }>;
 
 /**

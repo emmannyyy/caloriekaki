@@ -15,6 +15,7 @@ import {
   View,
 } from 'react-native';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
+import { TESTER_CODES_ENABLED, TesterCodeCard } from '../components/TesterCodeCard';
 import { AiPlanCard } from '../components/AiPlanCard';
 import { HealthCard } from '../components/train/HealthCard';
 import { UpgradeSheet } from '../components/UpgradeSheet';
@@ -524,6 +525,7 @@ export function SettingsScreen({
     (subscriptionPlan === 'trial' && !trialOver) || Boolean(cloudUsage?.trialActive && subscriptionPlan === 'none');
   const isPaidPro =
     subscriptionPlan === 'pro_annual' || subscriptionPlan === 'pro_monthly';
+  const testerName = cloudUsage?.testerName;
   const isProActive = isTrialActive || isPaidPro;
 
   const allowancePct = useMemo(() => {
@@ -797,7 +799,9 @@ export function SettingsScreen({
           </View>
           <View style={[styles.planBadge, (isProActive || cloudUsage?.trialActive) && styles.planBadgeActive]}>
             <Text style={[styles.planBadgeText, (isProActive || cloudUsage?.trialActive) && styles.planBadgeTextActive]}>
-              {subscriptionPlan === 'none' && cloudUsage?.trialActive
+              {testerName
+                ? 'Tester'
+                : subscriptionPlan === 'none' && cloudUsage?.trialActive
                 ? 'Trial'
                 : PLAN_BADGE_LABELS[subscriptionPlan]}
             </Text>
@@ -812,10 +816,12 @@ export function SettingsScreen({
             </View>
             <View style={styles.cardHeadText}>
               <Text style={styles.cardTitle}>
-                {isTrialActive ? '3-Day Free Trial Active' : 'CalorieKaki Pro'}
+                {testerName ? 'Tester access' : isTrialActive ? '3-Day Free Trial Active' : 'CalorieKaki Pro'}
               </Text>
               <Text style={styles.cardSub}>
-                {isTrialActive
+                {testerName
+                  ? `Thanks for testing, ${testerName}. Scans and Coach are on us.`
+                  : isTrialActive
                   ? `${cloudUsage ? formatTrialDaysRemaining(cloudUsage.trialExpiresAt) : 'Included with your free trial'}`
                   : isPaidPro
                     ? `${PLAN_BADGE_LABELS[subscriptionPlan]} · Smart meal scans & coaching active`
@@ -828,7 +834,7 @@ export function SettingsScreen({
             <View style={styles.allowanceBox}>
               <View style={styles.allowanceHeader}>
                 <Text style={styles.allowanceLabel}>Photo scans left today</Text>
-                <Text style={styles.allowancePct}>{cloudUsage.photosLeftToday} of 3</Text>
+                <Text style={styles.allowancePct}>{testerName ? cloudUsage.photosLeftToday : `${cloudUsage.photosLeftToday} of 3`}</Text>
               </View>
               <Text style={styles.allowanceHint}>Fixing a scan or adding a drink to the same meal doesn’t use another one.</Text>
             </View>
@@ -900,7 +906,7 @@ export function SettingsScreen({
             >
               <Text style={styles.secondaryBtnText}>Manage plan</Text>
             </Pressable>
-          ) : pro.offers.length > 0 ? (
+          ) : pro.offers.length > 0 && !testerName ? (
             <Pressable
               onPress={() => {
                 playTap();
@@ -914,6 +920,8 @@ export function SettingsScreen({
           ) : null}
           <UpgradeSheet visible={upgradeOpen} onClose={() => setUpgradeOpen(false)} />
         </View>
+
+        {TESTER_CODES_ENABLED && !testerName && !isPaidPro ? <TesterCodeCard /> : null}
 
         <HealthCard />
 

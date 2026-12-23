@@ -1,3 +1,4 @@
+import { normalizeTesterCode } from './testerCode';
 import { httpRouter } from 'convex/server';
 import { httpAction } from './_generated/server';
 import { internal } from './_generated/api';
@@ -1180,6 +1181,20 @@ http.route({
       : [];
     if (transactions.length === 0) return jsonResponse({ error: 'transactions is required' }, 400);
     return jsonResponse(await ctx.runAction(internal.purchases.claim, { userKey: auth.userKey, transactions }));
+  }),
+});
+
+http.route({
+  path: '/auth/tester-code',
+  method: 'POST',
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateBearer(ctx, request);
+    if (!auth) return jsonResponse({ error: 'Unauthorized' }, 401);
+    const body = (await request.json().catch(() => null)) as { code?: unknown } | null;
+    const code = typeof body?.code === 'string' ? normalizeTesterCode(body.code.slice(0, 80)) : '';
+    if (!code) return jsonResponse({ error: 'code is required' }, 400);
+    const result = await ctx.runMutation(internal.testers.redeem, { userKey: auth.userKey, codeHash: await sha256Hex(code) });
+    return jsonResponse(result, result.ok ? 200 : 400);
   }),
 });
 

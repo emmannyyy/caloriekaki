@@ -14,9 +14,18 @@ Last checked 22 December 2026.
 - Back up before schema changes: `npx convex export --prod --path <folder>`.
 - `DELETE /api/account` removes a person's meals, habits, workouts, coach notes and tokens. It keeps the usage total so the trial can't be restarted.
 
+## Tester codes
+
+Each tester gets a named code to type in Profile. It gives Pro limits for 90 days on up to 3 phones and counts their AI use by name.
+
+- New code: `node scripts/tester_code.mjs "Name"`. Only its hash is stored on the server.
+- See everyone's use: `npx convex run --prod testers:usage`.
+- Switch someone off: `npx convex run --prod testers:setActive '{"name":"Name","active":false}'`.
+
 ## Must be done before submitting
 
 - [ ] Move CalorieKaki AI off the owner's Token Pass and OpenCode Go plans before public launch (remove `TOKEN_PASS_API_KEY` and `OPENCODE_GO_API_KEY`). Both plans' terms bar serving other people. Testing only.
+- [ ] Set `TESTER_CODES_ENABLED` to `false` in `src/components/TesterCodeCard.tsx`. Apple doesn't allow codes that unlock paid features.
 - [ ] Top up OpenRouter. Photo scans fail while the balance is below zero.
 - [ ] Give the app its own OpenRouter key with a monthly limit. The current key looks shared with other projects.
 - [ ] Turn on Pro (see below), or decide what happens after the 3-day trial without it. Photo scans and Kaki's AI stop then.

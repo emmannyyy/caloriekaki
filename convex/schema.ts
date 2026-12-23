@@ -20,7 +20,20 @@ export default defineSchema({
     proExpiresAt: v.optional(v.number()),
     /** Pro's AI allowance starts again every 30 days from here. */
     allowanceStartedAt: v.optional(v.number()),
+    testerId: v.optional(v.id('testers')),
   }).index('by_user_key', ['userKey']),
+
+  testers: defineTable({
+    name: v.string(),
+    codeHash: v.string(),
+    active: v.boolean(),
+    phones: v.array(v.string()),
+    photos: v.number(),
+    typedMeals: v.number(),
+    coachRequests: v.number(),
+    lastUsedAt: v.optional(v.number()),
+    createdAt: v.number(),
+  }).index('by_code', ['codeHash']),
 
   purchases: defineTable({
     originalTransactionId: v.string(),
