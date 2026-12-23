@@ -16,6 +16,7 @@ Last checked 22 December 2026.
 
 ## Must be done before submitting
 
+- [ ] Move CalorieKaki AI off the owner's Token Pass and OpenCode Go plans before public launch (remove `TOKEN_PASS_API_KEY` and `OPENCODE_GO_API_KEY`). Both plans' terms bar serving other people. Testing only.
 - [ ] Top up OpenRouter. Photo scans fail while the balance is below zero.
 - [ ] Give the app its own OpenRouter key with a monthly limit. The current key looks shared with other projects.
 - [ ] Turn on Pro (see below), or decide what happens after the 3-day trial without it. Photo scans and Kaki's AI stop then.

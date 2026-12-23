@@ -18,7 +18,7 @@ APPLE HEALTH
 Train tab > "Connect your watch". We read workouts, steps, active energy, walking and running distance, heart rate, resting heart rate, sleep and weight, to show them on the Train tab, avoid counting a workout twice and keep the weight trend up to date. We write workouts logged in the app. Health data stays on the device. It is not sent to our server or to AI providers, and is not used for advertising.
 
 AI AND PRIVACY
-Photos, typed meals, voice notes and Coach messages are sent to our server and on to our AI providers (OpenRouter, OpenCode and the model provider they select) only when the person uses those features. We do not keep photos. Details: https://caloriekaki.emmanbuilds.com/privacy
+Photos, typed meals, voice notes and Coach messages are sent to our server and on to our AI providers (Vercel, OpenCode, OpenRouter and the model provider they select) only when the person uses those features. We do not keep photos. Details: https://caloriekaki.emmanbuilds.com/privacy
 
 DEVELOPER OPTIONS (optional)
 Profile > Developer options lets people who already have their own AI provider key use it. It does not unlock paid content, and the app does not sell or link to those services.
