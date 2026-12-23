@@ -1,6 +1,6 @@
-# NOTICE & ATTRIBUTIONS — CalorieKaki
+# NOTICE & ATTRIBUTIONS — Otterly Fit
 
-CalorieKaki bundles a local Singapore food nutrition index (`src/data/sgFoodIndex.json`)
+Otterly Fit bundles a local Singapore food nutrition index (`src/data/sgFoodIndex.json`)
 built from the open datasets and published nutrition panels listed below.
 
 ## 1. HPB Singapore FoodID (SG FoodID)
@@ -65,7 +65,7 @@ by `scripts/build_sg_food_db.mjs`; they are not committed to this repository.
 Items in `src/data/sgChains.ts` (and their generated entries in
 `src/data/sgFoodIndex.json`) are based on nutrition information published by or
 for the respective brands/outlets in Singapore. Brand names, product names and
-trademarks remain the property of their respective owners; CalorieKaki is not
+trademarks remain the property of their respective owners; Otterly Fit is not
 affiliated with or endorsed by these brands.
 
 Primary published references include:
@@ -116,7 +116,7 @@ guarantee accuracy or completeness of product data.
 ## Regional dish estimates
 
 `src/data/regionalDishes.json` is calculated by `scripts/build_regional_dishes.mjs` from typical ingredient
-weights written for CalorieKaki. Nutrition per 100 g of each ingredient comes from:
+weights written for Otterly Fit. Nutrition per 100 g of each ingredient comes from:
 
 - **USDA FoodData Central, FNDDS (survey foods), October 2024.** U.S. Department of Agriculture, Agricultural
   Research Service. Public domain. https://fdc.nal.usda.gov
@@ -185,7 +185,7 @@ Every photo below is resized locally to 1000 px wide WebP under 90 KB and is use
 
 ## Exercise animations
 
-The clips in `assets/exercises/` were rendered for CalorieKaki in Blender 4.5. The bodies, skin, hair, T-shirt and shoes come from
+The clips in `assets/exercises/` were rendered for Otterly Fit in Blender 4.5. The bodies, skin, hair, T-shirt and shoes come from
 the MakeHuman Community asset packs (`makehuman_system_assets_cc0`, `shirts01_cc0`), released under
 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), built with MPFB2. The gym equipment, shorts, leggings, poses and
 muscle highlights are original work.

@@ -1,6 +1,6 @@
 // @ts-nocheck
 /**
- * CalorieKaki MCP server + REST API — Supabase Edge Function (Deno) entrypoint.
+ * Otterly Fit MCP server + REST API — Supabase Edge Function (Deno) entrypoint.
  *
  * All protocol logic lives in the pure, Jest-tested `./handler.ts`.
  * This file only supplies the Supabase-backed `McpBackendStore` and starts

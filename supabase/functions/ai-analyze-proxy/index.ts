@@ -1,6 +1,6 @@
 // @ts-nocheck
 /**
- * CalorieKaki streaming AI proxy — Supabase Edge Function (Deno).
+ * Otterly Fit streaming AI proxy — Supabase Edge Function (Deno).
  *
  * Authenticates the caller with their Supabase Auth JWT, atomically consumes
  * an AI scan from `public.increment_ai_scan_quota` (3 lifetime trial scans for
@@ -392,7 +392,7 @@ function normalizeTools(raw: unknown): any[] {
       normalized.push(tool);
       continue;
     }
-    // Neutral CalorieKaki ToolDefinition: { name, description, parameters }.
+    // Neutral Otterly Fit ToolDefinition: { name, description, parameters }.
     if (typeof tool.name === 'string' && tool.name.trim()) {
       const parameters = isObject(tool.parameters)
         ? tool.parameters
@@ -487,8 +487,8 @@ async function callOpenRouter(
       'Content-Type': 'application/json',
       Accept: wantStream ? 'text/event-stream' : 'application/json',
       'HTTP-Referer':
-        Deno.env.get('OPENROUTER_SITE_URL') ?? 'https://caloriekaki.app',
-      'X-Title': 'CalorieKaki',
+        Deno.env.get('OPENROUTER_SITE_URL') ?? 'https://otterlyfit.emmanbuilds.com',
+      'X-Title': 'Otterly Fit',
     },
     body: JSON.stringify(payload),
   });

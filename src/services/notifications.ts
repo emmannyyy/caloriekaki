@@ -158,7 +158,7 @@ async function cancelMealNudgesWith(Notifications: NotificationsModule): Promise
   }
 }
 
-/** Cancels only CalorieKaki meal nudges, leaving any other notifications alone. */
+/** Cancels only Otterly Fit meal nudges, leaving any other notifications alone. */
 export async function cancelMealReminders(): Promise<void> {
   const Notifications = await loadNotifications();
   if (!Notifications) {
@@ -270,5 +270,24 @@ export async function cancelRestAlert(): Promise<void> {
     await (await loadNotifications())?.cancelScheduledNotificationAsync(REST_ALERT_ID);
   } catch {
     // Nothing scheduled.
+  }
+}
+
+/** Tells someone who left the app that their meals are counted. Never asks for permission. */
+export async function notifyScansReady(count: number): Promise<void> {
+  const Notifications = await loadNotifications();
+  if (!Notifications) return;
+  try {
+    if (!(await Notifications.getPermissionsAsync()).granted) return;
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: count === 1 ? 'Your meal is counted' : `${count} meals are counted`,
+        body: 'Have a quick look and add them to your day.',
+        data: { kind: 'scans_ready' },
+      },
+      trigger: null,
+    });
+  } catch {
+    // The results are waiting on Today either way.
   }
 }

@@ -91,7 +91,7 @@ function hasSavedNotes(messages: Array<Record<string, unknown>>): boolean {
   return messages.some(
     (message) =>
       message.role === 'system' &&
-      /## User memory|## Earlier conversation summary|Saved user facts from shared CalorieKaki memory/.test(
+      /## User memory|## Earlier conversation summary|Saved user facts from shared (?:Otterly Fit|CalorieKaki) memory/.test(
         textOf(message.content),
       ),
   );
@@ -569,7 +569,7 @@ export async function callUpstreamLlm(
         Authorization: `Bearer ${tokenPassKey}`,
         'Content-Type': 'application/json',
         Accept: request.stream ? 'text/event-stream' : 'application/json',
-        'User-Agent': 'caloriekaki/1.0',
+        'User-Agent': 'otterlyfit/1.0',
       },
       request,
       failures,
@@ -592,7 +592,7 @@ export async function callUpstreamLlm(
         Authorization: `Bearer ${openCodeKey}`,
         'Content-Type': 'application/json',
         Accept: request.stream ? 'text/event-stream' : 'application/json',
-        'User-Agent': 'caloriekaki/1.0',
+        'User-Agent': 'otterlyfit/1.0',
         'x-opencode-session': 'caloriekaki',
       },
       request,
@@ -619,8 +619,8 @@ export async function callUpstreamLlm(
           Authorization: `Bearer ${openRouterKey}`,
           'Content-Type': 'application/json',
           Accept: request.stream ? 'text/event-stream' : 'application/json',
-          'HTTP-Referer': 'https://caloriekaki.emmanbuilds.com',
-          'X-Title': 'CalorieKaki',
+          'HTTP-Referer': 'https://otterlyfit.emmanbuilds.com',
+          'X-Title': 'Otterly Fit',
         },
         request,
         failures,
@@ -708,7 +708,7 @@ async function readUpstreamJsonBody(upstream: UpstreamLlmResult): Promise<unknow
 /* Onboarding plan server-side generation + deterministic fallback            */
 /* -------------------------------------------------------------------------- */
 
-const ONBOARDING_SYSTEM_PROMPT = `You are CalorieKaki's Singapore nutrition coach. Create a deeply tailored, plain-English fitness and nutrition plan for one user using their biometric profile. Use Singapore hawker, kopitiam and chain context (chicken rice, cai fan, kopi o kosong, teh c, McSpicy etc.) and be realistic, specific and encouraging.
+const ONBOARDING_SYSTEM_PROMPT = `You are Otterly Fit's Singapore nutrition coach. Create a deeply tailored, plain-English fitness and nutrition plan for one user using their biometric profile. Use Singapore hawker, kopitiam and chain context (chicken rice, cai fan, kopi o kosong, teh c, McSpicy etc.) and be realistic, specific and encouraging.
 
 Return ONLY one valid JSON object with exactly this shape (no markdown fences, no commentary):
 {
@@ -1593,7 +1593,7 @@ http.route({
           { role: 'system', content: ONBOARDING_SYSTEM_PROMPT },
           {
             role: 'user',
-            content: `Create the personalised CalorieKaki plan for this user biometrics JSON:\n${biometricsJson}\nCurrent Singapore clock: ${clockLabel}. Return ONLY the JSON object.`,
+            content: `Create the personalised Otterly Fit plan for this user biometrics JSON:\n${biometricsJson}\nCurrent Singapore clock: ${clockLabel}. Return ONLY the JSON object.`,
           },
         ],
         stream: false,
@@ -1703,7 +1703,7 @@ http.route({
         });
         if (memories.length > 0) {
           const memoryBlock = [
-            'Saved user facts from shared CalorieKaki memory (honour allergies strictly):',
+            'Saved user facts from shared Otterly Fit memory (honour allergies strictly):',
             ...memories.slice(-40).map((memory) => `- [${memory.category}] ${memory.content}`),
           ].join('\n');
           if (existingSystemPrompt) {

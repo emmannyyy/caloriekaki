@@ -186,7 +186,7 @@ export interface MealDraft {
 
 export interface ExportBundle {
   schemaVersion: '1.0.0';
-  app: 'CalorieKaki';
+  app: 'Otterly Fit';
   exportedAt: string;
   goals: DailyGoals;
   meals: MealLog[];

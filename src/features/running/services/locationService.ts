@@ -14,6 +14,8 @@ export interface LocationPermissionState {
   status: LocationPermissionStatus;
   accuracy: LocationAccuracyLevel;
   canAskAgain: boolean;
+  /** False when Location Services is switched off for the whole phone. */
+  servicesEnabled: boolean;
 }
 
 let foregroundSubscription: { remove: () => void } | null = null;
@@ -44,6 +46,7 @@ function mapPermissionResponse(resp: {
     status,
     accuracy,
     canAskAgain: Boolean(resp.canAskAgain),
+    servicesEnabled: true,
   };
 }
 
@@ -51,16 +54,19 @@ function mapPermissionResponse(resp: {
 export async function getLocationPermissionState(): Promise<LocationPermissionState> {
   try {
     const Location = await loadLocation();
-    const resp = await Location.getForegroundPermissionsAsync();
-    return mapPermissionResponse(resp);
+    const [resp, servicesEnabled] = await Promise.all([
+      Location.getForegroundPermissionsAsync(),
+      Location.hasServicesEnabledAsync().catch(() => true),
+    ]);
+    return { ...mapPermissionResponse(resp), servicesEnabled };
   } catch {
-    return { status: 'denied', accuracy: 'unknown', canAskAgain: false };
+    return { status: 'denied', accuracy: 'unknown', canAskAgain: false, servicesEnabled: true };
   }
 }
 
 /**
  * Requests ONLY while-in-use permission (never Always/background).
- * Always call after showing the plain-English rationale sheet.
+ * Call from a button that says why, never on its own.
  */
 export async function requestWhileInUseLocation(): Promise<LocationPermissionState> {
   try {
@@ -68,7 +74,7 @@ export async function requestWhileInUseLocation(): Promise<LocationPermissionSta
     const resp = await Location.requestForegroundPermissionsAsync();
     return mapPermissionResponse(resp);
   } catch {
-    return { status: 'denied', accuracy: 'unknown', canAskAgain: false };
+    return { status: 'denied', accuracy: 'unknown', canAskAgain: false, servicesEnabled: true };
   }
 }
 

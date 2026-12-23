@@ -55,7 +55,7 @@ describe('Apple receipts', () => {
     expect(() => verifyAppleJws(jws({}), { rootSha256, now: new Date('2040-01-01') })).toThrow('not valid now');
     expect(() => verifyAppleJws('a.b', { rootSha256 })).toThrow('malformed');
   });
-  it('reads only CalorieKaki subscriptions', () => {
+  it('reads only Otterly Fit subscriptions', () => {
     const tx = { bundleId: 'com.emmannyyy.caloriekaki', productId: PRO_ANNUAL, environment: 'Production', originalTransactionId: 7, expiresDate: 99, signedDate: 5 };
     expect(readProPurchase(tx)).toEqual({ originalTransactionId: '7', productId: PRO_ANNUAL, expiresAt: 99, revoked: false, sandbox: false, signedAt: 5 });
     expect(readProPurchase({ ...tx, revocationDate: 6 })?.revoked).toBe(true);

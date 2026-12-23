@@ -13,7 +13,7 @@ import {
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import {
   BanIcon,
-  BrandBowlMark,
+  OtterMark,
   CameraIcon,
   CheckIcon,
   ChevronLeftIcon,
@@ -39,6 +39,11 @@ import {
 } from '../services/feedback';
 import { rescaleWhole, shareOf, withShare } from '../services/sharing';
 import { MealReview } from '../components/MealReview';
+import { PendingScans } from '../components/PendingScans';
+import { UpgradeSheet } from '../components/UpgradeSheet';
+import { useScanQueue } from '../context/ScanQueueContext';
+import { draftToMeal } from '../services/mealDraft';
+import type { ScanJob } from '../services/scanQueue';
 import { describeDay, suggestWhatFits } from '../services/dayCoach';
 import { getSgtClock } from '../db/repository';
 import type { FrequentMealSuggestion } from '../services/frequentMeals';
@@ -56,6 +61,7 @@ export type ScanInitialMode = 'snap' | 'type' | 'barcode' | 'search';
 
 export interface TodayScreenProps {
   onOpenScan: (mode: ScanInitialMode) => void;
+  onReviewScan: (job: ScanJob) => void;
   onOpenCollage?: () => void;
   onOpenTrain?: () => void;
   onOpenPhysique?: () => void;
@@ -290,6 +296,7 @@ function buildHabitDisplayRow(
 
 export function TodayScreen({
   onOpenScan,
+  onReviewScan,
   onOpenCollage,
   onOpenTrain,
   onOpenPhysique,
@@ -325,7 +332,24 @@ export function TodayScreen({
     saveMeal,
     updateMeal,
     deleteMeal,
+    pro,
+    providerConfig,
   } = useApp();
+  const { jobs: scanJobs, retryScan, removeScan, startTrialAndScan } = useScanQueue();
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
+
+  /** Logs finished scans as they are, at the time they were snapped. */
+  const addScans = async (jobs: ScanJob[]) => {
+    let last: MealLog | null = null;
+    for (const job of jobs) {
+      if (!job.draft || job.draft.items.length === 0) continue;
+      last = draftToMeal(job.draft, { photoUris: job.photoUris, dateKey: job.dateKey, loggedAt: job.createdAt });
+      await saveMeal(last);
+      removeScan(job.id, { keepPhotos: true });
+    }
+    if (last && jobs.length === 1) onLogged?.(last);
+    else if (last) playLogSuccess();
+  };
 
   const [refreshing, setRefreshing] = useState(false);
   const [editingMeal, setEditingMeal] = useState<MealLog | null>(null);
@@ -643,8 +667,8 @@ export function TodayScreen({
         {/* Minimal Brand Header + Optional Physique Vault Pill + Streak Pill */}
         <View style={styles.header}>
           <View style={styles.brandRow}>
-            <BrandBowlMark size={28} />
-            <Text maxFontSizeMultiplier={1.2} style={styles.brandTitle}>CalorieKaki</Text>
+            <OtterMark size={28} />
+            <Text maxFontSizeMultiplier={1.2} style={styles.brandTitle}>Otterly Fit</Text>
           </View>
 
           <View style={styles.headerActions}>
@@ -731,6 +755,24 @@ export function TodayScreen({
           carbsGoalG={goals.carbsG}
           fatG={todaySummary.totalFatG}
           fatGoalG={goals.fatG}
+        />
+
+        <PendingScans
+          jobs={scanJobs}
+          onReview={onReviewScan}
+          onAdd={(job) => void addScans([job])}
+          onAddAll={(jobs) => void addScans(jobs)}
+          onRetry={(jobs) => jobs.forEach((job) => retryScan(job.id))}
+          onRemove={(jobs) => jobs.forEach((job) => removeScan(job.id))}
+          onStartTrial={() => void startTrialAndScan()}
+          onUpgrade={pro.offers.length > 0 && providerConfig.mode !== 'own_plan' ? () => setUpgradeOpen(true) : undefined}
+        />
+        <UpgradeSheet
+          visible={upgradeOpen}
+          onClose={() => setUpgradeOpen(false)}
+          onBought={() => {
+            for (const job of scanJobs) if (job.status === 'failed') retryScan(job.id);
+          }}
         />
 
         {/* Kaki's read on the day; opens the coach */}

@@ -1,5 +1,5 @@
 /**
- * CalorieKaki v3.0 secure cloud sessions + AI onboarding plan client.
+ * Otterly Fit v3.0 secure cloud sessions + AI onboarding plan client.
  *
  * A device gets a 3-day free trial session from the Convex backend
  * (`POST /auth/device-session`) which enforces rate limits, a $5 hard spend

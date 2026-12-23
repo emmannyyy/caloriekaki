@@ -1,5 +1,5 @@
 /**
- * Secure key storage for CalorieKaki.
+ * Secure key storage for Otterly Fit.
  *
  * Native iOS/Android uses `expo-secure-store` (Keychain / Keystore).
  * Web and Node (Jest / headless evals) fall back to localStorage when
@@ -684,7 +684,7 @@ export async function testOpenRouterApiKey(
 
 export interface AiPlanSettings {
   keys: Partial<Record<AiPlanId, string>>;
-  /** The plan in use, or null to use CalorieKaki AI. */
+  /** The plan in use, or null to use Otterly Fit AI. */
   active: AiPlanId | null;
 }
 

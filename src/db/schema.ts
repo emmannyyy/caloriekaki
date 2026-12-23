@@ -1,7 +1,7 @@
 import type { DailyGoals, Habit } from '../types';
 
 /**
- * CalorieKaki local-first SQLite schema (v1).
+ * Otterly Fit local-first SQLite schema (v1).
  *
  * The app is offline-first: every write lands in SQLite immediately and
  * `sync_queue` is reserved for optional future cloud sync / conflict replay.

@@ -10,7 +10,7 @@ import type { WorkoutSession } from '../../../types';
 import { getRouteById, getRouteCoordinates } from '../data/routes';
 import { decodePolyline } from '../engine/polyline';
 import { findEarlierRunsOnRoute } from '../storage/runRecordings';
-import type { RecordedRun } from '../types';
+import type { LatLng, RecordedRun } from '../types';
 import { RunningMap, type MapLabel } from './RunningMap';
 import { SplitsChart } from './SplitsChart';
 
@@ -19,12 +19,14 @@ export function RunSummaryModal({
   session,
   recentWorkouts,
   recordings,
+  onLocateMe,
   onClose,
 }: {
   recording: RecordedRun | null;
   session?: WorkoutSession | null;
   recentWorkouts: readonly WorkoutSession[];
   recordings: readonly RecordedRun[];
+  onLocateMe: () => Promise<LatLng | null>;
   onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -101,7 +103,7 @@ export function RunSummaryModal({
         <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 88 }]}>
           {polylines.length > 0 ? (
             <View style={styles.map}>
-              <RunningMap polylines={polylines} labels={labels} focusCoords={focusCoords} />
+              <RunningMap polylines={polylines} labels={labels} focusCoords={focusCoords} onLocateMe={onLocateMe} />
             </View>
           ) : null}
 

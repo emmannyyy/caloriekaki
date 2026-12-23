@@ -1,5 +1,5 @@
 /**
- * CalorieKaki MCP server + REST API handler.
+ * Otterly Fit MCP server + REST API handler.
  *
  * This module is intentionally free of Deno / Supabase runtime imports so the
  * exact production protocol handler can be exercised in Jest (Node 20+) with
@@ -152,7 +152,7 @@ export interface DailySummary {
 
 export interface ExportBundle {
   schemaVersion: '1.0.0';
-  app: 'CalorieKaki';
+  app: 'Otterly Fit';
   exportedAt: string;
   goals: DailyGoals;
   meals: MealRecord[];
@@ -442,7 +442,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'export_data',
     description:
-      'Export all of the authenticated user’s CalorieKaki data (goals, meals, habits, habit logs, workouts) as a JSON bundle or as meals CSV.',
+      'Export all of the authenticated user’s Otterly Fit data (goals, meals, habits, habit logs, workouts) as a JSON bundle or as meals CSV.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -568,7 +568,7 @@ function defaultGoals(): DailyGoals {
   };
 }
 
-/** Merges a possibly partial profiles.goals_json over CalorieKaki defaults. */
+/** Merges a possibly partial profiles.goals_json over Otterly Fit defaults. */
 export function normalizeGoals(raw: unknown): DailyGoals {
   const goals = defaultGoals();
   if (!isObject(raw)) return goals;
@@ -657,7 +657,7 @@ export function escapeCsvField(
   return text;
 }
 
-/** Exports meals to RFC-4180 CSV using the CalorieKaki CSV columns. */
+/** Exports meals to RFC-4180 CSV using the Otterly Fit CSV columns. */
 export function exportMealsToCsv(meals: MealRecord[]): string {
   const header = MEALS_CSV_HEADER.join(',');
   const rows = meals.map((meal) => {
@@ -1179,7 +1179,7 @@ export async function executeTool(
 
       const bundle: ExportBundle = {
         schemaVersion: '1.0.0',
-        app: 'CalorieKaki',
+        app: 'Otterly Fit',
         exportedAt: now.toISOString(),
         goals: normalizeGoals(rawGoals),
         meals,
@@ -1192,7 +1192,7 @@ export async function executeTool(
         const csv = exportMealsToCsv(meals);
         const payload = {
           format: 'csv',
-          filename: 'caloriekaki-export.csv',
+          filename: 'otterly-fit-export.csv',
           rowCount: meals.length,
           csv,
         };
@@ -1368,7 +1368,7 @@ async function processJsonRpcMessage(
           capabilities: { tools: { listChanged: false } },
           serverInfo: MCP_SERVER_INFO,
           instructions:
-            'CalorieKaki nutrition tracker for Singapore. Use search_sg_food to look up local foods, log_meal to record meals, log_habit for daily habits, get_daily_summary and get_goals for progress, and export_data for backups.',
+            'Otterly Fit nutrition tracker for Singapore. Use search_sg_food to look up local foods, log_meal to record meals, log_habit for daily habits, get_daily_summary and get_goals for progress, and export_data for backups.',
         });
       }
 
@@ -1714,7 +1714,7 @@ async function handleRestRequest(
           headers: {
             'Content-Type': 'text/csv; charset=utf-8',
             'Content-Disposition':
-              'attachment; filename="caloriekaki-export.csv"',
+              'attachment; filename="otterly-fit-export.csv"',
             ...corsHeaders(),
           },
         });

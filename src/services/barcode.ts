@@ -71,7 +71,7 @@ export async function lookupBarcode(barcode: string): Promise<SgFoodItem | null>
   try {
     const response = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json`, {
       headers: {
-        'User-Agent': 'CalorieKaki/1.0 (Singapore nutrition lookup)',
+        'User-Agent': 'OtterlyFit/1.0 (Singapore nutrition lookup)',
         Accept: 'application/json',
       },
     });

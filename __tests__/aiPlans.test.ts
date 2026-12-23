@@ -34,7 +34,7 @@ describe('requests on a personal plan', () => {
     const { calls, fetchFn } = server();
     await ask([GO], fetchFn);
     await ask([GO], fetchFn);
-    expect(calls[0].headers['User-Agent']).toBe('CalorieKaki/1.0');
+    expect(calls[0].headers['User-Agent']).toBe('OtterlyFit/1.0');
     expect(calls[0].headers['x-opencode-session']).toBeTruthy();
     expect(calls[1].headers['x-opencode-session']).toBe(calls[0].headers['x-opencode-session']);
   });

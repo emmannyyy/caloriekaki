@@ -10,6 +10,7 @@ import React, {
 import { Platform } from 'react-native';
 import type { AnalyzerConfig } from '../ai/analyzer';
 import type { ToolDependencies } from '../ai/tools';
+import { scanQueue } from '../services/scanQueueStore';
 import { deleteAllMealPhotos, initMealPhotos, keepMealPhoto } from '../services/mealPhotos';
 import { inferSgtMealType } from '../ai/prompts';
 import { AI_PLAN_IDS, type AiPlanKey } from '../ai/aiPlans';
@@ -1286,14 +1287,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const exportDataJson = useCallback(async () => {
     const bundle = await ensureRepo().exportAllData();
     const json = exportBundleToJson(bundle);
-    const filename = `caloriekaki-backup-${todayDateKey}.json`;
+    const filename = `otterly-fit-backup-${todayDateKey}.json`;
     return exportAndShareFile(json, filename, 'application/json');
   }, [ensureRepo, todayDateKey]);
 
   const exportDataCsv = useCallback(async () => {
     const bundle = await ensureRepo().exportAllData();
     const csv = exportMealsToCsv(bundle.meals);
-    const filename = `caloriekaki-meals-${todayDateKey}.csv`;
+    const filename = `otterly-fit-meals-${todayDateKey}.csv`;
     return exportAndShareFile(csv, filename, 'text/csv');
   }, [ensureRepo, todayDateKey]);
 
@@ -1302,6 +1303,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await wipePhysiqueVault();
     const repo = ensureRepo();
     await repo.wipeAllLocalData();
+    scanQueue.clear();
     await deleteAllMealPhotos();
     await repo.saveGoals(DEFAULT_GOALS);
     for (const habit of DEFAULT_HABITS) {

@@ -232,7 +232,7 @@ export function PhotoCollageCard({
         <View style={styles.brandRow}>
           <BrandMark />
           <View>
-            <Text style={styles.headerTitle}>CalorieKaki · {formattedDate}</Text>
+            <Text style={styles.headerTitle}>Otterly Fit · {formattedDate}</Text>
             <Text style={styles.headerSub}>
               {meals.length === 1 ? '1 meal logged' : `${meals.length} meals logged`}
             </Text>
@@ -420,7 +420,7 @@ export function PhotoCollageCard({
       <View style={styles.footer}>
         <Text style={styles.footerText}>SINGAPORE FOOD LOG</Text>
         <View style={styles.footerDot} />
-        <Text style={styles.footerText}>CALORIEKAKI</Text>
+        <Text style={styles.footerText}>OTTERLY FIT</Text>
       </View>
     </View>
   );

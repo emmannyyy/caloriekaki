@@ -1,5 +1,5 @@
 /**
- * Duolingo-style haptics & sound effects engine for CalorieKaki.
+ * Duolingo-style haptics & sound effects engine for Otterly Fit.
  *
  * Lazily loads `expo-audio` (`createAudioPlayer`) and `expo-haptics` so this
  * module is completely safe to import and call in Jest/Node/Web environments

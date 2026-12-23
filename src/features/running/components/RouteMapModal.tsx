@@ -5,7 +5,7 @@ import { ChevronRightIcon, XIcon } from '../../../components/AppIcons';
 import { colors, radii, spacing, tabularNums } from '../../../theme/tokens';
 import { getRouteCoordinates, getRoutePhotoSource, type RouteWithDistance } from '../data/routes';
 import { formatMetres, routeKindText } from '../engine/guidance';
-import type { RunningRoute } from '../types';
+import type { LatLng, RunningRoute } from '../types';
 import { RouteShape } from './RouteShape';
 import { RunningMap } from './RunningMap';
 
@@ -15,6 +15,7 @@ export function RouteMapModal({
   items,
   selectedId,
   showUserLocation,
+  onLocateMe,
   onSelect,
   onOpen,
   onClose,
@@ -23,6 +24,7 @@ export function RouteMapModal({
   items: readonly RouteWithDistance[];
   selectedId: string | null;
   showUserLocation: boolean;
+  onLocateMe: () => Promise<LatLng | null>;
   onSelect: (id: string) => void;
   onOpen: (route: RunningRoute) => void;
   onClose: () => void;
@@ -57,6 +59,7 @@ export function RouteMapModal({
             onPressMarker={onSelect}
             focusCoords={coords}
             showUserLocation={showUserLocation}
+            onLocateMe={onLocateMe}
             controlsBottom={spacing.xl}
             topCover={insets.top + 48}
           />

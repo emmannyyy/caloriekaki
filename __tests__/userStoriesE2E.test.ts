@@ -1,7 +1,7 @@
 /// <reference types="jest" />
 
 /**
- * CalorieKaki v3.0 — Permanent 20-User-Story E2E Simulation Suite
+ * Otterly Fit v3.0 — Permanent 20-User-Story E2E Simulation Suite
  *
  * Every test tells the story of one realistic Singapore user and runs the real
  * app services together: biometrics, AI onboarding/analysis/coach loops (with
@@ -2262,7 +2262,7 @@ test('US-20: Full JSON/CSV export, wipe and re-import restores everything with z
 
   const exported = await repo.exportAllData();
   expect(exported.schemaVersion).toBe('1.0.0');
-  expect(exported.app).toBe('CalorieKaki');
+  expect(exported.app).toBe('Otterly Fit');
   expect(exported.goals).toEqual(goals);
   expect(exported.meals).toHaveLength(2);
   expect(exported.habits).toHaveLength(5);

@@ -681,7 +681,7 @@ describe('MCP Streamable HTTP (JSON-RPC 2.0)', () => {
     expect(jsonCall.result.isError).toBe(false);
     const bundle = jsonCall.payload;
     expect(bundle.schemaVersion).toBe('1.0.0');
-    expect(bundle.app).toBe('CalorieKaki');
+    expect(bundle.app).toBe('Otterly Fit');
     expect(bundle.exportedAt).toBe('2026-12-21T04:00:00.000Z');
     expect(bundle.goals.proteinG).toBe(130);
     expect(bundle.meals).toHaveLength(1);
@@ -829,7 +829,7 @@ describe('REST API', () => {
     );
     expect(jsonRes.status).toBe(200);
     const bundle = (await jsonRes.json()) as any;
-    expect(bundle.app).toBe('CalorieKaki');
+    expect(bundle.app).toBe('Otterly Fit');
     expect(bundle.meals).toHaveLength(1);
     expect(bundle.meals[0].title).toBe('Chicken Rice Lunch');
 
@@ -841,7 +841,7 @@ describe('REST API', () => {
     expect(csvRes.status).toBe(200);
     expect(csvRes.headers.get('content-type')).toContain('text/csv');
     expect(csvRes.headers.get('content-disposition')).toContain(
-      'caloriekaki-export.csv',
+      'otterly-fit-export.csv',
     );
     const csvText = await csvRes.text();
     expect(csvText.split('\r\n')[0]).toBe(

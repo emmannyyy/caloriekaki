@@ -1,5 +1,5 @@
 import React from 'react';
-import Svg, { Circle, Line, Path, Polyline, Rect } from 'react-native-svg';
+import Svg, { Circle, ClipPath, Defs, G, Line, Path, Polyline, Rect } from 'react-native-svg';
 import { colors } from '../theme/tokens';
 
 export interface IconProps {
@@ -380,21 +380,52 @@ export function BellIcon({ size = 17, color = colors.ink, strokeWidth = 1.9 }: I
   );
 }
 
-export function BrandBowlMark({ size = 28, bgColor = colors.primary }: { size?: number; bgColor?: string }) {
-  const iconSize = Math.round(size * 0.56);
+/** The app's face: Kaki the otter in a headband. Same drawing as the app icon. */
+export function OtterMark({ size = 28 }: { size?: number }) {
+  const fur = '#7A4B2E';
+  const dark = '#5C3620';
+  const ink = '#24150D';
+  const head = 'M512 232C716 232 880 330 880 548C880 742 716 838 512 838C308 838 144 742 144 548C144 330 308 232 512 232Z';
   return (
-    <Svg width={size} height={size} viewBox="0 0 32 32" fill="none">
-      <Rect x={0} y={0} width={32} height={32} rx={Math.round(size * 0.3)} fill={bgColor} />
-      <Path
-        d="M6.5 17H25.5C25.1 22.3 21.1 25.8 16 25.8C10.9 25.8 6.9 22.3 6.5 17Z"
-        fill="#FFFFFF"
-      />
-      <Path
-        d="M11.5 12.6C11.5 10.7 12.8 9.8 12.8 7.5M16 12.6C16 10.7 17.3 9.8 17.3 7.5M20.5 12.6C20.5 10.7 21.8 9.8 21.8 7.5"
-        stroke="#FFFFFF"
-        strokeWidth={Math.max(1.8, iconSize * 0.12)}
-        strokeLinecap="round"
-      />
+    <Svg width={size} height={size} viewBox="0 0 1024 1024">
+      <Defs>
+        <ClipPath id="otter-head">
+          <Path d={head} />
+        </ClipPath>
+      </Defs>
+      <Rect width={1024} height={1024} rx={236} fill={colors.primary} />
+      <G transform="translate(-51 -70) scale(1.1)">
+        <Circle cx={196} cy={398} r={62} fill={fur} />
+        <Circle cx={828} cy={398} r={62} fill={fur} />
+        <Path d={head} fill={fur} />
+        <G clipPath="url(#otter-head)">
+          <Path d="M100 430C260 350 764 350 924 430V318C764 238 260 238 100 318Z" fill="#FFFFFF" />
+          <Path d="M100 392C260 312 764 312 924 392V356C764 276 260 276 100 356Z" fill={colors.primary} />
+          <Path
+            d="M512 560C560 506 676 500 752 566C812 618 900 600 920 560V900H104V560C124 600 212 618 272 566C348 500 464 506 512 560Z"
+            fill="#F6E3C8"
+          />
+        </G>
+        <Circle cx={340} cy={506} r={46} fill={ink} />
+        <Circle cx={684} cy={506} r={46} fill={ink} />
+        <Path d="M512 556C584 556 622 576 622 610C622 652 562 690 512 690C462 690 402 652 402 610C402 576 440 556 512 556Z" fill={ink} />
+        <Path
+          d="M512 686V716M512 716C496 762 430 770 396 734M512 716C528 762 594 770 628 734"
+          stroke={ink}
+          strokeWidth={24}
+          strokeLinecap="round"
+          fill="none"
+        />
+        {size >= 40 ? (
+          <Path
+            d="M330 652C270 640 214 640 164 652M334 690C280 692 226 704 182 726M694 652C754 640 810 640 860 652M690 690C744 692 798 704 842 726"
+            stroke={dark}
+            strokeWidth={12}
+            strokeLinecap="round"
+            fill="none"
+          />
+        ) : null}
+      </G>
     </Svg>
   );
 }

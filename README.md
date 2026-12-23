@@ -1,8 +1,8 @@
-# CalorieKaki — Singapore AI Calorie & Habit Tracker
+# Otterly Fit — Singapore AI Calorie & Habit Tracker
 
-**CalorieKaki** (`com.emmannyyy.caloriekaki`) is a clean-room, local-first, Singapore-localised AI calorie and habit tracker built with **Expo (React Native + TypeScript)**, iOS-first and Android-ready.
+**Otterly Fit** (`com.emmannyyy.caloriekaki`) is a clean-room, local-first, Singapore-localised AI calorie and habit tracker built with **Expo (React Native + TypeScript)**, iOS-first and Android-ready.
 
-- **Website & Privacy Policy:** https://caloriekaki.emmanbuilds.com
+- **Website & Privacy Policy:** https://otterlyfit.emmanbuilds.com
 - **Free Forever with BYOK:** Bring your own free **Google AI Studio Gemini** key (or **DeepSeek V4.1 Flash** key) — stored locally in the iOS Keychain (`expo-secure-store`) with zero middleman servers.
 - **Optional Pro Tier (Zero VPS):** Managed OpenRouter streaming proxy via Supabase Edge Function (`deepseek/deepseek-v4.1-flash` with Gemini Flash fallback), 10 AI scans/day + cloud sync + hosted MCP.
 - **Exposed Hosted MCP & REST API:** Connect Claude Desktop, Cursor, Hermes, or any personal AI agent directly to your meal & habit log via Streamable HTTP MCP (`POST /mcp`) or bearer-token REST API.
@@ -13,7 +13,7 @@
 
 1. **7-Step Biometric Onboarding & Personalized Plans:**
    - Mifflin-St Jeor BMR + TDEE + body-weight macro split tailored to sex, age, height, current/target weight, weekly pace, activity level, and training styles (Gym, Running/Marathon, HYROX, BFT, Revel, SG IPPT).
-   - Subscription-first happy path (**CalorieKaki Pro**), with **Developer / BYOK Keys** (Google AI Studio Gemini + OpenRouter with SGT monthly scan cap + DeepSeek) discreetly tucked under Advanced settings.
+   - Subscription-first happy path (**Otterly Fit Pro**), with **Developer / BYOK Keys** (Google AI Studio Gemini + OpenRouter with SGT monthly scan cap + DeepSeek) discreetly tucked under Advanced settings.
 2. **Singapore Food & Chain Nutrition Index (`2,782` verified items):**
    - **2,692** official **HPB SG FoodID** (Health Promotion Board) dishes including hawker centre plates, *cai fan*, and *kopi/teh* modifiers (`kopi o kosong`, `teh c siu dai`, `peng`, etc.).
    - **90** published Singapore chain menu items (**McDonald's SG, KFC SG, Subway SG, Ya Kun Kaya Toast, Toast Box, Stuff'd, LiHO, Gong Cha, Starbucks SG**).
@@ -61,7 +61,7 @@ caloriekaki/
 │       ├── ai-analyze-proxy/  # OpenRouter streaming vision proxy (10/day Pro, 3 trial)
 │       └── mcp/               # Hosted Streamable HTTP MCP + REST API
 ├── scripts/                # HPB dataset builder & 18-meal SG eval corpus
-├── site/                   # Static landing & privacy site (caloriekaki.emmanbuilds.com)
+├── site/                   # Static landing & privacy site (otterlyfit.emmanbuilds.com)
 └── __tests__/              # 115 Jest unit, integration, MCP & accuracy benchmark tests
 ```
 

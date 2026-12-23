@@ -30,7 +30,7 @@ export function TesterCodeCard() {
         setProblem(failure);
         return;
       }
-      // Turns on CalorieKaki AI for someone who skipped the trial.
+      // Turns on Otterly Fit AI for someone who skipped the trial.
       if (subscriptionPlan === 'none') await saveSubscriptionPlan('trial');
       playGoalComplete();
       await refreshCloudUsage();

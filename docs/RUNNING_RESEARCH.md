@@ -1,10 +1,10 @@
 # Running feature research
 
-This note summarises what Strava offers runners, which open data and libraries we can legally use in Singapore, and what we chose to build for CalorieKaki.
+This note summarises what Strava offers runners, which open data and libraries we can legally use in Singapore, and what we chose to build for Otterly Fit.
 
 ## 1. What Strava offers runners
 
-| Feature | Free or paid | Worth having in CalorieKaki? |
+| Feature | Free or paid | Worth having in Otterly Fit? |
 |---|---|---|
 | GPS run recording (distance, time, pace, splits, elevation) | Free | Yes. Core need when running with a phone. |
 | Post-run map and activity log | Free | Yes. Ties straight into existing progress charts and Apple Health saving. |
@@ -15,7 +15,7 @@ This note summarises what Strava offers runners, which open data and libraries w
 | Global and personal heatmaps | Paid | No. Requires server-side GPS upload and aggregation. |
 | Segments and leaderboards | Paid (full leaderboards) | No. Encourages sprinting across busy crossings and requires uploading tracks. |
 | Live Beacon safety sharing | Free (mobile) | No. Requires continuous server location sharing. |
-| Clubs, feed, kudos, challenges | Free | No. CalorieKaki is a private, personal log rather than a social network. |
+| Clubs, feed, kudos, challenges | Free | No. Otterly Fit is a private, personal log rather than a social network. |
 | Fitness and relative effort analytics | Paid | No. Existing weekly volume, pace trend and Apple Health metrics cover this simply. |
 
 We take product ideas only — never Strava's data, heatmaps, segments, names, screenshots, logos or API output. The same rule applies to AllTrails, Komoot and Google Maps.
@@ -48,7 +48,7 @@ Why we avoided two alternatives:
 - **After a run:** recorded path map, splits chart and comparison against earlier runs on the same route.
 
 ### Left out (and why)
-- **Social feed, clubs, kudos, challenges:** CalorieKaki stays private and personal.
+- **Social feed, clubs, kudos, challenges:** Otterly Fit stays private and personal.
 - **Segments and leaderboards:** Uploading GPS tracks conflicts with the local-only rule, and competitive segments encourage unsafe sprints across crossings.
 - **Heatmaps and live Beacon:** Both require sending continuous location histories to a server.
 - **In-app route drawing and turn-by-turn voice navigation:** Out of scope for v1; handoff to Apple Maps gets runners to the start, and the live line plus off-route notice guide them on the course.

@@ -1,6 +1,6 @@
-# CalorieKaki Supabase Backend
+# Otterly Fit Supabase Backend
 
-This folder contains the hosted backend for CalorieKaki:
+This folder contains the hosted backend for Otterly Fit:
 
 | Path | Purpose |
 | --- | --- |

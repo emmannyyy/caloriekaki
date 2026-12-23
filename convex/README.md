@@ -1,6 +1,6 @@
-# CalorieKaki Convex Backend (Production Live)
+# Otterly Fit Convex Backend (Production Live)
 
-CalorieKaki uses **Convex** (`$0/mo` free tier, up to 40 deployments/team, never pauses) for:
+Otterly Fit uses **Convex** (`$0/mo` free tier, up to 40 deployments/team, never pauses) for:
 - **2,782-item Singapore Food Index** (`sg_foods` with native full-text search index `search_sg_foods`)
 - **Cloud Sync** (`profiles`, `meals`, `habits`, `habit_logs`, v1.1 `workouts` stub)
 - **Hosted Streamable HTTP MCP** (`POST /mcp`) & **Bearer-Token REST API** (`/api/foods`, `/api/summary`, `/api/meals`, `/api/habits/log`, `/api/export`, `/api/tokens`)

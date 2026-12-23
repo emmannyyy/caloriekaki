@@ -13,7 +13,7 @@ import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import ViewShot, { type ViewShotRef } from 'react-native-view-shot';
 import { MealPhoto } from '../components/MealPhoto';
 import {
-  BrandBowlMark,
+  OtterMark,
   ChevronLeftIcon,
   ChevronRightIcon,
   FlameIcon,
@@ -140,9 +140,9 @@ function ObsidianCollagePoster({
       <View style={styles.darkAccentBar} />
       <View style={styles.darkHeader}>
         <View style={styles.darkBrandRow}>
-          <BrandBowlMark size={32} />
+          <OtterMark size={32} />
           <View>
-            <Text style={styles.darkTitle}>CalorieKaki · {formatPosterDate(dateKey)}</Text>
+            <Text style={styles.darkTitle}>Otterly Fit · {formatPosterDate(dateKey)}</Text>
             <Text style={styles.darkSub}>
               {meals.length === 1 ? '1 meal logged' : `${meals.length} meals logged`}
             </Text>
@@ -236,7 +236,7 @@ function ObsidianCollagePoster({
         </View>
       </View>
 
-      <Text style={styles.darkFooter}>SINGAPORE FOOD LOG  ·  CALORIEKAKI</Text>
+      <Text style={styles.darkFooter}>SINGAPORE FOOD LOG  ·  OTTERLY FIT</Text>
     </View>
   );
 }
@@ -272,7 +272,7 @@ export function CollageScreen() {
       if (canShare) {
         await Sharing.shareAsync(uri, {
           mimeType: 'image/png',
-          dialogTitle: `Share CalorieKaki · ${selectedDateKey}`,
+          dialogTitle: `Share Otterly Fit · ${selectedDateKey}`,
         });
       } else {
         Alert.alert('Collage Captured', `Saved temporarily to:\n${uri}`);

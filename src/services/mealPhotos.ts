@@ -51,3 +51,14 @@ export async function deleteAllMealPhotos(): Promise<void> {
     // Nothing to delete.
   }
 }
+
+/** Removes one kept photo. Files outside our folder are left alone. */
+export async function deleteMealPhoto(uri: string): Promise<void> {
+  if (!uri.includes(`/${FOLDER}`)) return;
+  try {
+    const fs = await loadFileSystem();
+    await fs.deleteAsync(uri, { idempotent: true });
+  } catch {
+    // Already gone.
+  }
+}

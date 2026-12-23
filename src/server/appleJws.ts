@@ -55,7 +55,7 @@ export interface ProPurchase {
   signedAt: number;
 }
 
-/** Reads a verified transaction, or null when it isn't a CalorieKaki subscription. */
+/** Reads a verified transaction, or null when it isn't an Otterly Fit subscription. */
 export function readProPurchase(tx: Record<string, unknown>): ProPurchase | null {
   if (tx.bundleId !== APP_BUNDLE_ID || typeof tx.productId !== 'string' || !PRO_PRODUCT_IDS.includes(tx.productId)) return null;
   if (tx.environment !== 'Production' && tx.environment !== 'Sandbox') return null;

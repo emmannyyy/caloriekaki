@@ -55,8 +55,8 @@ export interface RunningMapProps {
   showUserLocation?: boolean;
   /** Keeps the camera on this point until the person moves the map. */
   followCenter?: LatLng | null;
-  /** Shows the "centre on me" button. */
-  onLocateMe?: () => void;
+  /** Finds the person, asking for location if needed. The map then centres on them. */
+  onLocateMe: () => Promise<LatLng | null>;
   /** Space above the floating buttons, e.g. below a floating header. */
   controlsBottom?: number;
   /** Height covered by a floating header, kept clear when fitting a route. */
@@ -481,17 +481,17 @@ export const RunningMap = forwardRef<RunningMapHandle, RunningMapProps>(function
               <FitRouteIcon />
             </MapButton>
           ) : null}
-          {onLocateMe ? (
-            <MapButton
-              label="Centre on me"
-              onPress={() => {
-                setMovedByHand(false);
-                onLocateMe();
-              }}
-            >
-              <LocateIcon filled={following && !movedByHand} color={following && !movedByHand ? colors.fat : colors.ink} />
-            </MapButton>
-          ) : null}
+          <MapButton
+            label="Show where I am"
+            onPress={() => {
+              setMovedByHand(false);
+              void onLocateMe().then((at) => {
+                if (at) moveCamera({ latitude: at.lat, longitude: at.lng, zoom: FOLLOW_ZOOM });
+              });
+            }}
+          >
+            <LocateIcon filled={following && !movedByHand} color={following && !movedByHand ? colors.fat : colors.ink} />
+          </MapButton>
         </View>
       </View>
     </View>

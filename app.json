@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "CalorieKaki",
+    "name": "Otterly Fit",
     "slug": "caloriekaki",
-    "scheme": "caloriekaki",
+    "scheme": ["otterlyfit", "caloriekaki"],
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -12,10 +12,10 @@
       "supportsTablet": false,
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "NSFaceIDUsageDescription": "CalorieKaki uses Face ID to lock your private on-device Physique Progress Vault.",
-        "NSCameraUsageDescription": "CalorieKaki uses your camera to snap meals, nutrition labels, barcodes, and private on-device physique check-ins.",
-        "NSPhotoLibraryUsageDescription": "CalorieKaki reads meal photos you choose and saves your daily meal photo collage.",
-        "NSPhotoLibraryAddUsageDescription": "CalorieKaki saves your daily meal photo collage to your photo library when you tap Save."
+        "NSFaceIDUsageDescription": "Otterly Fit uses Face ID to lock your private on-device Physique Progress Vault.",
+        "NSCameraUsageDescription": "Otterly Fit uses your camera to snap meals, nutrition labels, barcodes, and private on-device physique check-ins.",
+        "NSPhotoLibraryUsageDescription": "Otterly Fit reads meal photos you choose and saves your daily meal photo collage.",
+        "NSPhotoLibraryAddUsageDescription": "Otterly Fit saves your daily meal photo collage to your photo library when you tap Save."
       },
       "privacyManifests": {
         "NSPrivacyTracking": false,
@@ -122,7 +122,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow CalorieKaki to scan meals and barcodes."
+          "cameraPermission": "Otterly Fit uses your camera to snap meals, nutrition labels, barcodes, and private on-device physique check-ins."
         }
       ],
       [
@@ -135,19 +135,19 @@
       [
         "@kingstinct/react-native-healthkit",
         {
-          "NSHealthShareUsageDescription": "CalorieKaki reads your workouts, steps, active calories, heart rate, sleep and weight to track your training and keep your calories accurate. This stays on your phone.",
-          "NSHealthUpdateUsageDescription": "CalorieKaki adds the workouts you log to Apple Health.",
+          "NSHealthShareUsageDescription": "Otterly Fit reads your workouts, steps, active calories, heart rate, sleep and weight to track your training and keep your calories accurate. This stays on your phone.",
+          "NSHealthUpdateUsageDescription": "Otterly Fit adds the workouts you log to Apple Health.",
           "background": false
         }
       ],
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "CalorieKaki uses your location to sort Singapore running routes near you and record your distance, pace and path during a run. Your location stays on your phone.",
+          "locationWhenInUsePermission": "Otterly Fit uses your location to sort Singapore running routes near you and record your distance, pace and path during a run. Your location stays on your phone.",
           "locationAlwaysAndWhenInUsePermission": false,
           "locationAlwaysPermission": false,
           "motionUsagePermission": "Used only to help measure a run you start. It stays on your phone.",
-          "locationFullAccuracyPermission": "CalorieKaki uses precise location so your running distance, pace and route stay accurate.",
+          "locationFullAccuracyPermission": "Otterly Fit uses precise location so your running distance, pace and route stay accurate.",
           "isIosBackgroundLocationEnabled": true,
           "isAndroidBackgroundLocationEnabled": false,
           "isAndroidForegroundServiceEnabled": true

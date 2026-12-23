@@ -107,7 +107,7 @@ export interface AppleHealthSample {
   startDate: string;
   endDate: string;
   metadata: {
-    app: 'CalorieKaki';
+    app: 'Otterly Fit';
     mealId: string;
     mealType: MealType;
     title: string;
@@ -117,7 +117,7 @@ export interface AppleHealthSample {
 }
 
 export interface AppleHealthPayload {
-  source: 'CalorieKaki';
+  source: 'Otterly Fit';
   mealId: string;
   mealType: MealType;
   title: string;
@@ -134,7 +134,7 @@ export function buildAppleHealthPayload(meal: MealLog): AppleHealthPayload {
   const startDate = meal.loggedAt;
   const endDate = meal.loggedAt;
   const metadata = {
-    app: 'CalorieKaki' as const,
+    app: 'Otterly Fit' as const,
     mealId: meal.id,
     mealType: meal.mealType,
     title: meal.title,
@@ -157,7 +157,7 @@ export function buildAppleHealthPayload(meal: MealLog): AppleHealthPayload {
   });
 
   return {
-    source: 'CalorieKaki',
+    source: 'Otterly Fit',
     mealId: meal.id,
     mealType: meal.mealType,
     title: meal.title,

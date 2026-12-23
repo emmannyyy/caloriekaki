@@ -364,7 +364,7 @@ export const exportUserData = internalQuery({
 
     return {
       schemaVersion: '1.0.0',
-      app: 'CalorieKaki',
+      app: 'Otterly Fit',
       exportedAt: new Date().toISOString(),
       goals: profile ? JSON.parse(profile.goalsJson) : DEFAULT_GOALS,
       meals: meals.map((m) => ({
