@@ -20,6 +20,7 @@ import {
   XIcon,
 } from './src/components/AppIcons';
 import { LoggedToast } from './src/components/LoggedToast';
+import { JourneyProvider, useHoldCelebrations, useJourney } from './src/features/journey';
 import { AppProvider, useApp } from './src/context/AppContext';
 import { ScanQueueProvider, useScanQueue } from './src/context/ScanQueueContext';
 import type { ScanJob } from './src/services/scanQueue';
@@ -164,6 +165,9 @@ function MainShell() {
   const [scanMode, setScanMode] = useState<ScanInitialMode>('snap');
   const [collageOpen, setCollageOpen] = useState(false);
   const [physiqueOpen, setPhysiqueOpen] = useState(false);
+  useHoldCelebrations(scanOpen || collageOpen || physiqueOpen);
+  const { openJourney } = useJourney();
+  const openedFromLink = useRef(false);
   const [justLogged, setJustLogged] = useState<MealLog | null>(null);
   const showLogged = useCallback((meal: MealLog) => {
     setActiveTab('today');
@@ -205,6 +209,12 @@ function MainShell() {
         setCollageOpen(false);
         setPhysiqueOpen(false);
         setActiveTab(route);
+      } else if (route === 'journey') {
+        setScanOpen(false);
+        setCollageOpen(false);
+        setPhysiqueOpen(false);
+        // Another sheet has to finish closing before iOS will show this one.
+        setTimeout(openJourney, 600);
       } else if (route === 'physique') {
         setScanOpen(false);
         setCollageOpen(false);
@@ -228,12 +238,17 @@ function MainShell() {
       }
     };
 
-    void Linking.getInitialURL().then(handleUrl);
+    void Linking.getInitialURL().then((url) => {
+      // This runs again when meals change; the journey must not pop up each time.
+      if (openedFromLink.current && /\/\/journey/.test(url ?? '')) return;
+      openedFromLink.current = true;
+      void handleUrl(url);
+    });
     const sub = Linking.addEventListener('url', ({ url }) => {
       void handleUrl(url);
     });
     return () => sub.remove();
-  }, [completeOnboarding, loadSampleSgDay, todaySummary.meals.length]);
+  }, [completeOnboarding, loadSampleSgDay, openJourney, todaySummary.meals.length]);
 
   if (isLoading) {
     return (
@@ -366,7 +381,9 @@ export default function App() {
     <SafeAreaProvider>
       <AppProvider>
         <ScanQueueProvider>
-          <MainShell />
+          <JourneyProvider>
+            <MainShell />
+          </JourneyProvider>
         </ScanQueueProvider>
       </AppProvider>
     </SafeAreaProvider>

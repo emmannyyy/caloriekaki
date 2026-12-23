@@ -5,6 +5,7 @@ import { formatRunTime } from '../../services/ippt';
 import { formatDuration } from '../../services/workoutEngine';
 import { colors, radii, spacing, tabularNums } from '../../theme/tokens';
 import type { WorkoutSession } from '../../types';
+import { useHoldCelebrations } from '../journey';
 import { RouteCard } from './components/RouteCard';
 import { RouteDetailModal } from './components/RouteDetailModal';
 import { RouteMapModal } from './components/RouteMapModal';
@@ -104,6 +105,7 @@ export function RunningHub({
   const [recordings, setRecordings] = useState<RecordedRun[]>([]);
   const [summaryRecording, setSummaryRecording] = useState<RecordedRun | null>(null);
   const [summarySession, setSummarySession] = useState<WorkoutSession | null>(null);
+  useHoldCelebrations(mapOpen || selectedRoute !== null || recorder !== null || summaryRecording !== null);
 
   useEffect(() => {
     void (async () => {
