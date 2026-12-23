@@ -137,7 +137,9 @@ export function AiPlanCard() {
                   secureTextEntry
                   autoCapitalize="none"
                   autoCorrect={false}
-                  textContentType="none"
+                  // Stops iOS offering to make up a strong password here.
+                  textContentType="oneTimeCode"
+                  returnKeyType="done"
                   style={styles.input}
                   accessibilityLabel={`${AI_PLANS[id].name} key`}
                 />

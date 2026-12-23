@@ -788,6 +788,7 @@ export function SettingsScreen({
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
@@ -1548,6 +1549,7 @@ export function SettingsScreen({
                       placeholder="AIzaSy..."
                       placeholderTextColor={colors.inkMuted}
                       secureTextEntry={!showSecrets}
+                      textContentType="oneTimeCode"
                       autoCapitalize="none"
                       autoCorrect={false}
                       style={[styles.input, { flex: 1 }]}
@@ -1588,6 +1590,7 @@ export function SettingsScreen({
                       placeholder="sk-or-..."
                       placeholderTextColor={colors.inkMuted}
                       secureTextEntry={!showSecrets}
+                      textContentType="oneTimeCode"
                       autoCapitalize="none"
                       autoCorrect={false}
                       style={[styles.input, { flex: 1 }]}
@@ -1637,6 +1640,7 @@ export function SettingsScreen({
                       placeholder="sk-..."
                       placeholderTextColor={colors.inkMuted}
                       secureTextEntry={!showSecrets}
+                      textContentType="oneTimeCode"
                       autoCapitalize="none"
                       autoCorrect={false}
                       style={[styles.input, { flex: 1 }]}
