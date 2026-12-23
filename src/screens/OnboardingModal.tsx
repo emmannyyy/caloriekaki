@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Animated,
   Easing,
   KeyboardAvoidingView,
@@ -42,10 +43,12 @@ import {
   playStreakEvolve,
   playTap,
 } from '../services/feedback';
+import { defaultTargetWeight, targetProblem } from '../services/goalTarget';
 import { scheduleMealReminders } from '../services/notifications';
 import { colors, mealTypeMeta, radii, shadows, spacing, tabularNums } from '../theme/tokens';
 import type {
   ActivityLevel,
+  AiProviderMode,
   BiologicalSex,
   DailyGoals,
   FitnessGoalType,
@@ -541,8 +544,18 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
     saveProviderSettings,
     ensureAndSyncCloudSession,
     completeOnboarding,
+    closeOnboardingModal,
+    hasOnboarded,
+    subscriptionPlan,
+    providerState,
+    aiPlans,
     pro,
   } = useApp();
+  /** Updating a plan later: keep the AI, trial or Pro already in use instead of offering it again. */
+  const keepsAi =
+    hasOnboarded &&
+    (subscriptionPlan !== 'none' || providerState.preferredMode !== 'local_heuristic' || Boolean(aiPlans.active));
+  const totalSteps = keepsAi ? TOTAL_PROGRESS_STEPS - 1 : TOTAL_PROGRESS_STEPS;
 
   const [step, setStep] = useState<OnboardingStep>(0);
 
@@ -628,13 +641,13 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
 
   useEffect(() => {
     Animated.timing(progressAnim, {
-      toValue: step / TOTAL_PROGRESS_STEPS,
+      toValue: step / totalSteps,
       duration: 280,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: false,
     }).start();
     scrollRef.current?.scrollTo({ y: 0, animated: false });
-  }, [progressAnim, step]);
+  }, [progressAnim, step, totalSteps]);
 
   const progressWidth = progressAnim.interpolate({
     inputRange: [0, 1],
@@ -645,6 +658,13 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
     inputRange: [0, 1],
     outputRange: ['8%', '100%'],
   });
+
+  useEffect(() => {
+    if (hasEditedTargetWeight) return;
+    const next = defaultTargetWeight(goalType, currentWeightKg);
+    setTargetWeightKg(next);
+    setTargetWeightText(next.toFixed(1));
+  }, [currentWeightKg, goalType, hasEditedTargetWeight]);
 
   const bmi = useMemo(() => {
     const heightM = heightCm / 100;
@@ -702,7 +722,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
       age,
       heightCm,
       currentWeightKg,
-      targetWeightKg,
+      targetWeightKg: goalType === 'maintain' ? currentWeightKg : targetWeightKg,
       activityLevel,
       goalType,
       weeklyRateKg: plan.weeklyRateKg,
@@ -855,10 +875,6 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
       : currentWeightKg;
     setCurrentWeightKg(next);
     setCurrentWeightText(next.toFixed(1));
-    if (!hasEditedTargetWeight && goalType === 'maintain') {
-      setTargetWeightKg(next);
-      setTargetWeightText(next.toFixed(1));
-    }
   };
 
   const commitTargetWeightText = () => {
@@ -866,9 +882,11 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
     const next = Number.isFinite(parsed)
       ? clamp(Math.round(parsed * 10) / 10, 35, 220)
       : targetWeightKg;
-    setHasEditedTargetWeight(true);
+    // Only a changed number counts as their own; tapping in and out doesn't.
+    if (next !== targetWeightKg) setHasEditedTargetWeight(true);
     setTargetWeightKg(next);
     setTargetWeightText(next.toFixed(1));
+    return next;
   };
 
   const goNext = () => {
@@ -878,7 +896,16 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
       commitCurrentWeightText();
     }
     if (step === 3 && goalType !== 'maintain') {
-      commitTargetWeightText();
+      const problem = targetProblem(goalType, currentWeightKg, commitTargetWeightText());
+      if (problem) {
+        Alert.alert('Check your target weight', problem);
+        return;
+      }
+    }
+    if (step === 5 && keepsAi) {
+      playTap();
+      void persistAndComplete({ mode: providerState.preferredMode });
+      return;
     }
     playTap();
     setStep((prev) => Math.min(6, prev + 1) as OnboardingStep);
@@ -892,18 +919,6 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
   const handleSelectGoalType = (next: FitnessGoalType) => {
     playTap();
     setGoalType(next);
-    if (!hasEditedTargetWeight) {
-      let nextTarget = currentWeightKg;
-      if (next === 'lose_fat') {
-        nextTarget = Math.max(40, Math.round((currentWeightKg - 5) * 2) / 2);
-      } else if (next === 'lean_bulk') {
-        nextTarget = Math.round((currentWeightKg + 4) * 2) / 2;
-      } else if (next === 'recomp') {
-        nextTarget = Math.max(40, Math.round((currentWeightKg - 1) * 2) / 2);
-      }
-      setTargetWeightKg(nextTarget);
-      setTargetWeightText(nextTarget.toFixed(1));
-    }
   };
 
   const handleToggleTrainingStyle = (styleId: TrainingStyle) => {
@@ -952,7 +967,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
   };
 
   const persistAndComplete = async (options: {
-    mode: 'local_heuristic' | 'gemini_byok' | 'openrouter_paid';
+    mode: AiProviderMode;
     geminiKey?: string;
     userTier?: 'byok_free' | 'paid_pro';
     subscriptionPlan?: 'none' | 'trial' | 'pro_monthly' | 'pro_annual' | 'byok_dev';
@@ -980,6 +995,10 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
 
   const handleSkipOnboarding = async () => {
     playTap();
+    if (hasOnboarded) {
+      closeOnboardingModal();
+      return;
+    }
     setSaving(true);
     try {
       await completeOnboarding({ mode: 'local_heuristic' });
@@ -1069,11 +1088,11 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                 hitSlop={10}
                 style={({ pressed }) => [styles.skipBtn, pressed && { opacity: 0.6 }]}
               >
-                <Text style={styles.skipText}>Skip</Text>
+                <Text style={styles.skipText}>{hasOnboarded ? 'Cancel' : 'Skip'}</Text>
               </Pressable>
             ) : (
               <Text style={styles.stepCounter}>
-                {step}/{TOTAL_PROGRESS_STEPS}
+                {step}/{totalSteps}
               </Text>
             )}
           </View>
@@ -1340,10 +1359,6 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                         setCurrentWeightKg((v) => {
                           const next = clamp(Math.round((v - 0.5) * 10) / 10, 35, 220);
                           setCurrentWeightText(next.toFixed(1));
-                          if (!hasEditedTargetWeight && goalType === 'maintain') {
-                            setTargetWeightKg(next);
-                            setTargetWeightText(next.toFixed(1));
-                          }
                           return next;
                         });
                       }}
@@ -1366,10 +1381,6 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                           if (Number.isFinite(parsed) && parsed >= 35 && parsed <= 220) {
                             const rounded = Math.round(parsed * 10) / 10;
                             setCurrentWeightKg(rounded);
-                            if (!hasEditedTargetWeight && goalType === 'maintain') {
-                              setTargetWeightKg(rounded);
-                              setTargetWeightText(rounded.toFixed(1));
-                            }
                           }
                         }}
                         onBlur={commitCurrentWeightText}
@@ -1387,10 +1398,6 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                         setCurrentWeightKg((v) => {
                           const next = clamp(Math.round((v + 0.5) * 10) / 10, 35, 220);
                           setCurrentWeightText(next.toFixed(1));
-                          if (!hasEditedTargetWeight && goalType === 'maintain') {
-                            setTargetWeightKg(next);
-                            setTargetWeightText(next.toFixed(1));
-                          }
                           return next;
                         });
                       }}
@@ -2218,11 +2225,12 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
             <View style={styles.stickyFooter}>
               <Pressable
                 onPress={goNext}
+                disabled={saving}
                 style={({ pressed }) => [styles.primaryBtn, pressed && styles.btnPressed]}
                 accessibilityRole="button"
               >
                 <Text style={styles.primaryBtnText}>
-                  {step === 0 ? 'Build my plan' : step === 4 ? 'See my plan' : 'Continue'}
+                  {step === 0 ? 'Build my plan' : step === 4 ? 'See my plan' : step === 5 && keepsAi ? 'Save my plan' : 'Continue'}
                 </Text>
               </Pressable>
               {step === 0 ? (

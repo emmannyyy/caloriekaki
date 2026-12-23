@@ -804,7 +804,7 @@ test('US-04: Cai fan plate splits into 4 components grounded to HPB SG FoodID', 
   );
   expect(draft.totalCalories).toBeGreaterThan(400);
   expect(draft.uncertaintyPct).toBeLessThanOrEqual(10);
-  expect(draft.reasoning).toMatch(/4\/4 component/);
+  expect(draft.reasoning).toMatch(/Counted on your phone/);
 
   const repo = new InMemoryRepository();
   await repo.saveMeal(

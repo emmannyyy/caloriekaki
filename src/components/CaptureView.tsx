@@ -19,6 +19,8 @@ export interface CaptureViewProps {
   /** Photos already queued in this session. */
   snapped?: string[];
   stillCounting?: number;
+  /** Something queued hit a limit or an error, so not everything is counted. */
+  notCounted?: boolean;
   onPhoto: (uri: string) => void;
   onBarcode: (code: string) => void;
   onPickLibrary: () => void;
@@ -38,6 +40,7 @@ export function CaptureView({
   onKeepSnapping,
   snapped = [],
   stillCounting = 0,
+  notCounted = false,
   onPhoto,
   onBarcode,
   onPickLibrary,
@@ -184,7 +187,9 @@ export function CaptureView({
               : keepSnapping && snapped.length > 0
                 ? stillCounting > 0
                   ? `Counting ${stillCounting}. Snap the next meal or tap Done`
-                  : 'All counted. Tap Done to check them'
+                  : notCounted
+                    ? 'Photos saved, not all counted yet. Tap Done'
+                    : 'All counted. Tap Done to check them'
               : keepSnapping
                 ? 'One photo per meal. Results wait on Today'
               : scansLeft !== undefined

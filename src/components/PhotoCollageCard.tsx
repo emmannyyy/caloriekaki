@@ -9,6 +9,7 @@ import {
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { MealPhoto } from './MealPhoto';
 import type { MealLog } from '../types';
+import { OtterMark } from './AppIcons';
 import {
   colors,
   mealTypeMeta,
@@ -75,25 +76,6 @@ function selectCollageMeals(meals: MealLog[]): {
   const shown = prioritized.slice(0, 4);
   const extraCount = Math.max(0, meals.length - shown.length);
   return { shown, extraCount };
-}
-
-function BrandMark() {
-  return (
-    <View style={styles.brandMark}>
-      <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
-        <Path
-          d="M4.5 12.5H19.5C19.2 16.8 16 19.8 12 19.8C8 19.8 4.8 16.8 4.5 12.5Z"
-          fill="#FFFFFF"
-        />
-        <Path
-          d="M8.5 9C8.5 7.5 9.6 6.8 9.6 5.2M12.5 9C12.5 7.5 13.6 6.8 13.6 5.2M16.5 9C16.5 7.5 17.6 6.8 17.6 5.2"
-          stroke="#FFFFFF"
-          strokeWidth={1.8}
-          strokeLinecap="round"
-        />
-      </Svg>
-    </View>
-  );
 }
 
 function MiniFlame() {
@@ -230,7 +212,7 @@ export function PhotoCollageCard({
       {/* Header */}
       <View style={styles.header}>
         <View style={styles.brandRow}>
-          <BrandMark />
+          <OtterMark size={34} />
           <View>
             <Text style={styles.headerTitle}>Otterly Fit · {formattedDate}</Text>
             <Text style={styles.headerSub}>
@@ -456,15 +438,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     flexShrink: 1,
-  },
-  brandMark: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
   },
   headerTitle: {
     fontSize: 15.5,

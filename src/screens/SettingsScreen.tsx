@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { TESTER_CODES_ENABLED, TesterCodeCard } from '../components/TesterCodeCard';
+import { readGoalNumber } from '../services/goalTarget';
 import { AiPlanCard } from '../components/AiPlanCard';
 import { HealthCard } from '../components/train/HealthCard';
 import { UpgradeSheet } from '../components/UpgradeSheet';
@@ -570,14 +571,19 @@ export function SettingsScreen({
       const next: DailyGoals = {
         ...goals,
         goalMode,
-        caloriesKcal: Math.max(800, Number.parseInt(kcalInput, 10) || goals.caloriesKcal),
-        proteinG: Math.max(20, Number.parseInt(proteinInput, 10) || goals.proteinG),
-        carbsG: Math.max(20, Number.parseInt(carbsInput, 10) || goals.carbsG),
-        fatG: Math.max(15, Number.parseInt(fatInput, 10) || goals.fatG),
+        caloriesKcal: readGoalNumber(kcalInput, goals.caloriesKcal, 800, 10000),
+        proteinG: readGoalNumber(proteinInput, goals.proteinG, 20, 1000),
+        carbsG: readGoalNumber(carbsInput, goals.carbsG, 20, 1000),
+        fatG: readGoalNumber(fatInput, goals.fatG, 15, 1000),
       };
+      // Show what was really saved when a number was empty or out of range.
+      setKcalInput(String(Math.round(next.caloriesKcal)));
+      setProteinInput(String(Math.round(next.proteinG)));
+      setCarbsInput(String(Math.round(next.carbsG)));
+      setFatInput(String(Math.round(next.fatG)));
       await saveGoals(next, { syncReminders: true });
       playGoalComplete();
-      Alert.alert('Goals Updated', 'Your daily targets and meal reminders are saved.');
+      Alert.alert('Goals Updated', `${Math.round(next.caloriesKcal).toLocaleString('en-SG')} kcal a day, ${Math.round(next.proteinG)}g protein. Meal reminders are saved too.`);
     } finally {
       setSavingGoals(false);
     }
@@ -972,22 +978,22 @@ export function SettingsScreen({
             <>
               <View style={styles.bioMetricsRow}>
                 <View style={styles.bioCell}>
-                  <Text style={styles.bioLabel}>RESTING BURN</Text>
-                  <Text style={styles.bioValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.bioLabel}>RESTING BURN</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.bioValue}>
                     {Math.round(biometrics.bmrKcal).toLocaleString('en-SG')}
                   </Text>
                 </View>
                 <View style={styles.bioPipe} />
                 <View style={styles.bioCell}>
-                  <Text style={styles.bioLabel}>DAILY BURN</Text>
-                  <Text style={styles.bioValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.bioLabel}>DAILY BURN</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.bioValue}>
                     {Math.round(biometrics.tdeeKcal).toLocaleString('en-SG')}
                   </Text>
                 </View>
                 <View style={styles.bioPipe} />
                 <View style={styles.bioCell}>
-                  <Text style={styles.bioLabel}>WEIGHT</Text>
-                  <Text style={styles.bioValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.bioLabel}>WEIGHT</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.bioValue}>
                     {biometrics.currentWeightKg}→{biometrics.targetWeightKg}
                     <Text style={styles.bioUnit}> kg</Text>
                   </Text>
@@ -1072,10 +1078,10 @@ export function SettingsScreen({
                   }}
                   style={[styles.goalChip, active && styles.goalChipActive]}
                 >
-                  <Text style={[styles.goalChipLabel, active && styles.goalChipLabelActive]}>
+                  <Text maxFontSizeMultiplier={1.15} style={[styles.goalChipLabel, active && styles.goalChipLabelActive]}>
                     {p.label}
                   </Text>
-                  <Text style={styles.goalChipSub}>{p.kcal} kcal</Text>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.goalChipSub}>{p.kcal.toLocaleString('en-SG')} kcal</Text>
                 </Pressable>
               );
             })}
@@ -2143,10 +2149,12 @@ const styles = StyleSheet.create({
   },
   allowanceHeader: {
     flexDirection: 'row',
+    gap: spacing.sm,
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   allowanceLabel: {
+    flexShrink: 1,
     fontSize: 12.5,
     fontWeight: '600',
     color: colors.ink,
@@ -2397,6 +2405,7 @@ const styles = StyleSheet.create({
     borderColor: colors.primary,
   },
   goalChipLabel: {
+    textAlign: 'center',
     fontSize: 13,
     fontWeight: '700',
     color: colors.ink,

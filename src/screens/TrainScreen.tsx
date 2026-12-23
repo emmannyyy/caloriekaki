@@ -35,6 +35,7 @@ import { ProgressView } from '../components/train/ProgressView';
 import { RestTimer } from '../components/train/RestTimer';
 import { SessionSheet } from '../components/train/SessionSheet';
 import { useApp } from '../context/AppContext';
+import { addDaysToDateKey } from '../db/repository';
 import { RunningHub } from '../features/running';
 import { ACTIVITIES } from '../data/activities';
 import {
@@ -73,6 +74,7 @@ import {
   describeSet,
   gymMinutes,
   lastPerformance,
+  newestFirst,
   suggestNext,
   targetReps,
   weeklyTotals,
@@ -520,6 +522,11 @@ function ExercisePickerModal({
   const [equipmentFilter, setEquipmentFilter] = useState<'all' | EquipmentType>('all');
   const [previewExercise, setPreviewExercise] = useState<ExerciseDefinition | null>(null);
 
+  // An old search would hide everything the next time this opens.
+  useEffect(() => {
+    if (!visible) setQuery('');
+  }, [visible]);
+
   const filtered = useMemo(() => {
     const base = searchExercises(query);
     return base.filter((ex) => {
@@ -842,7 +849,7 @@ export function TrainScreen({
   onSaveWorkout = noopSave,
   onDeleteWorkout = noopDelete,
 }: TrainScreenProps) {
-  const { streakDays: appStreakDays, todayDateKey, biometrics } = useApp();
+  const { streakDays: appStreakDays, todayDateKey, setSelectedDateKey, biometrics } = useApp();
   const body = bodyFor(biometrics?.sex);
   const unifiedStreakDays = appStreakDays ?? strictStreakDays;
   const [view, setView] = useState<'log' | 'progress'>('log');
@@ -871,9 +878,7 @@ export function TrainScreen({
     for (const s of recentWorkouts) {
       if (!map.has(s.id)) map.set(s.id, s);
     }
-    return Array.from(map.values()).sort((a, b) =>
-      b.loggedAt.localeCompare(a.loggedAt),
-    );
+    return Array.from(map.values()).sort(newestFirst);
   }, [workoutsToday, recentWorkouts]);
 
   const historicalBest1RmByExercise = useMemo(() => {
@@ -1052,6 +1057,7 @@ export function TrainScreen({
     [allSessions],
   );
 
+  const pageRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const startGym = useCallback(
     (title: string, exerciseIds: string[]) => {
       playTap();
@@ -1059,6 +1065,8 @@ export function TrainScreen({
         clearGym();
         setDiscipline('gym');
         setView('log');
+        // It can be started from the list at the bottom, far from the workout itself.
+        pageRef.current?.scrollTo({ y: 0, animated: true });
         setGymTitle(title);
         setGymExercises(
           exerciseIds.flatMap((id) => {
@@ -1138,10 +1146,19 @@ export function TrainScreen({
     );
   }, []);
 
-  const removeGymExercise = useCallback((exKey: string) => {
+  const removeGymExercise = (exKey: string) => {
     playTap();
-    setGymExercises((prev) => prev.filter((ex) => ex.key !== exKey));
-  }, []);
+    const exercise = gymExercises.find((ex) => ex.key === exKey);
+    const remove = () => setGymExercises((prev) => prev.filter((ex) => ex.key !== exKey));
+    if (!exercise?.sets.some((set) => set.completed)) {
+      remove();
+      return;
+    }
+    Alert.alert(`Remove ${exercise.definition.name}?`, 'The sets you’ve ticked will be lost.', [
+      { text: 'Keep', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: remove },
+    ]);
+  };
 
   const gymComputed = useMemo(() => {
     const logs: WorkoutExerciseLog[] = gymExercises.map((ex) => {
@@ -1382,6 +1399,13 @@ export function TrainScreen({
   }, [hyroxRows, hyroxDivision, safeWeightKg]);
 
   const handleLogHyrox = async () => {
+    if (!hyroxRows.some((row) => row.completed)) {
+      Alert.alert('Nothing ticked yet', 'Tick each run and station you finished, or tick them all now.', [
+        { text: 'Keep going', style: 'cancel' },
+        { text: 'Tick all', onPress: () => setAllHyroxCompleted(true) },
+      ]);
+      return;
+    }
     const divLabel = HYROX_DIVISION_WEIGHTS[hyroxDivision].label;
     const isFull = hyroxComputed.stationsDone >= 8;
     const session: WorkoutSession = {
@@ -1633,6 +1657,7 @@ export function TrainScreen({
   return (
     <View style={styles.screen}>
       <ScrollView
+        ref={pageRef}
         automaticallyAdjustKeyboardInsets
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
@@ -1640,10 +1665,11 @@ export function TrainScreen({
       >
         {/* 1. Top Header */}
         <View style={styles.header}>
-          <View>
+          <View style={styles.headerCopy}>
             <Text style={styles.title}>Train</Text>
             <Text style={styles.subtitle}>
-              {todayStats.count} {todayStats.count === 1 ? 'session' : 'sessions'} today ·{' '}
+              {todayStats.count} {todayStats.count === 1 ? 'session' : 'sessions'}{' '}
+              {dateKey === todayDateKey ? 'today' : 'that day'} ·{' '}
               {formatNumberCompact(todayStats.kcal)} kcal burned
             </Text>
           </View>
@@ -1666,6 +1692,22 @@ export function TrainScreen({
             </Text>
           </View>
         </View>
+
+        {dateKey !== todayDateKey ? (
+          <View style={styles.otherDay}>
+            <Text style={styles.otherDayText}>Logging to {formatSessionDateShort(dateKey, todayDateKey)}</Text>
+            <Pressable
+              onPress={() => {
+                playTap();
+                setSelectedDateKey(todayDateKey);
+              }}
+              hitSlop={12}
+              accessibilityRole="button"
+            >
+              <Text style={styles.weeklyEdit}>Use today</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         <View style={styles.viewSwitch} accessibilityRole="tablist">
           {(['log', 'progress'] as const).map((key) => (
@@ -1721,16 +1763,6 @@ export function TrainScreen({
         </>
         )}
 
-        {/* Toast feedback banner */}
-        {toast ? (
-          <View style={styles.toastBanner}>
-            <CheckCircleIcon size={16} color={colors.protein} strokeWidth={2.2} />
-            <Text style={styles.toastText} numberOfLines={1}>
-              {toast}
-            </Text>
-          </View>
-        ) : null}
-
         {view === 'progress' ? (
           <ProgressView sessions={allSessions} todayKey={todayDateKey} weeklyGoal={weeklyGoal} />
         ) : (
@@ -1772,24 +1804,24 @@ export function TrainScreen({
             <View style={styles.obsidianHero}>
               <View style={styles.heroStatsRow}>
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>TOTAL LIFTED</Text>
-                  <Text style={styles.heroStatValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>TOTAL LIFTED</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>
                     {formatNumberCompact(gymComputed.totalVolumeKg)}
                     <Text style={styles.heroStatUnit}> kg</Text>
                   </Text>
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>SETS</Text>
-                  <Text style={styles.heroStatValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>SETS</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>
                     {gymComputed.completedSets}
                     <Text style={styles.heroStatUnit}>/{gymComputed.totalSets}</Text>
                   </Text>
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>EST. KCAL</Text>
-                  <Text style={styles.heroStatValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>EST. KCAL</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>
                     {gymExercises.length === 0 ? 0 : gymComputed.caloriesBurned}
                   </Text>
                 </View>
@@ -1906,7 +1938,7 @@ export function TrainScreen({
 
                       <View style={styles.exHeaderCopy}>
                         <View style={styles.exTitleRow}>
-                          <Text style={styles.exName} numberOfLines={1}>
+                          <Text style={styles.exName} numberOfLines={2}>
                             {ex.definition.name}
                           </Text>
                           {hasPr ? (
@@ -1942,7 +1974,9 @@ export function TrainScreen({
 
                       <Pressable
                         onPress={() => removeGymExercise(ex.key)}
-                        hitSlop={8}
+                        hitSlop={12}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove ${ex.definition.name}`}
                         style={styles.exRemoveBtn}
                       >
                         <TrashIcon size={15} color={colors.inkMuted} strokeWidth={1.8} />
@@ -1953,11 +1987,11 @@ export function TrainScreen({
 
                     {/* Set table header */}
                     <View style={styles.setHeaderRow}>
-                      <Text style={[styles.setColHead, styles.colSet]}>SET</Text>
-                      <Text style={[styles.setColHead, styles.colLast]}>LAST TIME</Text>
-                      {isWeighted ? <Text style={[styles.setColHead, styles.colInput]}>KG</Text> : null}
-                      <Text style={[styles.setColHead, styles.colInput]}>{isTimed ? 'SEC' : 'REPS'}</Text>
-                      <Text style={[styles.setColHead, styles.colDone]}>DONE</Text>
+                      <Text maxFontSizeMultiplier={1.15} style={[styles.setColHead, styles.colSet]}>SET</Text>
+                      <Text maxFontSizeMultiplier={1.15} style={[styles.setColHead, styles.colLast]}>LAST TIME</Text>
+                      {isWeighted ? <Text maxFontSizeMultiplier={1.15} style={[styles.setColHead, styles.colInput]}>KG</Text> : null}
+                      <Text maxFontSizeMultiplier={1.15} style={[styles.setColHead, styles.colInput]}>{isTimed ? 'SEC' : 'REPS'}</Text>
+                      <Text maxFontSizeMultiplier={1.15} style={[styles.setColHead, styles.colDone]}>DONE</Text>
                     </View>
 
                     {ex.sets.map((s, idx) => {
@@ -2214,8 +2248,8 @@ export function TrainScreen({
             <View style={styles.obsidianHero}>
               <View style={styles.heroStatsRow}>
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>PACE</Text>
-                  <Text style={styles.heroStatValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>PACE</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>
                     {runComputed.paceSecPerKm > 0
                       ? formatRunTime(runComputed.paceSecPerKm)
                       : '—'}
@@ -2224,19 +2258,28 @@ export function TrainScreen({
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>DISTANCE</Text>
-                  <Text style={styles.heroStatValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>DISTANCE</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>
                     {runComputed.distanceKm.toFixed(runComputed.distanceKm % 1 === 0 ? 0 : 1)}
                     <Text style={styles.heroStatUnit}> km</Text>
                   </Text>
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>EST. KCAL</Text>
-                  <Text style={styles.heroStatValue}>{runComputed.caloriesBurned}</Text>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>EST. KCAL</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>{runComputed.caloriesBurned}</Text>
                 </View>
               </View>
             </View>
+
+            <StepperRow
+              label="Day"
+              valueText={formatSessionDateShort(dateKey, todayDateKey)}
+              onStep={(delta) => {
+                const next = addDaysToDateKey(dateKey, delta);
+                if (next <= todayDateKey) setSelectedDateKey(next);
+              }}
+            />
 
             {/* Distance & Time Inputs */}
             <View style={styles.card}>
@@ -2424,30 +2467,30 @@ export function TrainScreen({
             <View style={styles.obsidianHero}>
               <View style={styles.heroStatsRow}>
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>TOTAL TIME</Text>
-                  <Text style={styles.heroStatValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>TOTAL TIME</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>
                     {formatDuration(hyroxComputed.totalSec)}
                   </Text>
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>STATIONS</Text>
-                  <Text style={styles.heroStatValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>STATIONS</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>
                     {hyroxComputed.stationsDone}
                     <Text style={styles.heroStatUnit}>/8</Text>
                   </Text>
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>RUNS</Text>
-                  <Text style={styles.heroStatValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>RUNS</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>
                     {hyroxComputed.runsDone}
                     <Text style={styles.heroStatUnit}>/8 km</Text>
                   </Text>
                 </View>
               </View>
               <View style={styles.heroSubRow}>
-                <Text style={styles.heroCaptionText}>
+                <Text style={[styles.heroCaptionText, styles.heroCaptionInRow]}>
                   {HYROX_DIVISION_WEIGHTS[hyroxDivision].label} ·{' '}
                   {hyroxComputed.caloriesBurned} est. kcal
                 </Text>
@@ -2566,23 +2609,23 @@ export function TrainScreen({
             <View style={styles.obsidianHero}>
               <View style={styles.heroStatsRow}>
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>CLASS</Text>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>CLASS</Text>
                   <Text style={styles.heroStatValueSmall} numberOfLines={1}>
                     {bftClass}
                   </Text>
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>AVG HR</Text>
-                  <Text style={styles.heroStatValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>AVG HR</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>
                     {bftHrPct}
                     <Text style={styles.heroStatUnit}>%</Text>
                   </Text>
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>EST. KCAL</Text>
-                  <Text style={styles.heroStatValue}>{bftComputed.caloriesBurned}</Text>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>EST. KCAL</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>{bftComputed.caloriesBurned}</Text>
                 </View>
               </View>
               <Text style={styles.heroCaptionText}>{selectedBftDef.focus}</Text>
@@ -2613,6 +2656,8 @@ export function TrainScreen({
                       <Text
                         style={[styles.bftTileTitle, active && styles.bftTileTitleActive]}
                         numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.8}
                       >
                         {cls.classType}
                       </Text>
@@ -2693,20 +2738,20 @@ export function TrainScreen({
             <View style={styles.obsidianHero}>
               <View style={styles.heroStatsRow}>
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>FORMAT</Text>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>FORMAT</Text>
                   <Text style={styles.heroStatValueSmall} numberOfLines={1}>
                     {revelClass}
                   </Text>
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>DURATION</Text>
-                  <Text style={styles.heroStatValue}>{revelDurationMin}m</Text>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>DURATION</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>{revelDurationMin}m</Text>
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>EST. KCAL</Text>
-                  <Text style={styles.heroStatValue}>{revelComputed.caloriesBurned}</Text>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>EST. KCAL</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>{revelComputed.caloriesBurned}</Text>
                 </View>
               </View>
               <Text style={styles.heroCaptionText}>{selectedRevelDef.focus}</Text>
@@ -2818,7 +2863,7 @@ export function TrainScreen({
             <View style={styles.ipptScoreCard}>
               <View style={styles.ipptScoreTop}>
                 <View>
-                  <Text style={styles.heroStatLabel}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>
                     MINDEF GROUP {ipptAgeInfo.group} · AGES {ipptAgeInfo.label}
                   </Text>
                   <View style={styles.ipptPointsRow}>
@@ -2946,7 +2991,7 @@ export function TrainScreen({
             />
             <StepperRow
               label="2.4km Run"
-              subText={`${ipptResult.runPts} / 50 pts · ${ipptSplits.paceLabel}`}
+              subText={`${ipptResult.runPts} / 50 pts · ${ipptSplits.paceLabel.replace(" /", "/")}`}
               valueText={formatRunTime(ipptRunSec)}
               smallStep={5}
               largeStep={15}
@@ -3119,7 +3164,7 @@ export function TrainScreen({
                           </View>
                         ) : null}
                         <Text style={styles.recentDate}>
-                          {formatSessionDateShort(session.dateKey, dateKey)}
+                          {formatSessionDateShort(session.dateKey, todayDateKey)}
                         </Text>
                       </View>
                       <Text style={styles.recentName} numberOfLines={1}>
@@ -3142,6 +3187,16 @@ export function TrainScreen({
         </>
         )}
       </ScrollView>
+
+      {/* Floats, because the Log buttons sit far below the top of the page. */}
+      {toast ? (
+        <View style={styles.toastBanner} pointerEvents="none" accessibilityLiveRegion="polite">
+          <CheckCircleIcon size={16} color={colors.protein} strokeWidth={2.2} />
+          <Text style={styles.toastText} numberOfLines={2}>
+            {toast}
+          </Text>
+        </View>
+      ) : null}
 
       {restEndsAt !== null ? (
         <View style={styles.restWrap}>
@@ -3198,6 +3253,7 @@ const styles = StyleSheet.create({
   },
 
   /* Header & Rank */
+  headerCopy: { flex: 1 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3278,6 +3334,17 @@ const styles = StyleSheet.create({
 
   weeklyTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm },
   weeklyEdit: { fontSize: 13, fontWeight: '600', color: colors.primaryDark },
+  otherDay: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
+    borderRadius: radii.md,
+    backgroundColor: colors.warningSoft,
+  },
+  otherDayText: { flexShrink: 1, fontSize: 14, fontWeight: '600', color: colors.warning },
   viewSwitch: { flexDirection: 'row', padding: 4, borderRadius: radii.md, backgroundColor: colors.surfaceSubtle },
   viewTab: { flex: 1, minHeight: 40, borderRadius: radii.sm, alignItems: 'center', justifyContent: 'center' },
   viewTabActive: { backgroundColor: colors.surface, ...shadows.soft },
@@ -3294,6 +3361,10 @@ const styles = StyleSheet.create({
 
   /* Toast */
   toastBanner: {
+    position: 'absolute',
+    top: spacing.sm,
+    left: spacing.lg,
+    right: spacing.lg,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -3303,6 +3374,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.proteinSoft,
     borderWidth: 1,
     borderColor: colors.proteinBorder,
+    ...shadows.elevated,
   },
   toastText: {
     flex: 1,
@@ -3468,6 +3540,7 @@ const styles = StyleSheet.create({
     borderTopColor: 'rgba(255,255,255,0.10)',
     paddingTop: 9,
   },
+  heroCaptionInRow: { flexShrink: 1, borderTopWidth: 0, paddingTop: 0 },
   heroMiniActions: {
     flexDirection: 'row',
     alignItems: 'center',

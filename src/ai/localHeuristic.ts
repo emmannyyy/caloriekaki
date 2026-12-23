@@ -1136,13 +1136,11 @@ export async function runLocalHeuristic(
     onEvent({ type: 'partial_meal', draft: partial });
   }
 
-  const reasoning = [
-    `Offline heuristic matched ${items.filter((item) => item.matchedFoodId).length}/${components.length} component(s) against the Singapore food database`,
-    chainInMeal ? `(chain detected: ${chainInMeal.name})` : '',
-    `. ${reasoningParts.join(' ')}`,
-  ]
-    .filter(Boolean)
-    .join(' ');
+  // Shown to the person under their meal, so plain words only.
+  const matched = items.filter((item) => item.matchedFoodId).length;
+  const reasoning = `Counted on your phone from the Singapore food database${chainInMeal ? ` and ${chainInMeal.name} figures` : ''}.${
+    matched === items.length ? '' : ' Some foods weren’t found, so check those.'
+  }`;
 
   const finalDraft = makeLocalDraft({
     title: buildTitle(input, items),

@@ -98,6 +98,8 @@ import {
 } from '../services/secureKeys';
 import { wipePhysiqueVault } from '../services/physiqueVault';
 import { clearTrainStore } from '../services/trainStore';
+import { clearAiTraces } from '../services/aiTrace';
+import { clearAllCoachMemory } from '../services/coachMemory';
 import { clearLocalRunningData } from '../features/running/storage/runRecordings';
 import { computeStrictDaySummary } from '../services/workoutEngine';
 import { useHealth, type HealthState } from './useHealth';
@@ -222,6 +224,8 @@ export interface AppContextValue {
   exportDataCsv: () => Promise<string>;
   /** False when the server copy could not be reached; nothing is deleted then. */
   resetAllLocalData: () => Promise<boolean>;
+  /** Goes up after each full delete, so screens drop what they still hold in memory. */
+  resetCount: number;
 }
 
 const VALID_MODES: readonly AiProviderMode[] = [
@@ -1298,6 +1302,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return exportAndShareFile(csv, filename, 'text/csv');
   }, [ensureRepo, todayDateKey]);
 
+  const [resetCount, setResetCount] = useState(0);
   const resetAllLocalData = useCallback(async () => {
     if (!(await deleteCloudData())) return false;
     await wipePhysiqueVault();
@@ -1324,6 +1329,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await clearTrainStore();
     await clearLocalRunningData();
     await clearAllSecureKeys();
+    await clearAllCoachMemory();
+    clearAiTraces();
     try {
       const existingWeights = await listWeightLogs();
       for (const entry of existingWeights) {
@@ -1360,6 +1367,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setTotalWorkoutXp(0);
     setSelectedDateKey(todayDateKey);
     await refreshData(todayDateKey);
+    setResetCount((count) => count + 1);
     return true;
   }, [disconnectHealth, ensureRepo, ensureWorkoutRepo, refreshData, todayDateKey]);
 
@@ -1616,6 +1624,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       exportDataJson,
       exportDataCsv,
       resetAllLocalData,
+      resetCount,
     }),
     [
       ensureRepo,
@@ -1687,6 +1696,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       exportDataJson,
       exportDataCsv,
       resetAllLocalData,
+      resetCount,
     ],
   );
 

@@ -6,7 +6,7 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "automatic",
+    "userInterfaceStyle": "light",
     "ios": {
       "bundleIdentifier": "com.emmannyyy.caloriekaki",
       "supportsTablet": false,
@@ -131,7 +131,12 @@
           "color": "#E85D2A"
         }
       ],
-      "expo-audio",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Otterly Fit uses your microphone when you record a voice note for Kaki."
+        }
+      ],
       [
         "@kingstinct/react-native-healthkit",
         {

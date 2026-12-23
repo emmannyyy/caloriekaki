@@ -371,6 +371,9 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
       setCustomGrams('');
       setCustomFormError(null);
       setCostInput('');
+      setSearchQuery('');
+      setDebouncedSearchQuery('');
+      setChainFilter('All');
       itemBaseRef.current = {};
       lastAnalysisInputRef.current = null;
       progressAnim.setValue(0);
@@ -703,7 +706,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
     try {
       const item = await lookupBarcode(code);
       if (!item) {
-        setFriendlyError(`Barcode ${code} was not found in Open Food Facts. Try SG Search instead.`);
+        setFriendlyError(`Barcode ${code} isn’t in Open Food Facts. Try Search instead.`);
         return;
       }
       const mealItem = sgFoodToDraftItem(item);
@@ -963,6 +966,21 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
   }, []);
 
   const showReview = Boolean(finalDraft) && !addingToReview && !busy;
+  // The review reuses the search list's scroll view, so it would open part-way down.
+  const bodyRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  useEffect(() => {
+    bodyRef.current?.scrollTo({ y: 0, animated: false });
+  }, [showReview, addingToReview]);
+
+  /** Looks for another food for the meal on screen, from a clean search. */
+  const addAnotherFood = () => {
+    setSearchQuery('');
+    setDebouncedSearchQuery('');
+    setChainFilter('All');
+    setShowCustomFoodForm(false);
+    setMode('search');
+    setAddingToReview(true);
+  };
   const showCapture =
     addingPhoto ||
     (!busy && !finalDraft && !analysisError && !needsTrial && (mode === 'snap' || (mode === 'barcode' && !manualBarcode)));
@@ -991,18 +1009,19 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
             onKeepSnapping={setKeepSnapping}
             snapped={snapped}
             stillCounting={jobs.filter((entry) => entry.status === 'waiting' || entry.status === 'working').length}
+            notCounted={jobs.some((entry) => entry.status === 'failed')}
             onPhoto={(uri) => (batching ? queuePhotos([uri]) : scanPhotos([uri]))}
             onBarcode={(code) => void handleBarcodeLookup(code)}
             onPickLibrary={() => void handlePickGallery()}
             onType={() => {
               setAddingPhoto(false);
-              if (finalDraft) setAddingToReview(true);
-              setMode(finalDraft ? 'search' : 'type');
+              if (finalDraft) addAnotherFood();
+              else setMode('type');
             }}
             onSearch={() => {
               setAddingPhoto(false);
-              if (finalDraft) setAddingToReview(true);
-              setMode('search');
+              if (finalDraft) addAnotherFood();
+              else setMode('search');
             }}
             onEnterBarcode={() => setManualBarcode(true)}
             onInfo={() => setInfoOpen(true)}
@@ -1081,6 +1100,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
           )}
 
           <ScrollView
+            ref={bodyRef}
             contentContainerStyle={styles.scrollBody}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
@@ -1355,10 +1375,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
                     if (mod) handleToggleHawkerModifier(mod);
                   }}
                   onAddPhoto={() => setAddingPhoto(true)}
-                  onAddSearch={() => {
-                    setMode('search');
-                    setAddingToReview(true);
-                  }}
+                  onAddSearch={addAnotherFood}
                   onCorrect={handleCorrect}
                   onInfo={() => setInfoOpen(true)}
                   onShares={handleShares}
@@ -1502,7 +1519,9 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
 
                     <View style={styles.searchMetaRow}>
                       <Text style={styles.fieldLabel}>
-                        {searchQuery !== debouncedSearchQuery
+                        {!searchQuery.trim() && chainFilter === 'All'
+                          ? 'Suggestions'
+                          : searchQuery !== debouncedSearchQuery
                           ? `${searchResults.length} matches…`
                           : `${searchResults.length} ${searchResults.length === 1 ? 'match' : 'matches'}`}
                       </Text>
@@ -1538,7 +1557,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
                     {showCustomFoodForm && (
                       <View style={styles.customFoodCard}>
                         <View style={styles.customFoodHead}>
-                          <Text style={styles.fieldLabel}>CUSTOM FOOD / LABEL QUICK-ADD</Text>
+                          <Text style={styles.fieldLabel}>ADD YOUR OWN</Text>
                           <Text style={styles.customFoodHint}>Home-cooked or shakes</Text>
                         </View>
 
@@ -1660,7 +1679,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
                             accessibilityLabel={`Add ${meal.title}, ${Math.round(meal.totalCalories)} kcal`}
                           >
                             <Text style={styles.usualName} numberOfLines={2}>{meal.title}</Text>
-                            <Text style={styles.usualKcal}>{Math.round(meal.totalCalories)} kcal</Text>
+                            <Text style={styles.usualKcal}>{Math.round(meal.totalCalories).toLocaleString('en-SG')} kcal</Text>
                             <PlusIcon size={16} color={colors.primaryDark} strokeWidth={2.4} />
                           </Pressable>
                         ))}
@@ -1669,7 +1688,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
                     {searchResults.length === 0 ? (
                       <View style={styles.emptySearch}>
                         <Text style={styles.emptySearchText}>
-                          No exact match found. Try another keyword or switch to Quick Type AI.
+                          No match. Try another word, or tap Add my own.
                         </Text>
                       </View>
                     ) : (
@@ -1684,7 +1703,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
                               {item.name}
                             </Text>
                             <View style={styles.resultKcalWrap}>
-                              <Text style={styles.resultKcal}>{Math.round(item.calories)}</Text>
+                              <Text style={styles.resultKcal}>{Math.round(item.calories).toLocaleString('en-SG')}</Text>
                               <Text style={styles.resultKcalUnit}>kcal</Text>
                             </View>
                           </View>
@@ -2290,7 +2309,8 @@ const styles = StyleSheet.create({
     borderColor: colors.borderStrong,
     borderRadius: radii.sm,
     paddingHorizontal: 10,
-    paddingVertical: 8,
+    minHeight: 40,
+    paddingVertical: 0,
     fontSize: 14,
     color: colors.ink,
     ...tabularNums,

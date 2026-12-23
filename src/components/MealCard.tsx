@@ -170,7 +170,7 @@ export const MealCard = React.memo(function MealCard({
       </View>
 
       <View style={styles.content}>
-        <Text style={styles.title} numberOfLines={2}>
+        <Text maxFontSizeMultiplier={1.6} style={styles.title} numberOfLines={3}>
           {meal.title}
         </Text>
         <Text style={styles.meta}>

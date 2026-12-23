@@ -201,17 +201,20 @@ function formatFriendlyWarning(rawWarning: string): string {
   if (lower.includes('cap reached')) {
     return "You've reached this month's chat allowance. I answered offline for now!";
   }
-  return 'Kaki answered offline right now. Your message is still saved!';
+  return 'Kaki’s AI didn’t answer, so this is offline help right now. Check anything it logged.';
 }
 
 function formatToolPillLabel(action: CoachToolAction): string {
-  const summary = action.summary.trim().replace(/\.$/, '');
+  const summary = action.summary
+    .trim()
+    .replace(/\.$/, '')
+    .replace(/\b\d{4,}(?= kcal)/g, (value) => Number(value).toLocaleString('en-SG'));
   if (!action.ok) return summary || 'Action skipped';
 
   switch (action.tool) {
     case 'log_meal': {
       // e.g. "Logged Roasted Chicken Rice (lunch): 607 kcal ..."
-      const kcalMatch = summary.match(/(\d+)\s*kcal/i);
+      const kcalMatch = summary.match(/([\d,]+)\s*kcal/i);
       const titleMatch = summary.match(/^Logged\s+([^(:\n]+?)(?:\s*\([^)]*\))?(?::|$)/i);
       if (titleMatch && kcalMatch) {
         return `Logged ${titleMatch[1].trim()} · ${kcalMatch[1]} kcal`;
@@ -1451,7 +1454,18 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       };
       const recorder = new RecorderCtor(preset);
       if (typeof recorder.prepareToRecordAsync === 'function') {
-        await recorder.prepareToRecordAsync(preset);
+        // iOS can hang here without an error, which left the button dead and silent.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            recorder.prepareToRecordAsync(preset),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new Error('Microphone did not start')), 5000);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
       }
       if (typeof recorder.record !== 'function') {
         throw new Error('Recorder unavailable');
@@ -1462,10 +1476,10 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
     } catch {
       recorderRef.current = null;
       setIsRecording(false);
-      await resetAudioMode(runtime);
       setVoiceHint(
         "Couldn't access microphone — you can type or use keyboard dictation instead.",
       );
+      void resetAudioMode(runtime);
     } finally {
       startingRef.current = false;
     }
@@ -1667,7 +1681,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
             <KakiMascot size={42} face />
           </View>
           <View style={styles.headerTitleCol}>
-            <Text style={styles.headerTitle}>Kaki Coach</Text>
+            <Text maxFontSizeMultiplier={1.3} style={styles.headerTitle}>Kaki Coach</Text>
             <View
               style={[
                 styles.statusPill,
@@ -1683,6 +1697,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
                 ]}
               />
               <Text
+                maxFontSizeMultiplier={1.3}
                 style={[
                   styles.statusText,
                   isSending && styles.statusTextThinking,
@@ -1709,7 +1724,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
           style={({ pressed }) => [styles.memoryPill, pressed && styles.btnPressed]}
         >
           <BrainIcon size={15} color={colors.primaryDark} />
-          <Text style={styles.memoryPillText}>Memory ({memory.facts.length})</Text>
+          <Text maxFontSizeMultiplier={1.3} style={styles.memoryPillText}>Memory ({memory.facts.length})</Text>
         </Pressable>
         {memory.messages.length > 0 ? (
           <Pressable
@@ -1729,7 +1744,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         <View style={styles.warningBanner}>
           <View style={styles.warningTextCol}>
             <Text style={styles.warningText}>{spendWarning}</Text>
-            {onOpenProfile && pro.offers.length > 0 ? (
+            {onOpenProfile && pro.offers.length > 0 && !/AI didn’t answer|catching a quick breath/.test(spendWarning) ? (
               <Pressable
                 onPress={() => {
                   playTap();
@@ -2090,7 +2105,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
                 placeholder={
                   stagedPhotos.length > 0
                     ? 'Add a note (optional)...'
-                    : 'Tell Kaki what you ate or trained...'
+                    : 'Tell Kaki anything...'
                 }
                 placeholderTextColor={colors.inkMuted}
                 multiline
@@ -2129,7 +2144,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       <MemorySheetModal
         visible={memorySheetOpen}
         facts={memory.facts}
-        hasMessages={memory.messages.length > 0}
+        hasMessages={memory.messages.length > 0 || Boolean(memory.previous?.length)}
         cloudUsageSummary={cloudUsageSummary}
         onClose={() => setMemorySheetOpen(false)}
         onAddFact={handleAddMemoryFact}
@@ -2464,7 +2479,7 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingHorizontal: 9,
     paddingVertical: 4,
-    borderRadius: radii.pill,
+    borderRadius: radii.md,
     borderWidth: 1,
   },
   toolPillOk: {
@@ -2476,6 +2491,7 @@ const styles = StyleSheet.create({
     borderColor: colors.borderStrong,
   },
   toolPillText: {
+    flexShrink: 1,
     fontSize: 12,
     fontWeight: '600',
   },

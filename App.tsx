@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Appearance,
   Linking,
   Modal,
   Pressable,
@@ -34,6 +35,9 @@ import { TrainScreen } from './src/screens/TrainScreen';
 import { playLogSuccess, playTap } from './src/services/feedback';
 import type { MealLog } from './src/types';
 import { colors, radii, shadows, spacing } from './src/theme/tokens';
+
+// The app is light only, so keyboards, alerts and maps should be too.
+Appearance.setColorScheme('light');
 
 type TabKey = 'today' | 'train' | 'coach' | 'profile';
 
@@ -132,6 +136,8 @@ function MainShell() {
     loadSampleSgDay,
     todaySummary,
     selectedDateKey,
+    setSelectedDateKey,
+    todayDateKey,
     goals,
     biometrics,
     workoutsToday,
@@ -141,6 +147,7 @@ function MainShell() {
     saveWorkout,
     deleteMeal,
     deleteWorkout,
+    resetCount,
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<TabKey>('today');
@@ -184,56 +191,59 @@ function MainShell() {
     setScanOpen(true);
   };
 
+  const handleUrlRef = useRef<(url: string | null | undefined) => Promise<void>>(async () => {});
+  handleUrlRef.current = async (rawUrl) => {
+    // The old name still opens the app from links saved before the rename.
+    const link = /^(?:otterlyfit|caloriekaki):\/\//;
+    if (!rawUrl || !link.test(rawUrl)) return;
+    const cleaned = rawUrl.replace(link, '');
+    const [routePart, queryPart = ''] = cleaned.split('?');
+    const route = routePart.replace(/\/+$/, '').toLowerCase();
+    const params = new URLSearchParams(queryPart);
+
+    if (route !== 'onboarding' && !hasOnboarded) {
+      await completeOnboarding();
+    }
+    if (params.get('demo') === '1' && todaySummary.meals.length === 0) {
+      await loadSampleSgDay();
+    }
+    if (route === 'today' || route === 'train' || route === 'coach' || route === 'profile') {
+      setScanOpen(false);
+      setCollageOpen(false);
+      setPhysiqueOpen(false);
+      setActiveTab(route);
+    } else if (route === 'physique') {
+      setScanOpen(false);
+      setCollageOpen(false);
+      setPhysiqueOpen(true);
+    } else if (route === 'settings') {
+      setScanOpen(false);
+      setCollageOpen(false);
+      setPhysiqueOpen(false);
+      setActiveTab('profile');
+    } else if (route === 'collage') {
+      setScanOpen(false);
+      setPhysiqueOpen(false);
+      setCollageOpen(true);
+    } else if (route === 'scan') {
+      const mode = (params.get('mode') as ScanInitialMode) || 'type';
+      setCollageOpen(false);
+      setPhysiqueOpen(false);
+      setScanJob(null);
+      setScanMode(mode);
+      setScanOpen(true);
+    }
+  };
+
+  // Once per launch: the link that opened the app must not run again after each meal.
   useEffect(() => {
-    const handleUrl = async (rawUrl: string | null | undefined) => {
-      // The old name still opens the app from links saved before the rename.
-      const link = /^(?:otterlyfit|caloriekaki):\/\//;
-      if (!rawUrl || !link.test(rawUrl)) return;
-      const cleaned = rawUrl.replace(link, '');
-      const [routePart, queryPart = ''] = cleaned.split('?');
-      const route = routePart.replace(/\/+$/, '').toLowerCase();
-      const params = new URLSearchParams(queryPart);
-
-      if (route !== 'onboarding') {
-        await completeOnboarding();
-      }
-      if (params.get('demo') === '1' && todaySummary.meals.length === 0) {
-        await loadSampleSgDay();
-      }
-      if (route === 'today' || route === 'train' || route === 'coach' || route === 'profile') {
-        setScanOpen(false);
-        setCollageOpen(false);
-        setPhysiqueOpen(false);
-        setActiveTab(route);
-      } else if (route === 'physique') {
-        setScanOpen(false);
-        setCollageOpen(false);
-        setPhysiqueOpen(true);
-      } else if (route === 'settings') {
-        setScanOpen(false);
-        setCollageOpen(false);
-        setPhysiqueOpen(false);
-        setActiveTab('profile');
-      } else if (route === 'collage') {
-        setScanOpen(false);
-        setPhysiqueOpen(false);
-        setCollageOpen(true);
-      } else if (route === 'scan') {
-        const mode = (params.get('mode') as ScanInitialMode) || 'type';
-        setCollageOpen(false);
-        setPhysiqueOpen(false);
-        setScanJob(null);
-        setScanMode(mode);
-        setScanOpen(true);
-      }
-    };
-
-    void Linking.getInitialURL().then(handleUrl);
+    if (isLoading) return;
+    void Linking.getInitialURL().then((url) => handleUrlRef.current(url));
     const sub = Linking.addEventListener('url', ({ url }) => {
-      void handleUrl(url);
+      void handleUrlRef.current(url);
     });
     return () => sub.remove();
-  }, [completeOnboarding, loadSampleSgDay, todaySummary.meals.length]);
+  }, [isLoading]);
 
   if (isLoading) {
     return (
@@ -248,7 +258,7 @@ function MainShell() {
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
       <StatusBar style="dark" />
-      <View style={styles.content}>
+      <View key={resetCount} style={styles.content}>
         {tabPane(
           'today',
           <TodayScreen
@@ -290,7 +300,11 @@ function MainShell() {
 
       <TabBar
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={(tab) => {
+          // Off the Today tab nobody can see which day is picked, so logging must mean today.
+          setSelectedDateKey(todayDateKey);
+          setActiveTab(tab);
+        }}
         onPressScan={() => openScan('snap')}
         toCheck={scanJobs.filter((job) => job.status === 'ready').length}
       />

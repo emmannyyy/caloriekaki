@@ -5,9 +5,7 @@ import {
   AppState,
   type AppStateStatus,
   Image,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -15,6 +13,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -382,6 +381,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
   const insets = useSafeAreaInsets();
   const appStateRef = useRef<AppStateStatus | string | null | undefined>(AppState.currentState);
   const loadGenRef = useRef(0);
+  const askingPermissionRef = useRef(false);
 
   // Security & lock state — locked by default on every mount
   const [locked, setLocked] = useState(true);
@@ -456,6 +456,8 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
       appStateRef.current = nextState;
+      // Our own permission alert makes the app inactive; locking then would throw the check-in away.
+      if (nextState === 'inactive' && askingPermissionRef.current) return;
       if (nextState === 'background' || nextState === 'inactive') {
         setLocked(true);
         setUnlockedWithoutBiometrics(false);
@@ -622,7 +624,10 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
   const handlePickCamera = async () => {
     setDraftError(null);
     try {
-      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      askingPermissionRef.current = true;
+      const perm = await ImagePicker.requestCameraPermissionsAsync().finally(() => {
+        askingPermissionRef.current = false;
+      });
       if (!perm.granted) {
         Alert.alert(
           'Camera Permission Needed',
@@ -650,14 +655,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
   const handlePickLibrary = async () => {
     setDraftError(null);
     try {
-      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!perm.granted) {
-        Alert.alert(
-          'Photo Library Permission Needed',
-          'Allow photo library access to import a check-in photo into your private vault.',
-        );
-        return;
-      }
+      // The system picker only shares what is chosen, so no permission prompt is needed.
       const res = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         quality: 0.85,
@@ -1291,8 +1289,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
             <View key={monthKey} style={styles.monthGroupCard}>
               <View style={styles.monthGroupHeader}>
                 <View>
-                  <Text style={styles.monthGroupTitle}>{monthKey}</Text>
-                  <Text style={styles.monthGroupSub}>{formatMonthLabel(monthKey)}</Text>
+                  <Text style={styles.monthGroupTitle}>{formatMonthLabel(monthKey)}</Text>
                 </View>
                 <Text style={styles.monthGroupCount}>
                   {monthEntries.length} {monthEntries.length === 1 ? 'photo' : 'photos'}
@@ -1381,10 +1378,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
         presentationStyle="pageSheet"
         onRequestClose={() => setCheckInOpen(false)}
       >
-        <KeyboardAvoidingView
-          style={styles.modalRoot}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
+        <View style={styles.modalRoot}>
           <View style={styles.modalHeader}>
             <View>
               <Text style={styles.modalTitle}>New Check-In</Text>
@@ -1407,6 +1401,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
             ]}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
+            automaticallyAdjustKeyboardInsets
           >
             {/* Angle Selector */}
             <Text style={styles.fieldLabel}>ANGLE</Text>
@@ -1565,7 +1560,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
               </Text>
             </Pressable>
           </ScrollView>
-        </KeyboardAvoidingView>
+        </View>
       </Modal>
 
       {/* ------------------------------------------------------------------ */}
@@ -1643,6 +1638,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
         onRequestClose={() => setActiveEntry(null)}
       >
         <View style={styles.viewerRoot}>
+          <StatusBar style="light" />
           <View
             style={[
               styles.viewerHeader,
@@ -1718,7 +1714,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
                 </View>
                 <View style={styles.viewerMetricPill}>
                   <Text style={styles.viewerMetricLabel}>MONTH</Text>
-                  <Text style={styles.viewerMetricValue}>{activeEntry.monthKey}</Text>
+                  <Text style={styles.viewerMetricValue}>{formatMonthLabel(activeEntry.monthKey)}</Text>
                 </View>
               </View>
 
@@ -2542,11 +2538,6 @@ const styles = StyleSheet.create({
     color: colors.ink,
     ...tabularNums,
   },
-  monthGroupSub: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: colors.inkMuted,
-  },
   monthGroupCount: {
     fontSize: 12,
     fontWeight: '600',
@@ -2836,13 +2827,15 @@ const styles = StyleSheet.create({
     borderColor: colors.borderStrong,
     borderRadius: radii.md,
     paddingHorizontal: spacing.md,
-    paddingVertical: 12,
+    minHeight: 44,
+    paddingVertical: 0,
     fontSize: 15,
     fontWeight: '500',
     color: colors.ink,
     ...tabularNums,
   },
   noteInput: {
+    paddingVertical: 12,
     minHeight: 72,
     textAlignVertical: 'top',
   },

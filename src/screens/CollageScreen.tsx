@@ -128,7 +128,7 @@ function ObsidianCollagePoster({
             {meal.title}
           </Text>
           <Text style={styles.darkTileKcal}>
-            {Math.round(meal.totalCalories)} kcal
+            {Math.round(meal.totalCalories).toLocaleString('en-SG')} kcal
           </Text>
         </View>
       </View>
@@ -199,7 +199,7 @@ function ObsidianCollagePoster({
           </Text>
           <View style={[styles.darkStatusChip, isOver && styles.darkStatusChipOver]}>
             <Text style={[styles.darkStatusText, isOver && styles.darkStatusTextOver]}>
-              {isOver ? `${Math.abs(diff)} over` : `${diff} left`}
+              {isOver ? `${Math.abs(diff).toLocaleString('en-SG')} over` : `${diff.toLocaleString('en-SG')} left`}
             </Text>
           </View>
         </View>
@@ -295,10 +295,7 @@ export function CollageScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
-          <View>
-            <Text style={styles.title}>Daily Collage</Text>
-            <Text style={styles.subtitle}>Shareable poster of your Singapore food day</Text>
-          </View>
+          <Text style={styles.subtitle}>Shareable poster of your Singapore food day</Text>
         </View>
 
         {/* Date switcher + Theme Toggle */}
@@ -445,7 +442,7 @@ export function CollageScreen() {
                     </View>
                   </View>
                   <Text style={styles.breakdownKcal}>
-                    {Math.round(meal.totalCalories)}
+                    {Math.round(meal.totalCalories).toLocaleString('en-SG')}
                   </Text>
                 </View>
               );
@@ -470,12 +467,6 @@ const styles = StyleSheet.create({
   },
   header: {
     gap: 2,
-  },
-  title: {
-    fontSize: 26,
-    fontWeight: '800',
-    letterSpacing: -0.6,
-    color: colors.ink,
   },
   subtitle: {
     fontSize: 13.5,

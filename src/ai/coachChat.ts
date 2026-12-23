@@ -2904,7 +2904,9 @@ export async function sendCoachMessage(
         toolActions.push(...localActions);
         reply = localReply;
         providerUsed = 'local_fallback';
-        traceNote = spendWarning ? 'answered_offline_with_warning' : 'answered_offline';
+        // Offline guesses are rougher, so never pass one off as the AI's answer.
+        spendWarning ??= 'The AI didn’t answer, so I answered offline.';
+        traceNote = 'answered_offline_with_warning';
       }
     }
   }

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { shortDate } from '../../components/train/Charts';
 import { formatRunTime } from '../../services/ippt';
 import { formatDuration } from '../../services/workoutEngine';
@@ -179,10 +179,18 @@ export function RunningHub({
     openRecorder(route, merged);
   };
 
-  const handleDiscardDraft = async () => {
-    await clearActiveRunDraft();
-    setActiveDraft(null);
-  };
+  const handleDiscardDraft = () =>
+    Alert.alert('Discard this run?', 'Its distance and route can’t be brought back.', [
+      { text: 'Keep', style: 'cancel' },
+      {
+        text: 'Discard',
+        style: 'destructive',
+        onPress: () => {
+          setActiveDraft(null);
+          void clearActiveRunDraft();
+        },
+      },
+    ]);
 
   const handleRunFinished = async (result: FinishedRunResult) => {
     const nextRecs = await listRunRecordings();
@@ -216,7 +224,7 @@ export function RunningHub({
               <Text style={styles.recoveryPrimaryText}>Resume</Text>
             </Pressable>
             <Pressable
-              onPress={() => void handleDiscardDraft()}
+              onPress={handleDiscardDraft}
               style={styles.recoverySecondary}
               accessibilityRole="button"
             >

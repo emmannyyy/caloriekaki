@@ -98,7 +98,7 @@ function ItemRow({
       <View style={styles.itemTop}>
         <Text style={styles.itemName}>{item.name}</Text>
         <Text maxFontSizeMultiplier={1.5} style={styles.itemKcal}>
-          {Math.round(item.calories)}
+          {Math.round(item.calories).toLocaleString('en-SG')}
           <Text style={styles.unit}> kcal</Text>
         </Text>
         {removable ? (
@@ -179,6 +179,8 @@ export function MealReview(props: MealReviewProps) {
     { label: 'Carbs', grams: draft.totalCarbsG, kcal: draft.totalCarbsG * 4, color: colors.carbs },
     { label: 'Fat', grams: draft.totalFatG, kcal: draft.totalFatG * 9, color: colors.fat },
   ];
+  // Calories typed without macros: three equal colours would claim an even split.
+  const noMacros = macros.every((macro) => macro.kcal <= 0);
 
   return (
     <View style={styles.wrap}>
@@ -234,7 +236,7 @@ export function MealReview(props: MealReviewProps) {
 
         <View style={styles.bar}>
           {macros.map((macro) => (
-            <View key={macro.label} style={{ flex: Math.max(0.5, macro.kcal), backgroundColor: macro.color }} />
+            <View key={macro.label} style={{ flex: Math.max(0.5, macro.kcal), backgroundColor: noMacros ? colors.surfacePressed : macro.color }} />
           ))}
         </View>
         <View style={styles.macros}>

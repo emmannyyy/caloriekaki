@@ -826,6 +826,18 @@ describe('sendCoachMessage tool loops across all execution modes', () => {
     expect(result.reply.toLowerCase()).toContain('kaki');
   });
 
+  it('says so when the cloud fails without a reason and the answer is an offline guess', async () => {
+    await setCloudSessionToken('ck_live_ok');
+    const result = await sendCoachMessage({
+      mode: 'cloud_proxy',
+      text: 'hello',
+      fetchImpl: jest.fn(async () => jsonResponse({ error: 'Bad gateway' }, 502)),
+      toolDeps: {},
+    });
+    expect(result.providerUsed).toBe('local_fallback');
+    expect(result.spendWarning).toContain('offline');
+  });
+
   it('gemini_byok retries 404 through the model chain, executes tools and understands audio', async () => {
     const logHabit = jest.fn(async (habit: string, delta?: number) => ({
       habitId: habit,
