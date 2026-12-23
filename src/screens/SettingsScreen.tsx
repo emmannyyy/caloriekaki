@@ -408,6 +408,7 @@ export function SettingsScreen({
     saveDeveloperByok,
     openOnboardingModal,
     generateMcpToken,
+    turnOffConnector,
     exportDataJson,
     exportDataCsv,
     resetAllLocalData,
@@ -683,14 +684,59 @@ export function SettingsScreen({
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Delete everything',
+          text: 'Continue',
           style: 'destructive',
           onPress: () => {
-            void (async () => {
+            playTap();
+            confirmResetData();
+          },
+        },
+      ],
+    );
+  };
+
+  // Three stacked buttons, so a second tap in the same spot doesn't land on delete.
+  const confirmResetData = () => {
+    Alert.alert('Last check', 'Once deleted, nobody can get it back, not even us. Want a copy of your meals first?', [
+      { text: 'Export my meals first', onPress: () => void handleExport('csv') },
+      {
+        text: 'Delete everything',
+        style: 'destructive',
+        onPress: () => {
+          void (async () => {
+            try {
               const done = await resetAllLocalData();
               playTap();
               if (done) Alert.alert('Deleted', 'All your Otterly Fit data is gone.');
               else Alert.alert('Nothing was deleted', 'We couldn’t reach our server. Check your connection and try again.');
+            } catch (error) {
+              Alert.alert('Not everything was deleted', error instanceof Error ? error.message : 'Please try again.');
+            }
+          })();
+        },
+      },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  };
+
+  const handleTurnOffConnector = () => {
+    Alert.alert(
+      'Turn off the connector?',
+      'Your token stops working and new meals stay on this phone. Meals already copied to our server stay there until you use Delete my data.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Turn off',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              const result = await turnOffConnector();
+              playTap();
+              if (result === 'failed') {
+                Alert.alert('Still on', 'We couldn’t reach our server to cancel the token. Check your internet and try again.');
+              } else if (result === 'unsupported') {
+                Alert.alert('Meals have stopped copying', 'We couldn’t cancel the old token yet, so remove it from your AI agent.');
+              }
             })();
           },
         },
@@ -953,7 +999,7 @@ export function SettingsScreen({
             <View style={styles.vaultTextCol}>
               <Text style={styles.vaultTitle}>Private Physique Vault</Text>
               <Text style={styles.vaultSub}>
-                Protected by Face ID · Never leaves your phone
+                Locked with Face ID or your passcode
               </Text>
             </View>
             <ChevronRightIcon size={18} color="rgba(255,255,255,0.65)" />
@@ -1402,7 +1448,7 @@ export function SettingsScreen({
           </View>
 
           <Text style={styles.privacyBodyText}>
-            Your meals and workouts are saved on your phone, and private Physique Vault photos never leave your device. What you read in from Apple Health stays here too. Only the food photos and messages you send to Kaki AI leave your phone.
+            Your meals and workouts are saved on your phone, and private Physique Vault photos are never sent to us or to AI. What you read in from Apple Health stays here too. Only the food photos and messages you send to Kaki AI leave your phone, plus your meals if you turn on the AI connector.
           </Text>
 
           <Pressable
@@ -1717,8 +1763,12 @@ export function SettingsScreen({
                     <Pressable
                       onPress={() => {
                         void (async () => {
-                          await generateMcpToken();
-                          playGoalComplete();
+                          try {
+                            await generateMcpToken();
+                            playGoalComplete();
+                          } catch (error) {
+                            Alert.alert('No token made', error instanceof Error ? error.message : 'Please try again.');
+                          }
                         })();
                       }}
                       style={styles.smallBtn}
@@ -1739,8 +1789,18 @@ export function SettingsScreen({
                         </Text>
                       </Pressable>
                     ) : null}
+                    {providerState.mcpToken ? (
+                      <Pressable onPress={handleTurnOffConnector} style={styles.smallBtn} accessibilityRole="button">
+                        <Text style={[styles.smallBtnText, { color: colors.danger }]}>Turn off</Text>
+                      </Pressable>
+                    ) : null}
                   </View>
                 </View>
+                <Text style={styles.devSubCaption}>
+                  {providerState.mcpToken
+                    ? 'On. Meals you log, edit or delete are copied to our server for your AI agent to read. A new token cancels the old one.'
+                    : 'Off. Generating a token copies the meals you log from then on to our server, so your AI agent can read them.'}
+                </Text>
 
                 <View style={styles.mcpTabs}>
                   {(['claude', 'cursor', 'hermes'] as const).map((client) => {
@@ -2019,13 +2079,13 @@ export function SettingsScreen({
               <View style={styles.infoCard}>
                 <Text style={styles.infoCardTitle}>Stored safely on your phone</Text>
                 <Text style={styles.infoCardBody}>
-                  Your meals and workouts are saved on your phone, and private Physique Vault photos never leave your device. What you read in from Apple Health stays here too. Only the food photos and messages you send to Kaki AI leave your phone.
+                  Your meals and workouts are saved on your phone, and private Physique Vault photos are never sent to us or to AI. What you read in from Apple Health stays here too. Only the food photos and messages you send to Kaki AI leave your phone, plus your meals if you turn on the AI connector.
                 </Text>
               </View>
               <View style={styles.infoCard}>
                 <Text style={styles.infoCardTitle}>Private Physique Vault stays locked</Text>
                 <Text style={styles.infoCardBody}>
-                  Progress photos are protected by Face ID and never leave your device, never sync to the cloud, and are never included in exports.
+                  Progress photos open only with Face ID, Touch ID or your passcode. They are never sent to our server or to AI, and never included in exports. Open the vault to see if they are left out of iPhone backups.
                 </Text>
               </View>
               <View style={styles.infoCard}>

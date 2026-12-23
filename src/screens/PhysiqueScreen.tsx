@@ -33,13 +33,17 @@ import {
   addPhysiqueEntry,
   authenticateVault,
   deletePhysiqueEntry,
+  discardVaultDraft,
   getBeforeAfterPair,
   listPhysiqueEntries,
   listPhysiqueMonths,
+  openPhysiqueVault,
+  protectPhysiqueVault,
   wipePhysiqueVault,
   type BeforeAfterPair,
   type PhysiqueMonthSummary,
 } from '../services/physiqueVault';
+import { setVaultPrivacyCover } from '../services/vaultProtection';
 import { colors, radii, shadows, spacing, tabularNums } from '../theme/tokens';
 import type { PhysiqueAngle, PhysiqueEntry } from '../types';
 
@@ -373,6 +377,15 @@ function VaultPhoto({
   );
 }
 
+/** Hides the vault in the app switcher. */
+function PrivacyCover() {
+  return (
+    <View style={[StyleSheet.absoluteFill, styles.privacyCover]}>
+      <TinyLockIcon size={36} />
+    </View>
+  );
+}
+
 /* -------------------------------------------------------------------------- */
 /* Main Screen                                                                */
 /* -------------------------------------------------------------------------- */
@@ -384,7 +397,17 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
   const askingPermissionRef = useRef(false);
 
   // Security & lock state — locked by default on every mount
-  const [locked, setLocked] = useState(true);
+  const [locked, setLockedState] = useState(true);
+  const lockedRef = useRef(true);
+  const setLocked = useCallback((next: boolean) => {
+    lockedRef.current = next;
+    setLockedState(next);
+    void setVaultPrivacyCover(!next);
+  }, []);
+  /** True whenever the app isn't in front. */
+  const [covered, setCovered] = useState(false);
+  /** Set only once iOS confirms it, so the screen never promises more than is true. */
+  const [outOfBackups, setOutOfBackups] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authUnavailableMsg, setAuthUnavailableMsg] = useState<string | null>(null);
@@ -407,7 +430,17 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
   // Check-in modal state
   const [checkInOpen, setCheckInOpen] = useState(false);
   const [draftAngle, setDraftAngle] = useState<PhysiqueAngle>('front');
-  const [draftUri, setDraftUri] = useState<string | null>(null);
+  const [draftUri, setDraftUriState] = useState<string | null>(null);
+  const draftUriRef = useRef<string | null>(null);
+  const savingRef = useRef(false);
+  /** Shows a picked photo and deletes the copy it replaces. */
+  const setDraftUri = useCallback((next: string | null) => {
+    const before = draftUriRef.current;
+    draftUriRef.current = next;
+    setDraftUriState(next);
+    // While saving, the vault is still copying from it.
+    if (before && before !== next && !savingRef.current) void discardVaultDraft(before);
+  }, []);
   const [draftWeight, setDraftWeight] = useState('');
   const [draftWaist, setDraftWaist] = useState('');
   const [draftNote, setDraftNote] = useState('');
@@ -437,7 +470,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
     setDraftNote('');
     setDraftError(null);
     setLoadingData(false);
-  }, []);
+  }, [setDraftUri]);
 
   const lockVault = useCallback(
     (withHaptic = false) => {
@@ -449,27 +482,45 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
       setAuthError(null);
       clearSensitiveMemory();
     },
-    [clearSensitiveMemory],
+    [clearSensitiveMemory, setLocked],
   );
+
+  const closeCheckIn = () => {
+    setCheckInOpen(false);
+    setDraftUri(null);
+  };
 
   // Immediately lock and clear in-memory data whenever the app leaves active state
   useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const lockNow = () => {
+      if (!lockedRef.current) lockVault();
+    };
     const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
       appStateRef.current = nextState;
+      setCovered(nextState !== 'active');
+      clearTimeout(timer);
+      if (nextState === 'active') return;
       // Our own permission alert makes the app inactive; locking then would throw the check-in away.
       if (nextState === 'inactive' && askingPermissionRef.current) return;
-      if (nextState === 'background' || nextState === 'inactive') {
-        setLocked(true);
-        setUnlockedWithoutBiometrics(false);
-        setAuthError(null);
-        clearSensitiveMemory();
-      }
+      // The Face ID prompt does too, and there is nothing to lock then.
+      if (lockedRef.current) return;
+      if (nextState === 'background') lockNow();
+      // Let the cover draw first: closing an open photo animates, and that would show in the app switcher.
+      else if (nextState === 'inactive') timer = setTimeout(lockNow, 60);
     });
     return () => {
       subscription.remove();
+      clearTimeout(timer);
       loadGenRef.current += 1;
+      void setVaultPrivacyCover(false);
+      if (!savingRef.current) void discardVaultDraft(draftUriRef.current);
     };
-  }, [clearSensitiveMemory]);
+  }, [lockVault]);
+
+  useEffect(() => {
+    void protectPhysiqueVault().then(setOutOfBackups);
+  }, []);
 
   const markImageBroken = useCallback((id: string) => {
     setBrokenImages((prev) => {
@@ -480,10 +531,14 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
     });
   }, []);
 
-  const refreshVault = useCallback(async () => {
+  const refreshVault = useCallback(async (tidy = false) => {
     const gen = ++loadGenRef.current;
     setLoadingData(true);
     try {
+      if (tidy) {
+        await openPhysiqueVault();
+        setOutOfBackups(await protectPhysiqueVault());
+      }
       const [allEntries, monthList] = await Promise.all([
         listPhysiqueEntries(),
         listPhysiqueMonths(),
@@ -509,7 +564,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
       }
     } catch {
       if (gen === loadGenRef.current) {
-        Alert.alert('Vault Read Error', 'Could not load your local vault records.');
+        Alert.alert('Couldn’t open your vault', 'Your photos are still on this phone. Lock the vault and try again.');
       }
     } finally {
       if (gen === loadGenRef.current) {
@@ -521,7 +576,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
   // Load vault once unlocked
   useEffect(() => {
     if (!locked) {
-      void refreshVault();
+      void refreshVault(true);
     }
   }, [locked, refreshVault]);
 
@@ -532,9 +587,11 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
       return;
     }
     let cancelled = false;
-    void getBeforeAfterPair(selectedAngle, monthA, monthB).then((nextPair) => {
-      if (!cancelled) setPair(nextPair);
-    });
+    void getBeforeAfterPair(selectedAngle, monthA, monthB)
+      .catch(() => null) // Loading the list already reported it.
+      .then((nextPair) => {
+        if (!cancelled) setPair(nextPair);
+      });
     return () => {
       cancelled = true;
     };
@@ -574,6 +631,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
   };
 
   const handleSimulatorPreviewUnlock = () => {
+    if (!__DEV__) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     setUnlockedWithoutBiometrics(true);
     setAuthError(null);
@@ -621,6 +679,18 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
     setCheckInOpen(true);
   };
 
+  const acceptPicked = (res: ImagePicker.ImagePickerResult) => {
+    const uri = res.canceled ? undefined : res.assets[0]?.uri;
+    if (!uri) return;
+    if (lockedRef.current) {
+      // The vault locked while the camera or library was open.
+      void discardVaultDraft(uri);
+      return;
+    }
+    void Haptics.selectionAsync().catch(() => {});
+    setDraftUri(uri);
+  };
+
   const handlePickCamera = async () => {
     setDraftError(null);
     try {
@@ -640,10 +710,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
         quality: 0.85,
         allowsEditing: false,
       });
-      if (!res.canceled && res.assets[0]?.uri) {
-        void Haptics.selectionAsync().catch(() => {});
-        setDraftUri(res.assets[0].uri);
-      }
+      acceptPicked(res);
     } catch {
       Alert.alert(
         'Camera Unavailable',
@@ -661,10 +728,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
         quality: 0.85,
         allowsEditing: false,
       });
-      if (!res.canceled && res.assets[0]?.uri) {
-        void Haptics.selectionAsync().catch(() => {});
-        setDraftUri(res.assets[0].uri);
-      }
+      acceptPicked(res);
     } catch {
       Alert.alert('Photo Library Error', 'Could not open your photo library right now.');
     }
@@ -689,6 +753,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
 
     setDraftError(null);
     setSavingEntry(true);
+    savingRef.current = true;
     try {
       const created = await addPhysiqueEntry({
         sourceUri: draftUri,
@@ -698,6 +763,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
         note: draftNote.trim() || undefined,
       });
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      if (lockedRef.current) return;
       setSelectedAngle(created.angle);
       setCheckInOpen(false);
       setDraftUri(null);
@@ -711,7 +777,10 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
         error instanceof Error ? error.message : 'Could not save photo to private vault.',
       );
     } finally {
+      savingRef.current = false;
       setSavingEntry(false);
+      // Locking mid-save leaves the picked copy for us to delete.
+      if (draftUriRef.current !== draftUri) void discardVaultDraft(draftUri);
     }
   };
 
@@ -752,7 +821,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
     if (wiping) return;
     Alert.alert(
       'Wipe Physique Vault?',
-      'This will permanently erase every local photo, measurement, and note in your Physique Vault. They are never backed up to the cloud, so they cannot be recovered.',
+      'This will permanently erase every local photo, measurement, and note in your Physique Vault. They cannot be recovered.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -852,7 +921,10 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
 
               <Text style={styles.privacyCardBody}>
                 Your progress photos stay inside this app on this phone. They’re never uploaded,
-                never shown to AI, and left out when you export your data.
+                never shown to AI, and left out when you export your data.{' '}
+                {outOfBackups
+                  ? 'They are also left out of iPhone backups, so they won’t move to a new phone.'
+                  : 'A backup of this iPhone may include them.'}
               </Text>
 
               <View style={styles.privacySpecs}>
@@ -883,7 +955,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
               onPress={() => void handleUnlock()}
               disabled={authBusy}
               accessibilityRole="button"
-              accessibilityLabel="Unlock with Face ID"
+              accessibilityLabel="Unlock vault"
               style={({ pressed }) => [
                 styles.unlockBtn,
                 pressed && styles.unlockBtnPressed,
@@ -896,7 +968,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
                 <FaceIdIcon size={19} color={colors.inkInverse} />
               )}
               <Text style={styles.unlockBtnText}>
-                {authBusy ? 'Checking…' : 'Unlock with Face ID'}
+                {authBusy ? 'Checking…' : 'Unlock'}
               </Text>
             </Pressable>
 
@@ -908,23 +980,21 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
 
             {authUnavailableMsg && (
               <View style={styles.simulatorFallbackCard}>
-                <Text style={styles.simulatorFallbackTitle}>No screen lock on this phone</Text>
-                <Text style={styles.simulatorFallbackBody}>
-                  {authUnavailableMsg} You can still look around without a lock.
-                </Text>
-                <Pressable
-                  onPress={handleSimulatorPreviewUnlock}
-                  style={({ pressed }) => [
-                    styles.simulatorFallbackBtn,
-                    pressed && { opacity: 0.8 },
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Continue in preview without biometric lock"
-                >
-                  <Text style={styles.simulatorFallbackBtnText}>
-                    Open without a lock
-                  </Text>
-                </Pressable>
+                <Text style={styles.simulatorFallbackTitle}>The vault is staying locked</Text>
+                <Text style={styles.simulatorFallbackBody}>{authUnavailableMsg}</Text>
+                {__DEV__ ? (
+                  <Pressable
+                    onPress={handleSimulatorPreviewUnlock}
+                    style={({ pressed }) => [
+                      styles.simulatorFallbackBtn,
+                      pressed && { opacity: 0.8 },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open without a lock (development build)"
+                  >
+                    <Text style={styles.simulatorFallbackBtnText}>Open without a lock (dev build)</Text>
+                  </Pressable>
+                ) : null}
               </View>
             )}
 
@@ -989,8 +1059,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
         {unlockedWithoutBiometrics && (
           <View style={styles.previewBanner}>
             <Text style={styles.previewBannerText}>
-              Opened without a lock, because this phone has no passcode. Set one in your phone’s
-              Settings to keep the vault private.
+              Development build: opened without a device lock.
             </Text>
           </View>
         )}
@@ -1343,7 +1412,8 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
           <View style={styles.securityFooterInfo}>
             <ShieldIcon size={15} color={colors.protein} strokeWidth={2} />
             <Text style={styles.securityFooterText}>
-              Your photos stay on this phone. They’re left out of sync and exports.
+              Your photos stay on this phone. They’re left out of sync and exports
+              {outOfBackups ? ', and of phone backups' : ''}.
             </Text>
           </View>
 
@@ -1373,7 +1443,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
         visible={checkInOpen}
         animationType="slide"
         presentationStyle="pageSheet"
-        onRequestClose={() => setCheckInOpen(false)}
+        onRequestClose={closeCheckIn}
       >
         <View style={styles.modalRoot}>
           <View style={styles.modalHeader}>
@@ -1382,7 +1452,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
               <Text style={styles.modalSubtitle}>Saved only on this phone</Text>
             </View>
             <Pressable
-              onPress={() => setCheckInOpen(false)}
+              onPress={closeCheckIn}
               style={({ pressed }) => [styles.modalCloseBtn, pressed && { opacity: 0.7 }]}
               accessibilityRole="button"
               accessibilityLabel="Close check-in modal"
@@ -1556,6 +1626,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
               </Text>
             </Pressable>
           </ScrollView>
+          {covered ? <PrivacyCover /> : null}
         </View>
       </Modal>
 
@@ -1622,6 +1693,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
               })}
             </ScrollView>
           </Pressable>
+          {covered ? <PrivacyCover /> : null}
         </Pressable>
       </Modal>
 
@@ -1742,8 +1814,10 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
               </View>
             </View>
           )}
+          {covered ? <PrivacyCover /> : null}
         </View>
       </Modal>
+      {covered ? <PrivacyCover /> : null}
     </View>
   );
 }
@@ -1837,6 +1911,7 @@ const styles = StyleSheet.create({
     maxWidth: 300,
     marginBottom: spacing.xxl,
   },
+  privacyCover: { backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center', zIndex: 10 },
   privacyCard: {
     width: '100%',
     backgroundColor: colors.surface,

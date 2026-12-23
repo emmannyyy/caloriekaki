@@ -6,8 +6,12 @@
  *    Convex, Supabase, or any AI provider, and nothing here is part of
  *    `exportAllData()` / `ExportBundle`.
  *  - Access is gated by `authenticateVault()` (Face ID / Touch ID / passcode).
+ *    A phone with no passcode can't open the vault at all.
  *  - Photos live in the app-private `${documentDirectory}physique_vault/` folder
  *    under random UUID filenames (no dates or angles leak through file names).
+ *    Records keep only the filename, because the app's folder moves on updates.
+ *  - `vaultProtection` keeps the folder out of phone backups and encrypted while
+ *    the phone is locked, when the native module is in the build.
  *  - The entry index lives in `expo-secure-store` (Keychain) with
  *    `WHEN_UNLOCKED_THIS_DEVICE_ONLY`, so it is not synced or restored onto
  *    another device.
@@ -17,6 +21,7 @@
  */
 
 import type { PhysiqueAngle, PhysiqueEntry } from '../types';
+import { protectVaultPath } from './vaultProtection';
 
 /* -------------------------------------------------------------------------- */
 /* Constants + public types                                                   */
@@ -33,6 +38,8 @@ const MAX_CHUNK_CHARS = 1500;
 export interface VaultAuthResult {
   authenticated: boolean;
   method: 'biometric' | 'passcode' | 'unavailable';
+  /** The phone has no passcode, so there is nothing to lock the vault with. */
+  noPasscode?: boolean;
   error?: string;
 }
 
@@ -91,17 +98,17 @@ type FileSystemLike = {
   makeDirectoryAsync: (uri: string, options?: { intermediates?: boolean }) => Promise<void>;
   copyAsync: (options: { from: string; to: string }) => Promise<void>;
   deleteAsync: (uri: string, options?: { idempotent?: boolean }) => Promise<void>;
+  readDirectoryAsync?: (uri: string) => Promise<string[]>;
 };
 
 type LocalAuthLike = {
-  hasHardwareAsync: () => Promise<boolean>;
-  isEnrolledAsync: () => Promise<boolean>;
+  /** 0 is no lock, 1 is passcode only, above that is Face ID or Touch ID. */
+  getEnrolledLevelAsync: () => Promise<number>;
   authenticateAsync: (options?: Record<string, unknown>) => Promise<{
     success: boolean;
     error?: string;
     warning?: string;
   }>;
-  supportedAuthenticationTypesAsync?: () => Promise<number[]>;
 };
 
 /** Pass a module through only if it exposes every listed function. */
@@ -146,7 +153,7 @@ async function loadLocalAuth(): Promise<LocalAuthLike | null> {
   try {
     const mod: unknown = await import('expo-local-authentication');
     if (
-      hasFunctions<LocalAuthLike>(mod, ['hasHardwareAsync', 'isEnrolledAsync', 'authenticateAsync'])
+      hasFunctions<LocalAuthLike>(mod, ['getEnrolledLevelAsync', 'authenticateAsync'])
     ) {
       return mod;
     }
@@ -163,29 +170,16 @@ const memorySecure = new Map<string, string>();
 const memoryFiles = new Set<string>();
 const MEMORY_DOC_DIR = 'memory://documents/';
 
+/** Throws when the Keychain can't be read, so "couldn't load" never looks like "no photos". */
 async function secureGet(key: string): Promise<string | null> {
   const store = await loadSecureStore();
-  if (store) {
-    try {
-      return await store.getItemAsync(key, secureOptions(store));
-    } catch {
-      // Fall through to memory.
-    }
-  }
-  return memorySecure.get(key) ?? null;
+  return store ? store.getItemAsync(key, secureOptions(store)) : memorySecure.get(key) ?? null;
 }
 
 async function secureSet(key: string, value: string): Promise<void> {
   const store = await loadSecureStore();
-  if (store) {
-    try {
-      await store.setItemAsync(key, value, secureOptions(store));
-      return;
-    } catch {
-      // Fall through to memory.
-    }
-  }
-  memorySecure.set(key, value);
+  if (store) await store.setItemAsync(key, value, secureOptions(store));
+  else memorySecure.set(key, value);
 }
 
 async function secureDelete(key: string): Promise<void> {
@@ -273,87 +267,113 @@ async function ensureVaultDir(): Promise<string> {
   return dir;
 }
 
+/** Throws unless the file or folder is really gone afterwards. */
 async function deleteFile(uri: string): Promise<void> {
   const fs = await loadFileSystem();
   if (fs) {
-    try {
-      await fs.deleteAsync(uri, { idempotent: true });
-    } catch {
-      // Best effort; the file may already be gone.
-    }
+    await fs.deleteAsync(uri, { idempotent: true });
+    if ((await fs.getInfoAsync(uri)).exists) throw new Error('The photo could not be deleted.');
   }
   memoryFiles.delete(uri);
+}
+
+const fileNameOf = (path: string) => path.split('/').pop() ?? '';
+
+/** Vault work runs one at a time, so a save can't be mistaken for a leftover file. */
+let queue: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+  const next = queue.then(work, work);
+  queue = next.catch(() => undefined);
+  return next;
 }
 
 /* -------------------------------------------------------------------------- */
 /* Entry index persistence (sharded across Keychain items if it gets large)   */
 /* -------------------------------------------------------------------------- */
 
-function chunkKey(i: number): string {
-  return `${PHYSIQUE_VAULT_INDEX_KEY}.part${i}`;
+/** `#chunks:3` keeps its parts under `.part0`…, `#chunks:3:b` under `.b.part0`…. */
+const SHARD_HEAD = /^#chunks:(\d+)(:b)?$/;
+
+function shardKeys(head: string | null): string[] {
+  const shard = head ? SHARD_HEAD.exec(head) : null;
+  if (!shard) return [];
+  const slot = shard[2] ? '.b' : '';
+  return Array.from({ length: Number(shard[1]) }, (_, i) => `${PHYSIQUE_VAULT_INDEX_KEY}${slot}.part${i}`);
 }
 
-async function readIndex(): Promise<PhysiqueEntry[]> {
+interface VaultIndex {
+  entries: PhysiqueEntry[];
+  /** Records this version can't read. They are kept, and so are their photos. */
+  unreadable: unknown[];
+  /** Some records still hold a full path from an older version. */
+  hasOldPaths: boolean;
+}
+
+/** Throws when the records exist but can't be read. */
+async function readIndex(): Promise<VaultIndex> {
   const head = await secureGet(PHYSIQUE_VAULT_INDEX_KEY);
-  if (!head) return [];
+  if (!head) return { entries: [], unreadable: [], hasOldPaths: false };
   let json = head;
-  const shard = /^#chunks:(\d+)$/.exec(head);
-  if (shard) {
-    const parts = await Promise.all(
-      Array.from({ length: Number(shard[1]) }, (_, i) => secureGet(chunkKey(i))),
-    );
-    if (parts.some((p) => p === null)) return [];
+  if (SHARD_HEAD.test(head)) {
+    const parts = await Promise.all(shardKeys(head).map(secureGet));
+    if (parts.some((part) => part === null)) throw new Error('Part of the vault list is missing.');
     json = parts.join('');
   }
-  try {
-    const parsed: unknown = JSON.parse(json);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (e): e is PhysiqueEntry =>
-        !!e &&
-        typeof e === 'object' &&
-        typeof (e as PhysiqueEntry).id === 'string' &&
-        typeof (e as PhysiqueEntry).localFilePath === 'string' &&
-        typeof (e as PhysiqueEntry).monthKey === 'string' &&
-        isAngle((e as PhysiqueEntry).angle),
-    );
-  } catch {
-    return [];
+  const parsed: unknown = JSON.parse(json);
+  if (!Array.isArray(parsed)) throw new Error('The vault list could not be read.');
+  const dir = await getVaultDirUri();
+  const index: VaultIndex = { entries: [], unreadable: [], hasOldPaths: false };
+  for (const raw of parsed as Array<PhysiqueEntry | null>) {
+    if (
+      raw &&
+      typeof raw === 'object' &&
+      typeof raw.id === 'string' &&
+      typeof raw.takenAt === 'string' &&
+      typeof raw.localFilePath === 'string' &&
+      fileNameOf(raw.localFilePath) &&
+      typeof raw.monthKey === 'string' &&
+      isAngle(raw.angle)
+    ) {
+      if (raw.localFilePath.includes('/')) index.hasOldPaths = true;
+      index.entries.push({ ...raw, localFilePath: dir + fileNameOf(raw.localFilePath) });
+    } else {
+      index.unreadable.push(raw);
+    }
   }
+  return index;
 }
 
-async function clearIndexChunks(): Promise<void> {
-  const head = await secureGet(PHYSIQUE_VAULT_INDEX_KEY);
-  const shard = head ? /^#chunks:(\d+)$/.exec(head) : null;
-  if (shard) {
-    await Promise.all(
-      Array.from({ length: Number(shard[1]) }, (_, i) => secureDelete(chunkKey(i))),
-    );
-  }
-}
-
-async function writeIndex(entries: PhysiqueEntry[]): Promise<void> {
-  await clearIndexChunks();
-  if (entries.length === 0) {
+/** The new list is complete before the old one is let go, so a crash can't lose it. */
+async function writeIndex({ entries, unreadable }: Pick<VaultIndex, 'entries' | 'unreadable'>): Promise<void> {
+  const oldHead = await secureGet(PHYSIQUE_VAULT_INDEX_KEY);
+  const records = [...entries.map((e) => ({ ...e, localFilePath: fileNameOf(e.localFilePath) })), ...unreadable];
+  const json = JSON.stringify(records);
+  if (records.length === 0) {
     await secureDelete(PHYSIQUE_VAULT_INDEX_KEY);
-    return;
-  }
-  const json = JSON.stringify(entries);
-  if (json.length <= MAX_CHUNK_CHARS) {
+  } else if (json.length <= MAX_CHUNK_CHARS) {
     await secureSet(PHYSIQUE_VAULT_INDEX_KEY, json);
-    return;
+  } else {
+    const slot = oldHead && SHARD_HEAD.exec(oldHead) && !oldHead.endsWith(':b') ? ':b' : '';
+    const head = `#chunks:${Math.ceil(json.length / MAX_CHUNK_CHARS)}${slot}`;
+    await Promise.all(
+      shardKeys(head).map((key, i) => secureSet(key, json.slice(i * MAX_CHUNK_CHARS, (i + 1) * MAX_CHUNK_CHARS))),
+    );
+    await secureSet(PHYSIQUE_VAULT_INDEX_KEY, head);
   }
-  const parts: string[] = [];
-  for (let i = 0; i < json.length; i += MAX_CHUNK_CHARS) {
-    parts.push(json.slice(i, i + MAX_CHUNK_CHARS));
-  }
-  await Promise.all(parts.map((part, i) => secureSet(chunkKey(i), part)));
-  await secureSet(PHYSIQUE_VAULT_INDEX_KEY, `#chunks:${parts.length}`);
+  await Promise.all(shardKeys(oldHead).map(secureDelete));
 }
 
 /* -------------------------------------------------------------------------- */
 /* Public API                                                                 */
 /* -------------------------------------------------------------------------- */
+
+const NO_PASSCODE: VaultAuthResult = {
+  authenticated: false,
+  method: 'unavailable',
+  noPasscode: true,
+  error:
+    'This iPhone has no passcode, so the vault can’t be locked and stays closed. Set one in the Settings app under Face ID & Passcode (or Touch ID & Passcode), then come back.',
+};
 
 /**
  * Gates vault access behind Face ID / Touch ID, falling back to the device
@@ -369,41 +389,17 @@ export async function authenticateVault(): Promise<VaultAuthResult> {
     };
   }
   try {
-    const [hasHardware, enrolled] = await Promise.all([
-      auth.hasHardwareAsync(),
-      auth.isEnrolledAsync(),
-    ]);
-    if (!hasHardware || !enrolled) {
-      return {
-        authenticated: false,
-        method: 'unavailable',
-        error: !hasHardware
-          ? 'This device has no biometric hardware or passcode support.'
-          : 'No Face ID, Touch ID or passcode is set up on this device.',
-      };
-    }
+    const level = await auth.getEnrolledLevelAsync();
+    if (level === 0) return NO_PASSCODE;
+    const method = level === 1 ? 'passcode' : 'biometric';
     const result = await auth.authenticateAsync({
       promptMessage: 'Unlock your private Physique Vault',
       cancelLabel: 'Cancel',
       disableDeviceFallback: false,
     });
-    if (!result.success) {
-      return {
-        authenticated: false,
-        method: 'biometric',
-        error: result.error ?? 'Authentication failed.',
-      };
-    }
-    // The OS does not say whether biometrics or the passcode succeeded; infer
-    // from what is enrolled (SecurityLevel/AuthenticationType are best-effort).
-    let method: 'biometric' | 'passcode' = 'biometric';
-    try {
-      const types = (await auth.supportedAuthenticationTypesAsync?.()) ?? [];
-      if (types.length === 0) method = 'passcode';
-    } catch {
-      // Keep the default.
-    }
-    return { authenticated: true, method };
+    if (result.success) return { authenticated: true, method };
+    if (result.error === 'passcode_not_set') return NO_PASSCODE;
+    return { authenticated: false, method, error: result.error ?? 'Authentication failed.' };
   } catch (error) {
     return {
       authenticated: false,
@@ -413,12 +409,50 @@ export async function authenticateVault(): Promise<VaultAuthResult> {
   }
 }
 
+/**
+ * Call when the vault opens, before listing it. Protects the folder, moves old
+ * records to filenames and removes photos no record points to. Throws when the
+ * records can't be read, and then no photo is touched.
+ */
+export function openPhysiqueVault(): Promise<void> {
+  return oneAtATime(async () => {
+    const index = await readIndex();
+    if (index.hasOldPaths) await writeIndex(index);
+    await protectPhysiqueVault();
+    const fs = await loadFileSystem();
+    // Without a real Keychain or a readable record there is no telling which photos are leftovers.
+    if (!fs?.readDirectoryAsync || !(await loadSecureStore()) || index.unreadable.length > 0) return;
+    const dir = await ensureVaultDir();
+    const known = new Set(index.entries.map((entry) => fileNameOf(entry.localFilePath)));
+    for (const name of await fs.readDirectoryAsync(dir)) {
+      if (!known.has(name)) await deleteFile(dir + name).catch(() => undefined); // Tried again next time.
+    }
+  });
+}
+
+/** Keeps the vault folder out of backups. True when the phone confirmed it. */
+export async function protectPhysiqueVault(): Promise<boolean> {
+  try {
+    return await protectVaultPath(await ensureVaultDir());
+  } catch {
+    return false;
+  }
+}
+
+/** Deletes a photo that was picked but not saved. Anything already in the vault is left alone. */
+export async function discardVaultDraft(uri: string | null | undefined): Promise<void> {
+  if (!uri?.startsWith('file://') || uri.includes(`/${PHYSIQUE_VAULT_DIR_NAME}/`)) return;
+  await deleteFile(uri).catch(() => undefined);
+}
+
+const readEntries = () => oneAtATime(async () => (await readIndex()).entries);
+
 /** All entries, newest first. */
 export async function listPhysiqueEntries(filter?: {
   monthKey?: string;
   angle?: PhysiqueAngle;
 }): Promise<PhysiqueEntry[]> {
-  const entries = await readIndex();
+  const entries = await readEntries();
   return entries
     .filter((e) => (filter?.monthKey ? e.monthKey === filter.monthKey : true))
     .filter((e) => (filter?.angle ? e.angle === filter.angle : true))
@@ -427,7 +461,7 @@ export async function listPhysiqueEntries(filter?: {
 
 /** Months that have at least one check-in, newest first. */
 export async function listPhysiqueMonths(): Promise<PhysiqueMonthSummary[]> {
-  const entries = await readIndex();
+  const entries = await readEntries();
   const byMonth = new Map<string, PhysiqueEntry[]>();
   for (const entry of entries) {
     const bucket = byMonth.get(entry.monthKey) ?? [];
@@ -447,7 +481,11 @@ export async function listPhysiqueMonths(): Promise<PhysiqueMonthSummary[]> {
  * Copies a picked/captured photo into the private vault under a random UUID
  * filename, deletes the temp source, and records the entry.
  */
-export async function addPhysiqueEntry(input: AddPhysiqueEntryInput): Promise<PhysiqueEntry> {
+export function addPhysiqueEntry(input: AddPhysiqueEntryInput): Promise<PhysiqueEntry> {
+  return oneAtATime(() => addEntry(input));
+}
+
+async function addEntry(input: AddPhysiqueEntryInput): Promise<PhysiqueEntry> {
   if (!isAngle(input.angle)) {
     throw new Error(`Invalid physique angle: ${String(input.angle)}`);
   }
@@ -460,17 +498,6 @@ export async function addPhysiqueEntry(input: AddPhysiqueEntryInput): Promise<Ph
   const id = randomUuid();
   const dir = await ensureVaultDir();
   const destination = `${dir}${randomUuid()}.${fileExtension(input.sourceUri)}`;
-
-  const fs = await loadFileSystem();
-  if (fs) {
-    await fs.copyAsync({ from: input.sourceUri, to: destination });
-  } else {
-    memoryFiles.add(destination);
-  }
-  // Remove the temp copy (camera/picker cache) so only the vault holds the photo.
-  if (input.sourceUri !== destination && !input.sourceUri.startsWith(dir)) {
-    await deleteFile(input.sourceUri);
-  }
 
   const weightKg = sanitizeNumber(input.weightKg);
   const waistCm = sanitizeNumber(input.waistCm);
@@ -487,25 +514,36 @@ export async function addPhysiqueEntry(input: AddPhysiqueEntryInput): Promise<Ph
     ...(note ? { note } : {}),
   };
 
+  const fs = await loadFileSystem();
   try {
-    const entries = await readIndex();
-    await writeIndex([...entries, entry]);
+    const { entries, unreadable } = await readIndex();
+    if (fs) await fs.copyAsync({ from: input.sourceUri, to: destination });
+    else memoryFiles.add(destination);
+    await protectVaultPath(dir);
+    await writeIndex({ entries: [...entries, entry], unreadable });
   } catch (error) {
-    // Don't orphan a photo that has no index record.
-    await deleteFile(destination);
+    // Don't orphan a photo that has no index record. The picked photo is still there to try again.
+    await deleteFile(destination).catch(() => undefined);
     throw error;
   }
+  // Only the vault should hold the photo now.
+  await discardVaultDraft(input.sourceUri);
   return entry;
 }
 
-/** Deletes the photo file and its index record. Returns false if not found. */
-export async function deletePhysiqueEntry(id: string): Promise<boolean> {
-  const entries = await readIndex();
-  const target = entries.find((e) => e.id === id);
-  if (!target) return false;
-  await deleteFile(target.localFilePath);
-  await writeIndex(entries.filter((e) => e.id !== id));
-  return true;
+/**
+ * Deletes the photo, then its record once the photo is confirmed gone. Returns
+ * false if not found, and throws (keeping the record) if the photo is still there.
+ */
+export function deletePhysiqueEntry(id: string): Promise<boolean> {
+  return oneAtATime(async () => {
+    const { entries, unreadable } = await readIndex();
+    const target = entries.find((e) => e.id === id);
+    if (!target) return false;
+    await deleteFile(target.localFilePath);
+    await writeIndex({ entries: entries.filter((e) => e.id !== id), unreadable });
+    return true;
+  });
 }
 
 /**
@@ -536,20 +574,18 @@ export async function getBeforeAfterPair(
 }
 
 /**
- * Permanently deletes every vault photo and the index. Also removes the whole
- * `physique_vault/` directory so orphaned files cannot survive.
+ * Permanently deletes the whole `physique_vault/` folder, leftovers included,
+ * and then the index. Throws, keeping the index, if any photo is still there.
  */
-export async function wipePhysiqueVault(): Promise<void> {
-  const entries = await readIndex();
-  await Promise.all(entries.map((e) => deleteFile(e.localFilePath)));
-  const dir = await getVaultDirUri();
-  await deleteFile(dir.replace(/\/+$/, ''));
-  await deleteFile(dir);
-  for (const path of Array.from(memoryFiles)) {
-    if (path.startsWith(dir)) memoryFiles.delete(path);
-  }
-  await clearIndexChunks();
-  await secureDelete(PHYSIQUE_VAULT_INDEX_KEY);
+export function wipePhysiqueVault(): Promise<void> {
+  return oneAtATime(async () => {
+    await deleteFile(await getVaultDirUri());
+    memoryFiles.clear();
+    const shards = shardKeys(await secureGet(PHYSIQUE_VAULT_INDEX_KEY).catch(() => null));
+    await Promise.all(shards.map(secureDelete));
+    await secureDelete(PHYSIQUE_VAULT_INDEX_KEY);
+    if (await secureGet(PHYSIQUE_VAULT_INDEX_KEY)) throw new Error('The vault list could not be deleted.');
+  });
 }
 
 /**
@@ -577,7 +613,7 @@ export async function assertNoPhysiqueLeak(exportBundle: unknown): Promise<void>
     throw new PhysiqueLeakError('Export contains a physique field.');
   }
 
-  const entries = await readIndex();
+  const entries = await readEntries();
   for (const entry of entries) {
     const needles = [entry.id, entry.localFilePath, entry.localFilePath.split('/').pop() ?? ''];
     for (const needle of needles) {

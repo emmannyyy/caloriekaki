@@ -9,8 +9,8 @@ const mockSecureSetOptions: Array<Record<string, unknown> | undefined> = [];
 const mockFiles = new Set<string>();
 const mockDirs = new Set<string>();
 const mockAuth = {
-  hasHardware: true,
-  enrolled: true,
+  /** 0 no passcode, 1 passcode only, 3 Face ID. */
+  level: 3,
   success: true,
   error: undefined as string | undefined,
   authenticateCalls: [] as Array<Record<string, unknown> | undefined>,
@@ -53,9 +53,7 @@ jest.mock('expo-file-system/legacy', () => ({
 }));
 
 jest.mock('expo-local-authentication', () => ({
-  hasHardwareAsync: async () => mockAuth.hasHardware,
-  isEnrolledAsync: async () => mockAuth.enrolled,
-  supportedAuthenticationTypesAsync: async () => [2],
+  getEnrolledLevelAsync: async () => mockAuth.level,
   authenticateAsync: async (options?: Record<string, unknown>) => {
     mockAuth.authenticateCalls.push(options);
     return mockAuth.success
@@ -114,8 +112,7 @@ beforeEach(async () => {
   mockSecureSetOptions.length = 0;
   mockFiles.clear();
   mockDirs.clear();
-  mockAuth.hasHardware = true;
-  mockAuth.enrolled = true;
+  mockAuth.level = 3;
   mockAuth.success = true;
   mockAuth.error = undefined;
   mockAuth.authenticateCalls = [];
@@ -134,18 +131,17 @@ describe('authenticateVault', () => {
     expect(mockAuth.authenticateCalls[0]).toMatchObject({ disableDeviceFallback: false });
   });
 
-  it('reports unavailable when hardware or enrolment is missing, without prompting', async () => {
-    mockAuth.hasHardware = false;
-    expect(await authenticateVault()).toMatchObject({
-      authenticated: false,
-      method: 'unavailable',
-    });
-    mockAuth.hasHardware = true;
-    mockAuth.enrolled = false;
+  it('asks for the passcode when Face ID is missing or not set up', async () => {
+    mockAuth.level = 1;
+    expect(await authenticateVault()).toEqual({ authenticated: true, method: 'passcode' });
+    expect(mockAuth.authenticateCalls).toHaveLength(1);
+  });
+
+  it('stays closed, without prompting, when the phone has no passcode', async () => {
+    mockAuth.level = 0;
     const result = await authenticateVault();
-    expect(result.authenticated).toBe(false);
-    expect(result.method).toBe('unavailable');
-    expect(result.error).toBeTruthy();
+    expect(result).toMatchObject({ authenticated: false, noPasscode: true });
+    expect(result.error).toMatch(/Settings/);
     expect(mockAuth.authenticateCalls).toHaveLength(0);
   });
 

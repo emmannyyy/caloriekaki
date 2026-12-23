@@ -12,26 +12,23 @@ Last checked 22 December 2026.
 - Every function is internal. The public surface is the HTTP routes in `convex/http.ts`, which check a token and rate limits.
 - Test on staging first: `npx convex dev --once`. Then deploy: `npm run deploy:backend`. Needs Node 22 (`.nvmrc`).
 - Back up before schema changes: `npx convex export --prod --path <folder>`.
-- `DELETE /api/account` removes a person's meals, habits, workouts, coach notes and tokens. It keeps the usage total so the trial can't be restarted.
+- `DELETE /api/account` removes a person's meals, habits, workouts, coach notes and tokens. It keeps the usage total.
 
 ## Tester codes
 
-Each tester gets a named code to type in Profile. It gives Pro limits for 90 days on up to 3 phones and counts their AI use by name.
-
-- New code: `node scripts/tester_code.mjs "Name"`. Only its hash is stored on the server.
-- See everyone's use: `npx convex run --prod testers:usage`.
-- Switch someone off: `npx convex run --prod testers:setActive '{"name":"Name","active":false}'`.
+Each tester gets a named code to type in Profile. Make one with `node scripts/tester_code.mjs "Name"`. Only its hash is stored on the server.
 
 ## Must be done before submitting
 
-- [ ] Move Otterly Fit AI off the owner's Token Pass and OpenCode Go plans before public launch (remove `TOKEN_PASS_API_KEY` and `OPENCODE_GO_API_KEY`). Both plans' terms bar serving other people. Testing only.
-- [ ] Set `TESTER_CODES_ENABLED` to `false` in `src/components/TesterCodeCard.tsx`. Apple doesn't allow codes that unlock paid features. Close the server side too: `npx convex env set --prod TESTER_CODES_DISABLED true`. People who already used a code keep it.
-- [ ] Top up OpenRouter. Photo scans fail while the balance is below zero.
-- [ ] Give the app its own OpenRouter key with a monthly limit. The current key looks shared with other projects.
+- [ ] Switch Otterly Fit AI to its production provider keys.
+- [ ] Set `TESTER_CODES_ENABLED` to `false` in `src/components/TesterCodeCard.tsx`, and `TESTER_CODES_DISABLED` to `true` on production.
+- [ ] Check the provider balance and monthly limit.
 - [ ] Turn on Pro (see below), or decide what happens after the 3-day trial without it. Photo scans and Kaki's AI stop then.
 - [ ] Fill in App Privacy in App Store Connect with the answers below.
 - [x] New screenshots and store text, uploaded 22 December 2026.
 - [ ] Try a watch sync and a photo scan on a real iPhone.
+- [ ] On a real iPhone, check the Physique Vault: Face ID, passcode fallback, no passcode set, and the app switcher picture.
+- [ ] Publish the site's privacy page together with the app version it describes.
 
 ## App Privacy answers
 
@@ -59,26 +56,14 @@ The app and server are ready. Upgrade buttons stay hidden until Apple returns th
 4. Test buying, restoring, cancelling and a refund on TestFlight.
 5. Attach the subscriptions to the app version when submitting. Update `ios/store/review/notes.txt`, which says there are no purchases, and the description.
 
-## Keeping AI costs and abuse down
+## AI limits
 
-| Guard | Limit |
-|---|---|
-| Per person | 20 requests a minute; on the trial, 3 photo scans, 40 typed meals and 150 chat requests a day; on Pro, 120, 120 and 400. Retries and fixes of one photo count once, and failures on our side are given back |
-| Spending per person | US$1 for the whole trial; US$20 every 30 days on Pro; US$2 every 30 days on a test (sandbox) purchase |
-| Everyone, a day | US$40 in total (`AI_DAILY_BUDGET_USD`). Trials and test purchases can use at most US$10 of it (`AI_TRIAL_DAILY_BUDGET_USD`), so they can't stop paying users. Testers can use at most US$10 of the rest (`AI_TESTER_DAILY_BUDGET_USD`). Setting any of them to 0 switches that group's AI off |
-| Trials on one network | US$3 a day, 40 new phones an hour |
-| Subscription | Its allowance and daily counts follow it, whichever phone it is on. It can move to 3 new phones in 30 days |
-| Size | 12,000 characters a message, 60,000 a request, 4 photos, 1 voice note, 1,024 tokens per chat reply |
-| Topic, prompts, tools and model | Ours only; whatever the caller asks for is ignored |
-| Diary | 60 changes a minute and 1,000 a day; 8,000 meals a person; 40 items a meal |
+- [ ] Limits per person, per device and per day are set in `convex/` and tested on staging.
+- [ ] The daily AI budget (`AI_DAILY_BUDGET_USD`) is set for the expected number of people.
+- [ ] `src/ai/guard.ts` runs in the app and again on the server.
+- [ ] API keys exist only in Convex, not in the app or this repo.
 
-Days are Singapore days. Costs are the provider's reported use at list price, reserved at an upper estimate before each call. Prices are in `convex/aiRequest.ts`; update them when a model changes.
-
-See today's spending, the biggest accounts and new phones: `npx convex run --prod ai:status`.
-
-Not covered yet: many fake devices from many networks. The trial total caps the damage. Apple's App Attest would close it. Also set a spending limit with each AI provider.
-
-API keys exist only in Convex. They are not in the app, this repo or its history. GitHub blocks pushes that contain a key.
+See today's spending: `npx convex run --prod ai:status`.
 
 ## Apple Health
 
