@@ -1510,8 +1510,49 @@ describe('cloudSession and onboarding plan', () => {
 describe('convex callUpstreamLlm routing and key redaction', () => {
   const originalEnv = { ...process.env };
 
+  beforeEach(() => {
+    delete process.env.TOKEN_PASS_API_KEY;
+  });
+
   afterEach(() => {
     process.env = { ...originalEnv };
+  });
+
+  const photoMessages = [
+    { role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AAA' } }] },
+  ];
+
+  it('tries Token Pass, then OpenCode Go, then OpenRouter', async () => {
+    process.env.TOKEN_PASS_API_KEY = 'tp-secret';
+    process.env.OPENCODE_GO_API_KEY = 'ocg-secret';
+    process.env.OPENROUTER_API_KEY = 'or-secret';
+    const calls: Array<{ host: string; body: Record<string, unknown> }> = [];
+    const fetchMock = async (url: string, init?: RequestInit) => {
+      const host = new URL(url).host;
+      calls.push({ host, body: JSON.parse(String(init?.body)) as Record<string, unknown> });
+      return host === 'openrouter.ai'
+        ? jsonResponse(openAiCompletion('ok'))
+        : jsonResponse({ error: { message: 'used up' } }, 403);
+    };
+    const result = await withMockFetch(fetchMock as never, () =>
+      callUpstreamLlm(request({ messages: photoMessages, hasVision: true })),
+    );
+    expect(calls.map((call) => [call.host, call.body.model])).toEqual([
+      ['ai-gateway.vercel.sh', 'zai/glm-5.3-flash'],
+      ['opencode.ai', 'glm-5.3-flash'],
+      ['openrouter.ai', 'google/gemini-3.5-flash-lite'],
+    ]);
+    expect(calls[0].body.providerOptions).toEqual({ gateway: { only: ['token-pass'] } });
+    expect(result.provider).toBe('openrouter');
+  });
+
+  it('keeps health notes off Token Pass', async () => {
+    process.env.TOKEN_PASS_API_KEY = 'tp-secret';
+    process.env.OPENCODE_GO_API_KEY = 'ocg-secret';
+    const fetchMock = jest.fn(async (_url: string, _init?: RequestInit) => jsonResponse(openAiCompletion('ok')));
+    const withNotes = await withMockFetch(fetchMock as never, () => callUpstreamLlm(request({ hasHealthNotes: true })));
+    const without = await withMockFetch(fetchMock as never, () => callUpstreamLlm(request()));
+    expect([withNotes.provider, without.provider]).toEqual(['opencode_go', 'token_pass']);
   });
 
   function request(overrides: Partial<UpstreamLlmRequest> = {}): UpstreamLlmRequest {
@@ -1546,7 +1587,7 @@ describe('convex callUpstreamLlm routing and key redaction', () => {
   });
 
   it('uses OpenRouter for vision and falls back through the vision chain', async () => {
-    process.env.OPENCODE_GO_API_KEY = 'ocg-secret';
+    delete process.env.OPENCODE_GO_API_KEY;
     process.env.OPENROUTER_API_KEY = 'or-secret';
     const fetchMock = jest.fn(async (_url: string, init?: RequestInit): Promise<Response> => {
       const body = JSON.parse(String(init?.body)) as { model: string };
@@ -1749,11 +1790,12 @@ describe('convex callUpstreamLlm routing and key redaction', () => {
   });
 
   it('never exposes upstream API keys in thrown errors', async () => {
+    process.env.TOKEN_PASS_API_KEY = 'tp-super-secret-key';
     process.env.OPENCODE_GO_API_KEY = 'ocg-super-secret-key';
     process.env.OPENROUTER_API_KEY = 'or-super-secret-key';
     const fetchMock = jest.fn(async (url: string, _init?: RequestInit) =>
       jsonResponse(
-        { error: { message: `bad key ocg-super-secret-key and or-super-secret-key at ${url}` } },
+        { error: { message: `bad key tp-super-secret-key ocg-super-secret-key and or-super-secret-key at ${url}` } },
         401,
       ),
     );
@@ -1765,6 +1807,7 @@ describe('convex callUpstreamLlm routing and key redaction', () => {
     }
     expect(caught).toBeInstanceOf(Error);
     const message = (caught as Error).message;
+    expect(message).not.toContain('tp-super-secret-key');
     expect(message).not.toContain('ocg-super-secret-key');
     expect(message).not.toContain('or-super-secret-key');
   });

@@ -523,7 +523,7 @@
             <strong>Bring Your Own Key (<code>gemini_byok</code> / <code>deepseek_byok</code>):</strong> Your API key is stored encrypted inside your device's secure enclave/keychain using <code>expo-secure-store</code>. When you run a scan, your device sends the meal photo or text <strong>directly over HTTPS to Google (Gemini API) or DeepSeek API</strong> under your own API key. CalorieKaki never receives, proxies, logs, or stores your API key or BYOK prompts.
           </li>
           <li>
-            <strong>CalorieKaki AI (free trial):</strong> If you start the trial, the meal photos, descriptions, voice notes and Coach messages you send, plus the profile details used to write your plan, pass through our server to our AI providers (OpenRouter and OpenCode, and the model provider they select) to produce your result. We do not keep your photos on our server or use them to train models. We store an anonymous device identifier and your usage totals to run the trial.
+            <strong>CalorieKaki AI (free trial):</strong> If you start the trial, the meal photos, descriptions, voice notes and Coach messages you send, plus the profile details used to write your plan, pass through our server to our AI providers (Vercel, OpenCode and OpenRouter, and the model provider they select) to produce your result. We do not keep your photos on our server or use them to train models. We store an anonymous device identifier and your usage totals to run the trial.
           </li>
           <li>
             <strong>Your own AI plan (optional):</strong> If you connect a Vercel Token Pass or OpenCode Go key, your meal photos, descriptions and Coach chats go straight from your phone to Vercel or OpenCode and the model provider they use, under your account with them. Coach's saved notes are included for OpenCode Go and left out for Token Pass. The key is stored in your device's Keychain and is never sent to us.
@@ -536,7 +536,7 @@
           </li>
         </ul>
         <div class="callout-box">
-          Third-party AI providers handle API requests according to their own privacy terms: Google Gemini API and DeepSeek API (when using BYOK), or OpenRouter, OpenCode and the selected model provider (when using CalorieKaki AI).
+          Third-party AI providers handle API requests according to their own privacy terms: Google Gemini API and DeepSeek API (when using BYOK), or Vercel, OpenCode, OpenRouter and the selected model provider (when using CalorieKaki AI).
         </div>
       </section>
 

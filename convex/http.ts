@@ -85,6 +85,17 @@ function withPolicy(messages: Array<Record<string, unknown>>, policy: string): A
   ];
 }
 
+/** Coach's saved notes, added by the app or by us, can hold allergies and conditions. */
+function hasSavedNotes(messages: Array<Record<string, unknown>>): boolean {
+  return messages.some(
+    (message) =>
+      message.role === 'system' &&
+      /## User memory|## Earlier conversation summary|Saved user facts from shared CalorieKaki memory/.test(
+        textOf(message.content),
+      ),
+  );
+}
+
 function textTooLong(messages: Array<Record<string, unknown>>): boolean {
   let total = 0;
   for (const message of messages) {
@@ -118,7 +129,7 @@ async function authenticateBearer(
 }
 
 /* -------------------------------------------------------------------------- */
-/* Upstream provider routing (OpenCode Go -> OpenRouter) + key redaction       */
+/* Upstream routing (Token Pass -> OpenCode Go -> OpenRouter) + key redaction  */
 /* -------------------------------------------------------------------------- */
 
 class UpstreamConfigError extends Error {
@@ -131,6 +142,8 @@ class UpstreamConfigError extends Error {
 function redactUpstreamText(input: string): string {
   let out = input;
   const candidates = [
+    process.env.TOKEN_PASS_API_KEY,
+    process.env.TOKEN_PASS_API_KEY?.trim(),
     process.env.OPENCODE_GO_API_KEY,
     process.env.OPENROUTER_API_KEY,
     process.env.OPENCODE_GO_API_KEY?.trim(),
@@ -160,13 +173,15 @@ export interface UpstreamLlmRequest {
   jsonSchema?: Record<string, unknown>;
   /** Allowlisted vision route key; unknown keys fall back to the default order. */
   visionRoute?: string;
+  /** Body details or saved health notes. Vercel's AI terms bar health information, so these skip Token Pass. */
+  hasHealthNotes?: boolean;
   /** Ignored: client-supplied model names are never honoured (server allowlist only). */
   model?: string;
 }
 
 export interface UpstreamLlmResult {
   response: Response;
-  provider: 'opencode_go' | 'openrouter';
+  provider: 'token_pass' | 'opencode_go' | 'openrouter';
   model: string;
 }
 
@@ -224,8 +239,16 @@ const OPENROUTER_VISION_MODELS = [
   'openai/gpt-4o-mini',
   'deepseek/deepseek-v4.1-flash',
 ] as const;
-/** Vision models on OpenCode Go that a scan may ask for. */
-const GO_VISION_ROUTES: Record<string, string> = {
+const TOKEN_PASS_URL = 'https://ai-gateway.vercel.sh/v1/chat/completions';
+/** The same models under Vercel's names. */
+const TOKEN_PASS_MODELS: Record<string, string> = {
+  'deepseek-v4.1-flash': 'deepseek/deepseek-v4.1-flash',
+  'glm-5.3-flash': 'zai/glm-5.3-flash',
+};
+/** More accurate than DeepSeek on photos; see docs/PHOTO_ACCURACY.md. */
+const PLAN_VISION_MODEL = 'glm-5.3-flash';
+/** Vision models a scan may ask for by name. */
+const PLAN_VISION_ROUTES: Record<string, string> = {
   deepseek: 'deepseek-v4.1-flash',
   glm: 'glm-5.3-flash',
 };
@@ -418,7 +441,7 @@ function validateMediaPayload(
 
 interface UpstreamAttemptConfig {
   url: string;
-  provider: 'opencode_go' | 'openrouter';
+  provider: 'token_pass' | 'opencode_go' | 'openrouter';
   model: string;
   headers: Record<string, string>;
   request: UpstreamLlmRequest;
@@ -503,12 +526,10 @@ async function attemptUpstream({
 }
 
 /**
- * Dual upstream router:
- *  - Text-only requests use OpenCode Go (`deepseek-v4.1-flash`) when configured.
- *  - Vision requests (and any OpenCode Go failure/unavailability) fall back to
- *    OpenRouter (`deepseek/deepseek-v4.1-flash`, then `google/gemini-3.5-flash-lite`).
- *  - Voice notes (messages containing `input_audio`) go directly to OpenRouter
- *    `google/gemini-3.5-flash-lite` — DeepSeek does not process native audio.
+ * Tries each provider in turn:
+ *  1. Vercel Token Pass, except for requests with health notes.
+ *  2. OpenCode Go.
+ *  3. OpenRouter. Voice notes start here because the plans' models can't hear.
  *
  * Client-supplied model names are ignored: only the server allowlist is used.
  * Never includes upstream API keys in returned errors.
@@ -516,6 +537,7 @@ async function attemptUpstream({
 export async function callUpstreamLlm(
   request: UpstreamLlmRequest,
 ): Promise<UpstreamLlmResult> {
+  const tokenPassKey = process.env.TOKEN_PASS_API_KEY?.trim();
   const openCodeKey = process.env.OPENCODE_GO_API_KEY?.trim();
   const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
   const failures: string[] = [];
@@ -525,8 +547,36 @@ export async function callUpstreamLlm(
   const hasVision =
     request.hasVision === true || messagesHaveVision(request.messages);
 
-  const goModel = hasVision && !hasAudio ? GO_VISION_ROUTES[request.visionRoute ?? ''] : OPENCODE_GO_MODEL;
-  if (!hasAudio && goModel && openCodeKey) {
+  const planModel = hasVision
+    ? (PLAN_VISION_ROUTES[request.visionRoute ?? ''] ?? PLAN_VISION_MODEL)
+    : OPENCODE_GO_MODEL;
+  // Hidden reasoning makes scans slow without making them more accurate.
+  const quick = hasVision || request.jsonMode === true;
+
+  if (!hasAudio && !request.hasHealthNotes && tokenPassKey) {
+    attempted = true;
+    const result = await attemptUpstream({
+      url: TOKEN_PASS_URL,
+      provider: 'token_pass',
+      model: TOKEN_PASS_MODELS[planModel],
+      extraBody: {
+        ...(quick ? { reasoning: { enabled: false } } : {}),
+        // Never moves on to paid Vercel credits when the pass runs out.
+        providerOptions: { gateway: { only: ['token-pass'] } },
+      },
+      headers: {
+        Authorization: `Bearer ${tokenPassKey}`,
+        'Content-Type': 'application/json',
+        Accept: request.stream ? 'text/event-stream' : 'application/json',
+        'User-Agent': 'caloriekaki/1.0',
+      },
+      request,
+      failures,
+    });
+    if (result) return result;
+  }
+
+  if (!hasAudio && openCodeKey) {
     attempted = true;
     const base = (process.env.OPENCODE_GO_BASE_URL?.trim() || 'https://opencode.ai/inference/go/openai/v1').replace(
       /\/+$/,
@@ -535,8 +585,8 @@ export async function callUpstreamLlm(
     const result = await attemptUpstream({
       url: `${base}/chat/completions`,
       provider: 'opencode_go',
-      model: goModel,
-      ...(hasVision || request.jsonMode ? { extraBody: { thinking: { type: 'disabled' } } } : {}),
+      model: planModel,
+      ...(quick ? { extraBody: { thinking: { type: 'disabled' } } } : {}),
       headers: {
         Authorization: `Bearer ${openCodeKey}`,
         'Content-Type': 'application/json',
@@ -1522,6 +1572,7 @@ http.route({
         .toISOString()
         .slice(11, 16)} SGT`;
       const upstream = await callUpstreamLlm({
+        hasHealthNotes: true,
         jsonMode: true,
         messages: [
           { role: 'system', content: ONBOARDING_SYSTEM_PROMPT },
@@ -1665,6 +1716,7 @@ http.route({
     try {
       const upstream = await callUpstreamLlm({
         messages: outgoingMessages,
+        hasHealthNotes: hasSavedNotes(outgoingMessages),
         tools,
         tool_choice: tools ? toolChoice : undefined,
         stream,
