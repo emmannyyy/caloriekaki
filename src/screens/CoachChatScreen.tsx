@@ -1811,7 +1811,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         ) : memory.messages.length === 0 ? (
           <View style={styles.emptyState}>
             <View style={styles.emptyMascotHalo}>
-              <MyKaki size={120} pose="wave" animated />
+              <MyKaki size={122} pose="wave" animated />
             </View>
             <Text style={styles.emptyTitle}>I’m Kaki, your coach</Text>
             <Text style={styles.emptySubtitle}>
@@ -2324,16 +2324,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm,
   },
   emptyMascotHalo: {
-    width: 104,
-    height: 104,
-    borderRadius: 28,
-    backgroundColor: colors.surfaceWarm,
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
+    width: 136,
+    height: 136,
+    borderRadius: 68,
+    backgroundColor: colors.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: spacing.md,
-    ...shadows.soft,
   },
   emptyTitle: {
     fontSize: 22,

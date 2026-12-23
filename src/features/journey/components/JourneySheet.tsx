@@ -115,8 +115,10 @@ function Calendar({ journey }: { journey: Journey }) {
 
 function Wardrobe({ journey, onWear }: { journey: Journey; onWear: () => void }) {
   const { look, wear } = useJourney();
+  // Opens with what Kaki has on in view.
+  const [start] = useState(() => ({ x: Math.max(0, OUTFITS.findIndex((entry) => entry.id === look.outfit) - 1) * 120, y: 0 }));
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.rail} contentContainerStyle={styles.wardrobe}>
+    <ScrollView horizontal contentOffset={start} showsHorizontalScrollIndicator={false} style={styles.rail} contentContainerStyle={styles.wardrobe}>
       {OUTFITS.map((entry) => {
         const unlocked = isOutfitUnlocked(entry.id, journey);
         const worn = unlocked && look.outfit === entry.id;
@@ -217,20 +219,20 @@ function Body({ journey, moving }: { journey: Journey; moving: boolean }) {
 
       <View style={styles.section}>
         <View style={styles.headingRow}>
-          <Text style={styles.heading} accessibilityRole="header">Wardrobe</Text>
-          <Text style={styles.small}>{unlocked} of {OUTFITS.length} unlocked</Text>
+          <Text maxFontSizeMultiplier={1.6} style={styles.heading} accessibilityRole="header">Wardrobe</Text>
+          <Text maxFontSizeMultiplier={1.8} style={styles.small}>{unlocked} of {OUTFITS.length} unlocked</Text>
         </View>
         <Wardrobe journey={journey} onWear={() => setDressed((count) => count + 1)} />
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.heading} accessibilityRole="header">Growing up</Text>
+        <Text maxFontSizeMultiplier={1.6} style={styles.heading} accessibilityRole="header">Growing up</Text>
         <Growth journey={journey} />
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.heading} accessibilityRole="header">Streak badges</Text>
-        <Text style={styles.small}>
+        <Text maxFontSizeMultiplier={1.6} style={styles.heading} accessibilityRole="header">Streak badges</Text>
+        <Text maxFontSizeMultiplier={1.8} style={styles.small}>
           {journey.nextMilestone
             ? `Next up: ${journey.nextMilestone} days, ${journey.nextMilestone - journey.streak} to go`
             : 'You’ve reached every one'}
@@ -252,10 +254,10 @@ function Body({ journey, moving }: { journey: Journey; moving: boolean }) {
       <View style={styles.pass} accessible>
         <View style={styles.passIcon}><RestIcon size={20} /></View>
         <View style={styles.passCopy}>
-          <Text style={styles.passTitle}>
+          <Text maxFontSizeMultiplier={1.8} style={styles.passTitle}>
             {journey.passes === 0 ? 'No rest day passes yet' : `${journey.passes} rest day ${journey.passes === 1 ? 'pass' : 'passes'}`}
           </Text>
-          <Text style={styles.passText}>
+          <Text maxFontSizeMultiplier={1.8} style={styles.passText}>
             A pass covers a day off so your streak stays. Every {DAYS_PER_PASS} active days in a row earns one, and you can hold {MAX_PASSES}.
           </Text>
         </View>
@@ -339,7 +341,7 @@ const styles = StyleSheet.create({
   dayTextPass: { fontWeight: '700', color: colors.fatDark },
   dayTextFuture: { color: colors.borderStrong },
   section: { gap: spacing.xs },
-  headingRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.sm },
+  headingRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.sm },
   heading: { fontSize: 18, lineHeight: 23, fontWeight: '700', letterSpacing: -0.3, color: colors.ink },
   small: { fontSize: 14, lineHeight: 19, color: colors.inkSecondary, ...tabularNums },
   badges: { flexDirection: 'row', flexWrap: 'wrap', rowGap: spacing.md, paddingTop: spacing.sm },

@@ -13,11 +13,13 @@ import {
   toDateKey,
   toDay,
   weekView,
+  nextUnlock,
+  type Journey,
 } from '../src/features/journey/engine';
 import { celebrationsHeld, holdCelebrations } from '../src/features/journey/hold';
 import { eveningMinutes, planReminders } from '../src/features/journey/reminders';
 import { firstState, newAchievements, parseJourneyState, wornOutfit } from '../src/features/journey/state';
-import { comebackLine, todaysThree } from '../src/features/journey/today';
+import { comebackLine, kakiNow, todaysThree } from '../src/features/journey/today';
 import { DEFAULT_GOALS, DEFAULT_HABITS } from '../src/db/schema';
 import type { ExportBundle, MealLog } from '../src/types';
 
@@ -297,6 +299,42 @@ describe('today', () => {
     expect(comebackLine(at([TODAY]))).toBeNull();
     expect(comebackLine(at(run(3, 1)))).toBeNull();
     expect(comebackLine(at(ago(4)))).toBe('Welcome back! Your 1 active day still counts.');
+  });
+});
+
+describe('what comes next', () => {
+  it('names the closest unlock and whether today or tomorrow gets there', () => {
+    expect(nextUnlock(at([]))?.text).toBe('Log anything to start your streak');
+    expect(nextUnlock(at(run(2, 1)))?.text).toBe('Log today and Kaki becomes a Paddler');
+    expect(nextUnlock(at(run(1, 0)))?.text).toBe('Log tomorrow and Kaki becomes a Paddler');
+    expect(nextUnlock(at(run(8, 1)))?.text).toBe('2 more active days and Kaki gets an apron');
+    expect(nextUnlock(at(run(400, 1)))).toBeNull();
+  });
+});
+
+describe('Kaki on Today', () => {
+  const day = { mealsCount: 0, caloriesEaten: 0, caloriesGoal: 2000, proteinG: 0, proteinGoalG: 120, fatG: 0, fatGoalG: 60, hasWorkout: false };
+  const ate = { ...day, mealsCount: 1, caloriesEaten: 600, proteinG: 30 };
+  const now = (journey: Journey, state: typeof day & { hour?: number }, just: 'meal' | 'workout' | null = null) => kakiNow({ journey, day: state, just });
+
+  it('reacts to what was just logged, at any hour', () => {
+    expect(now(at(run(3, 0)), { ...ate, hour: 2 }, 'meal').pose).toBe('eat');
+    expect(now(at(run(3, 0)), { ...ate, hour: 20 }, 'workout').pose).toBe('lift');
+  });
+
+  it('greets the morning, sleeps at night, and stays up for an open streak', () => {
+    expect(now(at(run(3, 1)), { ...day, hour: 8 }).line).toBe('Morning! Snap your breakfast and make it day 4.');
+    expect(now(at(run(3, 0)), { ...ate, hour: 23 })).toMatchObject({ pose: 'sleep', mood: 'sleepy' });
+    const open = now(at(run(8, 1)), { ...day, hour: 21 });
+    expect(open).toMatchObject({ pose: 'wave', line: 'Anything you log makes it day 9. Resting? A pass has you covered.' });
+    expect(now(at(run(3, 1)), { ...day, hour: 23 }).line).toBe('Anything you log makes it day 4. Any meal or workout counts.');
+  });
+
+  it('never looks worried and says nothing about now on another day', () => {
+    for (const hour of [1, 8, 13, 20, 23]) {
+      for (const journey of [at([]), at(ago(5)), at(run(8, 1)), at(run(3, 0))]) expect(now(journey, { ...day, hour }).mood).not.toBe('worried');
+    }
+    expect(now(at(run(8, 1)), day).line).toBe('Nothing logged on this day.');
   });
 });
 

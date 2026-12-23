@@ -822,12 +822,12 @@ export function TodayScreen({
         {caloriesBurned > 0 ? (
         <View style={styles.netStrip}>
           <View style={styles.netCell}>
-            <Text style={styles.netLabel}>EATEN</Text>
-            <Text style={styles.netValue}>{caloriesEaten.toLocaleString('en-SG')}</Text>
+            <Text maxFontSizeMultiplier={1.4} style={styles.netLabel}>EATEN</Text>
+            <Text maxFontSizeMultiplier={1.5} style={styles.netValue}>{caloriesEaten.toLocaleString('en-SG')}</Text>
           </View>
           <View style={styles.netPipe} />
           <View style={styles.netCell}>
-            <Text style={styles.netLabel}>BURNED</Text>
+            <Text maxFontSizeMultiplier={1.4} style={styles.netLabel}>BURNED</Text>
             <Text
               style={[
                 styles.netValue,
@@ -839,7 +839,7 @@ export function TodayScreen({
           </View>
           <View style={styles.netPipe} />
           <View style={styles.netCell}>
-            <Text style={styles.netLabel}>NET</Text>
+            <Text maxFontSizeMultiplier={1.4} style={styles.netLabel}>NET</Text>
             <Text
               style={[
                 styles.netValue,
@@ -857,12 +857,12 @@ export function TodayScreen({
         <View style={styles.sectionBlock}>
           {expenseTrackingEnabled && (
             <View style={styles.spendStrip} accessibilityLabel={`Food spend ${isToday ? 'today' : dateLabel} S$${todaySpendSgd.toFixed(2)}, this month S$${monthSpendSgd.toFixed(2)}`}>
-              <Text style={styles.spendLabel}>
-                {isToday ? 'Today' : dateLabel} · <Text style={styles.spendAmount}>S${todaySpendSgd.toFixed(2)}</Text>
+              <Text maxFontSizeMultiplier={1.5} style={styles.spendLabel}>
+                {isToday ? 'Today' : dateLabel} · <Text maxFontSizeMultiplier={1.5} style={styles.spendAmount}>S${todaySpendSgd.toFixed(2)}</Text>
               </Text>
               <View style={styles.spendDivider} />
-              <Text style={styles.spendLabel}>
-                This Month · <Text style={styles.spendAmount}>S${monthSpendSgd.toFixed(2)}</Text>
+              <Text maxFontSizeMultiplier={1.5} style={styles.spendLabel}>
+                This Month · <Text maxFontSizeMultiplier={1.5} style={styles.spendAmount}>S${monthSpendSgd.toFixed(2)}</Text>
               </Text>
             </View>
           )}
@@ -890,7 +890,7 @@ export function TodayScreen({
                 accessibilityRole="button"
               >
                 <CameraIcon size={18} color={colors.inkInverse} strokeWidth={2.1} />
-                <Text style={styles.logFirstPrimaryBtnText}>Snap a meal</Text>
+                <Text maxFontSizeMultiplier={1.6} style={styles.logFirstPrimaryBtnText}>Snap a meal</Text>
               </Pressable>
               <Pressable
                 onPress={() => {
@@ -901,7 +901,7 @@ export function TodayScreen({
                 style={styles.typeInstead}
                 accessibilityRole="button"
               >
-                <Text style={styles.typeInsteadText}>Type it instead</Text>
+                <Text maxFontSizeMultiplier={1.6} style={styles.typeInsteadText}>Type it instead</Text>
               </Pressable>
             </View>
           ) : (
@@ -942,12 +942,12 @@ export function TodayScreen({
                   accessibilityLabel={`${food.name}, ${Math.round(food.calories)} kcal. Log it`}
                 >
                   <View style={styles.ideaCopy}>
-                    <Text style={styles.ideaName}>{food.name}</Text>
-                    <Text style={styles.ideaSub}>
+                    <Text maxFontSizeMultiplier={1.8} style={styles.ideaName}>{food.name}</Text>
+                    <Text maxFontSizeMultiplier={1.8} style={styles.ideaSub}>
                       {Math.round(food.proteinG)}g protein · leaves {leftAfter.toLocaleString('en-SG')} kcal
                     </Text>
                   </View>
-                  <Text style={styles.ideaKcal}>{Math.round(food.calories)} kcal</Text>
+                  <Text maxFontSizeMultiplier={1.6} style={styles.ideaKcal}>{Math.round(food.calories)} kcal</Text>
                 </Pressable>
               ))}
             </View>
@@ -959,7 +959,7 @@ export function TodayScreen({
           <View style={styles.relogSection}>
             <View style={styles.sectionHeader}>
               <Text maxFontSizeMultiplier={1.5} style={styles.sectionTitle}>Your usuals</Text>
-              <Text style={styles.sectionHint}>Tap to add</Text>
+              <Text maxFontSizeMultiplier={1.5} style={styles.sectionHint}>Tap to add</Text>
             </View>
             <ScrollView
               horizontal
@@ -982,10 +982,10 @@ export function TodayScreen({
                     accessibilityLabel={`Add ${suggestion.title}, ${Math.round(suggestion.totalCalories)} kcal`}
                   >
                     <View style={styles.relogPillTextWrap}>
-                      <Text style={styles.relogPillTitle} numberOfLines={1}>
+                      <Text maxFontSizeMultiplier={1.5} style={styles.relogPillTitle} numberOfLines={1}>
                         {suggestion.title}
                       </Text>
-                      <Text style={styles.relogPillKcal}>
+                      <Text maxFontSizeMultiplier={1.5} style={styles.relogPillKcal}>
                         {Math.round(suggestion.totalCalories).toLocaleString('en-SG')} kcal
                       </Text>
                     </View>
@@ -1008,7 +1008,7 @@ export function TodayScreen({
                 {allHabitsDone ? (
                   <CheckIcon size={11} color={colors.protein} strokeWidth={2.6} />
                 ) : null}
-                <Text style={[styles.habitsCountText, allHabitsDone && styles.habitsCountTextDone]}>
+                <Text maxFontSizeMultiplier={1.4} style={[styles.habitsCountText, allHabitsDone && styles.habitsCountTextDone]}>
                   {completedHabitsCount} of {habitRows.length} done
                 </Text>
               </View>
@@ -1017,7 +1017,7 @@ export function TodayScreen({
             {allHabitsDone && (
               <View style={styles.habitsCelebrationRow}>
                 <MyKaki size={32} face mood="proud" />
-                <Text style={styles.habitsCelebrationText}>
+                <Text maxFontSizeMultiplier={1.7} style={styles.habitsCelebrationText}>
                   All habits done today. Nice work!
                 </Text>
               </View>
@@ -1055,19 +1055,20 @@ export function TodayScreen({
 
                     <View style={styles.habitCopy}>
                       <Text
+                        maxFontSizeMultiplier={1.7}
                         style={[styles.habitCardTitle, row.done && styles.habitCardTitleDone]}
                         numberOfLines={2}
                       >
                         {row.title}
                       </Text>
-                      <Text style={styles.habitCardSub} numberOfLines={3}>
+                      <Text maxFontSizeMultiplier={1.7} style={styles.habitCardSub} numberOfLines={3}>
                         {row.subtitle}
                       </Text>
                     </View>
 
                     {isAuto ? (
                       <View style={[styles.autoPill, row.done && styles.autoPillDone]}>
-                        <Text style={[styles.autoPillText, row.done && styles.autoPillTextDone]}>
+                        <Text maxFontSizeMultiplier={1.3} style={[styles.autoPillText, row.done && styles.autoPillTextDone]}>
                           {row.done ? 'Done' : 'Auto'}
                         </Text>
                       </View>
@@ -1197,12 +1198,12 @@ export function TodayScreen({
             />
           </View>
           <View style={styles.trainingBody}>
-            <Text style={styles.trainingTitle}>
+            <Text maxFontSizeMultiplier={1.7} style={styles.trainingTitle}>
               {workoutsToday.length > 0
                 ? `${workoutsToday.length} ${workoutsToday.length === 1 ? 'Workout' : 'Workouts'} Logged`
                 : isToday ? 'Today’s training' : 'Training'}
             </Text>
-            <Text style={styles.trainingSub} numberOfLines={2}>
+            <Text maxFontSizeMultiplier={1.7} style={styles.trainingSub} numberOfLines={2}>
               {workoutsToday.length > 0
                 ? `${totalTrainingMin} min · ${caloriesBurned} kcal burned${stepsText}`
                 : stepsText ? stepsText.slice(3) : 'Log a gym session, run or any sport'}
@@ -1216,7 +1217,7 @@ export function TodayScreen({
           <View style={styles.weightTopRow}>
             <View style={styles.weightTitleCol}>
               <View style={styles.weightTitleRow}>
-                <Text style={styles.weightCardTitle}>Weight and smart target</Text>
+                <Text maxFontSizeMultiplier={1.7} style={styles.weightCardTitle}>Weight and smart target</Text>
                 <Pressable
                   onPress={() => {
                     playTap();
@@ -1230,7 +1231,7 @@ export function TodayScreen({
                   <InfoIcon size={15} color={colors.inkMuted} />
                 </Pressable>
               </View>
-              <Text style={styles.weightCardSub}>
+              <Text maxFontSizeMultiplier={1.7} style={styles.weightCardSub}>
                 {adaptiveTdee.confidence === 'confident'
                   ? 'Strong estimate from your check-ins'
                   : adaptiveTdee.confidence === 'emerging'
@@ -1242,20 +1243,21 @@ export function TodayScreen({
 
           <View style={styles.weightStatsBand}>
             <View style={styles.weightStatCell}>
-              <Text style={styles.weightStatLabel}>Latest weight</Text>
-              <Text style={styles.weightStatValue}>
+              <Text maxFontSizeMultiplier={1.5} style={styles.weightStatLabel}>Latest weight</Text>
+              <Text maxFontSizeMultiplier={1.6} style={styles.weightStatValue}>
                 {adaptiveTdee.latestWeightKg !== null
                   ? `${adaptiveTdee.latestWeightKg.toFixed(1)}`
                   : '—'}
                 {adaptiveTdee.latestWeightKg !== null ? (
-                  <Text style={styles.weightStatUnit}> kg</Text>
+                  <Text maxFontSizeMultiplier={1.6} style={styles.weightStatUnit}> kg</Text>
                 ) : null}
               </Text>
             </View>
             <View style={styles.weightStatDivider} />
             <View style={styles.weightStatCell}>
-              <Text style={styles.weightStatLabel}>7-day average</Text>
+              <Text maxFontSizeMultiplier={1.5} style={styles.weightStatLabel}>7-day average</Text>
               <Text
+                maxFontSizeMultiplier={1.6}
                 style={[
                   styles.weightStatValue,
                   adaptiveTdee.trendWeightKg !== null && { color: colors.primaryDark },
@@ -1265,7 +1267,7 @@ export function TodayScreen({
                   ? `${adaptiveTdee.trendWeightKg.toFixed(1)}`
                   : '—'}
                 {adaptiveTdee.trendWeightKg !== null ? (
-                  <Text style={styles.weightStatUnit}> kg</Text>
+                  <Text maxFontSizeMultiplier={1.6} style={styles.weightStatUnit}> kg</Text>
                 ) : null}
               </Text>
             </View>
@@ -1339,10 +1341,10 @@ export function TodayScreen({
             {adaptiveTdee.estimatedTdeeKcal === null ? (
               <View style={styles.tdeeCalibratingBlock}>
                 <View style={styles.tdeeCalibratingTop}>
-                  <Text style={styles.tdeeCalibratingText}>
+                  <Text maxFontSizeMultiplier={1.7} style={styles.tdeeCalibratingText}>
                     Learning your body · {Math.min(5, adaptiveTdee.daysLogged)} of 5 weigh-ins
                   </Text>
-                  <Text style={styles.tdeeCalibratingPct}>
+                  <Text maxFontSizeMultiplier={1.6} style={styles.tdeeCalibratingPct}>
                     {Math.round(weightProgressRatio * 100)}%
                   </Text>
                 </View>
@@ -1355,7 +1357,7 @@ export function TodayScreen({
                   />
                 </View>
                 {adaptiveTdee.daysLogged >= 5 && adaptiveTdee.summaryText ? (
-                  <Text style={styles.tdeeHintText} numberOfLines={2}>
+                  <Text maxFontSizeMultiplier={1.7} style={styles.tdeeHintText} numberOfLines={2}>
                     {adaptiveTdee.summaryText}
                   </Text>
                 ) : null}
@@ -1363,13 +1365,13 @@ export function TodayScreen({
             ) : (
               <View style={styles.tdeeLiveRow}>
                 <View style={styles.tdeeLiveInfo}>
-                  <Text style={styles.tdeeLiveLabel}>
+                  <Text maxFontSizeMultiplier={1.7} style={styles.tdeeLiveLabel}>
                     Your body&apos;s daily burn{' '}
-                    <Text style={styles.tdeeLiveValue}>
+                    <Text maxFontSizeMultiplier={1.7} style={styles.tdeeLiveValue}>
                       {adaptiveTdee.estimatedTdeeKcal.toLocaleString('en-SG')} kcal
                     </Text>
                   </Text>
-                  <Text style={styles.tdeeLiveMeta} numberOfLines={1}>
+                  <Text maxFontSizeMultiplier={1.6} style={styles.tdeeLiveMeta} numberOfLines={1}>
                     {adaptiveTdee.weeklyWeightDeltaKg !== null
                       ? `${adaptiveTdee.weeklyWeightDeltaKg > 0 ? '+' : ''}${adaptiveTdee.weeklyWeightDeltaKg.toFixed(1)} kg/wk`
                       : 'Steady trend'}

@@ -10,7 +10,7 @@ export function ReminderRow() {
   const { goals } = useApp();
   const { remindersOn, setReminders } = useJourney();
   const minutes = eveningMinutes(goals.reminders);
-  const time = `${Math.floor(minutes / 60) - 12}:${String(minutes % 60).padStart(2, '0')} pm`;
+  const time = `${Math.floor(minutes / 60) - 12}:${String(minutes % 60).padStart(2, '0')} PM`;
   return (
     <View style={styles.row}>
       <View style={styles.copy}>

@@ -31,7 +31,7 @@ export function describeDay(day: DayState): { mood: DayMood; line: string } {
     if (past) return { mood: 'happy', line: 'Nothing logged on this day.' };
     if (day.hasWorkout) return { mood: 'proud', line: 'Workout done! Now refuel. Snap your next meal.' };
     if ((day.hour ?? 12) < 11) return { mood: 'hungry', line: 'Morning! Snap your breakfast and I’ll do the counting.' };
-    return { mood: 'hungry', line: 'Nothing logged yet. Snap what you’re eating, takes 2 seconds.' };
+    return { mood: 'hungry', line: 'Nothing logged yet. Snap your meal and I’ll count it.' };
   }
 
   if (left < -day.caloriesGoal * 0.05) {

@@ -839,7 +839,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
 
             <Text style={styles.lockTitle}>Physique Vault</Text>
             <Text style={styles.lockSubtitle}>
-              Locked with your face, fingerprint or passcode, so your progress photos stay private.
+              Your face or passcode keeps these photos private.
             </Text>
 
             <View style={styles.privacyCard}>

@@ -216,6 +216,7 @@ export function nextUnlock(journey: Journey): { days: number; text: string } | n
   // On a tie the first one wins: growing up beats an outfit beats a badge.
   const next = ahead.reduce<(typeof ahead)[number] | null>((best, one) => (!best || one.days < best.days ? one : best), null);
   if (!next) return null;
+  if (journey.total === 0) return { days: next.days, text: 'Log anything to start your streak' };
   const text = next.days === 1 ? `Log ${journey.todayDone ? 'tomorrow' : 'today'} and ${next.what}` : `${next.days} more active days and ${next.what}`;
   return { days: next.days, text };
 }
