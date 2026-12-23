@@ -19,8 +19,9 @@ import {
   type DayCell,
   type Journey,
 } from '../engine';
-import { MyKaki, useJourney } from '../look';
+import { useJourney } from '../look';
 import { RestIcon } from './RestIcon';
+import { TapKaki } from './TapKaki';
 
 const plural = (count: number, word: string) => `${count.toLocaleString('en-SG')} ${word}${count === 1 ? '' : 's'}`;
 
@@ -112,10 +113,10 @@ function Calendar({ journey }: { journey: Journey }) {
   );
 }
 
-function Wardrobe({ journey }: { journey: Journey }) {
+function Wardrobe({ journey, onWear }: { journey: Journey; onWear: () => void }) {
   const { look, wear } = useJourney();
   return (
-    <View style={styles.wardrobe}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.rail} contentContainerStyle={styles.wardrobe}>
       {OUTFITS.map((entry) => {
         const unlocked = isOutfitUnlocked(entry.id, journey);
         const worn = unlocked && look.outfit === entry.id;
@@ -125,6 +126,7 @@ function Wardrobe({ journey }: { journey: Journey }) {
             onPress={() => {
               playTap();
               wear(worn ? 'none' : entry.id);
+              if (!worn) onWear();
             }}
             disabled={!unlocked}
             style={({ pressed }) => [styles.outfit, worn && styles.outfitWorn, !unlocked && styles.outfitLocked, pressed && styles.pressed]}
@@ -133,7 +135,7 @@ function Wardrobe({ journey }: { journey: Journey }) {
             accessibilityLabel={unlocked ? `${entry.name}${worn ? ', wearing' : ''}` : `${entry.name}, locked. Unlocks at ${unlockText(entry)}`}
             accessibilityHint={unlocked ? (worn ? 'Takes it off' : 'Puts it on Kaki') : undefined}
           >
-            <Kaki size={68} stage={look.stage} outfit={entry.id} silhouette={!unlocked} />
+            <Kaki size={84} stage={look.stage} outfit={entry.id} silhouette={!unlocked} />
             <Text maxFontSizeMultiplier={1.25} style={styles.outfitName} numberOfLines={1}>{entry.name}</Text>
             <Text maxFontSizeMultiplier={1.25} style={[styles.outfitNote, worn && styles.outfitNoteWorn]} numberOfLines={2}>
               {worn ? 'Wearing' : unlocked ? 'Tap to wear' : unlockText(entry)}
@@ -141,21 +143,61 @@ function Wardrobe({ journey }: { journey: Journey }) {
           </Pressable>
         );
       })}
+    </ScrollView>
+  );
+}
+
+/** Every size Kaki grows through, the ones ahead as shadows. */
+function Growth({ journey }: { journey: Journey }) {
+  const now = STAGES.findIndex((entry) => entry.id === journey.stage);
+  return (
+    <View style={styles.growth}>
+      {STAGES.map((entry, index) => {
+        const reached = index <= now;
+        return (
+          <View
+            key={entry.id}
+            style={styles.growthStep}
+            accessible
+            accessibilityLabel={`${entry.name}, ${index === now ? 'now' : reached ? 'reached' : `at ${entry.at} active days`}`}
+          >
+            {index > 0 ? <View style={[styles.growthLine, styles.growthBefore, reached && styles.growthLineOn]} /> : null}
+            {index < STAGES.length - 1 ? <View style={[styles.growthLine, styles.growthAfter, index < now && styles.growthLineOn]} /> : null}
+            <View style={[styles.growthFace, reached && styles.growthFaceOn, index === now && styles.growthFaceNow]}>
+              <Kaki size={44} face stage={entry.id} silhouette={!reached} />
+            </View>
+            <Text maxFontSizeMultiplier={1.15} style={[styles.growthName, index === now && styles.growthNameNow]} numberOfLines={1} adjustsFontSizeToFit>
+              {entry.name}
+            </Text>
+            <Text maxFontSizeMultiplier={1.15} style={styles.growthAt} numberOfLines={1}>
+              {index === now ? 'Now' : entry.at === 0 ? 'Start' : `${entry.at} days`}
+            </Text>
+          </View>
+        );
+      })}
     </View>
   );
 }
 
-function Body({ journey }: { journey: Journey }) {
+function Body({ journey, moving }: { journey: Journey; moving: boolean }) {
   const { height } = useWindowDimensions();
+  const [dressed, setDressed] = useState(0);
   const stage = STAGES.find((entry) => entry.id === journey.stage)!;
   const next = journey.nextStage;
   const progress = next ? (journey.total - stage.at) / (next.at - stage.at) : 1;
   const nextText = next ? `${plural(next.at - journey.total, 'more active day')} to ${next.name}` : 'Fully grown. What a journey!';
+  const unlocked = OUTFITS.filter((entry) => isOutfitUnlocked(entry.id, journey)).length;
 
   return (
     <>
       <View style={styles.hero}>
-        <MyKaki size={height < 700 ? 152 : 190} pose={journey.todayDone ? 'cheer' : 'wave'} mood={journey.todayDone ? 'proud' : 'happy'} animated />
+        <TapKaki
+          size={height < 700 ? 150 : 184}
+          pose={journey.todayDone ? 'cheer' : 'wave'}
+          mood={journey.todayDone ? 'proud' : 'happy'}
+          cue={dressed}
+          moving={moving}
+        />
         <Text maxFontSizeMultiplier={1.4} style={styles.stage}>Kaki the {stage.name}</Text>
         <View style={styles.progress} accessible accessibilityLabel={nextText}>
           <View style={styles.track}>
@@ -173,22 +215,21 @@ function Body({ journey }: { journey: Journey }) {
         <Stat label="Active days" value={journey.total} />
       </View>
 
-      <View style={styles.pass} accessible>
-        <View style={styles.passIcon}><RestIcon size={20} /></View>
-        <View style={styles.passCopy}>
-          <Text style={styles.passTitle}>
-            {journey.passes === 0 ? 'No rest day passes yet' : `${journey.passes} rest day ${journey.passes === 1 ? 'pass' : 'passes'}`}
-          </Text>
-          <Text style={styles.passText}>
-            {DAYS_PER_PASS} active days in a row earns a pass. It covers a day off so your streak stays. You can hold {MAX_PASSES}.
-          </Text>
+      <View style={styles.section}>
+        <View style={styles.headingRow}>
+          <Text style={styles.heading} accessibilityRole="header">Wardrobe</Text>
+          <Text style={styles.small}>{unlocked} of {OUTFITS.length} unlocked</Text>
         </View>
+        <Wardrobe journey={journey} onWear={() => setDressed((count) => count + 1)} />
       </View>
 
-      <Calendar journey={journey} />
+      <View style={styles.section}>
+        <Text style={styles.heading} accessibilityRole="header">Growing up</Text>
+        <Growth journey={journey} />
+      </View>
 
       <View style={styles.section}>
-        <Text style={styles.heading} accessibilityRole="header">Milestones</Text>
+        <Text style={styles.heading} accessibilityRole="header">Streak badges</Text>
         <Text style={styles.small}>
           {journey.nextMilestone
             ? `Next up: ${journey.nextMilestone} days, ${journey.nextMilestone - journey.streak} to go`
@@ -199,17 +240,25 @@ function Body({ journey }: { journey: Journey }) {
             const reached = journey.best >= days;
             return (
               <View key={days} style={styles.badge} accessible accessibilityLabel={`${days} day streak, ${reached ? 'reached' : 'not yet'}`}>
-                <MilestoneBadge days={days} size={62} locked={!reached} />
+                <MilestoneBadge days={days} size={70} locked={!reached} />
               </View>
             );
           })}
         </View>
       </View>
 
-      <View style={styles.section}>
-        <Text style={styles.heading} accessibilityRole="header">Wardrobe</Text>
-        <Text style={styles.small}>Tap to dress Kaki. Tap again to take it off.</Text>
-        <Wardrobe journey={journey} />
+      <Calendar journey={journey} />
+
+      <View style={styles.pass} accessible>
+        <View style={styles.passIcon}><RestIcon size={20} /></View>
+        <View style={styles.passCopy}>
+          <Text style={styles.passTitle}>
+            {journey.passes === 0 ? 'No rest day passes yet' : `${journey.passes} rest day ${journey.passes === 1 ? 'pass' : 'passes'}`}
+          </Text>
+          <Text style={styles.passText}>
+            A pass covers a day off so your streak stays. Every {DAYS_PER_PASS} active days in a row earns one, and you can hold {MAX_PASSES}.
+          </Text>
+        </View>
       </View>
     </>
   );
@@ -218,9 +267,13 @@ function Body({ journey }: { journey: Journey }) {
 export function JourneySheet({ visible, journey, onClose }: { visible: boolean; journey: Journey; onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const [opened, setOpened] = useState(0);
+  // Kaki holds still once scrolled out of sight.
+  const [atTop, setAtTop] = useState(true);
   // Always opens on this month.
   useEffect(() => {
-    if (visible) setOpened((count) => count + 1);
+    if (!visible) return;
+    setOpened((count) => count + 1);
+    setAtTop(true);
   }, [visible]);
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
@@ -235,8 +288,10 @@ export function JourneySheet({ visible, journey, onClose }: { visible: boolean; 
           key={opened}
           contentContainerStyle={[styles.body, { paddingBottom: insets.bottom + spacing.xxl }]}
           showsVerticalScrollIndicator={false}
+          scrollEventThrottle={100}
+          onScroll={({ nativeEvent }) => setAtTop(nativeEvent.contentOffset.y < 240)}
         >
-          <Body journey={journey} />
+          <Body journey={journey} moving={atTop} />
         </ScrollView>
       </View>
     </Modal>
@@ -249,11 +304,11 @@ const styles = StyleSheet.create({
   title: { flex: 1, fontSize: 21, lineHeight: 26, fontWeight: '700', letterSpacing: -0.5, color: colors.ink },
   close: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceSubtle },
   body: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm, gap: spacing.lg },
-  hero: { alignItems: 'center', gap: spacing.sm },
+  hero: { alignItems: 'center', gap: spacing.sm, paddingTop: spacing.lg, paddingBottom: spacing.lg, borderRadius: radii.xxl, borderWidth: 1, borderColor: colors.primaryBorder, backgroundColor: colors.primarySoft },
   stage: { fontSize: 25, lineHeight: 31, fontWeight: '800', letterSpacing: -0.6, color: colors.ink, textAlign: 'center' },
   progress: { alignSelf: 'stretch', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.xxl },
-  track: { alignSelf: 'stretch', height: 10, borderRadius: 5, backgroundColor: colors.surfacePressed, overflow: 'hidden' },
-  fill: { height: 10, borderRadius: 5, backgroundColor: colors.primary },
+  track: { alignSelf: 'stretch', height: 12, borderRadius: 6, backgroundColor: colors.surface, overflow: 'hidden' },
+  fill: { height: 12, borderRadius: 6, backgroundColor: colors.primary },
   progressText: { fontSize: 14, lineHeight: 19, fontWeight: '600', color: colors.inkSecondary, textAlign: 'center', ...tabularNums },
   stats: { flexDirection: 'row', alignItems: 'center', paddingVertical: spacing.lg, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.soft },
   stat: { flex: 1, minWidth: 0, alignItems: 'center', gap: 2, paddingHorizontal: spacing.sm },
@@ -284,15 +339,29 @@ const styles = StyleSheet.create({
   dayTextPass: { fontWeight: '700', color: colors.fatDark },
   dayTextFuture: { color: colors.borderStrong },
   section: { gap: spacing.xs },
+  headingRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.sm },
   heading: { fontSize: 18, lineHeight: 23, fontWeight: '700', letterSpacing: -0.3, color: colors.ink },
   small: { fontSize: 14, lineHeight: 19, color: colors.inkSecondary, ...tabularNums },
   badges: { flexDirection: 'row', flexWrap: 'wrap', rowGap: spacing.md, paddingTop: spacing.sm },
   badge: { width: '25%', alignItems: 'center' },
-  wardrobe: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, paddingTop: spacing.sm },
-  // Three to a row at any width: the leftover space is shared out.
-  outfit: { flexGrow: 1, flexBasis: '30%', minWidth: 0, alignItems: 'center', gap: 2, paddingVertical: spacing.md, paddingHorizontal: spacing.xs, borderRadius: radii.lg, borderWidth: 2, borderColor: colors.border, backgroundColor: colors.surface },
+  // Runs to the screen edges, so the next outfit peeks in.
+  rail: { marginHorizontal: -spacing.lg },
+  wardrobe: { gap: spacing.sm, paddingTop: spacing.sm, paddingHorizontal: spacing.lg },
+  outfit: { width: 112, overflow: 'hidden', alignItems: 'center', gap: 2, paddingTop: spacing.xs, paddingBottom: spacing.md, paddingHorizontal: spacing.xs, borderRadius: radii.lg, borderWidth: 2, borderColor: colors.border, backgroundColor: colors.surface },
   outfitWorn: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
   outfitLocked: { backgroundColor: colors.surfaceSubtle, borderColor: colors.surfaceSubtle },
+  growth: { flexDirection: 'row', paddingTop: spacing.md },
+  growthStep: { flex: 1, minWidth: 0, alignItems: 'center', gap: 2 },
+  growthLine: { position: 'absolute', top: 27, width: '50%', height: 4, backgroundColor: colors.surfacePressed },
+  growthBefore: { left: 0 },
+  growthAfter: { right: 0 },
+  growthLineOn: { backgroundColor: colors.primary },
+  growthFace: { width: 58, height: 58, borderRadius: 29, marginBottom: 2, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: colors.surfacePressed, backgroundColor: colors.surfaceSubtle },
+  growthFaceOn: { borderColor: colors.primaryBorder, backgroundColor: colors.primarySoft },
+  growthFaceNow: { borderWidth: 3, borderColor: colors.primary },
+  growthName: { fontSize: 13, lineHeight: 18, fontWeight: '600', color: colors.inkSecondary },
+  growthNameNow: { fontWeight: '800', color: colors.primaryDark },
+  growthAt: { fontSize: 12, lineHeight: 16, color: colors.inkSecondary, ...tabularNums },
   outfitName: { fontSize: 14, lineHeight: 19, fontWeight: '700', color: colors.ink, textAlign: 'center' },
   outfitNote: { fontSize: 12, lineHeight: 16, color: colors.inkSecondary, textAlign: 'center' },
   outfitNoteWorn: { fontWeight: '700', color: colors.primaryDark },

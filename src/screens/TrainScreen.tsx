@@ -33,7 +33,7 @@ import { bodyFor, ExerciseMotion } from '../components/ExerciseMotion';
 import { HealthCard } from '../components/train/HealthCard';
 import { ProgressView } from '../components/train/ProgressView';
 import { RestTimer } from '../components/train/RestTimer';
-import { useHoldCelebrations, useJourney } from '../features/journey';
+import { MyKaki, useHoldCelebrations, useJourney } from '../features/journey';
 import { SessionSheet } from '../components/train/SessionSheet';
 import { useApp } from '../context/AppContext';
 import { addDaysToDateKey } from '../db/repository';
@@ -588,7 +588,7 @@ function ExercisePickerModal({
               playTap();
               setPreviewExercise(item);
             }}
-            hitSlop={6}
+            hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel={`How to do ${item.name}`}
             style={({ pressed }) => [styles.pickerInfoBtn, pressed && styles.pressedSubtle]}
@@ -638,6 +638,7 @@ function ExercisePickerModal({
           <Pressable
             onPress={handleClose}
             accessibilityLabel="Close exercise picker"
+            hitSlop={6}
             style={({ pressed }) => [styles.iconCloseBtn, pressed && { opacity: 0.7 }]}
           >
             <XIcon size={18} color={colors.ink} />
@@ -793,6 +794,7 @@ function StepperRow({
               playTap();
               onStep(-largeStep);
             }}
+            hitSlop={{ top: 8, bottom: 8, left: 5, right: 5 }}
             style={({ pressed }) => [styles.stepPill, pressed && styles.pressedSubtle]}
           >
             <Text style={styles.stepPillText}>-{largeStep}</Text>
@@ -803,6 +805,7 @@ function StepperRow({
             playTap();
             onStep(-smallStep);
           }}
+          hitSlop={{ top: 8, bottom: 8, left: 5, right: 5 }}
           style={({ pressed }) => [styles.stepCircle, pressed && styles.pressedSubtle]}
         >
           <MinusIcon size={15} color={colors.ink} strokeWidth={2.2} />
@@ -813,6 +816,7 @@ function StepperRow({
             playTap();
             onStep(smallStep);
           }}
+          hitSlop={{ top: 8, bottom: 8, left: 5, right: 5 }}
           style={({ pressed }) => [styles.stepCircle, pressed && styles.pressedSubtle]}
         >
           <PlusIcon size={15} color={colors.ink} strokeWidth={2.2} />
@@ -823,6 +827,7 @@ function StepperRow({
               playTap();
               onStep(largeStep);
             }}
+            hitSlop={{ top: 8, bottom: 8, left: 5, right: 5 }}
             style={({ pressed }) => [styles.stepPill, pressed && styles.pressedSubtle]}
           >
             <Text style={styles.stepPillText}>+{largeStep}</Text>
@@ -1678,7 +1683,7 @@ export function TrainScreen({
           </View>
           <Pressable
               onPress={openJourney}
-              hitSlop={8}
+              hitSlop={10}
               style={[styles.streakPill, unifiedStreakDays > 0 && styles.streakPillActive]}
               accessibilityRole="button"
               accessibilityLabel={`${unifiedStreakDays} day streak`}
@@ -1845,7 +1850,7 @@ export function TrainScreen({
                     onPress={() => setManualMin(Math.max(5, gymDurationMin - 5))}
                     accessibilityLabel="5 minutes less"
                     style={styles.heroStepBtn}
-                    hitSlop={6}
+                    hitSlop={{ top: 10, bottom: 10, left: 9, right: 9 }}
                   >
                     <MinusIcon size={12} color={colors.inkInverse} strokeWidth={2.5} />
                   </Pressable>
@@ -1854,7 +1859,7 @@ export function TrainScreen({
                     onPress={() => setManualMin(Math.min(240, gymDurationMin + 5))}
                     accessibilityLabel="5 minutes more"
                     style={styles.heroStepBtn}
-                    hitSlop={6}
+                    hitSlop={{ top: 10, bottom: 10, left: 9, right: 9 }}
                   >
                     <PlusIcon size={12} color={colors.inkInverse} strokeWidth={2.5} />
                   </Pressable>
@@ -1869,7 +1874,7 @@ export function TrainScreen({
                   playTap();
                   setPickerOpen(true);
                 }}
-                style={({ pressed }) => [styles.addExBtn, pressed && { opacity: 0.85 }]}
+                style={({ pressed }) => [styles.addExBtn, gymExercises.length === 0 && styles.addExBtnWide, pressed && { opacity: 0.85 }]}
               >
                 <PlusIcon size={15} color={colors.inkInverse} strokeWidth={2.4} />
                 <Text style={styles.addExBtnText}>Add exercise</Text>
@@ -1899,9 +1904,7 @@ export function TrainScreen({
 
             {gymExercises.length === 0 ? (
               <View style={styles.emptyCard}>
-                <View style={styles.emptyIconWrap}>
-                  <DumbbellIcon size={22} color={colors.inkSecondary} strokeWidth={1.8} />
-                </View>
+                <MyKaki size={112} pose="lift" animated rest={8} />
                 <Text style={styles.emptyTitle}>Build your session</Text>
                 <Text style={styles.emptyDesc}>
                   Pick a workout above or add exercises one by one. We’ll fill in what you lifted last time.
@@ -1968,7 +1971,7 @@ export function TrainScreen({
                               ex.definition.equipment,
                             )
                           }
-                          hitSlop={6}
+                          hitSlop={10}
                           accessibilityRole="button"
                           accessibilityLabel={`How to do ${ex.definition.name}`}
                           style={({ pressed }) => [styles.formGuidePill, pressed && styles.pressedSubtle]}
@@ -2059,7 +2062,7 @@ export function TrainScreen({
                           <View style={styles.colDone}>
                             <Pressable
                               onPress={() => toggleSet(ex.key, s)}
-                              hitSlop={8}
+                              hitSlop={{ top: 7, bottom: 7, left: 10, right: 12 }}
                               accessibilityRole="checkbox"
                               accessibilityLabel={`${ex.definition.name}, set ${idx + 1} done`}
                               accessibilityState={{ checked: s.completed }}
@@ -2080,6 +2083,7 @@ export function TrainScreen({
                     <View style={styles.exFooter}>
                       <Pressable
                         onPress={() => addGymSet(ex.key)}
+                        hitSlop={9}
                         style={({ pressed }) => [styles.addSetBtn, pressed && styles.pressedSubtle]}
                       >
                         <PlusIcon size={13} color={colors.inkSecondary} strokeWidth={2.3} />
@@ -2090,7 +2094,7 @@ export function TrainScreen({
                           onPress={() =>
                             removeGymSet(ex.key, ex.sets[ex.sets.length - 1].key)
                           }
-                          hitSlop={8}
+                          hitSlop={14}
                         >
                           <Text style={styles.removeSetText}>Remove Last</Text>
                         </Pressable>
@@ -2387,7 +2391,7 @@ export function TrainScreen({
                         'These estimates use your pace from today and gently adjust for fatigue over longer distances.',
                       );
                     }}
-                    hitSlop={8}
+                    hitSlop={15}
                     accessibilityRole="button"
                     accessibilityLabel="How estimated race times are calculated"
                   >
@@ -2501,11 +2505,11 @@ export function TrainScreen({
                   {hyroxComputed.caloriesBurned} est. kcal
                 </Text>
                 <View style={styles.heroMiniActions}>
-                  <Pressable onPress={() => setAllHyroxCompleted(true)} hitSlop={6}>
+                  <Pressable onPress={() => setAllHyroxCompleted(true)} hitSlop={{ top: 14, bottom: 14, left: 8, right: 5 }}>
                     <Text style={styles.heroActionLink}>Check all</Text>
                   </Pressable>
                   <Text style={styles.heroActionDot}>·</Text>
-                  <Pressable onPress={() => setAllHyroxCompleted(false)} hitSlop={6}>
+                  <Pressable onPress={() => setAllHyroxCompleted(false)} hitSlop={{ top: 14, bottom: 14, left: 5, right: 8 }}>
                     <Text style={styles.heroActionLinkMuted}>Reset</Text>
                   </Pressable>
                 </View>
@@ -3058,6 +3062,7 @@ export function TrainScreen({
                       setTimerRunning(false);
                       setTimerSecLeft(60);
                     }}
+                    hitSlop={4}
                     style={styles.timerResetBtn}
                     accessibilityLabel="Reset 60 second timer"
                   >
@@ -3130,7 +3135,7 @@ export function TrainScreen({
           {allSessions.length === 0 ? (
             <View style={styles.recentEmpty}>
               <Text style={styles.recentEmptyText}>
-                No sessions logged yet. Start with any discipline above.
+                Your workouts will show up here.
               </Text>
             </View>
           ) : (
@@ -3678,7 +3683,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.inkInverse,
   },
+  addExBtnWide: { flexBasis: '100%' },
   tplChip: {
+    flexGrow: 1,
+    alignItems: 'center',
     maxWidth: '100%',
     minHeight: 46,
     justifyContent: 'center',
@@ -3703,15 +3711,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xl,
     alignItems: 'center',
     gap: 6,
-  },
-  emptyIconWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: colors.surfaceSubtle,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 4,
   },
   emptyBox: {
     paddingVertical: 40,

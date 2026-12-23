@@ -1,5 +1,5 @@
-import { memo, useId } from 'react';
-import { Figure, useReduceMotion } from './Figure';
+import { memo, useContext, useId } from 'react';
+import { Figure, KakiMotion, useAppInFront, useReduceMotion } from './Figure';
 import { buildFace, buildScene, type Scene } from './scene';
 import { flatten } from './svg';
 import type { KakiProps } from './types';
@@ -7,6 +7,7 @@ import type { KakiProps } from './types';
 // Drawings only depend on a few words, so a grid of Kakis shares them.
 const drawn = new Map<string, Scene>();
 const KEEP = 60;
+const REST_SECONDS = 20;
 
 function sceneFor({ pose = 'idle', mood, stage = 'athlete', outfit, face, silhouette, size }: KakiProps): Scene {
   const small = !!face && size <= 48;
@@ -29,5 +30,16 @@ export const Kaki = memo(function Kaki(props: KakiProps) {
   const id = `kaki${useId().replace(/\W/g, '')}`;
   const wantsMotion = !!props.animated && !props.silhouette;
   const reduce = useReduceMotion(wantsMotion);
-  return <Figure scene={sceneFor(props)} size={props.size} id={id} animated={wantsMotion && reduce === false} />;
+  const onScreen = useContext(KakiMotion);
+  const inFront = useAppInFront(wantsMotion);
+  return (
+    <Figure
+      scene={sceneFor(props)}
+      size={props.size}
+      id={id}
+      animated={wantsMotion && reduce === false}
+      running={onScreen && inFront}
+      rest={props.rest ?? REST_SECONDS}
+    />
+  );
 });

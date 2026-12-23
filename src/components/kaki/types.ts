@@ -38,6 +38,8 @@ export interface KakiProps {
   face?: boolean;
   /** Gentle looping motion. Always off when the phone has Reduce Motion on. */
   animated?: boolean;
+  /** Seconds of motion before Kaki settles into the still drawing, so an open screen costs nothing. */
+  rest?: number;
   /** Drawn as a dark shape, for things not unlocked yet. */
   silhouette?: boolean;
 }

@@ -4,6 +4,7 @@ import {
   Alert,
   Animated,
   BackHandler,
+  PixelRatio,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,16 +12,31 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ViewShot, { type ViewShotRef } from 'react-native-view-shot';
-import { ShareIcon } from '../../../components/AppIcons';
-import { KakiCelebration, MilestoneBadge, type KakiOutfit, type MilestoneDays } from '../../../components/kaki';
+import { OtterMark, ShareIcon } from '../../../components/AppIcons';
+import { Kaki, KakiCelebration, MilestoneBadge, type KakiOutfit, type MilestoneDays } from '../../../components/kaki';
 import { playTap } from '../../../services/feedback';
 import { colors, radii, shadows, spacing } from '../../../theme/tokens';
 import { OUTFITS, type Celebration } from '../engine';
 import { useKakiLook } from '../look';
 import { useReduceMotion } from '../useReduceMotion';
 import { Confetti } from './Confetti';
+import { Rays } from './Rays';
+
+/** Each kind of moment has its own colour. White text is readable on all of them. */
+const TONES = {
+  streak: { back: '#BF3F17', ray: '#AD340F' },
+  stage: { back: '#16803C', ray: '#127033' },
+  outfit: { back: '#1D4ED8', ray: '#1943BF' },
+};
+
+/** Keeps "7 active days" on one line. */
+const together = (text: string) => text.replace(/(\d) active (days?)/g, '$1\u00A0active\u00A0$2');
+
+/** Lets the picture for sharing be drawn before it is captured. */
+const DRAW_MS = 180;
 
 /**
  * Drawn inside the app's own view, not as a native modal: iOS puts a second
@@ -44,6 +60,8 @@ export function CelebrationScreen({
   const card = useRef<ViewShotRef | null>(null);
   const [sharing, setSharing] = useState(false);
   const small = height < 700;
+  const hero = small ? 220 : 300;
+  const tone = milestone ? TONES.streak : stage ? TONES.stage : TONES.outfit;
 
   useEffect(() => {
     AccessibilityInfo.announceForAccessibility(`${title} ${message}`);
@@ -69,6 +87,7 @@ export function CelebrationScreen({
     if (sharing) return;
     playTap();
     setSharing(true);
+    await new Promise((resolve) => setTimeout(resolve, DRAW_MS));
     try {
       const uri = await card.current?.capture?.();
       const Sharing = await import('expo-sharing');
@@ -87,10 +106,14 @@ export function CelebrationScreen({
 
   return (
     <Animated.View
-      style={[styles.screen, { opacity: enter.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 1, 1], extrapolate: 'clamp' }) }]}
+      style={[styles.screen, { backgroundColor: tone.back, opacity: enter.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 1, 1], extrapolate: 'clamp' }) }]}
       accessibilityViewIsModal
       onAccessibilityEscape={onClose}
     >
+      <StatusBar style="light" />
+      <View style={[styles.beams, { height: height * 0.68 }]} pointerEvents="none">
+        <Rays size={height * 1.7} color={tone.ray} turning={!reduce} />
+      </View>
       <ScrollView
         contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.lg }]}
         showsVerticalScrollIndicator={false}
@@ -99,10 +122,11 @@ export function CelebrationScreen({
         <Animated.View
           style={reduce ? null : { transform: [{ scale: enter.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] }) }] }}
         >
-          <ViewShot ref={card} options={{ format: 'png', quality: 1 }} style={styles.card}>
+          <View style={styles.card}>
             <View style={styles.hero}>
+              <View style={[styles.glow, { width: hero * 0.86, height: hero * 0.86, borderRadius: hero }]} />
               <KakiCelebration
-                size={small ? 220 : 290}
+                size={hero}
                 pose="cheer"
                 mood={milestone ? 'proud' : 'wow'}
                 stage={look.stage}
@@ -110,19 +134,18 @@ export function CelebrationScreen({
               />
               {milestone ? (
                 <View style={styles.badge}>
-                  <MilestoneBadge days={milestone as MilestoneDays} size={small ? 68 : 80} />
+                  <MilestoneBadge days={milestone as MilestoneDays} size={small ? 74 : 96} />
                 </View>
               ) : null}
             </View>
             <Text maxFontSizeMultiplier={1.4} style={styles.title} accessibilityRole="header">{title}</Text>
-            <Text maxFontSizeMultiplier={1.6} style={styles.message}>{message}</Text>
+            <Text maxFontSizeMultiplier={1.6} style={styles.message}>{together(message)}</Text>
             {unlocked.length > 0 ? (
               <View style={styles.unlocked}>
-                <Text maxFontSizeMultiplier={1.6} style={styles.unlockedText}>New for Kaki: {unlocked.join(', ')}</Text>
+                <Text maxFontSizeMultiplier={1.6} style={styles.unlockedText}>{unlocked.length > 2 ? `${unlocked.length} new outfits for Kaki` : `New for Kaki: ${unlocked.join(', ')}`}</Text>
               </View>
             ) : null}
-            <Text maxFontSizeMultiplier={1.2} style={styles.brand}>Otterly Fit</Text>
-          </ViewShot>
+          </View>
         </Animated.View>
       </ScrollView>
 
@@ -136,7 +159,7 @@ export function CelebrationScreen({
           style={({ pressed }) => [styles.primary, pressed && styles.pressed]}
           accessibilityRole="button"
         >
-          <Text maxFontSizeMultiplier={1.4} style={styles.primaryText}>
+          <Text maxFontSizeMultiplier={1.4} style={[styles.primaryText, { color: tone.ray }]}>
             {outfit && outfitName ? `Wear the ${outfitName.toLowerCase()}` : 'Keep going'}
           </Text>
         </Pressable>
@@ -148,7 +171,7 @@ export function CelebrationScreen({
             accessibilityRole="button"
             accessibilityLabel="Share this"
           >
-            <ShareIcon size={18} color={colors.ink} />
+            <ShareIcon size={18} color={colors.inkInverse} />
             <Text maxFontSizeMultiplier={1.4} style={styles.secondaryText}>Share</Text>
           </Pressable>
           {outfit ? (
@@ -166,27 +189,60 @@ export function CelebrationScreen({
         </View>
       </View>
       <Confetti />
+      {sharing ? (
+        <View style={styles.offscreen} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <ViewShot ref={card} options={{ format: 'png', quality: 1, width: 1080 / PixelRatio.get(), height: 1350 / PixelRatio.get() }} style={[styles.picture, { backgroundColor: tone.back }]}>
+            <View style={styles.pictureHero}>
+              <Rays size={760} color={tone.ray} />
+              <View style={[styles.glow, styles.pictureGlow]} />
+              <Kaki size={226} pose="cheer" mood={milestone ? 'proud' : 'wow'} stage={look.stage} outfit={outfit ?? look.outfit} />
+              {milestone ? (
+                <View style={styles.pictureBadge}>
+                  <MilestoneBadge days={milestone as MilestoneDays} size={92} />
+                </View>
+              ) : null}
+            </View>
+            <Text allowFontScaling={false} style={styles.pictureTitle}>{title}</Text>
+            <Text allowFontScaling={false} style={styles.pictureText}>{together(message)}</Text>
+            <View style={styles.brand}>
+              <OtterMark size={26} />
+              <Text allowFontScaling={false} style={styles.brandText}>Otterly Fit</Text>
+            </View>
+          </ViewShot>
+        </View>
+      ) : null}
     </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { ...StyleSheet.absoluteFill, zIndex: 100, elevation: 20, backgroundColor: colors.background },
+  screen: { ...StyleSheet.absoluteFill, zIndex: 100, elevation: 20, overflow: 'hidden' },
+  // Centred a third of the way down, behind Kaki, whatever the text below does.
+  beams: { position: 'absolute', top: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center' },
   scroll: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: spacing.xl, paddingBottom: spacing.lg },
-  // Has its own background so the shared picture isn't see-through.
-  card: { alignItems: 'center', gap: spacing.md, padding: spacing.lg, backgroundColor: colors.background },
-  hero: { alignItems: 'center', justifyContent: 'center' },
-  badge: { position: 'absolute', right: 0, bottom: 8 },
-  title: { fontSize: 32, lineHeight: 38, fontWeight: '800', letterSpacing: -0.8, color: colors.ink, textAlign: 'center' },
-  message: { fontSize: 17, lineHeight: 24, color: colors.inkSecondary, textAlign: 'center' },
-  unlocked: { alignSelf: 'stretch', paddingHorizontal: spacing.lg, paddingVertical: spacing.md, borderRadius: radii.lg, backgroundColor: colors.primarySoft, borderWidth: 1, borderColor: colors.primaryBorder },
-  unlockedText: { fontSize: 15, lineHeight: 21, fontWeight: '600', color: colors.primaryDark, textAlign: 'center' },
-  brand: { marginTop: spacing.xs, fontSize: 13, lineHeight: 17, fontWeight: '700', color: colors.inkMuted },
+  card: { alignItems: 'center', gap: spacing.md, paddingVertical: spacing.lg },
+  hero: { alignItems: 'center', justifyContent: 'center', marginBottom: spacing.sm },
+  glow: { position: 'absolute', backgroundColor: '#FFF3E2' },
+  badge: { position: 'absolute', right: -6, bottom: -6, padding: 5, borderRadius: radii.pill, backgroundColor: '#FFF3E2' },
+  title: { fontSize: 38, lineHeight: 44, fontWeight: '800', letterSpacing: -1, color: colors.inkInverse, textAlign: 'center' },
+  message: { maxWidth: 310, fontSize: 17, lineHeight: 24, fontWeight: '500', color: colors.inkInverse, textAlign: 'center' },
+  unlocked: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, borderRadius: radii.pill, backgroundColor: colors.inkInverse },
+  unlockedText: { fontSize: 15, lineHeight: 21, fontWeight: '700', color: colors.ink, textAlign: 'center' },
   actions: { paddingHorizontal: spacing.xl, paddingTop: spacing.md, gap: spacing.sm },
   row: { flexDirection: 'row', gap: spacing.sm },
-  primary: { minHeight: 54, borderRadius: radii.md, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.lg, ...shadows.button },
-  primaryText: { fontSize: 17, fontWeight: '700', color: colors.inkInverse, textAlign: 'center' },
-  secondary: { flex: 1, minHeight: 48, flexDirection: 'row', gap: spacing.sm, borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.sm },
-  secondaryText: { fontSize: 15, fontWeight: '600', color: colors.ink },
+  primary: { minHeight: 54, borderRadius: radii.md, backgroundColor: colors.inkInverse, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.lg },
+  primaryText: { fontSize: 17, fontWeight: '800', textAlign: 'center' },
+  secondary: { flex: 1, minHeight: 48, flexDirection: 'row', gap: spacing.sm, borderRadius: radii.md, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.55)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.sm },
+  secondaryText: { fontSize: 15, fontWeight: '700', color: colors.inkInverse },
   pressed: { opacity: 0.7 },
+  // The shared picture: 4 by 5, so it fits a post or a story.
+  offscreen: { position: 'absolute', left: -2000, top: 0 },
+  picture: { width: 360, height: 450, alignItems: 'center', overflow: 'hidden', paddingTop: 34, paddingHorizontal: 26 },
+  pictureHero: { width: 250, height: 230, alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
+  pictureGlow: { width: 232, height: 232, borderRadius: 116 },
+  pictureBadge: { position: 'absolute', right: -10, bottom: -12, padding: 4, borderRadius: radii.pill, backgroundColor: '#FFF3E2' },
+  pictureTitle: { fontSize: 35, lineHeight: 40, fontWeight: '800', letterSpacing: -0.9, color: colors.inkInverse, textAlign: 'center' },
+  pictureText: { marginTop: 6, fontSize: 16, lineHeight: 22, fontWeight: '500', color: colors.inkInverse, textAlign: 'center' },
+  brand: { position: 'absolute', bottom: 22, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  brandText: { fontSize: 17, fontWeight: '800', letterSpacing: -0.3, color: colors.inkInverse },
 });

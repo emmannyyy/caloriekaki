@@ -3,7 +3,7 @@ import { Animated, Easing, StyleSheet, useWindowDimensions, View } from 'react-n
 import { colors } from '../../../theme/tokens';
 import { useReduceMotion } from '../useReduceMotion';
 
-const TONES = [colors.primary, colors.protein, colors.carbs, colors.fat, colors.primaryBorder];
+const TONES = ['#FFFFFF', '#FFD166', '#FF9F5A', '#8EE3B0', '#9CC2FF'];
 const PIECES = Array.from({ length: 26 }, (_, index) => ({
   left: ((index * 37) % 100) / 100,
   delay: ((index * 53) % 100) / 400,

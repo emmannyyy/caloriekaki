@@ -5,7 +5,7 @@ import { useApp } from '../../../context/AppContext';
 import { playGoalComplete, playTap } from '../../../services/feedback';
 import { colors, radii, shadows, spacing, tabularNums } from '../../../theme/tokens';
 import type { Journey } from '../engine';
-import { MyKaki, useJourney } from '../look';
+import { useJourney } from '../look';
 import { todaysThree, type ThreeGoal } from '../today';
 import { useReduceMotion } from '../useReduceMotion';
 
@@ -96,10 +96,16 @@ function Three({ journey, onLogMeal, onMove }: TodaysThreeProps & { journey: Jou
   if (finished) {
     return (
       <Animated.View style={[styles.finished, { transform: [{ scale: pop }] }]} accessible>
-        <MyKaki size={60} pose="cheer" mood="proud" />
+        <View style={styles.ticks}>
+          {three.map((goal, index) => (
+            <View key={goal.kind} style={[styles.tick, index > 0 && styles.tickNext]}>
+              <CheckIcon size={16} color={colors.inkInverse} strokeWidth={3.2} />
+            </View>
+          ))}
+        </View>
         <View style={styles.finishedCopy}>
           <Text maxFontSizeMultiplier={1.5} style={styles.finishedTitle}>Today’s three, done!</Text>
-          <Text maxFontSizeMultiplier={1.5} style={styles.finishedText}>Kaki’s proud of you. The rest of the day is yours.</Text>
+          <Text maxFontSizeMultiplier={1.5} style={styles.finishedText}>The rest of the day is yours.</Text>
         </View>
       </Animated.View>
     );
@@ -147,6 +153,9 @@ const styles = StyleSheet.create({
   tileTitle: { fontSize: 14, lineHeight: 18, fontWeight: '600', color: colors.ink, textAlign: 'center' },
   tileDetail: { fontSize: 12, lineHeight: 16, color: colors.inkSecondary, textAlign: 'center', ...tabularNums },
   finished: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.proteinBorder, backgroundColor: colors.proteinSoft },
+  ticks: { flexDirection: 'row' },
+  tick: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: colors.proteinSoft, backgroundColor: colors.protein },
+  tickNext: { marginLeft: -9 },
   finishedCopy: { flex: 1, gap: 2 },
   finishedTitle: { fontSize: 16, lineHeight: 21, fontWeight: '700', color: colors.protein },
   finishedText: { fontSize: 14, lineHeight: 19, color: colors.inkSecondary },

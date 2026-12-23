@@ -1,6 +1,6 @@
 /** Today's three small goals, and how Kaki feels right now. */
 import type { KakiMood, KakiPose } from '../../components/kaki/types';
-import type { DayMood } from '../../services/dayCoach';
+import { describeDay, type DayMood, type DayState } from '../../services/dayCoach';
 import type { Habit } from '../../types';
 import { isComeback, toDay, type Journey } from './engine';
 
@@ -85,13 +85,6 @@ export function todaysThree(input: {
   return [meal, second, third];
 }
 
-/** Kaki's face on the week strip. Never sad about a missed day. */
-export function kakiFace(journey: Journey, hour: number): KakiMood {
-  if (journey.todayDone) return journey.streak >= 3 ? 'proud' : 'happy';
-  if (hour >= 23 || hour < 6) return 'sleepy';
-  return 'happy';
-}
-
 /** The line under the week strip, only around a break. */
 export function comebackLine(journey: Journey): string | null {
   const total = `${journey.total.toLocaleString('en-SG')} active ${journey.total === 1 ? 'day' : 'days'}`;
@@ -105,9 +98,48 @@ export function comebackLine(journey: Journey): string | null {
   return null;
 }
 
-export const DAY_LOOK: Record<DayMood, { pose: KakiPose; mood: KakiMood }> = {
-  hungry: { pose: 'eat', mood: 'happy' },
+const DAY_LOOK: Record<DayMood, { pose: KakiPose; mood: KakiMood }> = {
+  hungry: { pose: 'wave', mood: 'happy' },
   cheering: { pose: 'wave', mood: 'happy' },
   proud: { pose: 'cheer', mood: 'proud' },
   happy: { pose: 'idle', mood: 'happy' },
 };
+
+/** What Kaki is up to on Today, and what Kaki says. Leave `day.hour` out for another day. */
+export function kakiNow(input: {
+  journey: Journey | null;
+  day: DayState;
+  /** Something logged in the last few seconds. */
+  just: 'meal' | 'workout' | null;
+}): { pose: KakiPose; mood: KakiMood; line: string } {
+  const { journey, day, just } = input;
+  const said = describeDay(day);
+  const look = { ...DAY_LOOK[said.mood], line: said.line };
+  const hour = day.hour;
+  if (hour === undefined) return look;
+  if (just === 'meal') return { pose: 'eat', mood: 'wow', line: said.line };
+  if (just === 'workout') return { pose: 'lift', mood: 'proud', line: said.line };
+
+  const open = journey !== null && !journey.todayDone;
+  const next = (journey?.streak ?? 0) + 1;
+  // Late on a day that's still open, being useful beats being asleep.
+  if (open && next > 2 && hour >= 19) {
+    return {
+      pose: 'wave',
+      mood: 'happy',
+      line: `Anything you log makes it day ${next}. ${journey.passes > 0 ? 'Resting? A pass has you covered.' : 'Any meal or workout counts.'}`,
+    };
+  }
+  if (hour >= 23 || hour < 5) {
+    return {
+      pose: 'sleep',
+      mood: 'sleepy',
+      line: day.mealsCount > 0 ? 'Zzz… It’s all saved. Sleep well!' : 'Zzz… Late night bite? Snap it and I’ll count it.',
+    };
+  }
+  if (open && next > 1 && hour < 11 && day.mealsCount === 0) {
+    return { pose: 'wave', mood: 'happy', line: `Morning! Snap your breakfast and make it day ${next}.` };
+  }
+  if (day.hasWorkout && look.pose !== 'cheer') return { ...look, pose: 'lift', mood: 'proud' };
+  return look;
+}

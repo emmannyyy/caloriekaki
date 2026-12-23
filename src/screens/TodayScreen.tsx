@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  Keyboard,
   Modal,
   Pressable,
   RefreshControl,
@@ -20,7 +21,6 @@ import {
   ChevronRightIcon,
   DropletIcon,
   DumbbellIcon,
-  FlameIcon,
   MinusIcon,
   PlusIcon,
   TargetIcon,
@@ -28,7 +28,7 @@ import {
   UtensilsIcon,
   XIcon,
 } from '../components/AppIcons';
-import { DAY_LOOK, JourneyStrip, MyKaki, TodaysThree, useHoldCelebrations, useJourney } from '../features/journey';
+import { JourneyStrip, KakiSays, MyKaki, StreakPill, TodaysThree, useHoldCelebrations } from '../features/journey';
 import { MacroRings, MealCard } from '../components';
 import { useApp, round1 } from '../context/AppContext';
 import { addDaysToDateKey } from '../db/repository';
@@ -44,7 +44,7 @@ import { UpgradeSheet } from '../components/UpgradeSheet';
 import { useScanQueue } from '../context/ScanQueueContext';
 import { draftToMeal } from '../services/mealDraft';
 import type { ScanJob } from '../services/scanQueue';
-import { describeDay, suggestWhatFits } from '../services/dayCoach';
+import { suggestWhatFits } from '../services/dayCoach';
 import { getSgtClock } from '../db/repository';
 import type { FrequentMealSuggestion } from '../services/frequentMeals';
 import {
@@ -318,8 +318,6 @@ export function TodayScreen({
     expenseTrackingEnabled,
     todaySpendSgd,
     monthSpendSgd,
-    strictDay,
-    streakDays,
     biometrics,
     weightLogs,
     adaptiveTdee,
@@ -337,7 +335,6 @@ export function TodayScreen({
   } = useApp();
   const { jobs: scanJobs, retryScan, removeScan, startTrialAndScan } = useScanQueue();
   const [upgradeOpen, setUpgradeOpen] = useState(false);
-  const { openJourney } = useJourney();
 
   /** Logs finished scans as they are, at the time they were snapped. */
   const addingScans = useRef(new Set<string>()).current;
@@ -375,6 +372,8 @@ export function TodayScreen({
   const [editingMeal, setEditingMeal] = useState<MealLog | null>(null);
   const [editingCostInput, setEditingCostInput] = useState('');
   const [weightDraft, setWeightDraft] = useState<number | null>(null);
+  /** What's in the weight box while it's being typed. */
+  const [weightText, setWeightText] = useState<string | null>(null);
   const [savingWeight, setSavingWeight] = useState(false);
   const [weightSaved, setWeightSaved] = useState(false);
   const [applyingTarget, setApplyingTarget] = useState(false);
@@ -394,6 +393,7 @@ export function TodayScreen({
 
   useEffect(() => {
     setWeightDraft(null);
+    setWeightText(null);
   }, [selectedDateKey]);
 
   const selectedDateWeight = useMemo(
@@ -475,7 +475,6 @@ export function TodayScreen({
     }),
     [caloriesEaten, effectiveGoal, goals.fatG, goals.proteinG, isToday, todaySummary, workoutsToday.length],
   );
-  const kaki = useMemo(() => describeDay(dayState), [dayState]);
   const ideas = useMemo(
     () => (isToday ? suggestWhatFits(dayState, selectedDateKey) : []),
     [dayState, isToday, selectedDateKey],
@@ -511,18 +510,38 @@ export function TodayScreen({
     }
   };
 
+  /** The typed weight, or null when nothing usable was typed. */
+  const typedWeight = () => {
+    const typed = Number((weightText ?? '').trim().replace(',', '.'));
+    return typed >= 20 && typed <= 400 ? round1(typed) : null;
+  };
+
+  const handleWeightTyped = () => {
+    const typed = typedWeight();
+    if (typed !== null) setWeightDraft(typed);
+    setWeightText(null);
+  };
+
   const handleStepWeight = (delta: number) => {
     playTap();
-    const next = round1(Math.min(400, Math.max(20, displayedWeightKg + delta)));
+    const next = round1(Math.min(400, Math.max(20, (typedWeight() ?? displayedWeightKg) + delta)));
+    setWeightText(null);
     setWeightDraft(next);
     if (weightSaved) setWeightSaved(false);
   };
 
   const handleSaveWeight = async () => {
     if (savingWeight) return;
+    const typed = typedWeight();
+    if (weightText !== null && weightText.trim() && typed === null) {
+      Alert.alert('Check the weight', 'Type a weight between 20 and 400 kg.');
+      return;
+    }
+    Keyboard.dismiss();
     setSavingWeight(true);
     try {
-      await logWeight(displayedWeightKg, selectedDateKey);
+      await logWeight(typed ?? displayedWeightKg, selectedDateKey);
+      setWeightText(null);
       setWeightDraft(null);
       setWeightSaved(true);
       playLogSuccess();
@@ -675,13 +694,14 @@ export function TodayScreen({
     ]);
   };
 
-  const hasActiveStreak = streakDays > 0 || strictDay.isStrictComplete;
-
   return (
     <View style={styles.screen}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -713,19 +733,7 @@ export function TodayScreen({
               </Pressable>
             ) : null}
 
-            <Pressable
-              onPress={openJourney}
-              hitSlop={{ top: 10, bottom: 10, left: 3, right: 10 }}
-              style={({ pressed }) => [styles.rankPill, hasActiveStreak && styles.rankPillActive, pressed && styles.pressedSubtle]}
-              accessibilityRole="button"
-              accessibilityLabel={`${streakDays} day streak`}
-              accessibilityHint="Opens your journey"
-            >
-              <FlameIcon size={12} color={hasActiveStreak ? colors.primary : colors.inkMuted} />
-              <Text maxFontSizeMultiplier={1.15} style={[styles.rankPillText, hasActiveStreak && styles.rankPillTextActive]}>
-                {streakDays}d
-              </Text>
-            </Pressable>
+            <StreakPill />
           </View>
         </View>
 
@@ -736,7 +744,7 @@ export function TodayScreen({
               playTap();
               shiftSelectedDate(-1);
             }}
-            hitSlop={10}
+            hitSlop={12}
             accessibilityRole="button"
             accessibilityLabel="Previous day"
             style={({ pressed }) => [styles.dateChevron, pressed && styles.pressedSubtle]}
@@ -765,7 +773,7 @@ export function TodayScreen({
               playTap();
               shiftSelectedDate(1);
             }}
-            hitSlop={10}
+            hitSlop={12}
             accessibilityRole="button"
             accessibilityLabel="Next day"
             style={({ pressed }) => [styles.dateChevron, pressed && styles.pressedSubtle]}
@@ -806,22 +814,7 @@ export function TodayScreen({
           }}
         />
 
-        {/* Kaki's read on the day; opens the coach */}
-        <Pressable
-          onPress={() => {
-            playTap();
-            onOpenCoach?.();
-          }}
-          style={({ pressed }) => [styles.kakiCard, pressed && styles.pressedSubtle]}
-          accessibilityRole="button"
-          accessibilityLabel={`Kaki says: ${kaki.line} Open coach`}
-        >
-          <MyKaki size={64} {...DAY_LOOK[kaki.mood]} />
-          <View style={styles.kakiCopy}>
-            <Text style={styles.kakiLine}>{kaki.line}</Text>
-            <Text style={styles.kakiAsk}>Ask Kaki</Text>
-          </View>
-        </Pressable>
+        <KakiSays day={dayState} onPress={() => onOpenCoach?.()} />
 
         <TodaysThree onLogMeal={() => onOpenScan('snap')} onMove={() => onOpenTrain?.()} />
 
@@ -887,6 +880,7 @@ export function TodayScreen({
 
           {todaySummary.meals.length === 0 ? (
             <View style={styles.emptyCard}>
+              {isToday ? <MyKaki size={104} pose="eat" animated rest={8} /> : null}
               <Pressable
                 onPress={() => {
                   playTap();
@@ -1084,7 +1078,7 @@ export function TodayScreen({
                           disabled={row.current <= 0}
                           accessibilityRole="button"
                           accessibilityLabel={`Decrease ${row.title}`}
-                          hitSlop={6}
+                          hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
                           style={({ pressed }) => [
                             styles.habitStepBtn,
                             row.current <= 0 && styles.habitStepBtnDisabled,
@@ -1102,7 +1096,7 @@ export function TodayScreen({
                           onPress={() => void handleHabitStep(row, 1)}
                           accessibilityRole="button"
                           accessibilityLabel={`Increase ${row.title}`}
-                          hitSlop={6}
+                          hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
                           style={({ pressed }) => [
                             styles.habitStepBtn,
                             row.done ? styles.habitStepBtnDone : styles.habitStepBtnPlus,
@@ -1291,7 +1285,21 @@ export function TodayScreen({
               </Pressable>
 
               <View style={styles.weightValueWrap}>
-                <Text maxFontSizeMultiplier={1.5} style={styles.weightDraftValue}>{displayedWeightKg.toFixed(1)}</Text>
+                <TextInput
+                  maxFontSizeMultiplier={1.5}
+                  style={styles.weightDraftValue}
+                  value={weightText ?? displayedWeightKg.toFixed(1)}
+                  onFocus={() => setWeightText(displayedWeightKg.toFixed(1))}
+                  onChangeText={(text) => {
+                    setWeightText(text);
+                    if (weightSaved) setWeightSaved(false);
+                  }}
+                  onBlur={handleWeightTyped}
+                  keyboardType="decimal-pad"
+                  maxLength={5}
+                  selectTextOnFocus
+                  accessibilityLabel="Weight in kilograms"
+                />
                 <Text maxFontSizeMultiplier={1.5} style={styles.weightDraftUnit}>kg</Text>
               </View>
 
@@ -1628,10 +1636,6 @@ export function TodayScreen({
 }
 
 const styles = StyleSheet.create({
-  kakiCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.xs, paddingHorizontal: spacing.xs },
-  kakiCopy: { flex: 1, gap: 2 },
-  kakiLine: { fontSize: 16, lineHeight: 22, fontWeight: '600', color: colors.ink },
-  kakiAsk: { fontSize: 14, lineHeight: 20, fontWeight: '600', color: colors.primaryDark },
   sectionHint: { fontSize: 13, color: colors.inkSecondary },
   addAgain: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48 },
   addAgainText: { fontSize: 15, fontWeight: '600', color: colors.primaryDark },
@@ -1695,32 +1699,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.inkSecondary,
   },
-  rankPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radii.pill,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    ...shadows.soft,
-  },
-  rankPillActive: {
-    backgroundColor: colors.primarySoft,
-    borderColor: colors.primaryBorder,
-  },
-  rankPillText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.inkSecondary,
-    ...tabularNums,
-  },
-  rankPillTextActive: {
-    color: colors.primaryDark,
-    fontWeight: '700',
-  },
   dateRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1729,8 +1707,8 @@ const styles = StyleSheet.create({
     marginTop: -6,
   },
   dateChevron: {
-    width: 30,
-    height: 30,
+    width: 32,
+    height: 32,
     borderRadius: radii.pill,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1940,6 +1918,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.sm,
     borderWidth: 1,
     borderColor: colors.border,
+    minHeight: 36,
     paddingHorizontal: 9,
     paddingVertical: 6,
   },
@@ -1951,10 +1930,16 @@ const styles = StyleSheet.create({
   },
   weightValueWrap: {
     flexDirection: 'row',
-    alignItems: 'baseline',
+    alignItems: 'center',
     gap: 3,
   },
   weightDraftValue: {
+    minWidth: 52,
+    minHeight: 36,
+    paddingVertical: 0,
+    textAlign: 'right',
+    textDecorationLine: 'underline',
+    textDecorationColor: colors.borderStrong,
     fontSize: 15.5,
     fontWeight: '700',
     color: colors.ink,

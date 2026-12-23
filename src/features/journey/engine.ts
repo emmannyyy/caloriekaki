@@ -197,6 +197,29 @@ export function monthView(journey: Journey, month: string): {
   };
 }
 
+/** The closest thing ahead, so there's always something small to look forward to. */
+export function nextUnlock(journey: Journey): { days: number; text: string } | null {
+  const ahead: Array<{ days: number; what: string }> = [];
+  if (journey.nextStage) {
+    ahead.push({ days: journey.nextStage.at - journey.total, what: `Kaki becomes ${withArticle(journey.nextStage.name)}` });
+  }
+  for (const entry of OUTFITS) {
+    if (isOutfitUnlocked(entry.id, journey)) continue;
+    ahead.push({
+      days: entry.at - (entry.by === 'active' ? journey.total : journey.streak),
+      what: `Kaki gets ${entry.id === 'shades' ? 'shades' : withArticle(entry.name.toLowerCase())}`,
+    });
+  }
+  if (journey.nextMilestone) {
+    ahead.push({ days: journey.nextMilestone - journey.streak, what: `you reach a ${journey.nextMilestone} day streak` });
+  }
+  // On a tie the first one wins: growing up beats an outfit beats a badge.
+  const next = ahead.reduce<(typeof ahead)[number] | null>((best, one) => (!best || one.days < best.days ? one : best), null);
+  if (!next) return null;
+  const text = next.days === 1 ? `Log ${journey.todayDone ? 'tomorrow' : 'today'} and ${next.what}` : `${next.days} more active days and ${next.what}`;
+  return { days: next.days, text };
+}
+
 /* ------------------------------- achievements ------------------------------ */
 
 export function isOutfitUnlocked(outfit: KakiOutfit, journey: Journey): boolean {
@@ -206,6 +229,8 @@ export function isOutfitUnlocked(outfit: KakiOutfit, journey: Journey): boolean 
 
 export const unlockText = (entry: (typeof OUTFITS)[number]): string =>
   entry.by === 'active' ? `${entry.at} active days` : `${entry.at} day streak`;
+
+const withArticle = (name: string): string => `${/^[AEIOU]/i.test(name) ? 'an' : 'a'} ${name}`;
 
 /** Everything reached so far, as ids that can be remembered once celebrated. */
 export function achievementsOf(journey: Journey): string[] {
@@ -233,7 +258,7 @@ export function describeCelebration(ids: readonly string[], journey: Journey): C
   const stage = [...STAGES].reverse().find((entry) => ids.includes(`stage-${entry.id}`)) ?? null;
   const outfits = OUTFITS.filter((entry) => ids.includes(`outfit-${entry.id}`));
   const newest = outfits[outfits.length - 1] ?? null;
-  const grown = stage ? `${/^[AEIOU]/.test(stage.name) ? 'an' : 'a'} ${stage.name}` : '';
+  const grown = stage ? withArticle(stage.name) : '';
   const days = `${journey.total.toLocaleString('en-SG')} active ${journey.total === 1 ? 'day' : 'days'}`;
   return {
     title: milestone ? `${milestone} day streak!` : stage ? `Kaki is now ${grown}!` : newest ? `${newest.name} unlocked!` : 'Well done!',

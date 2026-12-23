@@ -4,4 +4,5 @@ export { useHoldCelebrations } from './hold';
 export { JourneyStrip } from './components/JourneyStrip';
 export { TodaysThree } from './components/TodaysThree';
 export { ReminderRow } from './components/ReminderRow';
-export { DAY_LOOK } from './today';
+export { StreakPill } from './components/StreakPill';
+export { KakiSays } from './components/KakiSays';

@@ -1,5 +1,5 @@
-import { createElement, Fragment, memo, useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react';
-import { AccessibilityInfo, Animated, Easing, StyleSheet, View } from 'react-native';
+import { createContext, createElement, Fragment, memo, useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react';
+import { AccessibilityInfo, Animated, AppState, Easing, StyleSheet, View } from 'react-native';
 import Svg, { Circle, ClipPath, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import type { Attrs, Shape } from './core';
 import { isPart, type Motion, type Part } from './motion';
@@ -108,15 +108,34 @@ function Layers({ items, scene, size, id, clocks }: { items: readonly (Part | Sh
   return <>{out}</>;
 }
 
-function MovingFigure({ scene, size, id }: { scene: Scene; size: number; id: string }) {
+/** False for a screen that stays mounted while hidden: its Kakis hold still. */
+export const KakiMotion = createContext(true);
+
+export function useAppInFront(ask: boolean): boolean {
+  const [inFront, setInFront] = useState(AppState.currentState !== 'background');
+  useEffect(() => {
+    if (!ask) return undefined;
+    const sub = AppState.addEventListener('change', (next) => setInFront(next === 'active'));
+    return () => sub.remove();
+  }, [ask]);
+  return inFront;
+}
+
+function MovingFigure({ scene, size, id, running, rest }: { scene: Scene; size: number; id: string; running: boolean; rest: number }) {
   const clocks = useMemo<Clocks>(() => new Map([...loops(scene.parts)].map((ms) => [ms, new Animated.Value(0)])), [scene]);
   useEffect(() => {
-    const running = [...clocks].map(([ms, value]) =>
-      Animated.loop(Animated.timing(value, { toValue: 1, duration: ms, easing: Easing.linear, useNativeDriver: true, isInteraction: false })),
-    );
-    running.forEach((r) => r.start());
-    return () => running.forEach((r) => r.stop());
-  }, [clocks]);
+    if (!running) return undefined;
+    // Every loop starts and ends on the still drawing, so stopping after whole turns shows no jump.
+    const turns = [...clocks].map(([ms, value]) => {
+      value.setValue(0);
+      return Animated.loop(
+        Animated.timing(value, { toValue: 1, duration: ms, easing: Easing.linear, useNativeDriver: true, isInteraction: false }),
+        { iterations: Math.max(1, Math.round((rest * 1000) / ms)) },
+      );
+    });
+    turns.forEach((turn) => turn.start());
+    return () => turns.forEach((turn) => turn.stop());
+  }, [clocks, rest, running]);
   return (
     <View style={{ width: size, height: size }} pointerEvents="none" accessible={false}>
       <Layers items={scene.parts} scene={scene} size={size} id={id} clocks={clocks} />
@@ -142,6 +161,20 @@ export function useReduceMotion(ask: boolean): boolean | undefined {
   return reduce;
 }
 
-export const Figure = memo(function Figure({ scene, size, id, animated }: { scene: Scene; size: number; id: string; animated: boolean }) {
-  return animated ? <MovingFigure scene={scene} size={size} id={id} /> : <Sheet items={scene.parts} scene={scene} size={size} id={id} />;
+export const Figure = memo(function Figure({
+  scene,
+  size,
+  id,
+  animated,
+  running = true,
+  rest = 20,
+}: {
+  scene: Scene;
+  size: number;
+  id: string;
+  animated: boolean;
+  running?: boolean;
+  rest?: number;
+}) {
+  return animated ? <MovingFigure scene={scene} size={size} id={id} running={running} rest={rest} /> : <Sheet items={scene.parts} scene={scene} size={size} id={id} />;
 });

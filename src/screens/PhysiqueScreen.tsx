@@ -359,7 +359,7 @@ function VaultPhoto({
     return (
       <View style={[styles.photoFallback, style]}>
         <AngleSilhouetteGuide angle={entry.angle} color={colors.inkMuted} />
-        <Text style={styles.photoFallbackLabel}>Stored on device</Text>
+        <Text style={styles.photoFallbackLabel}>On this phone</Text>
       </View>
     );
   }
@@ -839,7 +839,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
 
             <Text style={styles.lockTitle}>Physique Vault</Text>
             <Text style={styles.lockSubtitle}>
-              Locked with device authentication to keep your progress photos private.
+              Locked with your face, fingerprint or passcode, so your progress photos stay private.
             </Text>
 
             <View style={styles.privacyCard}>
@@ -847,34 +847,33 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
                 <View style={styles.privacyShieldWrap}>
                   <ShieldIcon size={17} color={colors.protein} strokeWidth={2} />
                 </View>
-                <Text style={styles.privacyCardTitle}>100% On-Device Only</Text>
+                <Text style={styles.privacyCardTitle}>Only on this phone</Text>
               </View>
 
               <Text style={styles.privacyCardBody}>
-                Your physique photos stay strictly inside this iPhone&apos;s private app storage.
-                They are never uploaded to any server, never sent to AI models, and excluded from
-                cloud sync and data exports.
+                Your progress photos stay inside this app on this phone. They’re never uploaded,
+                never shown to AI, and left out when you export your data.
               </Text>
 
               <View style={styles.privacySpecs}>
                 <View style={styles.privacySpecRow}>
                   <View style={styles.privacyDot} />
                   <Text style={styles.privacySpecText}>
-                    Random UUID filenames · Keychain this-device-only index
+                    Not in your photo library
                   </Text>
                 </View>
                 <View style={styles.privacySpecDivider} />
                 <View style={styles.privacySpecRow}>
                   <View style={styles.privacyDot} />
                   <Text style={styles.privacySpecText}>
-                    Excluded from cloud sync, AI vision, and share cards
+                    Never in sync, AI or shared pictures
                   </Text>
                 </View>
                 <View style={styles.privacySpecDivider} />
                 <View style={styles.privacySpecRow}>
                   <View style={styles.privacyDot} />
                   <Text style={styles.privacySpecText}>
-                    Auto-locks the moment you switch apps or background
+                    Locks itself when you leave the app
                   </Text>
                 </View>
               </View>
@@ -897,7 +896,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
                 <FaceIdIcon size={19} color={colors.inkInverse} />
               )}
               <Text style={styles.unlockBtnText}>
-                {authBusy ? 'Authenticating…' : 'Unlock with Face ID'}
+                {authBusy ? 'Checking…' : 'Unlock with Face ID'}
               </Text>
             </Pressable>
 
@@ -909,10 +908,9 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
 
             {authUnavailableMsg && (
               <View style={styles.simulatorFallbackCard}>
-                <Text style={styles.simulatorFallbackTitle}>Device Lock Unavailable</Text>
+                <Text style={styles.simulatorFallbackTitle}>No screen lock on this phone</Text>
                 <Text style={styles.simulatorFallbackBody}>
-                  {authUnavailableMsg} On iOS Simulator or unlocked test devices, you can open
-                  the vault in preview mode to inspect the local flow.
+                  {authUnavailableMsg} You can still look around without a lock.
                 </Text>
                 <Pressable
                   onPress={handleSimulatorPreviewUnlock}
@@ -924,14 +922,14 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
                   accessibilityLabel="Continue in preview without biometric lock"
                 >
                   <Text style={styles.simulatorFallbackBtnText}>
-                    Open Vault Preview (No Device Lock)
+                    Open without a lock
                   </Text>
                 </Pressable>
               </View>
             )}
 
             <Text style={styles.lockFooterHint}>
-              Uses Face ID, Touch ID, or your device passcode.
+              Works with Face ID, Touch ID or your passcode.
             </Text>
           </View>
         </ScrollView>
@@ -972,7 +970,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
               <Text style={styles.title}>Physique</Text>
               <View style={styles.onDevicePill}>
                 <TinyLockIcon size={10} color={colors.protein} />
-                <Text style={styles.onDevicePillText}>On-Device Only</Text>
+                <Text style={styles.onDevicePillText}>On this phone</Text>
               </View>
             </View>
           </View>
@@ -991,8 +989,8 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
         {unlockedWithoutBiometrics && (
           <View style={styles.previewBanner}>
             <Text style={styles.previewBannerText}>
-              Preview mode: no Face ID / passcode is enrolled on this device. Set up device
-              lock in iOS Settings to enforce biometric protection.
+              Opened without a lock, because this phone has no passcode. Set one in your phone’s
+              Settings to keep the vault private.
             </Text>
           </View>
         )}
@@ -1177,7 +1175,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
               {/* Tabular Delta Readouts */}
               <View style={styles.deltaStrip}>
                 <View style={styles.deltaCell}>
-                  <Text style={styles.deltaLabel}>WEIGHT Δ</Text>
+                  <Text style={styles.deltaLabel}>WEIGHT CHANGE</Text>
                   <Text style={styles.deltaValue}>
                     {formatSignedDelta(pair?.weightDeltaKg, 'kg')}
                   </Text>
@@ -1191,7 +1189,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
                 <View style={styles.deltaDivider} />
 
                 <View style={styles.deltaCell}>
-                  <Text style={styles.deltaLabel}>WAIST Δ</Text>
+                  <Text style={styles.deltaLabel}>WAIST CHANGE</Text>
                   <Text style={styles.deltaValue}>
                     {formatSignedDelta(pair?.waistDeltaCm, 'cm')}
                   </Text>
@@ -1219,16 +1217,16 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
               </View>
 
               <Text style={styles.comparePreviewCopy}>
-                Add check-ins across 2 months to compare side by side with automatic Weight Δ and
-                Waist Δ readouts.
+                Check in during two different months to see them side by side, with the change in
+                weight and waist.
               </Text>
 
               <View style={styles.previewDeltaPills}>
                 <View style={styles.previewDeltaPill}>
-                  <Text style={styles.previewDeltaPillText}>Weight Δ  —</Text>
+                  <Text style={styles.previewDeltaPillText}>Weight change  —</Text>
                 </View>
                 <View style={styles.previewDeltaPill}>
-                  <Text style={styles.previewDeltaPillText}>Waist Δ  —</Text>
+                  <Text style={styles.previewDeltaPillText}>Waist change  —</Text>
                 </View>
               </View>
             </View>
@@ -1266,7 +1264,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
         {loadingData ? (
           <View style={styles.emptyCard}>
             <ActivityIndicator size="small" color={colors.inkSecondary} />
-            <Text style={styles.emptySubtitle}>Opening local vault…</Text>
+            <Text style={styles.emptySubtitle}>Opening your vault…</Text>
           </View>
         ) : timelineGroups.length === 0 ? (
           <View style={styles.emptyCard}>
@@ -1345,8 +1343,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
           <View style={styles.securityFooterInfo}>
             <ShieldIcon size={15} color={colors.protein} strokeWidth={2} />
             <Text style={styles.securityFooterText}>
-              Private app folder · Random UUID filenames · Keychain this-device-only index ·
-              Excluded from sync &amp; exports
+              Your photos stay on this phone. They’re left out of sync and exports.
             </Text>
           </View>
 
@@ -1382,7 +1379,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
           <View style={styles.modalHeader}>
             <View>
               <Text style={styles.modalTitle}>New Check-In</Text>
-              <Text style={styles.modalSubtitle}>Saved strictly on-device</Text>
+              <Text style={styles.modalSubtitle}>Saved only on this phone</Text>
             </View>
             <Pressable
               onPress={() => setCheckInOpen(false)}
@@ -1490,8 +1487,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
             </View>
 
             <Text style={styles.tempNote}>
-              Photos are copied into private app storage under a random UUID and temp cache copies
-              are removed immediately.
+              The photo is kept inside this app only. Your photo library isn’t changed.
             </Text>
 
             {/* Optional Measurements */}
@@ -1682,7 +1678,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
                 <View style={styles.viewerFallback}>
                   <AngleSilhouetteGuide angle={activeEntry.angle} overlay />
                   <Text style={styles.viewerFallbackText}>
-                    Photo stored in local vault storage
+                    Couldn’t show this photo
                   </Text>
                 </View>
               ))}
@@ -1725,7 +1721,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
               <View style={styles.viewerBottomBar}>
                 <View style={styles.viewerPrivacyHint}>
                   <TinyLockIcon size={11} color="#86EFAC" />
-                  <Text style={styles.viewerPrivacyText}>On-Device Only</Text>
+                  <Text style={styles.viewerPrivacyText}>On this phone</Text>
                 </View>
 
                 <Pressable

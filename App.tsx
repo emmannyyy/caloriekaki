@@ -20,6 +20,7 @@ import {
   SettingsIcon,
   XIcon,
 } from './src/components/AppIcons';
+import { KakiMotion } from './src/components/kaki';
 import { LoggedToast } from './src/components/LoggedToast';
 import { JourneyProvider, useHoldCelebrations, useJourney } from './src/features/journey';
 import { AppProvider, useApp } from './src/context/AppContext';
@@ -154,6 +155,10 @@ function MainShell() {
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<TabKey>('today');
+  const [scanOpen, setScanOpen] = useState(false);
+  const [collageOpen, setCollageOpen] = useState(false);
+  const [physiqueOpen, setPhysiqueOpen] = useState(false);
+  const covered = scanOpen || collageOpen || physiqueOpen;
   // Visited tabs stay mounted so a half-logged workout or a chat isn't lost.
   const visitedTabs = useRef(new Set<TabKey>()).current;
   visitedTabs.add(activeTab);
@@ -165,16 +170,13 @@ function MainShell() {
         accessibilityElementsHidden={activeTab !== key}
         importantForAccessibility={activeTab === key ? 'auto' : 'no-hide-descendants'}
       >
-        {screen}
+        <KakiMotion.Provider value={activeTab === key && !covered}>{screen}</KakiMotion.Provider>
       </View>
     ) : null;
-  const [scanOpen, setScanOpen] = useState(false);
   const [scanJob, setScanJob] = useState<ScanJob | null>(null);
   const { jobs: scanJobs } = useScanQueue();
   const [scanMode, setScanMode] = useState<ScanInitialMode>('snap');
-  const [collageOpen, setCollageOpen] = useState(false);
-  const [physiqueOpen, setPhysiqueOpen] = useState(false);
-  useHoldCelebrations(scanOpen || collageOpen || physiqueOpen);
+  useHoldCelebrations(covered);
   const { openJourney } = useJourney();
   const [justLogged, setJustLogged] = useState<MealLog | null>(null);
   const showLogged = useCallback((meal: MealLog) => {
