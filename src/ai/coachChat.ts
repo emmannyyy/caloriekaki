@@ -216,6 +216,8 @@ export interface SendCoachMessageResult {
   updatedMemory: CoachMemoryState;
   providerUsed: string;
   spendWarning?: string;
+  /** The AI didn't answer, so this offline guess waits for the person's OK. Nothing is saved until `log` runs. */
+  pendingGuess?: { log: () => Promise<{ reply: string; action: CoachToolAction }> };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -720,6 +722,29 @@ interface CoachToolContext {
   cloudSync?: CoachCloudSyncConfig | null;
   /** The user only asked something, so nothing may be added to the diary. */
   questionOnly?: boolean;
+  /** When set, anything that would change the diary is kept here instead of being done. */
+  held?: Array<{ name: string; args: Record<string, unknown> }>;
+}
+
+/** Offline guesses at these are never saved without asking. */
+const DIARY_TOOLS = new Set(['log_meal', 'log_workout', 'log_habit', 'update_goals']);
+
+function describeGuess(name: string, args: Record<string, unknown>): string {
+  if (name === 'log_meal') {
+    const items = Array.isArray(args.items) ? args.items.filter(isRecord) : [];
+    const sum = (key: string) => items.reduce((total, item) => total + (Number(item[key]) || 0), 0);
+    return `${items.map((item) => String(item.name)).join(' + ')} for ${String(args.meal_type)}, about ${formatMacros(
+      sum('calories'),
+      sum('proteinG'),
+      sum('carbsG'),
+      sum('fatG'),
+    )}`;
+  }
+  if (name === 'log_workout') return `${String(args.title)}, ${String(args.duration_min)} min`;
+  if (name === 'log_habit') return `${formatNumber(Number(args.delta))} × ${String(args.habit)}`;
+  return `new daily goals (${Object.entries(args)
+    .map(([key, value]) => `${key.replace(/_(kcal|g|ml)$/, '').replace(/_/g, ' ')} ${String(value)}`)
+    .join(', ')})`;
 }
 
 function toolFailure(name: string, error: string): CoachToolExecutionResult {
@@ -1647,7 +1672,11 @@ async function runLocalCoachFallback(
   const now = ctx.now;
   const dateKey = todayDateKey(now);
 
-  const runTool = async (name: string, args: Record<string, unknown>) => {
+  const runTool = async (name: string, args: Record<string, unknown>): Promise<CoachToolExecutionResult> => {
+    if (ctx.held && DIARY_TOOLS.has(name) && !ctx.questionOnly) {
+      ctx.held.push({ name, args });
+      return { name, ok: true, summary: '' };
+    }
     const result = await executeCoachTool(name, args, ctx);
     toolActions.push({ tool: name, summary: result.summary, ok: result.ok });
     return result;
@@ -2824,6 +2853,7 @@ export async function sendCoachMessage(
   let reply = '';
   let providerUsed: string = mode;
   let spendWarning: string | undefined;
+  let pendingGuess: SendCoachMessageResult['pendingGuess'];
 
   const runLocal = async (): Promise<void> => {
     reply = await runLocalCoachFallback(
@@ -2892,17 +2922,33 @@ export async function sendCoachMessage(
         traceNote = 'answered_with_saved_actions';
       } else {
         const localActions: CoachToolAction[] = [];
+        const heldCtx: CoachToolContext = { ...toolCtx, held: [] };
         const localReply = await runLocalCoachFallback(
           text,
           Boolean(audioBase64 && !text),
-          toolCtx,
+          heldCtx,
           localActions,
           hasImages,
         );
+        toolCtx.memory = heldCtx.memory;
+        const guess = heldCtx.held?.[0];
         // A failed upstream attempt should not leave half-executed remote tool calls.
         toolActions.length = 0;
         toolActions.push(...localActions);
-        reply = localReply;
+        reply = guess
+          ? `The AI didn’t answer, so this is only my rough guess: ${describeGuess(guess.name, guess.args)}. Nothing is saved yet. Tap “Save this guess” if it looks right, or try again later.`
+          : localReply;
+        if (guess) {
+          pendingGuess = {
+            log: async () => {
+              const result = await executeCoachTool(guess.name, guess.args, toolCtx);
+              return {
+                reply: result.ok ? `Saved my rough guess: ${describeGuess(guess.name, guess.args)}.` : 'I couldn’t save that. Please try again.',
+                action: { tool: guess.name, summary: result.summary, ok: result.ok },
+              };
+            },
+          };
+        }
         providerUsed = 'local_fallback';
         // Offline guesses are rougher, so never pass one off as the AI's answer.
         spendWarning ??= 'The AI didn’t answer, so I answered offline.';
@@ -2968,5 +3014,6 @@ export async function sendCoachMessage(
     updatedMemory,
     providerUsed,
     ...(spendWarning ? { spendWarning } : {}),
+    ...(pendingGuess ? { pendingGuess } : {}),
   };
 }

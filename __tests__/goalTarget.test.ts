@@ -1,3 +1,4 @@
+/// <reference types="jest" />
 import { defaultTargetWeight, readGoalNumber, targetProblem } from '../src/services/goalTarget';
 
 describe('target weight in the plan', () => {

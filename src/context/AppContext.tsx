@@ -83,6 +83,8 @@ import {
   setGeminiApiKey,
   saveAiPlanSettings,
   setMcpApiToken,
+  removeMcpApiToken,
+  tightenStoredKeys,
   type AiPlanSettings,
   setOpenRouterApiKey,
   setOpenRouterMonthlyScanCap,
@@ -97,7 +99,8 @@ import {
   type UserTier,
 } from '../services/secureKeys';
 import { computeJourney, type Journey } from '../features/journey/engine';
-import { wipePhysiqueVault } from '../services/physiqueVault';
+import { protectPhysiqueVault, wipePhysiqueVault } from '../services/physiqueVault';
+import { createConnectorToken, mealSync, revokeConnectorTokens } from '../services/connector';
 import { clearTrainStore } from '../services/trainStore';
 import { clearAiTraces } from '../services/aiTrace';
 import { clearAllCoachMemory } from '../services/coachMemory';
@@ -185,12 +188,11 @@ export interface AppContextValue {
   openRouterScansUsed: number;
   saveSubscriptionPlan: (plan: SubscriptionPlan) => Promise<void>;
   saveDeveloperByok: (updates: DeveloperByokUpdates) => Promise<void>;
-  /* v3.0 Cloud session, allowance & MCP sync */
+  /* v3.0 Cloud session & allowance */
   cloudSessionToken: string;
   cloudUsage: CloudUsage | null;
   ensureAndSyncCloudSession: () => Promise<string | null>;
   refreshCloudUsage: () => Promise<CloudUsage | null>;
-  syncMealToCloudMcp: (meal: MealLog) => Promise<void>;
   /* v5.0 Optional meal expense tracking */
   expenseTrackingEnabled: boolean;
   setExpenseTrackingEnabled: (enabled: boolean) => Promise<void>;
@@ -224,7 +226,10 @@ export interface AppContextValue {
     supabaseAnonKey?: string;
     userTier?: UserTier;
   }) => Promise<void>;
+  /** Turns the AI connector on, or replaces its token. Throws with what to tell the person. */
   generateMcpToken: () => Promise<string>;
+  /** Cancels the token and stops copying meals. Nothing changes when it returns `failed`. */
+  turnOffConnector: () => Promise<'revoked' | 'unsupported' | 'failed'>;
   recordProScanUsed: () => Promise<void>;
   completeOnboarding: (options?: { mode?: AiProviderMode; geminiKey?: string; goals?: DailyGoals }) => Promise<void>;
   exportDataJson: () => Promise<string>;
@@ -265,15 +270,6 @@ function emptySummary(dateKey: string, goals: DailyGoals): DailySummary {
     streakDays: 0,
     meals: [],
   };
-}
-
-export function generateRandomToken(prefix = 'ck_live_'): string {
-  const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-  let out = '';
-  for (let i = 0; i < 32; i++) {
-    out += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return `${prefix}${out}`;
 }
 
 export function round1(val: number): number {
@@ -622,55 +618,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [refreshCloudUsage]);
 
-  const syncMealToCloudMcp = useCallback(async (meal: MealLog): Promise<void> => {
-    try {
-      let token = cloudSessionTokenRef.current.trim();
-      if (!token) {
-        token = (await getCloudSessionToken())?.trim() ?? '';
-      }
-      if (!token) return;
-      const globalFetch = (globalThis as { fetch?: typeof fetch }).fetch;
-      if (typeof globalFetch !== 'function') return;
-
-      const items = (meal.items ?? []).map((item) => ({
-        name: item.name,
-        ...(item.matchedFoodId ? { matchedFoodId: item.matchedFoodId } : {}),
-        ...(item.portionLabel ? { portionLabel: item.portionLabel } : {}),
-        ...(typeof item.portionMultiplier === 'number'
-          ? { portionMultiplier: item.portionMultiplier }
-          : {}),
-        ...(typeof item.grams === 'number' ? { grams: item.grams } : {}),
-        calories: Math.round(item.calories || 0),
-        proteinG: round1(item.proteinG || 0),
-        carbsG: round1(item.carbsG || 0),
-        fatG: round1(item.fatG || 0),
-        ...(item.source ? { source: item.source } : {}),
-        ...(item.sourceLabel ? { sourceLabel: item.sourceLabel } : {}),
-        ...(typeof item.uncertaintyPct === 'number'
-          ? { uncertaintyPct: Math.round(item.uncertaintyPct) }
-          : {}),
-      }));
-
-      await globalFetch(`${DEFAULT_CONVEX_SITE_URL}/api/meals`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          title: meal.title,
-          meal_type: meal.mealType,
-          date_key: meal.dateKey,
-          ...(meal.notes ? { notes: meal.notes } : {}),
-          items,
-        }),
-      });
-    } catch {
-      // Best-effort sync must never disrupt local meal logging.
-    }
-  }, []);
-
   const ensureRepo = useCallback((): StorageAdapter => {
     return repoRef.current!;
   }, []);
@@ -815,12 +762,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     (async () => {
       try {
+        // Before anything is read or saved, so it can't put an old value back.
+        await tightenStoredKeys();
+        void protectPhysiqueVault();
         const [
           storedPreferred,
           geminiKey,
           deepseekKey,
           supabaseCfg,
-          mcpToken,
+          savedMcpToken,
           userTier,
           trialScansUsed,
           storedBiometrics,
@@ -848,6 +798,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           getCloudSessionToken(),
           getExpenseTrackingEnabled(),
         ]);
+
+        // Older versions could hand out the phone's own session token, or make one up when there was
+        // no session. Neither is a real connector token.
+        const fake = savedMcpToken === storedCloudSessionToken || !(await getCloudUserKey());
+        const mcpToken = fake ? null : savedMcpToken;
+        if (savedMcpToken && !mcpToken) await removeMcpApiToken();
+        if (mcpToken) void mealSync.start();
 
         if (!cancelled) {
           const resolvedMode: AiProviderMode = isAiProviderMode(storedPreferred)
@@ -1028,17 +985,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (meal.dateKey !== activeDateRef.current) {
         setSelectedDateKey(meal.dateKey);
       }
-      // Meals leave the phone only after the person sets up the AI agent connector.
-      if (providerState.mcpToken.trim() && cloudSessionTokenRef.current.trim()) {
-        void syncMealToCloudMcp(meal);
-      }
+      // Meals leave the phone only while the AI agent connector is on.
+      mealSync.push({ op: 'add', id: meal.id, meal });
     },
-    [ensureRepo, providerState.mcpToken, refreshData, syncMealToCloudMcp],
+    [ensureRepo, refreshData],
   );
 
   const updateMeal = useCallback(
     async (meal: MealLog) => {
       await ensureRepo().updateMeal(meal);
+      mealSync.push({ op: 'edit', id: meal.id, meal });
       await refreshData(activeDateRef.current);
     },
     [ensureRepo, refreshData],
@@ -1047,6 +1003,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const deleteMeal = useCallback(
     async (id: string) => {
       await ensureRepo().deleteMeal(id);
+      mealSync.push({ op: 'delete', id });
       await refreshData(activeDateRef.current);
     },
     [ensureRepo, refreshData],
@@ -1264,47 +1221,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [providerState.supabaseAnonKey, providerState.supabaseUrl],
   );
 
+  // Send what was logged offline when the app comes back.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void mealSync.flush();
+    });
+    return () => sub.remove();
+  }, []);
+
   const generateMcpToken = useCallback(async () => {
-    const sessionToken = cloudSessionTokenRef.current.trim();
-    let token = '';
-
-    if (sessionToken) {
-      const globalFetch = (globalThis as { fetch?: typeof fetch }).fetch;
-      if (typeof globalFetch === 'function') {
-        try {
-          const userKey = (await getCloudUserKey())?.trim() || undefined;
-          const res = await globalFetch(`${DEFAULT_CONVEX_SITE_URL}/api/tokens`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Accept: 'application/json',
-              Authorization: `Bearer ${sessionToken}`,
-            },
-            body: JSON.stringify({
-              ...(userKey ? { userKey } : {}),
-              label: 'Personal AI Agent',
-            }),
-          });
-          if (res.ok) {
-            const data = (await res.json()) as { token?: unknown };
-            if (typeof data.token === 'string' && data.token.trim()) {
-              token = data.token.trim();
-            }
-          }
-        } catch {
-          // Offline fallback handled below.
-        }
-      }
-      if (!token) {
-        token = sessionToken;
-      }
-    } else {
-      token = generateRandomToken('ck_live_');
-    }
-
+    const token = await createConnectorToken();
     await setMcpApiToken(token);
     setProviderState((prev) => ({ ...prev, mcpToken: token }));
+    setCloudSessionTokenState((await getCloudSessionToken()) ?? '');
+    void mealSync.start();
     return token;
+  }, []);
+
+  const turnOffConnector = useCallback(async () => {
+    await mealSync.stop({ keep: true });
+    const result = await revokeConnectorTokens();
+    if (result === 'failed') {
+      void mealSync.start();
+      return result;
+    }
+    await mealSync.stop();
+    await removeMcpApiToken();
+    setProviderState((prev) => ({ ...prev, mcpToken: '' }));
+    return result;
   }, []);
 
   const recordProScanUsed = useCallback(async () => {
@@ -1346,8 +1290,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [resetCount, setResetCount] = useState(0);
   const resetAllLocalData = useCallback(async () => {
-    if (!(await deleteCloudData())) return false;
-    await wipePhysiqueVault();
+    await mealSync.stop({ keep: true });
+    if (!(await deleteCloudData())) {
+      if (providerState.mcpToken) void mealSync.start();
+      return false;
+    }
+    await mealSync.stop();
+    let vaultProblem: unknown;
+    try {
+      await wipePhysiqueVault();
+    } catch (error) {
+      vaultProblem = error; // Still delete the rest.
+    }
     const repo = ensureRepo();
     await repo.wipeAllLocalData();
     scanQueue.clear();
@@ -1411,8 +1365,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await refreshData(todayDateKey);
     setResetCount((count) => count + 1);
     setDataVersion((version) => version + 1);
+    if (vaultProblem) throw new Error('Some vault photos couldn’t be deleted. Open the Physique Vault and wipe it there.');
     return true;
-  }, [disconnectHealth, ensureRepo, ensureWorkoutRepo, refreshData, todayDateKey]);
+  }, [disconnectHealth, ensureRepo, ensureWorkoutRepo, providerState.mcpToken, refreshData, todayDateKey]);
 
   const subscriptionPlanRef = useRef(subscriptionPlan);
   subscriptionPlanRef.current = subscriptionPlan;
@@ -1642,7 +1597,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       cloudUsage,
       ensureAndSyncCloudSession,
       refreshCloudUsage,
-      syncMealToCloudMcp,
       expenseTrackingEnabled,
       setExpenseTrackingEnabled,
       todaySpendSgd,
@@ -1665,6 +1619,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addHabit,
       saveProviderSettings,
       generateMcpToken,
+      turnOffConnector,
       recordProScanUsed,
       completeOnboarding,
       exportDataJson,
@@ -1717,7 +1672,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       cloudUsage,
       ensureAndSyncCloudSession,
       refreshCloudUsage,
-      syncMealToCloudMcp,
       expenseTrackingEnabled,
       setExpenseTrackingEnabled,
       todaySpendSgd,
@@ -1740,6 +1694,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addHabit,
       saveProviderSettings,
       generateMcpToken,
+      turnOffConnector,
       recordProScanUsed,
       completeOnboarding,
       exportDataJson,

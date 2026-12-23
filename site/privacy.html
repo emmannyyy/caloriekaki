@@ -465,7 +465,7 @@
       <div class="doc-kicker">App Store Privacy Policy</div>
       <h1>Privacy Policy</h1>
       <div class="doc-meta">
-        <span><strong>Effective date:</strong> 22 December 2026</span>
+        <span><strong>Effective date:</strong> 24 December 2026</span>
         <span><strong>App:</strong> Otterly Fit (<code class="mono">com.emmannyyy.caloriekaki</code>)</span>
       </div>
       <p class="doc-intro">
@@ -503,6 +503,7 @@
           <li><strong>No sale or brokerage</strong> of personal, dietary, or health-related data.</li>
           <li><strong>Location stays on your phone.</strong> If you allow it, Otterly Fit uses your location to sort running routes near you and to measure a run you start. While a run is recording it keeps going with the screen locked, and iOS shows its location indicator. It stops when you finish. Your position and run paths are never sent to us, to Coach or to the weather service, and you can use the route library without sharing location.</li>
           <li><strong>Maps and weather:</strong> route maps are drawn by Apple Maps, and running conditions come from Singapore's data.gov.sg. We ask data.gov.sg for island-wide readings, not for your area.</li>
+          <li><strong>Physique Vault:</strong> Progress photos, and the weight, waist and notes you add to them, stay on your phone. They are never sent to our server or to an AI, and are not part of exports. The vault opens only with Face ID, Touch ID or your phone's passcode, and stays closed if your phone has no passcode. Photos are stored so they can't be read while your phone is locked, and are left out of iPhone backups, so they don't move to a new phone. A backup made before you updated to this version may still contain them. The vault screen in the app tells you whether your phone has confirmed they are left out.</li>
           <li><strong>On-device database:</strong> All meal logs (<code>MealLog</code>), goals (<code>DailyGoals</code>), habits (<code>Habit</code>, <code>HabitLog</code>), and workout stubs (<code>WorkoutLogStub</code>) are saved locally via <code>expo-sqlite</code>.</li>
           <li><strong>Nutrition lookup catalog:</strong> Grounding against HPB SG FoodID and SG chain reference entries runs locally against the bundled food database.</li>
         </ul>
@@ -521,10 +522,10 @@
             <strong>Otterly Fit AI (free trial):</strong> If you start the trial, the meal photos, descriptions, voice notes and Coach messages you send, plus the profile details used to write your plan, pass through our server to our AI providers (Vercel, OpenCode and OpenRouter, and the model provider they select) to produce your result. We do not keep your photos on our server or use them to train models. We store an anonymous device identifier and your usage totals to run the trial. If you enter a tester code, your usage totals are linked to the name on that code.
           </li>
           <li>
-            <strong>Your own AI plan (optional):</strong> If you connect a Vercel Token Pass or OpenCode Go key, your meal photos, descriptions and Coach chats go straight from your phone to Vercel or OpenCode and the model provider they use, under your account with them. Coach's saved notes are included for OpenCode Go and left out for Token Pass. The key is stored in your device's Keychain and is never sent to us.
+            <strong>Your own AI plan (optional):</strong> If you connect a Vercel Token Pass or OpenCode Go key, your meal photos, descriptions and Coach chats go straight from your phone to Vercel or OpenCode and the model provider they use, under your account with them. Coach's saved notes are included for OpenCode Go and left out for Token Pass. The key is stored in your device's Keychain, is never sent to us and does not move to a new phone.
           </li>
           <li>
-            <strong>AI agent connector (off by default):</strong> If you generate a connector token in Profile, meals you log after that are copied to our server so the agent you connect can read them.
+            <strong>AI agent connector (off by default):</strong> If you generate a connector token in Profile, meals you log after that are copied to our server so the agent you connect can read them. If you later edit or delete one of those meals, the copy is changed or deleted too, as soon as your phone is online. Turning the connector off cancels the token and stops the copying. Copies already on our server stay there until you use <em>Delete my data</em>.
           </li>
           <li>
             <strong>Local Offline Mode (<code>local_heuristic</code>):</strong> You can search the bundled SG food catalog, log meals manually, and track habits with zero network requests.
@@ -541,7 +542,7 @@
           <li><strong>Apple Health (off by default):</strong> If you connect it, we read your workouts, steps, active energy, distance, heart rate, resting heart rate, sleep and weight to show your training, avoid counting a workout twice and keep your weight trend up to date. We add workouts you log in Otterly Fit to Apple Health. What we read stays on your phone. It is never sent to our server, to AI providers or to advertisers. You can disconnect in the app or in the Health app.</li>
           <li><strong>Otterly Fit Pro (optional):</strong> If you buy a plan, Apple takes the payment. We never see your card or your Apple Account. Apple's signed receipt is checked on our server, and we store the plan, its end date and Apple's transaction number with your anonymous device identifier.</li>
           <li><strong>Safety checks:</strong> Messages to Coach are checked automatically so it stays on food and fitness, and so anyone in distress is pointed to real help. We don't keep a record of those checks.</li>
-          <li><strong>AI agent connector (off by default):</strong> If you create a connector token, an AI agent you choose can read your daily summaries, search foods and log meals. Anyone with the token can do the same, so treat it like a password.</li>
+          <li><strong>AI agent connector (off by default):</strong> If you create a connector token, an AI agent you choose can read your daily summaries, search foods and log meals. Anyone with the token can do the same, so treat it like a password. Making a new token cancels the old one, and <em>Turn off</em> in Profile cancels it without making another.</li>
         </ul>
       </section>
 
@@ -593,7 +594,7 @@
         <p>You can take or erase your data at any time without emailing support:</p>
         <ul>
           <li><strong>Export:</strong> Use the 1-tap export tool in Settings to save a portable JSON file (<code>ExportBundle</code> schema <code>1.0.0</code>) or CSV spreadsheet containing your goals, meals, habits, habit logs, and workout stubs.</li>
-          <li><strong>Deletion:</strong> Tap <em>Delete my data</em> in Profile to erase your diary, photos and saved keys from your phone, along with meals, habits, workouts, coach notes and connector tokens on our server. We keep only the anonymous device identifier, the usage total, so the free trial can't be restarted, and the record of any paid plan.</li>
+          <li><strong>Deletion:</strong> Tap <em>Delete my data</em> in Profile to erase your diary, meal photos, vault photos and saved keys from your phone, along with meals, habits, workouts, coach notes and connector tokens on our server. We keep only the anonymous device identifier, the usage total, so the free trial can't be restarted, and the record of any paid plan.</li>
         </ul>
       </section>
 

@@ -9,9 +9,9 @@
 
 import type { UserBiometrics } from '../types';
 import {
-  getCloudDeviceId,
   getCloudSessionToken,
   getCloudUserKey,
+  getSecureItemOrThrow,
   getTrialStartedAt,
   setCloudDeviceId,
   removeCloudSessionToken,
@@ -122,7 +122,16 @@ export async function ensureCloudSession(
   siteUrl?: string,
   options?: CloudRequestOptions,
 ): Promise<CloudSession | null> {
-  const existingToken = await getCloudSessionToken();
+  let existingToken: string | undefined;
+  let deviceId: string | undefined;
+  try {
+    // While the phone is locked these can't be read. That isn't the same as having none:
+    // making new ones would start a second, empty account.
+    existingToken = (await getSecureItemOrThrow('cloud_session_token'))?.trim();
+    deviceId = (await getSecureItemOrThrow('cloud_device_id'))?.trim();
+  } catch {
+    return null;
+  }
   const existingUserKey = await getCloudUserKey();
   if (existingToken && existingUserKey) {
     const trialStartedAt = (await getTrialStartedAt()) ?? undefined;
@@ -145,7 +154,6 @@ export async function ensureCloudSession(
   if (!fetchFn) return null;
 
   try {
-    let deviceId = await getCloudDeviceId();
     if (!deviceId) {
       deviceId = generateDeviceId();
       await setCloudDeviceId(deviceId);
@@ -255,6 +263,42 @@ export async function fetchCloudUsage(
         Math.floor(finiteNumber(data.onboardingPlansUsed, 0)),
       ),
     };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Calls our server as this person. A session the server no longer knows is
+ * renewed once. Null when there is no session or the server can't be reached.
+ */
+export async function authedRequest(
+  path: string,
+  init: { method: string; body?: unknown },
+  options?: CloudRequestOptions,
+): Promise<Response | null> {
+  const fetchFn = resolveFetch(options);
+  // Only renew a session. Making a first one would start the free trial.
+  if (!fetchFn || !(await getCloudUserKey())) return null;
+  const send = (token: string) =>
+    fetchWithTimeout(
+      fetchFn,
+      `${DEFAULT_CONVEX_SITE_URL}${path}`,
+      {
+        method: init.method,
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${token}` },
+        ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+      },
+      options?.timeoutMs,
+    );
+  try {
+    const session = await ensureCloudSession(undefined, options);
+    if (!session) return null;
+    const response = await send(session.token);
+    if (response.status !== 401) return response;
+    await removeCloudSessionToken();
+    const fresh = await ensureCloudSession(undefined, options);
+    return fresh ? await send(fresh.token) : null;
   } catch {
     return null;
   }

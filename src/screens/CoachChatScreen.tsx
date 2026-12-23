@@ -51,6 +51,7 @@ import {
   deleteCoachFact,
   loadCoachMemory,
   saveCoachFact,
+  saveCoachMemoryState,
   type CoachMemoryCategory,
   type CoachMemoryFact,
   type CoachMemoryState,
@@ -201,7 +202,7 @@ function formatFriendlyWarning(rawWarning: string): string {
   if (lower.includes('cap reached')) {
     return "You've reached this month's chat allowance. I answered offline for now!";
   }
-  return 'Kaki’s AI didn’t answer, so this is offline help right now. Check anything it logged.';
+  return 'Kaki’s AI didn’t answer, so this is offline help right now.';
 }
 
 function formatToolPillLabel(action: CoachToolAction): string {
@@ -710,6 +711,9 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
     state: 'ready' | 'done';
   } | null>(null);
 
+  /** An offline guess waiting for one tap before it is saved. */
+  const [guess, setGuess] = useState<{ messageId: string; save: () => Promise<void> } | null>(null);
+
   const [memory, setMemory] = useState<CoachMemoryState>(() =>
     createEmptyCoachMemory(),
   );
@@ -942,6 +946,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       playTap();
       setVoiceHint(null);
       setIsSending(true);
+      setGuess(null);
 
       const now = new Date();
       const attachedPhotoUris = photosToSend.map((p) => p.uri);
@@ -974,6 +979,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       const prevCalories = todaySummary.totalCalories;
       const prevProtein = todaySummary.totalProteinG;
       let goalJustCompleted = false;
+      let savingGuess = false;
       const undoSteps: Array<() => Promise<void>> = [];
 
       const mode = resolveCoachMode(Boolean(options.isVoice));
@@ -1101,13 +1107,14 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
                 totalCarbsG,
                 totalFatG,
                 uncertaintyPct,
-                aiProvider:
-                  mode === 'gemini_byok'
+                aiProvider: savingGuess
+                  ? 'local_heuristic'
+                  : mode === 'gemini_byok'
                     ? 'gemini_byok'
                     : mode === 'local_fallback'
                       ? 'local_heuristic'
                       : 'openrouter_paid',
-                aiModel: 'kaki-coach',
+                aiModel: savingGuess ? 'kaki-offline-guess' : 'kaki-coach',
                 items,
                 ...(costSgd !== undefined ? { costSgd } : {}),
               };
@@ -1261,6 +1268,28 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         const lastMessage = mergedMessages[mergedMessages.length - 1];
         if (undoSteps.length > 0 && lastMessage) {
           setUndo({ messageId: lastMessage.id, steps: undoSteps.reverse(), state: 'ready' });
+        }
+
+        const { pendingGuess } = result;
+        if (pendingGuess && lastMessage) {
+          const messageId = lastMessage.id;
+          setGuess({
+            messageId,
+            save: async () => {
+              savingGuess = true;
+              const { reply, action } = await pendingGuess.log();
+              const answered = {
+                ...result.updatedMemory,
+                messages: mergedMessages.map((msg) =>
+                  msg.id === messageId ? { ...msg, content: reply, toolActions: [action] } : msg,
+                ),
+              };
+              setMemory(answered);
+              if (undoSteps.length > 0) setUndo({ messageId, steps: undoSteps.reverse(), state: 'ready' });
+              if (action.ok) playLogSuccess();
+              await saveCoachMemoryState(answered).catch(() => undefined);
+            },
+          });
         }
 
         if (result.spendWarning) {
@@ -1516,11 +1545,13 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
     setShowPrevious(false);
     setSpendWarning(null);
     setUndo(null);
+    setGuess(null);
   }, []);
 
   const handleClearHistory = useCallback(async () => {
     const next = await clearCoachHistory();
     setMemory(next);
+    setGuess(null);
     setSpendWarning(null);
   }, []);
 
@@ -1892,6 +1923,19 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
                     <View style={styles.assistantBubble}>
                       <Text style={styles.assistantText}>{msg.content}</Text>
                     </View>
+                    {guess?.messageId === msg.id ? (
+                      <Pressable
+                        onPress={() => {
+                          playTap();
+                          setGuess(null);
+                          void guess.save();
+                        }}
+                        style={({ pressed }) => [styles.guessBtn, pressed && styles.promptChipPressed]}
+                        accessibilityRole="button"
+                      >
+                        <Text style={styles.undoText}>Save this guess</Text>
+                      </Pressable>
+                    ) : null}
                     {msg.toolActions && msg.toolActions.length > 0 ? (
                       <View style={styles.toolPillsWrap}>
                         {visibleActions(msg.toolActions).map((action, idx) => (
@@ -2169,6 +2213,17 @@ const styles = StyleSheet.create({
   previousWho: { fontWeight: '700' },
   previousEnd: { height: 1, marginVertical: spacing.sm, backgroundColor: colors.border },
   undoBtn: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 12 },
+  guessBtn: {
+    minHeight: 44,
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
+    paddingHorizontal: 16,
+    marginTop: 6,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
   undoText: { fontSize: 14, fontWeight: '700', color: colors.primaryDark },
   undoTextDone: { color: colors.inkMuted },
   root: {

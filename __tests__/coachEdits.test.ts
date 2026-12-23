@@ -88,3 +88,47 @@ describe('Kaki never claims a change it did not make', () => {
     expect(result.reply).toMatch(/haven’t changed anything/);
   });
 });
+
+describe('an offline guess waits for one tap', () => {
+  const offline = (text: string, toolDeps: CoachToolDependencies) =>
+    sendCoachMessage({
+      text, mode: 'openrouter_byok', openRouterByokKey: 'k', toolDeps, memory: createEmptyCoachMemory(), now: '2026-12-22T11:20:00+08:00',
+      fetchImpl: async () => { throw new Error('offline'); },
+    });
+
+  it('saves a meal only after the tap', async () => {
+    const logMeal = jest.fn(async () => meal);
+    const result = await offline('log chicken rice', { logMeal });
+    expect(logMeal).not.toHaveBeenCalled();
+    expect(result.toolActions).toEqual([]);
+    expect(result.reply).toMatch(/rough guess: .*chicken rice.* kcal.*Nothing is saved yet/i);
+    const saved = await result.pendingGuess!.log();
+    expect(logMeal).toHaveBeenCalledTimes(1);
+    expect(saved.action).toMatchObject({ tool: 'log_meal', ok: true });
+    expect(saved.reply).toMatch(/^Saved/);
+  });
+
+  it.each([
+    ['drank 2 glasses of water', /2 × water/],
+    ['ran 5 km', /Run 5 km, 30 min/],
+    ['set my goal to 1800 calories', /calories 1800/],
+  ])('asks before: %s', async (text, guess) => {
+    const change = jest.fn(async () => ({}));
+    const result = await offline(text, { logHabit: change, logWorkout: change, updateGoals: change });
+    expect(change).not.toHaveBeenCalled();
+    expect(result.reply).toMatch(guess);
+    await result.pendingGuess!.log();
+    expect(change).toHaveBeenCalledTimes(1);
+  });
+
+  it('just answers when there is nothing to save', async () => {
+    const result = await offline('hello', {});
+    expect(result.pendingGuess).toBeUndefined();
+    expect(result.reply).not.toMatch(/guess/);
+  });
+
+  it('says so when the save fails', async () => {
+    const result = await offline('log chicken rice', { logMeal: async () => { throw new Error('disk full'); } });
+    expect(await result.pendingGuess!.log()).toMatchObject({ action: { ok: false }, reply: expect.stringMatching(/couldn’t save/) });
+  });
+});
