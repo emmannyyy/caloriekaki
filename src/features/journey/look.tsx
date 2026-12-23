@@ -13,7 +13,7 @@ export interface JourneyContextValue {
 }
 
 export const JourneyContext = createContext<JourneyContextValue>({
-  look: { stage: 'pup', outfit: 'headband' },
+  look: { stage: 'pup', outfit: undefined },
   wear: () => undefined,
   openJourney: () => undefined,
   remindersOn: false,

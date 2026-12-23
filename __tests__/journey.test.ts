@@ -209,14 +209,14 @@ describe('saved choices', () => {
     expect(parseJourneyState(null)).toBeNull();
     expect(parseJourneyState({ outfit: 'cap' })).toBeNull();
     expect(parseJourneyState({ celebrated: ['streak-3', 4], outfit: 'tuxedo', reminders: 'yes' })).toEqual({
-      v: 1, celebrated: ['streak-3'], outfit: 'headband',
+      v: 1, celebrated: ['streak-3'], outfit: 'none',
     });
   });
 
-  it('shows the headband while a chosen outfit is locked again', () => {
+  it('shows the stage gear while a chosen outfit is locked again', () => {
     const state = { v: 1 as const, celebrated: [], outfit: 'cap' as const };
     expect(wornOutfit(state, at(run(4, 0)))).toBe('cap');
-    expect(wornOutfit(state, at(run(3, 0)))).toBe('headband');
+    expect(wornOutfit(state, at(run(3, 0)))).toBeUndefined();
     expect(wornOutfit({ ...state, outfit: 'none' }, at([]))).toBeUndefined();
   });
 
