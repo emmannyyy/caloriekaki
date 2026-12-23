@@ -31,7 +31,7 @@ import {
 } from '../components/AppIcons';
 import { applyMealChanges } from '../services/mealEdits';
 import { addDaysToDateKey } from '../db/repository';
-import { KakiMascot } from '../components/KakiMascot';
+import { Kaki } from '../components/kaki';
 import { orderedPlanKeys, useApp, round1 } from '../context/AppContext';
 import { UpgradeSheet } from '../components/UpgradeSheet';
 import { findActivity } from '../data/activities';
@@ -1664,7 +1664,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       <View style={styles.header}>
         <View style={styles.headerLeft}>
           <View style={styles.mascotWrap}>
-            <KakiMascot size={42} face />
+            <Kaki size={42} face pose={isSending ? 'think' : 'idle'} />
           </View>
           <View style={styles.headerTitleCol}>
             <Text style={styles.headerTitle}>Kaki Coach</Text>
@@ -1795,7 +1795,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         ) : memory.messages.length === 0 ? (
           <View style={styles.emptyState}>
             <View style={styles.emptyMascotHalo}>
-              <KakiMascot size={120} />
+              <Kaki size={120} pose="wave" animated />
             </View>
             <Text style={styles.emptyTitle}>I’m Kaki, your coach</Text>
             <Text style={styles.emptySubtitle}>
@@ -1870,7 +1870,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
               <View key={msg.id} style={styles.assistantGroup}>
                 <View style={styles.assistantRow}>
                   <View style={styles.assistantAvatar}>
-                    <KakiMascot size={28} face />
+                    <Kaki size={28} face />
                   </View>
                   <View style={styles.assistantCol}>
                     <View style={styles.assistantBubble}>
@@ -1930,7 +1930,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         {isSending ? (
           <View style={styles.assistantRow}>
             <View style={styles.assistantAvatar}>
-              <KakiMascot size={28} face />
+              <Kaki size={28} face pose="think" />
             </View>
             <View style={styles.thinkingBubble}>
               <ThinkingDots />

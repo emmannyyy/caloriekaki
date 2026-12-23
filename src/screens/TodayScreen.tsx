@@ -28,7 +28,7 @@ import {
   UtensilsIcon,
   XIcon,
 } from '../components/AppIcons';
-import { KakiMascot } from '../components/KakiMascot';
+import { Kaki } from '../components/kaki';
 import { MacroRings, MealCard } from '../components';
 import { useApp, round1 } from '../context/AppContext';
 import { addDaysToDateKey } from '../db/repository';
@@ -785,7 +785,7 @@ export function TodayScreen({
           accessibilityRole="button"
           accessibilityLabel={`Kaki says: ${kaki.line} Open coach`}
         >
-          <KakiMascot size={64} />
+          <Kaki size={64} pose="wave" animated />
           <View style={styles.kakiCopy}>
             <Text style={styles.kakiLine}>{kaki.line}</Text>
             <Text style={styles.kakiAsk}>Ask Kaki</Text>
@@ -989,7 +989,7 @@ export function TodayScreen({
 
             {allHabitsDone && (
               <View style={styles.habitsCelebrationRow}>
-                <KakiMascot size={32} face />
+                <Kaki size={32} face mood="proud" />
                 <Text style={styles.habitsCelebrationText}>
                   All habits done today. Nice work!
                 </Text>
