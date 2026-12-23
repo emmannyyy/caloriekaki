@@ -33,6 +33,7 @@ import { bodyFor, ExerciseMotion } from '../components/ExerciseMotion';
 import { HealthCard } from '../components/train/HealthCard';
 import { ProgressView } from '../components/train/ProgressView';
 import { RestTimer } from '../components/train/RestTimer';
+import { useHoldCelebrations, useJourney } from '../features/journey';
 import { SessionSheet } from '../components/train/SessionSheet';
 import { useApp } from '../context/AppContext';
 import { addDaysToDateKey } from '../db/repository';
@@ -852,6 +853,7 @@ export function TrainScreen({
   const { streakDays: appStreakDays, todayDateKey, setSelectedDateKey, biometrics } = useApp();
   const body = bodyFor(biometrics?.sex);
   const unifiedStreakDays = appStreakDays ?? strictStreakDays;
+  const { openJourney } = useJourney();
   const [view, setView] = useState<'log' | 'progress'>('log');
   const [pickedDiscipline, setDiscipline] = useState<TrainingStyle | null>(null);
   const [openSession, setOpenSession] = useState<WorkoutSession | null>(null);
@@ -976,6 +978,7 @@ export function TrainScreen({
   const [clock, setClock] = useState(Date.now());
   const [gymExercises, setGymExercises] = useState<GymExerciseDraft[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
+  useHoldCelebrations(pickerOpen || guideExercise !== null || openSession !== null);
 
   const gymExistingIds = useMemo(
     () => new Set(gymExercises.map((e) => e.definition.id)),
@@ -1673,10 +1676,13 @@ export function TrainScreen({
               {formatNumberCompact(todayStats.kcal)} kcal burned
             </Text>
           </View>
-          <View
+          <Pressable
+              onPress={openJourney}
+              hitSlop={8}
               style={[styles.streakPill, unifiedStreakDays > 0 && styles.streakPillActive]}
-              accessible
+              accessibilityRole="button"
               accessibilityLabel={`${unifiedStreakDays} day streak`}
+              accessibilityHint="Opens your journey"
             >
             <FlameIcon
               size={14}
@@ -1690,7 +1696,7 @@ export function TrainScreen({
             >
               {unifiedStreakDays}d streak
             </Text>
-          </View>
+          </Pressable>
         </View>
 
         {dateKey !== todayDateKey ? (

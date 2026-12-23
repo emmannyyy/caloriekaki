@@ -54,6 +54,7 @@ import {
   playTap,
   setSoundEnabled,
 } from '../services/feedback';
+import { ReminderRow, useHoldCelebrations } from '../features/journey';
 import { scheduleMealReminders } from '../services/notifications';
 import {
   testGeminiApiKey,
@@ -540,6 +541,7 @@ export function SettingsScreen({
   // Paid plans need App Store purchases, which are not wired up yet, so the
   // free trial is the only plan that can be started here.
   const [upgradeOpen, setUpgradeOpen] = useState(false);
+  useHoldCelebrations(upgradeOpen || planInfoModalOpen || privacyModalOpen);
 
   const handleActivatePlan = async () => {
     setSavingPlan(true);
@@ -1341,6 +1343,7 @@ export function SettingsScreen({
                 );
               })}
             </View>
+            <ReminderRow />
           </View>
 
           <View style={styles.divider} />

@@ -28,7 +28,7 @@ import {
   UtensilsIcon,
   XIcon,
 } from '../components/AppIcons';
-import { KakiMascot } from '../components/KakiMascot';
+import { DAY_LOOK, JourneyStrip, MyKaki, TodaysThree, useHoldCelebrations, useJourney } from '../features/journey';
 import { MacroRings, MealCard } from '../components';
 import { useApp, round1 } from '../context/AppContext';
 import { addDaysToDateKey } from '../db/repository';
@@ -337,6 +337,7 @@ export function TodayScreen({
   } = useApp();
   const { jobs: scanJobs, retryScan, removeScan, startTrialAndScan } = useScanQueue();
   const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const { openJourney } = useJourney();
 
   /** Logs finished scans as they are, at the time they were snapped. */
   const addingScans = useRef(new Set<string>()).current;
@@ -380,6 +381,7 @@ export function TodayScreen({
   const [reloggingKey, setReloggingKey] = useState<string | null>(null);
   const [repeatingMeal, setRepeatingMeal] = useState(false);
   const [smartTargetInfoOpen, setSmartTargetInfoOpen] = useState(false);
+  useHoldCelebrations(upgradeOpen || smartTargetInfoOpen || editingMeal !== null);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -711,16 +713,19 @@ export function TodayScreen({
               </Pressable>
             ) : null}
 
-            <View
-              style={[styles.rankPill, hasActiveStreak && styles.rankPillActive]}
-              accessible
+            <Pressable
+              onPress={openJourney}
+              hitSlop={{ top: 10, bottom: 10, left: 3, right: 10 }}
+              style={({ pressed }) => [styles.rankPill, hasActiveStreak && styles.rankPillActive, pressed && styles.pressedSubtle]}
+              accessibilityRole="button"
               accessibilityLabel={`${streakDays} day streak`}
+              accessibilityHint="Opens your journey"
             >
               <FlameIcon size={12} color={hasActiveStreak ? colors.primary : colors.inkMuted} />
               <Text maxFontSizeMultiplier={1.15} style={[styles.rankPillText, hasActiveStreak && styles.rankPillTextActive]}>
                 {streakDays}d
               </Text>
-            </View>
+            </Pressable>
           </View>
         </View>
 
@@ -769,6 +774,8 @@ export function TodayScreen({
           </Pressable>
         </View>
 
+        <JourneyStrip />
+
         {/* Hero Macro Rings */}
         <MacroRings
           caloriesEaten={caloriesEaten}
@@ -809,12 +816,14 @@ export function TodayScreen({
           accessibilityRole="button"
           accessibilityLabel={`Kaki says: ${kaki.line} Open coach`}
         >
-          <KakiMascot size={64} />
+          <MyKaki size={64} {...DAY_LOOK[kaki.mood]} />
           <View style={styles.kakiCopy}>
             <Text style={styles.kakiLine}>{kaki.line}</Text>
             <Text style={styles.kakiAsk}>Ask Kaki</Text>
           </View>
         </Pressable>
+
+        <TodaysThree onLogMeal={() => onOpenScan('snap')} onMove={() => onOpenTrain?.()} />
 
         {/* Sleek Net Energy Strip (only shown when workouts burned calories to avoid duplicating Eaten) */}
         {caloriesBurned > 0 ? (
@@ -1013,7 +1022,7 @@ export function TodayScreen({
 
             {allHabitsDone && (
               <View style={styles.habitsCelebrationRow}>
-                <KakiMascot size={32} face />
+                <MyKaki size={32} face mood="proud" />
                 <Text style={styles.habitsCelebrationText}>
                   All habits done today. Nice work!
                 </Text>

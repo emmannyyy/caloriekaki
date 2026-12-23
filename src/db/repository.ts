@@ -12,6 +12,8 @@ import type {
   MealType,
   WorkoutLogStub,
 } from '../types';
+import { computeJourney } from '../features/journey/engine';
+import { parseJourneyState, type JourneyState } from '../features/journey/state';
 import {
   DEFAULT_GOALS,
   DEFAULT_HABITS,
@@ -53,6 +55,7 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
+/** Plain days in a row, for single habits. The app's streak is `computeJourney`. */
 function computeStreak(dateKeys: Iterable<string>, todayDateKey: string): number {
   const logged = new Set(dateKeys);
   // A streak stays alive until the end of today even if today isn't logged yet.
@@ -78,7 +81,12 @@ export interface StorageAdapter {
   getMealsByDate(dateKey: string): Promise<MealLog[]>;
   getMealsRange(start: string, end: string): Promise<MealLog[]>;
   getDailySummary(dateKey: string): Promise<DailySummary>;
+  /** Every date with a meal or a workout, in no particular order. */
+  getActiveDateKeys(): Promise<string[]>;
+  /** The app's one streak, rest day passes included. */
   getStreakDays(todayDateKey: string): Promise<number>;
+  getJourneyState(): Promise<JourneyState | null>;
+  saveJourneyState(state: JourneyState): Promise<void>;
   getGoals(): Promise<DailyGoals>;
   saveGoals(goals: DailyGoals): Promise<void>;
   listHabits(): Promise<Habit[]>;
@@ -117,6 +125,7 @@ export class InMemoryRepository implements StorageAdapter {
   private habits = new Map<string, Habit>();
   private habitLogs = new Map<string, HabitLog>();
   private workouts = new Map<string, WorkoutLogStub>();
+  private journey: JourneyState | null = null;
 
   constructor(options: { seedDefaults?: boolean } = {}) {
     if (options.seedDefaults !== false) {
@@ -181,12 +190,20 @@ export class InMemoryRepository implements StorageAdapter {
     };
   }
 
+  async getActiveDateKeys(): Promise<string[]> {
+    return [...new Set([...this.meals.values(), ...this.workouts.values()].map((log) => log.dateKey))];
+  }
+
   async getStreakDays(todayDateKey: string): Promise<number> {
-    const dateKeys = new Set<string>();
-    for (const meal of this.meals.values()) {
-      dateKeys.add(meal.dateKey);
-    }
-    return computeStreak(dateKeys, todayDateKey);
+    return computeJourney(await this.getActiveDateKeys(), todayDateKey).streak;
+  }
+
+  async getJourneyState(): Promise<JourneyState | null> {
+    return this.journey ? clone(this.journey) : null;
+  }
+
+  async saveJourneyState(state: JourneyState): Promise<void> {
+    this.journey = clone(state);
   }
 
   async getGoals(): Promise<DailyGoals> {
@@ -280,6 +297,7 @@ export class InMemoryRepository implements StorageAdapter {
             a.dateKey.localeCompare(b.dateKey) || a.loggedAt.localeCompare(b.loggedAt),
         )
         .map(clone),
+      ...(this.journey ? { journey: clone(this.journey) } : {}),
     };
   }
 
@@ -289,6 +307,7 @@ export class InMemoryRepository implements StorageAdapter {
     this.habits = new Map();
     this.habitLogs = new Map();
     this.workouts = new Map();
+    this.journey = parseJourneyState(bundle.journey);
     this.goals = clone(bundle.goals);
     for (const meal of bundle.meals) {
       this.meals.set(meal.id, clone(meal));
@@ -310,6 +329,7 @@ export class InMemoryRepository implements StorageAdapter {
     this.habits.clear();
     this.habitLogs.clear();
     this.workouts.clear();
+    this.journey = null;
   }
 }
 
@@ -675,15 +695,36 @@ export class ExpoSqliteRepository implements StorageAdapter {
     };
   }
 
-  async getStreakDays(todayDateKey: string): Promise<number> {
+  async getActiveDateKeys(): Promise<string[]> {
     const db = await this.getDb();
     const rows = await db.getAllAsync<{ date_key: string }>(
-      'SELECT DISTINCT date_key FROM meals',
+      'SELECT date_key FROM meals UNION SELECT date_key FROM workouts',
     );
-    return computeStreak(
-      rows.map((row) => row.date_key),
-      todayDateKey,
+    return rows.map((row) => row.date_key);
+  }
+
+  async getStreakDays(todayDateKey: string): Promise<number> {
+    return computeJourney(await this.getActiveDateKeys(), todayDateKey).streak;
+  }
+
+  async getJourneyState(): Promise<JourneyState | null> {
+    const db = await this.getDb();
+    const row = await db.getFirstAsync<{ value: string }>(
+      "SELECT value FROM app_meta WHERE key = 'journey'",
     );
+    if (!row) return null;
+    try {
+      return parseJourneyState(JSON.parse(row.value));
+    } catch {
+      return null;
+    }
+  }
+
+  async saveJourneyState(state: JourneyState): Promise<void> {
+    const db = await this.getDb();
+    await db.runAsync("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('journey', ?)", [
+      JSON.stringify(state),
+    ]);
   }
 
   async getGoals(): Promise<DailyGoals> {
@@ -815,6 +856,7 @@ export class ExpoSqliteRepository implements StorageAdapter {
     const workoutRows = await db.getAllAsync<WorkoutRow>(
       'SELECT * FROM workouts ORDER BY date_key ASC, logged_at ASC',
     );
+    const journey = await this.getJourneyState();
     return {
       schemaVersion: '1.0.0',
       app: 'Otterly Fit',
@@ -824,11 +866,13 @@ export class ExpoSqliteRepository implements StorageAdapter {
       habits: habitRows.map(rowToHabit),
       habitLogs: habitLogRows.map(rowToHabitLog),
       workouts: workoutRows.map(rowToWorkout),
+      ...(journey ? { journey } : {}),
     };
   }
 
   async importBundle(bundle: ExportBundle): Promise<void> {
     validateBundle(bundle);
+    const journey = parseJourneyState(bundle.journey);
     const db = await this.getDb();
     await db.withTransactionAsync(async () => {
       await db.runAsync('DELETE FROM meal_items');
@@ -837,6 +881,10 @@ export class ExpoSqliteRepository implements StorageAdapter {
       await db.runAsync('DELETE FROM habits');
       await db.runAsync('DELETE FROM workouts');
       await db.runAsync('DELETE FROM daily_goals');
+      await db.runAsync("DELETE FROM app_meta WHERE key = 'journey'");
+      if (journey) {
+        await db.runAsync("INSERT INTO app_meta (key, value) VALUES ('journey', ?)", [JSON.stringify(journey)]);
+      }
 
       await this.insertGoals(db, bundle.goals);
       for (const meal of bundle.meals) {
@@ -886,6 +934,7 @@ export class ExpoSqliteRepository implements StorageAdapter {
       await db.runAsync('DELETE FROM habits');
       await db.runAsync('DELETE FROM workouts');
       await db.runAsync('DELETE FROM daily_goals');
+      await db.runAsync("DELETE FROM app_meta WHERE key = 'journey'");
       await db.runAsync('DELETE FROM sync_queue');
     });
   }

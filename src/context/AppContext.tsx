@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import type { AnalyzerConfig } from '../ai/analyzer';
 import type { ToolDependencies } from '../ai/tools';
 import { scanQueue } from '../services/scanQueueStore';
@@ -96,6 +96,7 @@ import {
   type SubscriptionPlan,
   type UserTier,
 } from '../services/secureKeys';
+import { computeJourney, type Journey } from '../features/journey/engine';
 import { wipePhysiqueVault } from '../services/physiqueVault';
 import { clearTrainStore } from '../services/trainStore';
 import { clearAiTraces } from '../services/aiTrace';
@@ -155,6 +156,12 @@ export interface AppContextValue {
   habitLogs: HabitLog[];
   habitStreaks: Record<string, number>;
   streakDays: number;
+  /** Null until the logs have been read. */
+  journey: Journey | null;
+  /** Every date with a meal or workout, future ones included. */
+  activeDateKeys: readonly string[];
+  /** Goes up when everything on the phone was replaced or deleted. */
+  dataVersion: number;
   foodStats: { totalItems: number; hpbCount: number; chainCount: number };
   providerState: ProviderSettingsState;
   providerConfig: AnalyzerConfig;
@@ -483,6 +490,8 @@ function buildSampleMealsForDate(dateKey: string): MealLog[] {
   ];
 }
 
+const NO_DATES: readonly string[] = [];
+
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
@@ -502,7 +511,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         : new ExpoSqliteWorkoutRepo(undefined, 'caloriekaki.db');
   }
 
-  const todayDateKey = useMemo(() => getSgtDateKey(), []);
+  const [todayDateKey, setTodayDateKey] = useState(() => getSgtDateKey());
   const foodStats = useMemo(() => {
     try {
       return getSgFoodStats();
@@ -512,6 +521,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const [selectedDateKey, setSelectedDateKey] = useState<string>(todayDateKey);
+  // The app often stays open overnight, so "today" has to move on by itself.
+  const todayRef = useRef(todayDateKey);
+  useEffect(() => {
+    const check = () => {
+      const next = getSgtDateKey();
+      const before = todayRef.current;
+      if (next === before) return;
+      todayRef.current = next;
+      setTodayDateKey(next);
+      setSelectedDateKey((selected) => (selected === before ? next : selected));
+    };
+    const timer = setInterval(check, 30_000);
+    const sub = AppState.addEventListener('change', (state) => state === 'active' && check());
+    return () => {
+      clearInterval(timer);
+      sub.remove();
+    };
+  }, []);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [hasOnboarded, setHasOnboarded] = useState<boolean>(true);
   const [onboardingModalOpen, setOnboardingModalOpen] = useState<boolean>(false);
@@ -522,7 +549,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [habits, setHabits] = useState<Habit[]>(DEFAULT_HABITS);
   const [habitLogs, setHabitLogs] = useState<HabitLog[]>([]);
   const [habitStreaks, setHabitStreaks] = useState<Record<string, number>>({});
-  const [streakDays, setStreakDays] = useState<number>(0);
+  const [activeDateKeys, setActiveDateKeys] = useState<readonly string[] | null>(null);
+  const [dataVersion, setDataVersion] = useState(0);
+  const journey = useMemo(
+    () => (activeDateKeys ? computeJourney(activeDateKeys, todayDateKey) : null),
+    [activeDateKeys, todayDateKey],
+  );
+  const streakDays = journey?.streak ?? 0;
   const [providerState, setProviderState] = useState<ProviderSettingsState>({
     preferredMode: 'local_heuristic',
     geminiKey: '',
@@ -680,6 +713,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (dateKeyOverride?: string) => {
       const targetDate = dateKeyOverride ?? activeDateRef.current;
       let wRepo = ensureWorkoutRepo();
+      let workoutDays: string[] = [];
       try {
         const [todayList, recentList, totalXp] = await Promise.all([
           wRepo.listWorkoutsByDate(targetDate),
@@ -689,6 +723,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setWorkoutsToday(todayList);
         setRecentWorkouts(recentList);
         setTotalWorkoutXp(totalXp);
+        workoutDays = recentList.map((entry) => entry.dateKey);
       } catch {
         // Fallback seamlessly to in-memory workout repo if SQLite is unavailable
         if (!(wRepo instanceof InMemoryWorkoutRepo)) {
@@ -699,8 +734,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setTotalWorkoutXp(0);
         }
       }
+      try {
+        const keys = [...new Set([...(await ensureRepo().getActiveDateKeys()), ...workoutDays])].sort();
+        // Same dates, same object: nothing that depends on the streak runs again.
+        setActiveDateKeys((before) => (before?.join() === keys.join() ? before : keys));
+      } catch {
+        // Keep the last known streak.
+      }
     },
-    [ensureWorkoutRepo],
+    [ensureRepo, ensureWorkoutRepo],
   );
 
   const refreshData = useCallback(
@@ -710,13 +752,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       const rangeStart = addDaysToDateKey(todayDateKey, -29);
       try {
-        const [summary, nextGoals, nextHabits, nextLogs, nextStreak, nextRecentMeals] =
+        const [summary, nextGoals, nextHabits, nextLogs, nextRecentMeals] =
           await Promise.all([
             repo.getDailySummary(targetDate),
             repo.getGoals(),
             repo.listHabits(),
             repo.getHabitLogsByDate(targetDate),
-            repo.getStreakDays(todayDateKey),
             repo.getMealsRange(rangeStart, todayDateKey),
           ]);
 
@@ -732,7 +773,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setHabits(nextHabits.filter((h) => !h.archived));
         setHabitLogs(nextLogs);
         setHabitStreaks(Object.fromEntries(streaksEntries));
-        setStreakDays(nextStreak);
         setRecentMeals(nextRecentMeals);
       } catch {
         // Fallback seamlessly to in-memory store if native SQLite is unavailable
@@ -751,7 +791,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setHabits(nextHabits.filter((h) => !h.archived));
           setHabitLogs(nextLogs);
           setHabitStreaks({});
-          setStreakDays(0);
           setRecentMeals(nextRecentMeals);
         }
       }
@@ -767,6 +806,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     [ensureRepo, refreshWorkouts, todayDateKey],
   );
+
+  const refreshDataRef = useRef(refreshData);
+  refreshDataRef.current = refreshData;
 
   // Initial load: SQLite + Keychain secure settings + v2.0 biometric & BYOK state
   useEffect(() => {
@@ -858,7 +900,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const storedPlans = await getAiPlanSettings();
         if (!cancelled) setAiPlansState(storedPlans);
         await syncOpenRouterAnalyzerFields();
-        await refreshData(todayDateKey);
+        await refreshDataRef.current(todayRef.current);
       } finally {
         if (!cancelled) {
           setIsLoading(false);
@@ -869,7 +911,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [refreshData, syncOpenRouterAnalyzerFields, todayDateKey]);
+  }, [syncOpenRouterAnalyzerFields]);
 
   // Refresh when date changes (after initial load)
   useEffect(() => {
@@ -1368,6 +1410,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setSelectedDateKey(todayDateKey);
     await refreshData(todayDateKey);
     setResetCount((count) => count + 1);
+    setDataVersion((version) => version + 1);
     return true;
   }, [disconnectHealth, ensureRepo, ensureWorkoutRepo, refreshData, todayDateKey]);
 
@@ -1570,6 +1613,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       habitLogs,
       habitStreaks,
       streakDays,
+      journey,
+      activeDateKeys: activeDateKeys ?? NO_DATES,
+      dataVersion,
       foodStats,
       providerState,
       providerConfig,
@@ -1642,6 +1688,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       habitLogs,
       habitStreaks,
       streakDays,
+      journey,
+      activeDateKeys,
+      dataVersion,
       foodStats,
       providerState,
       providerConfig,

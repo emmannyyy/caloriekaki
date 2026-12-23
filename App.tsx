@@ -21,6 +21,7 @@ import {
   XIcon,
 } from './src/components/AppIcons';
 import { LoggedToast } from './src/components/LoggedToast';
+import { JourneyProvider, useHoldCelebrations, useJourney } from './src/features/journey';
 import { AppProvider, useApp } from './src/context/AppContext';
 import { ScanQueueProvider, useScanQueue } from './src/context/ScanQueueContext';
 import type { ScanJob } from './src/services/scanQueue';
@@ -38,6 +39,8 @@ import { colors, radii, shadows, spacing } from './src/theme/tokens';
 
 // The app is light only, so keyboards, alerts and maps should be too.
 Appearance.setColorScheme('light');
+
+const SCAN_MODES: ScanInitialMode[] = ['snap', 'type', 'barcode', 'search'];
 
 type TabKey = 'today' | 'train' | 'coach' | 'profile';
 
@@ -171,6 +174,8 @@ function MainShell() {
   const [scanMode, setScanMode] = useState<ScanInitialMode>('snap');
   const [collageOpen, setCollageOpen] = useState(false);
   const [physiqueOpen, setPhysiqueOpen] = useState(false);
+  useHoldCelebrations(scanOpen || collageOpen || physiqueOpen);
+  const { openJourney } = useJourney();
   const [justLogged, setJustLogged] = useState<MealLog | null>(null);
   const showLogged = useCallback((meal: MealLog) => {
     setActiveTab('today');
@@ -201,10 +206,9 @@ function MainShell() {
     const route = routePart.replace(/\/+$/, '').toLowerCase();
     const params = new URLSearchParams(queryPart);
 
-    if (route !== 'onboarding' && !hasOnboarded) {
-      await completeOnboarding();
-    }
-    if (params.get('demo') === '1' && todaySummary.meals.length === 0) {
+    // A web page can open these links, so they may only move between screens.
+    if (route !== 'onboarding' && !hasOnboarded) return;
+    if (__DEV__ && params.get('demo') === '1' && todaySummary.meals.length === 0) {
       await loadSampleSgDay();
     }
     if (route === 'today' || route === 'train' || route === 'coach' || route === 'profile') {
@@ -212,6 +216,12 @@ function MainShell() {
       setCollageOpen(false);
       setPhysiqueOpen(false);
       setActiveTab(route);
+    } else if (route === 'journey') {
+      setScanOpen(false);
+      setCollageOpen(false);
+      setPhysiqueOpen(false);
+      // Another sheet has to finish closing before iOS will show this one.
+      setTimeout(openJourney, 600);
     } else if (route === 'physique') {
       setScanOpen(false);
       setCollageOpen(false);
@@ -226,7 +236,7 @@ function MainShell() {
       setPhysiqueOpen(false);
       setCollageOpen(true);
     } else if (route === 'scan') {
-      const mode = (params.get('mode') as ScanInitialMode) || 'type';
+      const mode = SCAN_MODES.find((known) => known === params.get('mode')) ?? 'type';
       setCollageOpen(false);
       setPhysiqueOpen(false);
       setScanJob(null);
@@ -380,7 +390,9 @@ export default function App() {
     <SafeAreaProvider>
       <AppProvider>
         <ScanQueueProvider>
-          <MainShell />
+          <JourneyProvider>
+            <MainShell />
+          </JourneyProvider>
         </ScanQueueProvider>
       </AppProvider>
     </SafeAreaProvider>
