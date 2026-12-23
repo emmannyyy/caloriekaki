@@ -95,6 +95,27 @@ export async function getOneShotLocation(): Promise<LatLng | null> {
   }
 }
 
+/** Watches position before a run starts, for the map, GPS strength and distance to the start. Nothing is stored. */
+export async function watchReadyLocation(
+  onFix: (fix: LatLng & { accuracyM: number | null }) => void,
+): Promise<() => void> {
+  try {
+    const Location = await loadLocation();
+    const sub = await Location.watchPositionAsync(
+      { accuracy: Location.Accuracy.BestForNavigation, distanceInterval: 3, timeInterval: 1500 },
+      (loc) =>
+        onFix({
+          lat: loc.coords.latitude,
+          lng: loc.coords.longitude,
+          accuracyM: loc.coords.accuracy ?? null,
+        }),
+    );
+    return () => sub.remove();
+  } catch {
+    return () => {};
+  }
+}
+
 /**
  * Starts live GPS recording. On iOS, `startLocationUpdatesAsync` with
  * `UIBackgroundModes: ['location']` keeps updating while the screen is locked

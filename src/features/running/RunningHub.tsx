@@ -5,19 +5,18 @@ import { formatRunTime } from '../../services/ippt';
 import { formatDuration } from '../../services/workoutEngine';
 import { colors, radii, spacing, tabularNums } from '../../theme/tokens';
 import type { WorkoutSession } from '../../types';
-import { LiveRunModal } from './components/LiveRunModal';
 import { LocationRationaleModal } from './components/LocationRationaleModal';
 import { RouteCard } from './components/RouteCard';
 import { RouteDetailModal } from './components/RouteDetailModal';
-import { RunningMap } from './components/RunningMap';
+import { RouteMapModal } from './components/RouteMapModal';
+import { RunRecorderModal, type RecorderSession } from './components/RunRecorderModal';
 import { RunSummaryModal } from './components/RunSummaryModal';
 import {
   filterAndSortRoutes,
   getRouteById,
-  getRouteCoordinates,
   ROUTES,
 } from './data/routes';
-import { createRunState, reconcilePendingSamples, type RunTrackerState } from './engine/runTracker';
+import { reconcilePendingSamples, type RunTrackerState } from './engine/runTracker';
 import {
   getLocationPermissionState,
   getOneShotLocation,
@@ -34,7 +33,6 @@ import { listRunRecordings } from './storage/runRecordings';
 import type {
   FinishedRunResult,
   LatLng,
-  MapStyleMode,
   RecordedRun,
   RouteArea,
   RouteFilters,
@@ -92,14 +90,15 @@ export function RunningHub({
   onRequestManualLog,
 }: RunningHubProps) {
   const effectiveDateKey = dateKey ?? getDefaultSgtDateKey();
-  const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
-  const [mapStyle, setMapStyle] = useState<MapStyleMode>('standard');
+  const [mapOpen, setMapOpen] = useState(false);
   const [filters, setFilters] = useState<RouteFilters>(DEFAULT_FILTERS);
   const [moreFilters, setMoreFilters] = useState(false);
   const [selectedRoute, setSelectedRoute] = useState<RunningRoute | null>(null);
   const [mapSelectedId, setMapSelectedId] = useState<string | null>(null);
 
   const [userCoord, setUserCoord] = useState<LatLng | null>(null);
+  /** Position used only on a route's page, so opening one doesn't re-sort the list. */
+  const [detailCoord, setDetailCoord] = useState<LatLng | null>(null);
   const [hasPermission, setHasPermission] = useState(false);
   const [accuracyLevel, setAccuracyLevel] = useState<LocationAccuracyLevel>('unknown');
   const [rationale, setRationale] = useState<{
@@ -111,8 +110,7 @@ export function RunningHub({
   } | null>(null);
 
   const [activeDraft, setActiveDraft] = useState<ActiveRunDraft | null>(null);
-  const [liveState, setLiveState] = useState<RunTrackerState | null>(null);
-  const [liveRoute, setLiveRoute] = useState<RunningRoute | null>(null);
+  const [recorder, setRecorder] = useState<RecorderSession | null>(null);
 
   const [recordings, setRecordings] = useState<RecordedRun[]>([]);
   const [summaryRecording, setSummaryRecording] = useState<RecordedRun | null>(null);
@@ -132,6 +130,18 @@ export function RunningHub({
     })();
   }, []);
 
+  // Already allowed: show how far the start is. Never prompts.
+  useEffect(() => {
+    if (!selectedRoute || !hasPermission || userCoord) return;
+    let active = true;
+    void getOneShotLocation().then((coord) => {
+      if (active && coord) setDetailCoord(coord);
+    });
+    return () => {
+      active = false;
+    };
+  }, [selectedRoute, hasPermission, userCoord]);
+
   const filteredRoutes = useMemo(
     () => filterAndSortRoutes(ROUTES, filters, userCoord),
     [filters, userCoord],
@@ -146,25 +156,10 @@ export function RunningHub({
 
   const hiddenFilterCount = activeFilterCount - (filters.distance !== 'all' ? 1 : 0);
 
-  const selectedMapItem = useMemo(
-    () =>
-      filteredRoutes.find((item) => item.route.id === mapSelectedId) ??
-      filteredRoutes[0] ??
-      null,
-    [filteredRoutes, mapSelectedId],
-  );
-
-  const launchRun = useCallback((route: RunningRoute | null, existing?: RunTrackerState) => {
+  const openRecorder = useCallback((route: RunningRoute | null, existing?: RunTrackerState) => {
     setSelectedRoute(null);
-    setLiveRoute(route);
-    setLiveState(
-      existing ??
-        createRunState({
-          id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-          startedAtMs: Date.now(),
-          route,
-        }),
-    );
+    setMapOpen(false);
+    setRecorder({ route, resume: existing });
   }, []);
 
   const ensureLocationThen = useCallback(
@@ -177,9 +172,9 @@ export function RunningHub({
           const coord = await getOneShotLocation();
           if (coord) setUserCoord(coord);
         } else if (action === 'free_run') {
-          launchRun(null);
+          openRecorder(null);
         } else if (route) {
-          launchRun(route);
+          openRecorder(route);
         }
         return;
       }
@@ -206,7 +201,7 @@ export function RunningHub({
         route,
       });
     },
-    [launchRun],
+    [openRecorder],
   );
 
   const handleRationaleAllow = async () => {
@@ -231,9 +226,9 @@ export function RunningHub({
       const coord = await getOneShotLocation();
       if (coord) setUserCoord(coord);
     } else if (req.afterGrant === 'free_run') {
-      launchRun(null);
+      openRecorder(null);
     } else if (req.route) {
-      launchRun(req.route);
+      openRecorder(req.route);
     }
   };
 
@@ -245,7 +240,7 @@ export function RunningHub({
         : activeDraft.state;
     const route = merged.routeId ? getRouteById(merged.routeId) ?? null : null;
     setActiveDraft(null);
-    launchRun(route, merged);
+    openRecorder(route, merged);
   };
 
   const handleDiscardDraft = async () => {
@@ -256,26 +251,12 @@ export function RunningHub({
   const handleRunFinished = async (result: FinishedRunResult) => {
     const nextRecs = await listRunRecordings();
     setRecordings(nextRecs);
-    setLiveState(null);
-    setLiveRoute(null);
+    setRecorder(null);
     setActiveDraft(null);
     setSummarySession(result.session);
     setSummaryRecording(result.recording);
     onRunFinished?.(result);
   };
-
-  const overviewPolylines = useMemo(() => {
-    if (viewMode !== 'map') return [];
-    return filteredRoutes.slice(0, 40).map((item) => {
-      const active = selectedMapItem?.route.id === item.route.id;
-      return {
-        id: item.route.id,
-        coordinates: getRouteCoordinates(item.route),
-        color: active ? colors.primary : '#8A847C',
-        width: active ? 4.5 : 2.5,
-      };
-    });
-  }, [viewMode, filteredRoutes, selectedMapItem]);
 
   return (
     <View style={styles.root}>
@@ -311,24 +292,14 @@ export function RunningHub({
 
       {/* Top action bar */}
       <View style={styles.topRow}>
-        <View style={styles.segWrap}>
-          <Pressable
-            onPress={() => setViewMode('list')}
-            accessibilityRole="button"
-            accessibilityState={{ selected: viewMode === 'list' }}
-            style={[styles.segBtn, viewMode === 'list' && styles.segBtnActive]}
-          >
-            <Text style={[styles.segText, viewMode === 'list' && styles.segTextActive]}>List</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => setViewMode('map')}
-            accessibilityRole="button"
-            accessibilityState={{ selected: viewMode === 'map' }}
-            style={[styles.segBtn, viewMode === 'map' && styles.segBtnActive]}
-          >
-            <Text style={[styles.segText, viewMode === 'map' && styles.segTextActive]}>Map</Text>
-          </Pressable>
-        </View>
+        <Pressable
+          onPress={() => setMapOpen(true)}
+          disabled={filteredRoutes.length === 0}
+          accessibilityRole="button"
+          style={({ pressed }) => [styles.nearBtn, pressed && styles.pressed]}
+        >
+          <Text style={styles.nearText}>Map</Text>
+        </Pressable>
 
         <Pressable
           onPress={() => void ensureLocationThen('sort')}
@@ -465,7 +436,7 @@ export function RunningHub({
             <Text style={styles.emptyBtnText}>Show all routes</Text>
           </Pressable>
         </View>
-      ) : viewMode === 'list' ? (
+      ) : (
         <View style={styles.listStack}>
           {filteredRoutes.map(({ route, distanceFromUserKm }) => (
             <RouteCard
@@ -475,50 +446,6 @@ export function RunningHub({
               onPress={() => setSelectedRoute(route)}
             />
           ))}
-        </View>
-      ) : (
-        <View style={styles.mapStack}>
-          <RunningMap
-            height={360}
-            mapStyle={mapStyle}
-            onChangeMapStyle={setMapStyle}
-            polylines={overviewPolylines}
-            overviewMarkers={filteredRoutes.map(({ route }) => ({
-              id: route.id,
-              title: route.name,
-              coord: route.start,
-              selected: selectedMapItem?.route.id === route.id,
-            }))}
-            focusCoords={selectedMapItem ? getRouteCoordinates(selectedMapItem.route) : undefined}
-            showUserLocation={hasPermission}
-          />
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.mapCards}>
-            {filteredRoutes.map(({ route, distanceFromUserKm }) => {
-              const active = selectedMapItem?.route.id === route.id;
-              return (
-                <Pressable
-                  key={route.id}
-                  onPress={() => {
-                    if (active) setSelectedRoute(route);
-                    else setMapSelectedId(route.id);
-                  }}
-                  style={[styles.mapCard, active && styles.mapCardActive]}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.mapCardTitle} numberOfLines={1}>
-                    {route.name}
-                  </Text>
-                  <Text style={styles.mapCardMeta}>
-                    {route.distanceKm.toFixed(1)} km · {route.suitability.carFreePct}% park/PCN
-                    {distanceFromUserKm !== null ? ` · ${distanceFromUserKm.toFixed(1)} km away` : ''}
-                  </Text>
-                  <Text style={styles.mapCardAction}>
-                    {active ? 'Tap again to open' : 'Show on map'}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
         </View>
       )}
 
@@ -553,11 +480,23 @@ export function RunningHub({
       ) : null}
 
       {/* Modals */}
+      <RouteMapModal
+        // iOS shows one full-screen page at a time; this one comes back when the route page closes.
+        visible={mapOpen && !selectedRoute && !recorder}
+        items={filteredRoutes}
+        selectedId={mapSelectedId}
+        showUserLocation={hasPermission}
+        onSelect={setMapSelectedId}
+        onOpen={setSelectedRoute}
+        onClose={() => setMapOpen(false)}
+      />
+
       <RouteDetailModal
         route={selectedRoute}
         recentWorkouts={recentWorkouts}
         recordings={recordings}
         hasLocationPermission={hasPermission}
+        userCoord={userCoord ?? detailCoord}
         onClose={() => setSelectedRoute(null)}
         onStartRun={(route) => void ensureLocationThen('route_run', route)}
         onOpenRecording={(rec) => {
@@ -567,19 +506,17 @@ export function RunningHub({
         }}
       />
 
-      <LiveRunModal
-        visible={liveState !== null}
-        initialState={liveState}
-        route={liveRoute}
+      <RunRecorderModal
+        session={recorder}
         accuracyLevel={accuracyLevel}
         userWeightKg={userWeightKg}
         dateKey={effectiveDateKey}
         onSaveWorkout={onSaveWorkout}
         onFinished={handleRunFinished}
-        onDiscarded={() => {
-          setLiveState(null);
-          setLiveRoute(null);
-          setActiveDraft(null);
+        onClose={() => {
+          setRecorder(null);
+          // Backing out before starting must not lose an older unfinished run.
+          void loadActiveRunDraft().then(setActiveDraft);
         }}
       />
 
@@ -649,25 +586,6 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: spacing.sm,
   },
-  segWrap: {
-    flexDirection: 'row',
-    backgroundColor: colors.surfaceSubtle,
-    borderRadius: radii.md,
-    padding: 3,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  segBtn: {
-    minHeight: 38,
-    minWidth: 56,
-    paddingHorizontal: 12,
-    borderRadius: radii.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  segBtnActive: { backgroundColor: colors.surface },
-  segText: { fontSize: 13.5, fontWeight: '600', color: colors.inkSecondary },
-  segTextActive: { color: colors.ink, fontWeight: '700' },
   nearBtn: {
     minHeight: 44,
     paddingHorizontal: 13,
@@ -716,22 +634,6 @@ const styles = StyleSheet.create({
   linkText: { fontSize: 13, fontWeight: '700', color: colors.primaryDark },
   linkMuted: { fontSize: 13, fontWeight: '600', color: colors.inkMuted },
   listStack: { gap: spacing.md },
-  mapStack: { gap: spacing.sm },
-  mapCards: { gap: spacing.sm, paddingRight: spacing.sm },
-  mapCard: {
-    width: 248,
-    minHeight: 84,
-    backgroundColor: colors.surface,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.md,
-    gap: 3,
-  },
-  mapCardActive: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
-  mapCardTitle: { fontSize: 15, fontWeight: '700', color: colors.ink },
-  mapCardMeta: { fontSize: 12.5, color: colors.inkSecondary, ...tabularNums },
-  mapCardAction: { fontSize: 12, fontWeight: '700', color: colors.primaryDark, marginTop: 2 },
   emptyCard: {
     backgroundColor: colors.surface,
     borderRadius: radii.xl,

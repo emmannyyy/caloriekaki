@@ -182,10 +182,21 @@ export function distanceToPolylineMeters(
   };
 }
 
-/** Computes a balanced Apple Maps camera position covering all coordinates. */
+export interface MapViewport {
+  width: number;
+  height: number;
+  /** Space kept clear on each side, in screen points, e.g. for floating buttons. */
+  padding?: { top: number; right: number; bottom: number; left: number };
+}
+
+/**
+ * Apple Maps camera that fits every point in the given view.
+ * expo-maps turns `zoom` into a square region of 360 / 2^zoom degrees, which
+ * MapKit then fits to the view's shorter side.
+ */
 export function cameraForCoordinates(
   points: readonly LatLng[],
-  viewportRatio = 1.45,
+  { width, height, padding = { top: 44, right: 44, bottom: 44, left: 44 } }: MapViewport = { width: 325, height: 260 },
 ): { latitude: number; longitude: number; zoom: number } {
   if (points.length === 0) {
     // Singapore overview centre
@@ -206,16 +217,18 @@ export function cameraForCoordinates(
     if (p.lng > maxLng) maxLng = p.lng;
   }
 
-  const centerLat = (minLat + maxLat) / 2;
-  const centerLng = (minLng + maxLng) / 2;
-  const latSpan = Math.max(0.0015, (maxLat - minLat) * viewportRatio);
-  const lngSpan = Math.max(0.0015, (maxLng - minLng) * viewportRatio);
-
-  // Web Mercator zoom: 256pt shows 360 / 2^zoom degrees. Our maps are about 260pt tall and 325pt wide.
-  const zoomLat = Math.log2((360 * 260) / 256 / latSpan);
-  const zoomLng = Math.log2((360 * 325) / 256 / lngSpan);
-  const zoom = Math.max(10.5, Math.min(17.2, Math.min(zoomLat, zoomLng)));
-  return { latitude: centerLat, longitude: centerLng, zoom: Math.round(zoom * 100) / 100 };
+  const usableW = Math.max(60, width - padding.left - padding.right);
+  const usableH = Math.max(60, height - padding.top - padding.bottom);
+  const degPerPoint = Math.max((maxLat - minLat) / usableH, (maxLng - minLng) / usableW);
+  const span = Math.max(0.0015, degPerPoint * Math.min(width, height));
+  const zoom = Math.max(9.5, Math.min(17.2, Math.log2(360 / span)));
+  // Shift the centre so the points sit in the middle of the clear area.
+  const scale = 360 / 2 ** zoom / Math.min(width, height);
+  return {
+    latitude: (minLat + maxLat) / 2 + ((padding.top - padding.bottom) / 2) * scale,
+    longitude: (minLng + maxLng) / 2 + ((padding.right - padding.left) / 2) * scale,
+    zoom: Math.round(zoom * 100) / 100,
+  };
 }
 
 /** Simplifies coordinates down to roughly `toleranceM` using Ramer–Douglas–Peucker. */

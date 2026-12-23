@@ -1,8 +1,10 @@
 import React from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import { getRoutePhotoSource } from '../data/routes';
+import { getRouteCoordinates, getRoutePhotoSource } from '../data/routes';
+import { formatMetres } from '../engine/guidance';
 import { colors, radii, shadows, spacing, tabularNums } from '../../../theme/tokens';
 import type { RouteArea, RouteKind, RunningRoute } from '../types';
+import { RouteShape } from './RouteShape';
 
 const AREA_LABELS: Record<RouteArea, string> = {
   central: 'Central',
@@ -54,6 +56,10 @@ export function RouteCard({
         </View>
       )}
 
+      <View style={styles.shape}>
+        <RouteShape coordinates={getRouteCoordinates(route)} size={64} />
+      </View>
+
       <View style={styles.body}>
         <View style={styles.topRow}>
           <Text style={styles.title} numberOfLines={2}>
@@ -68,6 +74,11 @@ export function RouteCard({
           {AREA_LABELS[route.area]} · {KIND_LABELS[route.kind]}
           {route.laps && route.laps > 1 ? ` (${route.laps} laps)` : ''}
           {elevText ? ` · ${elevText}` : ''}
+        </Text>
+
+        <Text style={styles.start} numberOfLines={1}>
+          Starts at {route.startName}
+          {distanceFromUserKm !== null ? ` · ${formatMetres(distanceFromUserKm * 1000)} away` : ''}
         </Text>
 
         <View style={styles.pills}>
@@ -89,15 +100,6 @@ export function RouteCard({
               {route.nearestMrt.name} MRT · {Math.round(route.nearestMrt.distanceM)} m
             </Text>
           </View>
-          {distanceFromUserKm !== null ? (
-            <View style={[styles.pill, styles.pillAccent]}>
-              <Text style={[styles.pillText, styles.pillAccentText]}>
-                {distanceFromUserKm < 1
-                  ? `${Math.round(distanceFromUserKm * 1000)} m away`
-                  : `${distanceFromUserKm.toFixed(1)} km away`}
-              </Text>
-            </View>
-          ) : null}
         </View>
       </View>
     </Pressable>
@@ -138,6 +140,14 @@ const styles = StyleSheet.create({
     color: colors.inkSecondary,
     ...tabularNums,
   },
+  shape: {
+    position: 'absolute',
+    top: 72,
+    right: spacing.md,
+    borderRadius: radii.md,
+    backgroundColor: colors.surface,
+  },
+  start: { fontSize: 14, lineHeight: 19, fontWeight: '600', color: colors.ink, ...tabularNums },
   body: {
     padding: spacing.lg,
     gap: spacing.sm,
@@ -198,11 +208,5 @@ const styles = StyleSheet.create({
   },
   pillGoodText: {
     color: colors.protein,
-  },
-  pillAccent: {
-    backgroundColor: colors.fatSoft,
-  },
-  pillAccentText: {
-    color: colors.fatDark,
   },
 });

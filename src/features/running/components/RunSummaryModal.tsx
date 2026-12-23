@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { XIcon } from '../../../components/AppIcons';
@@ -10,8 +10,8 @@ import type { WorkoutSession } from '../../../types';
 import { getRouteById, getRouteCoordinates } from '../data/routes';
 import { decodePolyline } from '../engine/polyline';
 import { findEarlierRunsOnRoute } from '../storage/runRecordings';
-import type { MapStyleMode, RecordedRun } from '../types';
-import { RunningMap } from './RunningMap';
+import type { RecordedRun } from '../types';
+import { RunningMap, type MapLabel } from './RunningMap';
 import { SplitsChart } from './SplitsChart';
 
 export function RunSummaryModal({
@@ -28,7 +28,6 @@ export function RunSummaryModal({
   onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
-  const [mapStyle, setMapStyle] = useState<MapStyleMode>('standard');
 
   const pathCoords = useMemo(
     () => (recording && recording.encodedPath ? decodePolyline(recording.encodedPath) : []),
@@ -65,13 +64,16 @@ export function RunSummaryModal({
       ? recording.avgPaceSecPerKm - bestEarlierPace
       : null;
 
+  // Same colours as the recorder: orange is the route, blue is where you ran.
   const polylines = [
-    ...(routeCoords.length >= 2
-      ? [{ id: 'route-bg', coordinates: routeCoords, color: colors.inkMuted, width: 3 }]
-      : []),
-    ...(pathCoords.length >= 2
-      ? [{ id: 'recorded', coordinates: pathCoords, color: colors.primary, width: 4.5 }]
-      : []),
+    ...(routeCoords.length >= 2 ? [{ id: 'route-bg', coordinates: routeCoords, color: colors.primary, width: 4 }] : []),
+    ...(pathCoords.length >= 2 ? [{ id: 'recorded', coordinates: pathCoords, color: colors.fat, width: 5, onTop: true }] : []),
+  ];
+  const startCoord = pathCoords[0] ?? route?.start;
+  const endCoord = pathCoords.length > 1 ? pathCoords[pathCoords.length - 1] : null;
+  const labels: MapLabel[] = [
+    ...(endCoord ? [{ id: 'finish', text: 'FINISH', coord: endCoord, tone: 'finish' as const }] : []),
+    ...(startCoord ? [{ id: 'start', text: 'START', coord: startCoord, tone: 'start' as const }] : []),
   ];
 
   const focusCoords = pathCoords.length >= 2 ? pathCoords : routeCoords;
@@ -98,15 +100,9 @@ export function RunSummaryModal({
 
         <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 88 }]}>
           {polylines.length > 0 ? (
-            <RunningMap
-              height={240}
-              mapStyle={mapStyle}
-              onChangeMapStyle={setMapStyle}
-              polylines={polylines}
-              start={pathCoords[0] ?? route?.start ?? null}
-              finish={pathCoords.length > 1 ? pathCoords[pathCoords.length - 1] : null}
-              focusCoords={focusCoords}
-            />
+            <View style={styles.map}>
+              <RunningMap polylines={polylines} labels={labels} focusCoords={focusCoords} />
+            </View>
           ) : null}
 
           <View style={styles.heroCard}>
@@ -241,6 +237,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   scroll: { padding: spacing.lg, gap: spacing.md },
+  map: { height: 300, borderRadius: radii.xl, overflow: 'hidden' },
   heroCard: {
     backgroundColor: colors.ink,
     borderRadius: radii.xl,
