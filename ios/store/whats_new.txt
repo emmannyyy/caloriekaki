@@ -1,5 +1,6 @@
-CalorieKaki 1.0 (17)
+CalorieKaki 1.0 (18)
 New in this build
+- Easier to paste an AI key in Profile: the keyboard no longer covers the box, and iPhone no longer suggests a password.
 - Tester codes: go to Profile, paste your code under "Have a tester code?" and you get more photo scans.
 - Fixed a long wait and a confusing error when Gemini was slow or the connection dropped.
 
