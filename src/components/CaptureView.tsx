@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -13,6 +13,12 @@ export interface CaptureViewProps {
   barcodeHint?: boolean;
   /** Photo scans left today on the free trial. */
   scansLeft?: number;
+  /** Undefined hides the choice, e.g. when adding to a meal. */
+  keepSnapping?: boolean;
+  onKeepSnapping?: (next: boolean) => void;
+  /** Photos already queued in this session. */
+  snapped?: string[];
+  stillCounting?: number;
   onPhoto: (uri: string) => void;
   onBarcode: (code: string) => void;
   onPickLibrary: () => void;
@@ -28,6 +34,10 @@ export function CaptureView({
   adding = false,
   barcodeHint = false,
   scansLeft,
+  keepSnapping,
+  onKeepSnapping,
+  snapped = [],
+  stillCounting = 0,
   onPhoto,
   onBarcode,
   onPickLibrary,
@@ -78,6 +88,19 @@ export function CaptureView({
     [onBarcode, taking],
   );
 
+  // A quick flash and a bump on the photo stack say "got it" without leaving the camera.
+  const flash = useRef(new Animated.Value(0)).current;
+  const bump = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    if (snapped.length === 0) return;
+    flash.setValue(0.7);
+    bump.setValue(1.25);
+    Animated.parallel([
+      Animated.timing(flash, { toValue: 0, duration: 260, useNativeDriver: true }),
+      Animated.spring(bump, { toValue: 1, friction: 5, useNativeDriver: true }),
+    ]).start();
+  }, [snapped.length, flash, bump]);
+
   const denied = permission !== null && !permission.granted && !permission.canAskAgain;
   const live = Boolean(permission?.granted) && !failed;
 
@@ -95,6 +118,8 @@ export function CaptureView({
           onBarcodeScanned={adding ? undefined : handleBarcode}
         />
       ) : null}
+
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.flash, { opacity: flash }]} />
 
       <View style={[styles.top, { paddingTop: insets.top + spacing.sm }]}>
         <Pressable onPress={onClose} style={styles.roundBtn} accessibilityRole="button" accessibilityLabel="Close camera">
@@ -156,12 +181,39 @@ export function CaptureView({
             ? 'Snap the next dish or drink'
             : barcodeHint
               ? 'Point at the barcode'
+              : keepSnapping && snapped.length > 0
+                ? stillCounting > 0
+                  ? `Counting ${stillCounting}. Snap the next meal or tap Done`
+                  : 'All counted. Tap Done to check them'
+              : keepSnapping
+                ? 'One photo per meal. Results wait on Today'
               : scansLeft !== undefined
                 ? scansLeft === 0
                   ? 'No photo scans left today. Barcodes still work.'
                   : `${scansLeft} photo ${scansLeft === 1 ? 'scan' : 'scans'} left today`
                 : 'Fit the whole plate in the frame'}
         </Text>
+
+        {keepSnapping !== undefined && onKeepSnapping ? (
+          <View style={styles.pace} accessibilityRole="radiogroup">
+            {([false, true] as const).map((later) => (
+              <Pressable
+                key={String(later)}
+                onPress={() => {
+                  void Haptics.selectionAsync().catch(() => {});
+                  onKeepSnapping(later);
+                }}
+                style={[styles.paceBtn, keepSnapping === later && styles.paceBtnOn]}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: keepSnapping === later }}
+              >
+                <Text maxFontSizeMultiplier={1.2} style={[styles.paceText, keepSnapping === later && styles.paceTextOn]}>
+                  {later ? 'Keep snapping' : 'See result now'}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
 
         <View style={styles.shutterRow}>
           <Pressable
@@ -184,7 +236,22 @@ export function CaptureView({
             <View style={styles.shutterCore}>{taking ? <ActivityIndicator color={colors.primary} /> : null}</View>
           </Pressable>
 
-          {barcodeHint ? (
+          {snapped.length > 0 ? (
+            <Pressable
+              onPress={onClose}
+              style={({ pressed }) => [styles.sideBtn, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel={`Done, ${snapped.length} ${snapped.length === 1 ? 'meal' : 'meals'} snapped`}
+            >
+              <Animated.View style={{ transform: [{ scale: bump }] }}>
+                <Image source={{ uri: snapped[snapped.length - 1] }} style={styles.stack} />
+                <View style={styles.stackBadge}>
+                  <Text maxFontSizeMultiplier={1} style={styles.stackCount}>{snapped.length}</Text>
+                </View>
+              </Animated.View>
+              <Text maxFontSizeMultiplier={1.2} style={styles.doneLabel}>Done</Text>
+            </Pressable>
+          ) : barcodeHint ? (
             <Pressable
               onPress={onEnterBarcode}
               style={({ pressed }) => [styles.sideBtn, pressed && styles.pressed]}
@@ -283,6 +350,27 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
     borderRadius: radii.lg,
   },
+  flash: { backgroundColor: '#FFFFFF' },
+  pace: { alignSelf: 'center', flexDirection: 'row', padding: 3, borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.42)' },
+  paceBtn: { minHeight: 42, paddingHorizontal: 16, borderRadius: 21, justifyContent: 'center' },
+  paceBtnOn: { backgroundColor: '#FFFFFF' },
+  paceText: { color: '#FFFFFF', fontSize: 14.5, fontWeight: '600' },
+  paceTextOn: { color: colors.ink, fontWeight: '700' },
+  stack: { width: 46, height: 46, borderRadius: 12, borderWidth: 2, borderColor: '#FFFFFF' },
+  stackBadge: {
+    position: 'absolute',
+    top: -7,
+    right: -7,
+    minWidth: 22,
+    height: 22,
+    paddingHorizontal: 5,
+    borderRadius: 11,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stackCount: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '800' },
+  doneLabel: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
   shutterRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   sideBtn: { width: 72, minHeight: 56, alignItems: 'center', justifyContent: 'center', gap: 5 },
   sideLabel: { color: '#FFFFFF', fontSize: 12, fontWeight: '600' },

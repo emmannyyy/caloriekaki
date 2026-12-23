@@ -272,3 +272,22 @@ export async function cancelRestAlert(): Promise<void> {
     // Nothing scheduled.
   }
 }
+
+/** Tells someone who left the app that their meals are counted. Never asks for permission. */
+export async function notifyScansReady(count: number): Promise<void> {
+  const Notifications = await loadNotifications();
+  if (!Notifications) return;
+  try {
+    if (!(await Notifications.getPermissionsAsync()).granted) return;
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: count === 1 ? 'Your meal is counted' : `${count} meals are counted`,
+        body: 'Have a quick look and add them to your day.',
+        data: { kind: 'scans_ready' },
+      },
+      trigger: null,
+    });
+  } catch {
+    // The results are waiting on Today either way.
+  }
+}

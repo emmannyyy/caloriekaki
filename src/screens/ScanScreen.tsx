@@ -19,7 +19,7 @@ import * as Haptics from 'expo-haptics';
 import { StatusBar } from 'expo-status-bar';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { AiEngineError, analyzeMealStream, type AnalyzerConfig } from '../ai/analyzer';
+import { analyzeMealStream } from '../ai/analyzer';
 import { swapIdentity } from '../ai/visionScan';
 import {
   CheckIcon,
@@ -33,10 +33,20 @@ import { CaptureView } from '../components/CaptureView';
 import { MealReview } from '../components/MealReview';
 import { UpgradeSheet } from '../components/UpgradeSheet';
 import { useApp, round1 } from '../context/AppContext';
-import { getSgtClock } from '../db/repository';
 import { lookupBarcode } from '../services/barcode';
 import { commonShare, rescaleWhole, shareOf, wholeOf, withShare } from '../services/sharing';
-import { DEFAULT_CONVEX_SITE_URL } from '../services/cloudSession';
+import { useScanQueue } from '../context/ScanQueueContext';
+import { explainScanError, friendlyScanError, NeedsTrialError, type ScanProblem } from '../services/scanErrors';
+import { newScanId, type ScanJob } from '../services/scanQueue';
+import {
+  draftToMeal,
+  inferDefaultMealType,
+  isHawkerModifierItem,
+  parsePositiveCost,
+  recalcDraft,
+  SG_HAWKER_MODIFIERS,
+  type HawkerModifier,
+} from '../services/mealDraft';
 import { playTap } from '../services/feedback';
 import { lookupChainMenu, searchSgFoodDb } from '../services/foodSearch';
 import {
@@ -62,6 +72,8 @@ export interface ScanScreenProps {
   initialMode: ScanInitialMode;
   onClose: () => void;
   onSaved?: (meal: MealLog) => void;
+  /** A background scan to check, instead of starting a new one. */
+  job?: ScanJob | null;
 }
 
 const PRESET_MEALS = [
@@ -88,20 +100,8 @@ const SEARCH_DEBOUNCE_MS = 140;
 const MAX_SNAP_PHOTOS = 4;
 const MAX_DETECTED_DISH_PILLS = 8;
 
-function parsePositiveCost(raw: string): number | undefined {
-  const cleaned = raw.trim().replace(/[^\d.,]/g, '').replace(',', '.');
-  if (!cleaned) return undefined;
-  const parsed = Number(cleaned);
-  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
-  return Math.round(parsed * 100) / 100;
-}
-
 type ExtendedAnalyzeMealInput = Parameters<typeof analyzeMealStream>[0] & {
   imageUris?: string[];
-};
-
-type ExtendedMealLog = MealLog & {
-  photoUris?: string[];
 };
 
 interface AnalysisRequestInput {
@@ -111,39 +111,6 @@ interface AnalysisRequestInput {
   imageUris?: string[];
   barcode?: string;
   notes?: string;
-}
-
-const RAW_ERROR_PATTERN =
-  /(openrouter|gemini|deepseek|stream|sse|network|fetch|http|status\s+\d+|5\d\d|4\d\d|timeout|timed out|abort|json|parse|token|syntax|typeerror|referenceerror|stack|exception|proxy|rate limit|quota|overload|busy|unexpected|failed to)/i;
-
-function formatFriendlyScanError(raw: string): { title: string; message: string; isRetryable: boolean } {
-  const cleaned = raw.trim();
-  const isValidation =
-    cleaned.startsWith('Enter a valid') ||
-    cleaned.startsWith('Type a meal description') ||
-    cleaned.includes('was not found in Open Food Facts');
-
-  if (isValidation) {
-    return {
-      title: 'Heads up',
-      message: cleaned,
-      isRetryable: false,
-    };
-  }
-
-  if (!cleaned || RAW_ERROR_PATTERN.test(cleaned) || cleaned.length > 140) {
-    return {
-      title: "Couldn't finish scanning",
-      message: 'That took too long. Try again, or search for the dish instead.',
-      isRetryable: true,
-    };
-  }
-
-  return {
-    title: "Couldn't finish scanning",
-    message: cleaned,
-    isRetryable: true,
-  };
 }
 
 function toDisplayDishName(raw: string): string | null {
@@ -181,64 +148,6 @@ function extractCleanDishName(args?: Record<string, unknown>): string | null {
   return toDisplayDishName(candidate);
 }
 
-interface HawkerModifier {
-  id: string;
-  chipLabel: string;
-  itemName: string;
-  calories: number;
-  proteinG: number;
-  carbsG: number;
-  fatG: number;
-}
-
-const SG_HAWKER_MODIFIERS: readonly HawkerModifier[] = [
-  {
-    id: 'sg-mod-less-rice',
-    chipLabel: 'Less rice',
-    itemName: 'Less rice',
-    calories: -120,
-    proteinG: -2,
-    carbsG: -28,
-    fatG: 0,
-  },
-  {
-    id: 'sg-mod-no-skin',
-    chipLabel: 'No skin',
-    itemName: 'No skin',
-    calories: -90,
-    proteinG: -4,
-    carbsG: 0,
-    fatG: -8,
-  },
-  {
-    id: 'sg-mod-extra-gravy',
-    chipLabel: 'Extra gravy',
-    itemName: 'Extra gravy / oil',
-    calories: 110,
-    proteinG: 0,
-    carbsG: 5,
-    fatG: 10,
-  },
-  {
-    id: 'sg-mod-less-oil',
-    chipLabel: 'Less oil',
-    itemName: 'Less oil',
-    calories: -70,
-    proteinG: 0,
-    carbsG: 0,
-    fatG: -8,
-  },
-  {
-    id: 'sg-mod-siu-dai',
-    chipLabel: 'Siu dai',
-    itemName: 'Siu dai',
-    calories: -35,
-    proteinG: 0,
-    carbsG: -9,
-    fatG: 0,
-  },
-];
-
 /** Which quick tweaks make sense for the foods on this plate. */
 const TWEAK_APPLIES: Record<string, RegExp> = {
   'sg-mod-less-rice': /rice|nasi|biryani|briyani/i,
@@ -258,10 +167,6 @@ function tweaksFor(items: MealItem[]): Array<{ id: string; label: string; active
     label: mod.chipLabel,
     active: items.some((item) => item.matchedFoodId === mod.id),
   }));
-}
-
-function isHawkerModifierItem(item: MealItem): boolean {
-  return Boolean(item.matchedFoodId && item.matchedFoodId.startsWith('sg-mod-'));
 }
 
 function modifierToMealItem(mod: HawkerModifier): MealItem {
@@ -289,14 +194,6 @@ function parseMacroInput(raw: string): number | null {
   const num = Number(cleaned);
   if (!Number.isFinite(num) || num < 0) return null;
   return num;
-}
-
-function inferDefaultMealType(): MealType {
-  const { hour } = getSgtClock();
-  if (hour >= 5 && hour < 11) return 'breakfast';
-  if (hour >= 11 && hour < 15) return 'lunch';
-  if (hour >= 17 && hour < 22) return 'dinner';
-  return 'snack';
 }
 
 function sgFoodToDraftItem(food: SgFoodItem): MealItem {
@@ -331,31 +228,6 @@ function sgFoodToDraftItem(food: SgFoodItem): MealItem {
   };
 }
 
-function recalcDraft(draft: MealDraft): MealDraft {
-  const totalCalories = Math.max(0, Math.round(draft.items.reduce((s, i) => s + i.calories, 0)));
-  const totalProteinG = Math.max(0, round1(draft.items.reduce((s, i) => s + i.proteinG, 0)));
-  const totalCarbsG = Math.max(0, round1(draft.items.reduce((s, i) => s + i.carbsG, 0)));
-  const totalFatG = Math.max(0, round1(draft.items.reduce((s, i) => s + i.fatG, 0)));
-  const nonModItems = draft.items.filter((i) => !isHawkerModifierItem(i));
-  const weightItems = nonModItems.length > 0 ? nonModItems : draft.items;
-  const weightSum = weightItems.reduce((s, i) => s + Math.max(1, i.calories), 0);
-  const uncertaintyPct =
-    weightSum > 0
-      ? Math.round(
-          weightItems.reduce((s, i) => s + i.uncertaintyPct * Math.max(1, i.calories), 0) /
-            weightSum,
-        )
-      : draft.uncertaintyPct;
-  return {
-    ...draft,
-    totalCalories,
-    totalProteinG,
-    totalCarbsG,
-    totalFatG,
-    uncertaintyPct,
-  };
-}
-
 function rescaleFromBase(base: MealItem, nextMult: number, nextGrams?: number): MealItem {
   const baseMult = base.portionMultiplier > 0 ? base.portionMultiplier : 1;
   const factor =
@@ -377,12 +249,8 @@ function rescaleFromBase(base: MealItem, nextMult: number, nextGrams?: number): 
   };
 }
 
-/** Photo scanning was asked for before the free trial was started. */
-class NeedsTrialError extends Error {}
-
-export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScreenProps) {
+export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null }: ScanScreenProps) {
   const {
-    providerConfig,
     toolDeps,
     selectedDateKey,
     expenseTrackingEnabled,
@@ -391,11 +259,15 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     recordProScanUsed,
     cloudUsage,
     refreshCloudUsage,
-    ensureAndSyncCloudSession,
-    subscriptionPlan,
     saveSubscriptionPlan,
     frequentMeals,
   } = useApp();
+  const { jobs, keepSnapping, setKeepSnapping, queueScan, removeScan, resolveScanConfig } = useScanQueue();
+  /** Photos queued since the camera opened. */
+  const [snapped, setSnapped] = useState<string[]>([]);
+  /** The scan on screen, so it can be handed to the background queue. */
+  const runningRef = useRef<{ input: AnalysisRequestInput; result: Promise<MealDraft> } | null>(null);
+  const jobRef = useRef<ScanJob | null>(null);
 
   const [mode, setMode] = useState<ScanInitialMode>(initialMode);
   const [photoUris, setPhotoUris] = useState<string[]>([]);
@@ -430,13 +302,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [detectedDishNames, setDetectedDishNames] = useState<string[]>([]);
   const [finalDraft, setFinalDraft] = useState<MealDraft | null>(null);
-  const [analysisError, setAnalysisError] = useState<{
-    title: string;
-    message: string;
-    isRetryable: boolean;
-    /** Offer a paid plan, when one is on sale. */
-    upgrade?: boolean;
-  } | null>(null);
+  const [analysisError, setAnalysisError] = useState<ScanProblem | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [scanThumbHeight, setScanThumbHeight] = useState(140);
 
@@ -450,7 +316,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
   const [upgradeOpen, setUpgradeOpen] = useState(false);
 
   const setFriendlyError = useCallback((raw: string) => {
-    setAnalysisError(formatFriendlyScanError(raw));
+    setAnalysisError(friendlyScanError(raw));
   }, []);
 
   const registerDetectedDish = useCallback((rawDish: string | null) => {
@@ -472,9 +338,22 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       setInfoOpen(false);
       setAnalysisError(null);
       setAddingToReview(false);
+      jobRef.current = job;
+      if (job?.draft) {
+        itemBaseRef.current = {};
+        lastAnalysisInputRef.current = {
+          text: job.text,
+          ...(job.photoUris.length > 0 ? { imageUris: job.photoUris, scanId: job.scanId } : {}),
+        };
+        setPhotoUris(job.photoUris);
+        setFinalDraft(job.draft);
+      }
     } else {
       // Reset ephemeral draft on dismiss
       runIdRef.current += 1;
+      runningRef.current = null;
+      jobRef.current = null;
+      setSnapped([]);
       setIsAnalyzing(false);
       setDetectedDishNames([]);
       setFinalDraft(null);
@@ -496,6 +375,8 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       lastAnalysisInputRef.current = null;
       progressAnim.setValue(0);
     }
+    // The job is read once, when the sheet opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, initialMode, progressAnim]);
 
   useEffect(() => {
@@ -557,25 +438,6 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     return searchSgFoodDb(q, 25);
   }, [debouncedSearchQuery, chainFilter]);
 
-  /** Photos need the cloud model, so make sure there is a session before scanning. */
-  const resolveConfig = useCallback(
-    async (hasPhotos: boolean, trialAccepted: boolean): Promise<AnalyzerConfig> => {
-      if (!hasPhotos || providerConfig.mode !== 'local_heuristic') return providerConfig;
-      if (!trialAccepted && (subscriptionPlan === 'none' || subscriptionPlan === 'byok_dev')) {
-        throw new NeedsTrialError();
-      }
-      const token = await ensureAndSyncCloudSession();
-      if (!token) throw new Error('You seem to be offline. Type what you ate for now, or try the photo again later.');
-      return {
-        mode: 'openrouter_paid',
-        proxyUrl: `${DEFAULT_CONVEX_SITE_URL}/ai/analyze`,
-        authToken: token,
-        fastVisionMode: true,
-      };
-    },
-    [ensureAndSyncCloudSession, providerConfig, subscriptionPlan],
-  );
-
   const runAnalysis = useCallback(
     async (
       input: AnalysisRequestInput,
@@ -608,8 +470,8 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       setDetectedDishNames([]);
 
       const uris = (input.imageUris ?? (input.imageUri ? [input.imageUri] : [])).slice(0, MAX_SNAP_PHOTOS);
-      try {
-        const config = await resolveConfig(uris.length > 0, trialAccepted);
+      const scan = async () => {
+        const config = await resolveScanConfig(uris.length > 0, trialAccepted);
         const payload: ExtendedAnalyzeMealInput = {
           text: input.text,
           barcode: input.barcode,
@@ -633,25 +495,27 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
             }
           },
         );
-        if (!isCurrent()) return;
-        setFinalDraft(
-          recalcDraft(
-            appendTo
-              ? {
-                  ...appendTo,
-                  items: [
-                    ...appendTo.items,
-                    ...draft.items.map((item) => withShare({ ...item, id: `${item.id}_${runId}` }, share)),
-                  ],
-                }
-              : { ...draft, items: draft.items.map((item) => withShare(item, share)) },
-          ),
-        );
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         if (config.mode === 'openrouter_paid') {
           void recordProScanUsed();
           void refreshCloudUsage();
         }
+        return recalcDraft({ ...draft, items: draft.items.map((item) => withShare(item, share)) });
+      };
+      try {
+        const result = scan();
+        // Only a fresh meal can finish in the background. Fixes and extra dishes belong to what's on screen.
+        runningRef.current = appendTo || fallback ? null : { input: { ...input, imageUris: uris }, result };
+        const draft = await result;
+        if (!isCurrent()) return;
+        setFinalDraft(
+          appendTo
+            ? recalcDraft({
+                ...appendTo,
+                items: [...appendTo.items, ...draft.items.map((item) => ({ ...item, id: `${item.id}_${runId}` }))],
+              })
+            : draft,
+        );
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       } catch (err) {
         if (!isCurrent()) return;
         if (err instanceof NeedsTrialError) {
@@ -659,46 +523,13 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
           return;
         }
         if (fallback) setFinalDraft(fallback);
-        if (err instanceof AiEngineError && err.code?.startsWith('plan_')) {
-          setAnalysisError({ title: 'Your AI plan needs a look', message: err.message, isRetryable: true });
-          return;
-        }
-        const quota = err instanceof AiEngineError && err.quotaExceeded;
-        if (quota && !/daily_limit|busy_today/i.test(err.message) && /trial|expired/i.test(err.message + (err.code ?? ''))) {
-          setAnalysisError({
-            title: 'Your free photo scans have ended',
-            message: 'Searching, barcodes and logging by hand are still free.',
-            isRetryable: false,
-            upgrade: true,
-          });
-          return;
-        }
-        if (quota && /daily_limit/i.test(err.message) && cloudUsage?.tier !== 'paid_pro' && uris.length > 0) {
-          setAnalysisError({
-            title: 'That’s your 3 photo scans for today',
-            message: 'You get 3 more tomorrow while your trial lasts. Typing, searching and barcodes still work.',
-            isRetryable: false,
-            upgrade: true,
-          });
-          return;
-        }
-        setFriendlyError(
-          !quota
-            ? err instanceof Error
-              ? err.message
-              : ''
-            : /daily_limit|busy_today/i.test(err.message + (err.code ?? ''))
-              ? 'That’s all the photo scans for today. They reset within a day. Searching, barcodes and logging by hand still work.'
-            : /trial|spend|cap|expired/i.test(err.message + (err.code ?? ''))
-              ? 'Your free photo scans have ended. Searching and logging by hand still work, no limits.'
-              : 'You’re scanning faster than Kaki can count! Give it a minute, then try again.',
-        );
+        setAnalysisError(explainScanError(err, { hasPhotos: uris.length > 0, paid: cloudUsage?.tier === 'paid_pro' }));
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
       } finally {
         if (isCurrent()) setIsAnalyzing(false);
       }
     },
-    [cloudUsage?.tier, recordProScanUsed, refreshCloudUsage, registerDetectedDish, resolveConfig, setFriendlyError, toolDeps],
+    [cloudUsage?.tier, recordProScanUsed, refreshCloudUsage, registerDetectedDish, resolveScanConfig, toolDeps],
   );
 
   /** A new photo either starts a meal or adds a dish to the one under review. */
@@ -719,11 +550,37 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
       } else {
         setPhotoUris(uris);
         // Retries, fixes and extra dishes keep this id, so one meal is one scan.
-        void runAnalysis({ imageUris: uris, scanId: `scan_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}` });
+        void runAnalysis({ imageUris: uris, scanId: newScanId() });
       }
     },
     [finalDraft, photoUris, runAnalysis],
   );
+
+  /** Camera stays open: each photo is its own meal, counted in the background. */
+  const queuePhotos = (uris: string[]) => {
+    for (const uri of uris) queueScan({ photoUris: [uri], dateKey: selectedDateKey, mealType: inferDefaultMealType() });
+    setSnapped((prev) => [...prev, ...uris]);
+  };
+
+  /** Stop waiting: the scan carries on and lands on Today. */
+  const finishLater = () => {
+    const running = runningRef.current;
+    if (!running) return;
+    runIdRef.current += 1;
+    queueScan(
+      {
+        photoUris: running.input.imageUris ?? [],
+        text: running.input.text,
+        scanId: running.input.scanId,
+        dateKey: selectedDateKey,
+        mealType: inferDefaultMealType(),
+      },
+      running.result,
+    );
+    runningRef.current = null;
+    void Haptics.selectionAsync().catch(() => {});
+    onClose();
+  };
 
   const handleStartTrial = async () => {
     const last = lastAnalysisInputRef.current;
@@ -813,6 +670,8 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     );
   };
 
+  const batching = keepSnapping && !finalDraft && mode === 'snap';
+
   const handlePickGallery = async () => {
     try {
       // The system picker only shares what is chosen, so no permission prompt is needed.
@@ -820,9 +679,12 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
         mediaTypes: ['images'],
         quality: 0.8,
         allowsMultipleSelection: true,
-        selectionLimit: Math.max(1, MAX_SNAP_PHOTOS - photoUris.length),
+        selectionLimit: batching ? 10 : Math.max(1, MAX_SNAP_PHOTOS - photoUris.length),
       });
-      if (!res.canceled) scanPhotos(res.assets.map((asset) => asset.uri).filter(Boolean));
+      if (res.canceled) return;
+      const uris = res.assets.map((asset) => asset.uri).filter(Boolean);
+      if (batching) queuePhotos(uris);
+      else scanPhotos(uris);
     } catch {
       Alert.alert('Could not open your photos', 'Please try again.');
     }
@@ -1072,26 +934,15 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
     setIsSaving(true);
     try {
       const parsedCost = expenseTrackingEnabled ? parsePositiveCost(costInput) : undefined;
-      const meal: ExtendedMealLog = {
-        id: `meal-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        loggedAt: new Date().toISOString(),
-        dateKey: selectedDateKey,
-        mealType: finalDraft.mealType,
-        title: finalDraft.title.trim() || finalDraft.items[0].name,
-        photoUri: photoUris[0] ?? undefined,
-        ...(photoUris.length > 1 ? { photoUris } : {}),
-        notes: finalDraft.reasoning || undefined,
-        totalCalories: finalDraft.totalCalories,
-        totalProteinG: finalDraft.totalProteinG,
-        totalCarbsG: finalDraft.totalCarbsG,
-        totalFatG: finalDraft.totalFatG,
-        uncertaintyPct: finalDraft.uncertaintyPct,
-        aiProvider: finalDraft.aiProvider,
-        aiModel: finalDraft.aiModel,
-        items: finalDraft.items.filter((item) => shareOf(item) > 0),
-        ...(parsedCost !== undefined ? { costSgd: parsedCost } : {}),
-      };
+      const fromQueue = jobRef.current;
+      const meal = draftToMeal(finalDraft, {
+        photoUris,
+        dateKey: fromQueue?.dateKey ?? selectedDateKey,
+        loggedAt: fromQueue?.createdAt,
+        costSgd: parsedCost,
+      });
       await saveMeal(meal);
+      if (fromQueue) removeScan(fromQueue.id, { keepPhotos: true });
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       onSaved?.(meal);
       onClose();
@@ -1136,7 +987,11 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
             adding={addingPhoto}
             barcodeHint={mode === 'barcode' && !addingPhoto}
             scansLeft={cloudUsage?.trialActive && !addingPhoto ? cloudUsage.photosLeftToday : undefined}
-            onPhoto={(uri) => scanPhotos([uri])}
+            keepSnapping={addingPhoto || mode === 'barcode' ? undefined : keepSnapping}
+            onKeepSnapping={setKeepSnapping}
+            snapped={snapped}
+            stillCounting={jobs.filter((entry) => entry.status === 'waiting' || entry.status === 'working').length}
+            onPhoto={(uri) => (batching ? queuePhotos([uri]) : scanPhotos([uri]))}
             onBarcode={(code) => void handleBarcodeLookup(code)}
             onPickLibrary={() => void handlePickGallery()}
             onType={() => {
@@ -1181,6 +1036,9 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
             {showReview ? (
               <Pressable
                 onPress={() => {
+                  // Redoing a queued meal throws that estimate away.
+                  if (jobRef.current) removeScan(jobRef.current.id);
+                  jobRef.current = null;
                   setFinalDraft(null);
                   setPhotoUris([]);
                   setCostInput('');
@@ -1457,6 +1315,16 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved }: ScanScree
                     ))}
                   </View>
                 )}
+                {isAnalyzing && runningRef.current ? (
+                  <Pressable
+                    onPress={finishLater}
+                    style={({ pressed }) => [styles.laterBtn, pressed && styles.pressedSubtle]}
+                    accessibilityRole="button"
+                    accessibilityHint="Closes this. The result will be waiting on Today."
+                  >
+                    <Text style={styles.laterText}>Don’t wait, check it later</Text>
+                  </Pressable>
+                ) : null}
               </View>
             )}
 
@@ -2007,6 +1875,8 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.ink,
   },
+  laterBtn: { minHeight: 46, borderRadius: radii.pill, backgroundColor: colors.surfaceSubtle, alignItems: 'center', justifyContent: 'center' },
+  laterText: { fontSize: 15, fontWeight: '700', color: colors.ink },
   scanProgressCard: {
     backgroundColor: colors.surface,
     borderWidth: 1,

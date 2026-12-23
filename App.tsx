@@ -21,6 +21,8 @@ import {
 } from './src/components/AppIcons';
 import { LoggedToast } from './src/components/LoggedToast';
 import { AppProvider, useApp } from './src/context/AppContext';
+import { ScanQueueProvider, useScanQueue } from './src/context/ScanQueueContext';
+import type { ScanJob } from './src/services/scanQueue';
 import { CoachChatScreen } from './src/screens/CoachChatScreen';
 import { CollageScreen } from './src/screens/CollageScreen';
 import { OnboardingModal } from './src/screens/OnboardingModal';
@@ -39,10 +41,13 @@ function TabBar({
   activeTab,
   onSelectTab,
   onPressScan,
+  toCheck,
 }: {
   activeTab: TabKey;
   onSelectTab: (tab: TabKey) => void;
   onPressScan: () => void;
+  /** Finished background scans waiting on Today. */
+  toCheck: number;
 }) {
   const insets = useSafeAreaInsets();
   const bottomOffset = Math.max(insets.bottom, 10);
@@ -63,10 +68,17 @@ function TabBar({
         }}
         accessibilityRole="tab"
         accessibilityState={{ selected: active }}
-        accessibilityLabel={label}
+        accessibilityLabel={key === 'today' && toCheck > 0 ? `${label}, ${toCheck} to check` : label}
         style={styles.tabItem}
       >
-        {icon(tint, active)}
+        <View>
+          {icon(tint, active)}
+          {key === 'today' && toCheck > 0 ? (
+            <View style={styles.tabBadge}>
+              <Text maxFontSizeMultiplier={1} style={styles.tabBadgeText}>{toCheck}</Text>
+            </View>
+          ) : null}
+        </View>
         <Text maxFontSizeMultiplier={1.15} style={[styles.tabLabel, active && styles.tabLabelActive]}>
           {label}
         </Text>
@@ -147,6 +159,8 @@ function MainShell() {
       </View>
     ) : null;
   const [scanOpen, setScanOpen] = useState(false);
+  const [scanJob, setScanJob] = useState<ScanJob | null>(null);
+  const { jobs: scanJobs } = useScanQueue();
   const [scanMode, setScanMode] = useState<ScanInitialMode>('snap');
   const [collageOpen, setCollageOpen] = useState(false);
   const [physiqueOpen, setPhysiqueOpen] = useState(false);
@@ -160,7 +174,13 @@ function MainShell() {
   const caloriesLeft = Math.round(goals.caloriesKcal - todaySummary.totalCalories);
 
   const openScan = (mode: ScanInitialMode = 'snap') => {
+    setScanJob(null);
     setScanMode(mode);
+    setScanOpen(true);
+  };
+  const reviewScan = (job: ScanJob) => {
+    setScanJob(job);
+    setScanMode('snap');
     setScanOpen(true);
   };
 
@@ -200,6 +220,7 @@ function MainShell() {
         const mode = (params.get('mode') as ScanInitialMode) || 'type';
         setCollageOpen(false);
         setPhysiqueOpen(false);
+        setScanJob(null);
         setScanMode(mode);
         setScanOpen(true);
       }
@@ -230,6 +251,7 @@ function MainShell() {
           'today',
           <TodayScreen
             onOpenScan={openScan}
+            onReviewScan={reviewScan}
             onOpenCollage={() => setCollageOpen(true)}
             onOpenTrain={() => setActiveTab('train')}
             onOpenPhysique={() => setPhysiqueOpen(true)}
@@ -268,11 +290,13 @@ function MainShell() {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         onPressScan={() => openScan('snap')}
+        toCheck={scanJobs.filter((job) => job.status === 'ready').length}
       />
 
       <ScanScreen
         visible={scanOpen}
         initialMode={scanMode}
+        job={scanJob}
         onClose={() => setScanOpen(false)}
         onSaved={showLogged}
       />
@@ -339,7 +363,9 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <AppProvider>
-        <MainShell />
+        <ScanQueueProvider>
+          <MainShell />
+        </ScanQueueProvider>
       </AppProvider>
     </SafeAreaProvider>
   );
@@ -403,6 +429,19 @@ const styles = StyleSheet.create({
     gap: 3,
     paddingVertical: 4,
   },
+  tabBadge: {
+    position: 'absolute',
+    top: -6,
+    right: -11,
+    minWidth: 17,
+    height: 17,
+    paddingHorizontal: 4,
+    borderRadius: 9,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabBadgeText: { fontSize: 11, fontWeight: '800', color: colors.inkInverse },
   tabLabel: {
     fontSize: 11,
     fontWeight: '600',

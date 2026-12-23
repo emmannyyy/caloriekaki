@@ -10,6 +10,7 @@ import React, {
 import { Platform } from 'react-native';
 import type { AnalyzerConfig } from '../ai/analyzer';
 import type { ToolDependencies } from '../ai/tools';
+import { scanQueue } from '../services/scanQueueStore';
 import { deleteAllMealPhotos, initMealPhotos, keepMealPhoto } from '../services/mealPhotos';
 import { inferSgtMealType } from '../ai/prompts';
 import { AI_PLAN_IDS, type AiPlanKey } from '../ai/aiPlans';
@@ -1302,6 +1303,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await wipePhysiqueVault();
     const repo = ensureRepo();
     await repo.wipeAllLocalData();
+    scanQueue.clear();
     await deleteAllMealPhotos();
     await repo.saveGoals(DEFAULT_GOALS);
     for (const habit of DEFAULT_HABITS) {
