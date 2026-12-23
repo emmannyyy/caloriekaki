@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronLeftIcon, ChevronRightIcon, XIcon } from '../../../components/AppIcons';
-import { Kaki } from '../../../components/kaki';
+import { MilestoneBadge, Kaki } from '../../../components/kaki';
 import { playTap } from '../../../services/feedback';
 import { colors, radii, shadows, spacing, tabularNums } from '../../../theme/tokens';
 import {
@@ -20,7 +20,6 @@ import {
   type Journey,
 } from '../engine';
 import { MyKaki, useJourney } from '../look';
-import { MilestoneBadge } from './MilestoneBadge';
 import { RestIcon } from './RestIcon';
 
 const plural = (count: number, word: string) => `${count.toLocaleString('en-SG')} ${word}${count === 1 ? '' : 's'}`;

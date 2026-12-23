@@ -14,14 +14,13 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ViewShot, { type ViewShotRef } from 'react-native-view-shot';
 import { ShareIcon } from '../../../components/AppIcons';
-import { Kaki, type KakiOutfit } from '../../../components/kaki';
+import { KakiCelebration, MilestoneBadge, type KakiOutfit, type MilestoneDays } from '../../../components/kaki';
 import { playTap } from '../../../services/feedback';
 import { colors, radii, shadows, spacing } from '../../../theme/tokens';
 import { OUTFITS, type Celebration } from '../engine';
 import { useKakiLook } from '../look';
 import { useReduceMotion } from '../useReduceMotion';
 import { Confetti } from './Confetti';
-import { MilestoneBadge } from './MilestoneBadge';
 
 /**
  * Drawn inside the app's own view, not as a native modal: iOS puts a second
@@ -102,17 +101,16 @@ export function CelebrationScreen({
         >
           <ViewShot ref={card} options={{ format: 'png', quality: 1 }} style={styles.card}>
             <View style={styles.hero}>
-              <Kaki
-                size={small ? 168 : 220}
+              <KakiCelebration
+                size={small ? 220 : 290}
                 pose="cheer"
                 mood={milestone ? 'proud' : 'wow'}
                 stage={look.stage}
                 outfit={outfit ?? look.outfit}
-                animated
               />
               {milestone ? (
                 <View style={styles.badge}>
-                  <MilestoneBadge days={milestone} size={small ? 68 : 80} />
+                  <MilestoneBadge days={milestone as MilestoneDays} size={small ? 68 : 80} />
                 </View>
               ) : null}
             </View>
@@ -178,7 +176,7 @@ const styles = StyleSheet.create({
   // Has its own background so the shared picture isn't see-through.
   card: { alignItems: 'center', gap: spacing.md, padding: spacing.lg, backgroundColor: colors.background },
   hero: { alignItems: 'center', justifyContent: 'center' },
-  badge: { position: 'absolute', right: -26, bottom: -4 },
+  badge: { position: 'absolute', right: 0, bottom: 8 },
   title: { fontSize: 32, lineHeight: 38, fontWeight: '800', letterSpacing: -0.8, color: colors.ink, textAlign: 'center' },
   message: { fontSize: 17, lineHeight: 24, color: colors.inkSecondary, textAlign: 'center' },
   unlocked: { alignSelf: 'stretch', paddingHorizontal: spacing.lg, paddingVertical: spacing.md, borderRadius: radii.lg, backgroundColor: colors.primarySoft, borderWidth: 1, borderColor: colors.primaryBorder },

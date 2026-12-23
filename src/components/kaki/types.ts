@@ -34,7 +34,7 @@ export interface KakiProps {
   mood?: KakiMood;
   stage?: KakiStage;
   outfit?: KakiOutfit;
-  /** Head only, for avatars. */
+  /** Head only, for avatars. The pose still sets the look, e.g. `think`. */
   face?: boolean;
   /** Gentle looping motion. Always off when the phone has Reduce Motion on. */
   animated?: boolean;

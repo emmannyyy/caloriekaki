@@ -1679,7 +1679,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       <View style={styles.header}>
         <View style={styles.headerLeft}>
           <View style={styles.mascotWrap}>
-            <MyKaki size={42} face />
+            <MyKaki size={42} face pose={isSending ? 'think' : 'idle'} />
           </View>
           <View style={styles.headerTitleCol}>
             <Text maxFontSizeMultiplier={1.3} style={styles.headerTitle}>Kaki Coach</Text>
@@ -1946,7 +1946,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         {isSending ? (
           <View style={styles.assistantRow}>
             <View style={styles.assistantAvatar}>
-              <MyKaki size={28} face mood="focused" />
+              <MyKaki size={28} face pose="think" />
             </View>
             <View style={styles.thinkingBubble}>
               <ThinkingDots />

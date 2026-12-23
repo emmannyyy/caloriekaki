@@ -31,7 +31,7 @@ import {
   XIcon,
 } from '../components/AppIcons';
 import { UpgradeSheet } from '../components/UpgradeSheet';
-import { KakiMascot } from '../components/KakiMascot';
+import { Kaki } from '../components/kaki';
 import { useApp } from '../context/AppContext';
 import {
   buildFallbackOnboardingPlan,
@@ -1111,7 +1111,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                 <View style={styles.welcomeHero}>
                   <View style={styles.mascotWelcomeStage}>
                     <View style={styles.mascotWelcomeHalo}>
-                      <KakiMascot size={132} />
+                      <Kaki size={132} pose="wave" animated />
                     </View>
                     <View style={styles.welcomeSpeechPill}>
                       <Text style={styles.welcomeSpeechText}>
@@ -1842,7 +1842,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
             {step === 5 && analysisPhase === 'analyzing' && (
               <View style={styles.analysisWrap}>
                 <View style={styles.analysisMascotBox}>
-                  <KakiMascot size={112} />
+                  <Kaki size={112} pose="think" animated />
                 </View>
 
                 <View style={styles.analysisHeader}>
@@ -2049,7 +2049,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                 <View style={styles.insightCard}>
                   <View style={styles.kakiNoteHeader}>
                     <View style={styles.kakiNoteAvatar}>
-                      <KakiMascot size={44} face />
+                      <Kaki size={44} face mood="proud" />
                     </View>
                     <View style={styles.flex}>
                       <Text style={styles.insightEyebrow}>KAKI&apos;S NOTE</Text>

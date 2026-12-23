@@ -5,7 +5,7 @@ import { useApp } from '../context/AppContext';
 import { playGoalComplete, playTap } from '../services/feedback';
 import { colors, radii, spacing, tabularNums } from '../theme/tokens';
 import { CheckIcon, XIcon } from './AppIcons';
-import { KakiMascot } from './KakiMascot';
+import { MyKaki } from '../features/journey';
 
 const PRO = ['Snap every meal, not just 3 a day', 'Chat with Kaki, by text or voice', 'Kaki logs, fixes and plans for you'];
 const FREE = 'Search, barcodes, logging by hand, workouts and progress charts stay free either way.';
@@ -55,7 +55,7 @@ export function UpgradeSheet({ visible, onClose, onBought }: { visible: boolean;
         </Pressable>
         <ScrollView contentContainerStyle={[styles.body, { paddingBottom: insets.bottom + spacing.xl }]}>
           <View style={styles.hero}>
-            <KakiMascot size={96} />
+            <MyKaki size={96} pose="cheer" animated />
             <Text style={styles.title}>Otterly Fit Pro</Text>
           </View>
 
