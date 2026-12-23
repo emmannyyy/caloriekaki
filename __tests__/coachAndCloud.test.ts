@@ -1721,7 +1721,7 @@ describe('convex callUpstreamLlm routing and key redaction', () => {
     expect(result.model).toBe('google/gemini-3.5-flash-lite');
   });
 
-  it('aborts a stalled OpenCode Go attempt after 25s and falls back to OpenRouter', async () => {
+  it('aborts a stalled OpenCode Go attempt after 18s and falls back to OpenRouter', async () => {
     process.env.OPENCODE_GO_API_KEY = 'ocg-secret';
     process.env.OPENROUTER_API_KEY = 'or-secret';
     jest.useFakeTimers();
@@ -1739,7 +1739,7 @@ describe('convex callUpstreamLlm routing and key redaction', () => {
         return Promise.resolve(jsonResponse(openAiCompletion('Fallback after timeout')));
       });
       const pending = withMockFetch(fetchMock as never, () => callUpstreamLlm(request()));
-      await jest.advanceTimersByTimeAsync(25_001);
+      await jest.advanceTimersByTimeAsync(18_001);
       const result = await pending;
       expect(result.provider).toBe('openrouter');
       expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -1795,6 +1795,7 @@ describe('convex callUpstreamLlm routing and key redaction', () => {
     );
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(result.model).toBe('openai/gpt-4o-mini');
+    result.finish?.();
     const payload = (await result.response.json()) as {
       choices: Array<{ message: { content: string } }>;
     };
