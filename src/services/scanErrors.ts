@@ -101,9 +101,28 @@ export function explainQueuedScan(
       retryInMs: 8_000,
     };
   }
+  if (error instanceof AiEngineError && error.code === 'no_food_found') {
+    return {
+      problem: { title: 'No food spotted', message: 'Try a closer, brighter photo, or type what you ate.' },
+      retryInMs: null,
+    };
+  }
   const { title, message, upgrade } = explainScanError(error, context);
   const limit = limitOf(error);
-  if (limit === 'day' || limit === 'trial') return { problem: { title, message, upgrade }, retryInMs: null };
+  if (limit === 'day') {
+    return {
+      problem: {
+        title: 'No photo scans left today',
+        message: upgrade
+          ? 'Your photo is saved. We’ll count it when you get 3 more tomorrow, or sooner with Pro.'
+          : 'Your photo is saved. We’ll count it once you have scans again.',
+        upgrade,
+        retryOnOpen: true,
+      },
+      retryInMs: null,
+    };
+  }
+  if (limit === 'trial') return { problem: { title, message, upgrade }, retryInMs: null };
   if (limit === 'fast') {
     const seconds = error instanceof AiEngineError ? error.retryAfterSeconds : undefined;
     return { problem: { title, message, retryOnOpen: true }, retryInMs: Math.min(90, Math.max(5, seconds ?? 30)) * 1000 };

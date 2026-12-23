@@ -226,39 +226,34 @@ export function RunningHub({
         </View>
       ) : null}
 
-      {/* Top action bar */}
-      <View style={styles.topRow}>
-        <Pressable
-          onPress={() => setMapOpen(true)}
-          disabled={filteredRoutes.length === 0}
-          accessibilityRole="button"
-          style={({ pressed }) => [styles.nearBtn, pressed && styles.pressed]}
-        >
-          <Text style={styles.nearText}>Map</Text>
-        </Pressable>
-
-        <Pressable
-          onPress={() => void handleNearMe()}
-          accessibilityRole="button"
-          style={[styles.nearBtn, userCoord && styles.nearBtnActive]}
-        >
-          <Text style={[styles.nearText, userCoord && styles.nearTextActive]}>
-            {locating ? 'Finding you…' : 'Near me'}
-          </Text>
-        </Pressable>
-
-        <Pressable
-          onPress={() => openRecorder(null)}
-          accessibilityRole="button"
-          style={({ pressed }) => [styles.freeRunBtn, pressed && styles.pressed]}
-        >
-          <Text style={styles.freeRunText}>Start run</Text>
-        </Pressable>
-      </View>
+      <Pressable
+        onPress={() => openRecorder(null)}
+        accessibilityRole="button"
+        style={({ pressed }) => [styles.startBtn, pressed && styles.pressed]}
+      >
+        <Text style={styles.startText}>Start a run</Text>
+        <Text style={styles.startSub}>Go anywhere, or pick a route below</Text>
+      </Pressable>
 
       {/* Filter strips */}
       <View style={styles.filtersBlock}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+          <Pressable
+            onPress={() => setMapOpen(true)}
+            disabled={filteredRoutes.length === 0}
+            accessibilityRole="button"
+            style={styles.chip}
+          >
+            <Text style={styles.chipText}>Map</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => void handleNearMe()}
+            accessibilityRole="button"
+            accessibilityState={{ selected: userCoord !== null, busy: locating }}
+            style={[styles.chip, userCoord && styles.chipActive]}
+          >
+            <Text style={[styles.chipText, userCoord && styles.chipTextActive]}>{locating ? 'Finding you…' : 'Near me'}</Text>
+          </Pressable>
           <Pressable
             onPress={() => setMoreFilters((open) => !open)}
             accessibilityRole="button"
@@ -507,33 +502,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   recoverySecondaryText: { fontSize: 14.5, fontWeight: '600', color: colors.inkSecondary },
-  topRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
-  nearBtn: {
-    minHeight: 44,
-    paddingHorizontal: 13,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.border,
-    justifyContent: 'center',
-  },
-  nearBtnActive: { backgroundColor: colors.fatSoft, borderColor: colors.fatBorder },
-  nearText: { fontSize: 13.5, fontWeight: '600', color: colors.inkSecondary },
-  nearTextActive: { color: colors.fatDark, fontWeight: '700' },
-  freeRunBtn: {
-    minHeight: 44,
-    marginLeft: 'auto',
-    paddingHorizontal: 15,
-    borderRadius: radii.pill,
+  startBtn: {
+    minHeight: 64,
+    borderRadius: radii.xl,
     backgroundColor: colors.primary,
+    alignItems: 'center',
     justifyContent: 'center',
+    paddingVertical: spacing.md,
   },
-  freeRunText: { fontSize: 14, fontWeight: '700', color: colors.inkInverse },
+  startText: { fontSize: 19, lineHeight: 24, fontWeight: '700', color: colors.inkInverse },
+  startSub: { fontSize: 14, lineHeight: 19, color: colors.inkInverse },
   filtersBlock: { gap: spacing.xs },
   chipRow: { gap: spacing.xs, paddingRight: spacing.sm },
   chip: {

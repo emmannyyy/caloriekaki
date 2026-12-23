@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
-import { analyzeMealStream, type AnalyzerConfig } from '../ai/analyzer';
+import { AiEngineError, analyzeMealStream, type AnalyzerConfig } from '../ai/analyzer';
 import { DEFAULT_CONVEX_SITE_URL } from '../services/cloudSession';
 import { deleteMealPhoto, keepMealPhoto } from '../services/mealPhotos';
 import { notifyScansReady } from '../services/notifications';
@@ -93,7 +93,7 @@ export function ScanQueueProvider({ children }: { children: React.ReactNode }) {
           void recordProScanUsed();
           void refreshCloudUsage();
         }
-        if (draft.items.length === 0) throw new Error('No food found in this one. Try a clearer photo.');
+        if (draft.items.length === 0) throw new AiEngineError('No food found', { code: 'no_food_found' });
         return recalcDraft({ ...draft, items: draft.items.map((item) => withShare(item, 1)) });
       },
       explain: (error, job) =>
@@ -113,6 +113,13 @@ export function ScanQueueProvider({ children }: { children: React.ReactNode }) {
     });
     return () => sub.remove();
   }, [isLoading]);
+
+  // A new key or plan may lift the limit that stopped these.
+  const mode = providerConfig.mode;
+  const paid = cloudUsage?.tier === 'paid_pro';
+  useEffect(() => {
+    if (!isLoading) scanQueue.wake();
+  }, [isLoading, mode, paid]);
 
   const queueScan = useCallback((input: NewScanJob, running?: Promise<MealDraft>) => {
     const job = scanQueue.add(input, running);

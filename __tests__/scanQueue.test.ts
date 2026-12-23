@@ -105,9 +105,16 @@ describe('what a failed scan says', () => {
   const context = { hasPhotos: true, paid: false, tries: 1 };
 
   test('limits stop, speed limits wait, lost connections try again', () => {
-    expect(explainQueuedScan(quota('daily_limit'), context)).toMatchObject({ retryInMs: null, problem: { upgrade: true } });
+    expect(explainQueuedScan(quota('daily_limit'), context)).toMatchObject({
+      retryInMs: null,
+      problem: { upgrade: true, retryOnOpen: true },
+    });
     expect(explainQueuedScan(quota('trial_expired'), context)).toMatchObject({ retryInMs: null, problem: { upgrade: true } });
     expect(explainQueuedScan(quota('rate_limited', 12), context).retryInMs).toBe(12_000);
+    expect(explainQueuedScan(new AiEngineError('none', { code: 'no_food_found' }), context)).toMatchObject({
+      retryInMs: null,
+      problem: { title: 'No food spotted' },
+    });
     expect(explainQueuedScan(new OfflineError('offline'), context).problem.retryOnOpen).toBe(true);
     expect(explainQueuedScan(new Error('Network request failed'), context)).toMatchObject({ problem: { retryOnOpen: true } });
   });

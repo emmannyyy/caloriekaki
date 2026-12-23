@@ -1,11 +1,17 @@
 Otterly Fit 1.0 (19)
+CalorieKaki has a new name: Otterly Fit. Your meals, runs and settings are all still here.
+
 New in this build
-Running has a new look (Train > Run)
-- Start run now opens a full map first. Nothing records until you tap Start and the countdown ends.
+Snap now, check later
+- In the camera, choose Keep snapping. Take a photo of each meal and carry on. Results wait under "to check" on Today.
+- Any scan that's taking a while has a "Don't wait, check it later" button.
+- Closed the app halfway? It picks up where it left off.
+Running (Train > Run)
+- Fixed: Start did nothing if location wasn't allowed yet. It now asks on the spot, and the map shows where you are.
+- Start opens a full map first. Nothing records until the countdown ends.
 - Every route has a green START label, arrows for which way to go, and how far the start is from you.
 - See what a route looks like: photos pinned where they were taken, and street views you can look around in.
-- Time, distance and pace stay under the map while you run. Tap them for the big view. Pause first, then Finish.
-- Please try it on a real run outdoors: is the start easy to find, and does the distance match?
+- Please try it on a real run: is the start easy to find, and does the distance match?
 
 Also new recently
 AI keys

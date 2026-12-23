@@ -333,6 +333,7 @@ export function TodayScreen({
     updateMeal,
     deleteMeal,
     pro,
+    providerConfig,
   } = useApp();
   const { jobs: scanJobs, retryScan, removeScan, startTrialAndScan } = useScanQueue();
   const [upgradeOpen, setUpgradeOpen] = useState(false);
@@ -764,7 +765,7 @@ export function TodayScreen({
           onRetry={(jobs) => jobs.forEach((job) => retryScan(job.id))}
           onRemove={(jobs) => jobs.forEach((job) => removeScan(job.id))}
           onStartTrial={() => void startTrialAndScan()}
-          onUpgrade={pro.offers.length > 0 ? () => setUpgradeOpen(true) : undefined}
+          onUpgrade={pro.offers.length > 0 && providerConfig.mode !== 'own_plan' ? () => setUpgradeOpen(true) : undefined}
         />
         <UpgradeSheet
           visible={upgradeOpen}
