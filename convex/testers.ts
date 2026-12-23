@@ -1,6 +1,6 @@
 import { internalMutation, internalQuery } from './_generated/server';
 import { v } from 'convex/values';
-import { DEFAULT_PRO_SPEND_CAP_USD, takeFromWindow, TRIAL_SPEND_CAP_USD } from './core';
+import { takeFromWindow } from './core';
 
 /**
  * Named codes for TestFlight testers. A code gives Pro limits and counts AI use
@@ -30,13 +30,20 @@ export const redeem = internalMutation({
     if (!known && tester.phones.length >= PHONES_PER_CODE) return { ok: false as const, reason: 'too_many_phones' as const };
     const profile = await ctx.db.query('profiles').withIndex('by_user_key', (q) => q.eq('userKey', userKey)).first();
     if (!profile) return { ok: false as const, reason: 'not_found' as const };
-    if (!known) await ctx.db.patch(tester._id, { phones: [...tester.phones, userKey] });
+    if (known) {
+      // Typing the code again changes nothing: same end date, same allowance.
+      const endsAt = profile.testerExpiresAt ?? profile.proExpiresAt ?? 0;
+      if (endsAt <= now) return { ok: false as const, reason: 'not_found' as const };
+      await ctx.db.patch(profile._id, { testerId: tester._id, testerExpiresAt: endsAt, tier: 'paid_pro', proExpiresAt: Math.max(profile.proExpiresAt ?? 0, endsAt) });
+      return { ok: true as const, name: tester.name };
+    }
+    await ctx.db.patch(tester._id, { phones: [...tester.phones, userKey] });
     await ctx.db.patch(profile._id, {
       testerId: tester._id,
+      testerExpiresAt: now + ACCESS_MS,
       tier: 'paid_pro',
       proExpiresAt: Math.max(profile.proExpiresAt ?? 0, now + ACCESS_MS),
-      spendCapUsd: DEFAULT_PRO_SPEND_CAP_USD,
-      spendUsedUsd: 0,
+      aiSpendUsd: 0,
       allowanceStartedAt: now,
     });
     return { ok: true as const, name: tester.name };
@@ -55,8 +62,8 @@ export const setActive = internalMutation({
       await ctx.db.patch(
         profile._id,
         active
-          ? { tier: 'paid_pro', proExpiresAt: Date.now() + ACCESS_MS, spendCapUsd: DEFAULT_PRO_SPEND_CAP_USD }
-          : { tier: 'byok_free', proExpiresAt: 0, spendCapUsd: TRIAL_SPEND_CAP_USD },
+          ? { tier: 'paid_pro', proExpiresAt: Date.now() + ACCESS_MS, testerExpiresAt: Date.now() + ACCESS_MS }
+          : { tier: 'byok_free', proExpiresAt: 0, testerExpiresAt: 0 },
       );
     }
   },
