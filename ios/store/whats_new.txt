@@ -1,4 +1,9 @@
-CalorieKaki 1.0 (15)
+CalorieKaki 1.0 (17)
+New in this build
+- Tester codes: go to Profile, paste your code under "Have a tester code?" and you get more photo scans.
+- Fixed a long wait and a confusing error when Gemini was slow or the connection dropped.
+
+Also new recently
 Exercises
 - New 3D animations for every exercise, with a man or a woman. The muscles being worked glow red.
 - New step-by-step form notes that match each animation.

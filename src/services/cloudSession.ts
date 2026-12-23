@@ -58,6 +58,8 @@ export interface CloudUsage {
   remainingUsd: number;
   onboardingPlansUsed: number;
   photosLeftToday?: number;
+  /** Set when a tester code is active on this phone. */
+  testerName?: string;
 }
 
 export interface CloudRequestOptions {
@@ -243,6 +245,7 @@ export async function fetchCloudUsage(
       tier: data.tier === 'paid_pro' ? 'paid_pro' : 'byok_free',
       trialActive: data.trialActive === true,
       trialExpiresAt: finiteNumber(data.trialExpiresAt, 0),
+      ...(typeof data.testerName === 'string' ? { testerName: data.testerName } : {}),
       ...(typeof data.photosLeftToday === 'number' ? { photosLeftToday: data.photosLeftToday } : {}),
       spendCapUsd,
       spendUsedUsd,
@@ -254,6 +257,36 @@ export async function fetchCloudUsage(
     };
   } catch {
     return null;
+  }
+}
+
+const TESTER_CODE_PROBLEMS: Record<string, string> = {
+  not_found: 'That code didn’t work. Check it and try again.',
+  too_many_phones: 'That code is already on 3 phones. Ask for a new one.',
+  too_many_tries: 'Too many tries today. Try again tomorrow.',
+};
+
+/** Returns null when the code worked, or what to tell the person. */
+export async function redeemTesterCode(code: string, token: string, options?: CloudRequestOptions): Promise<string | null> {
+  const offline = 'Couldn’t check the code. Check your internet and try again.';
+  const fetchFn = resolveFetch(options);
+  if (!fetchFn) return offline;
+  try {
+    const response = await fetchWithTimeout(
+      fetchFn,
+      `${resolveSiteUrl()}/auth/tester-code`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ code }),
+      },
+      options?.timeoutMs,
+    );
+    if (response.ok) return null;
+    const { reason } = (await response.json()) as { reason?: string };
+    return TESTER_CODE_PROBLEMS[reason ?? ''] ?? offline;
+  } catch {
+    return offline;
   }
 }
 
