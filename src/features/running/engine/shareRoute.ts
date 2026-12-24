@@ -39,9 +39,9 @@ function pairFrom(text: string): [number, number] {
 
 /**
  * Where the hidden circles are centred: both ends moved the same way, so a loop
- * from one door gives one circle, not two to compare. Fixed for a run, so sharing
- * it again shows the same picture. `secret` must be something nobody can read off
- * the picture; the run's own GPS trace is.
+ * from one door gives one circle, not two to compare. `secret` belongs to the phone
+ * and never changes, so many runs from one door all point to the same wrong spot
+ * instead of averaging out to the right one.
  */
 export function hiddenCentres(path: readonly LatLng[], secret: string): LatLng[] {
   const [turn, reach] = pairFrom(secret);

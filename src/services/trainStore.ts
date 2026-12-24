@@ -20,6 +20,8 @@ export interface TrainStore {
   /** Rest between sets in seconds; 0 turns the timer off. */
   restSec: number;
   draft: GymDraft | null;
+  /** Random, made on this phone. Moves the hidden spot on shared run pictures. */
+  shareSecret?: string;
   health: {
     connected: boolean;
     lastSync: number | null;
@@ -79,6 +81,13 @@ export async function updateTrainStore(change: (store: TrainStore) => Partial<Tr
   return next;
 }
 
+/** The same for every run, so many shared pictures can't be averaged to find a front door. */
+export async function shareSecret(): Promise<string> {
+  const random = () => Math.random().toString(36).slice(2);
+  const store = await updateTrainStore((s) => ({ shareSecret: s.shareSecret ?? random() + random() }));
+  return store.shareSecret!;
+}
+
 export async function clearTrainStore(): Promise<void> {
-  await updateTrainStore(() => DEFAULT_TRAIN_STORE);
+  await updateTrainStore(() => ({ ...DEFAULT_TRAIN_STORE, shareSecret: undefined }));
 }

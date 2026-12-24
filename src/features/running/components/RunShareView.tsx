@@ -1,9 +1,10 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Alert, PixelRatio, Pressable, ScrollView, StyleSheet, Switch, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ViewShot, { type ViewShotRef } from 'react-native-view-shot';
 import { ChevronLeftIcon } from '../../../components/AppIcons';
 import { colors, radii, spacing } from '../../../theme/tokens';
+import { shareSecret } from '../../../services/trainStore';
 import { useKakiLook } from '../../journey';
 import type { LatLng, RecordedRun } from '../types';
 import { RunShareCard, SHARE_CARD } from './RunShareCard';
@@ -33,11 +34,15 @@ export function RunShareView({ run, path, best, onBack }: { run: RecordedRun; pa
   // On every time: runs usually start at home, and one careless post is enough.
   const [hideEnds, setHideEnds] = useState(true);
   const [sharing, setSharing] = useState(false);
+  const [secret, setSecret] = useState<string | null>(null);
+  useEffect(() => {
+    void shareSecret().then(setSecret);
+  }, []);
   const scale = Math.min(1, (width - spacing.lg * 2) / SHARE_CARD.width, Math.max(0.6, (height - 330) / SHARE_CARD.height));
-  const card = <RunShareCard run={run} path={path} hideEnds={hideEnds} best={best} look={look} />;
+  const card = <RunShareCard run={run} path={path} hideEnds={hideEnds} secret={secret} best={best} look={look} />;
 
   const share = async () => {
-    if (sharing) return;
+    if (sharing || !secret) return;
     setSharing(true);
     await new Promise((resolve) => setTimeout(resolve, DRAW_MS));
     try {

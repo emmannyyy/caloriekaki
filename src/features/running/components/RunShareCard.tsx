@@ -23,17 +23,20 @@ export function RunShareCard({
   run,
   path,
   hideEnds,
+  secret,
   best,
   look,
 }: {
   run: RecordedRun;
   path: readonly LatLng[];
   hideEnds: boolean;
+  /** Null until it's read. The route waits for it rather than showing too much. */
+  secret: string | null;
   /** e.g. "Fastest 1 km yet: 4:48" */
   best?: string;
   look: { stage: KakiStage; outfit: KakiOutfit | undefined };
 }) {
-  const shape = useMemo(() => projectSegments(shareSegments(path, hideEnds, run.id + run.encodedPath), MAP.width, MAP.height, 14), [path, hideEnds, run.id, run.encodedPath]);
+  const shape = useMemo(() => (hideEnds && !secret ? null : projectSegments(shareSegments(path, hideEnds, secret ?? ''), MAP.width, MAP.height, 14)), [path, hideEnds, secret]);
   const climb = run.climbBasis === 'phone' && run.elevationGainM >= 10 ? run.elevationGainM : null;
   return (
     <View style={styles.card}>
