@@ -32,11 +32,12 @@ import {
 } from '../components/AppIcons';
 import { JourneyStrip, KakiSays, MyKaki, StreakPill, TodaysThree, useHoldCelebrations } from '../features/journey';
 import { BodyNote } from '../features/body';
-import { MacroRings, MealCard, WorkoutRowCard } from '../components';
+import { EnergySheet, MacroRings, MealCard, WorkoutRowCard } from '../components';
 import { SessionSheet } from '../components/train/SessionSheet';
 import { useApp, round1 } from '../context/AppContext';
 import { addDaysToDateKey } from '../db/repository';
 import { buildDayEntries } from '../services/dayLog';
+import { buildEnergySummary } from '../services/energy';
 import { trainNav } from '../services/trainNavigation';
 import {
   playGoalComplete,
@@ -53,7 +54,7 @@ import type { ScanJob } from '../services/scanQueue';
 import { suggestWhatFits } from '../services/dayCoach';
 import { getSgtClock } from '../db/repository';
 import type { FrequentMealSuggestion } from '../services/frequentMeals';
-import { pageSheetTopInset } from '../theme/platform';
+import { androidRipple, pageSheetTopInset } from '../theme/platform';
 import {
   colors,
   radii,
@@ -333,6 +334,7 @@ export function TodayScreen({
     adaptiveTdee,
     logWeight,
     applyAdaptiveTarget,
+    openOnboardingModal,
     frequentMeals,
     quickRelogMeal,
     refreshData,
@@ -395,8 +397,9 @@ export function TodayScreen({
   const [reloggingKey, setReloggingKey] = useState<string | null>(null);
   const [repeatingMeal, setRepeatingMeal] = useState(false);
   const [smartTargetInfoOpen, setSmartTargetInfoOpen] = useState(false);
+  const [energySheetOpen, setEnergySheetOpen] = useState(false);
   const [openSession, setOpenSession] = useState<WorkoutSession | null>(null);
-  useHoldCelebrations(upgradeOpen || smartTargetInfoOpen || editingMeal !== null || openSession !== null);
+  useHoldCelebrations(upgradeOpen || smartTargetInfoOpen || energySheetOpen || editingMeal !== null || openSession !== null);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -431,11 +434,28 @@ export function TodayScreen({
   const caloriesEaten = Math.round(todaySummary.totalCalories);
   const stepsText = isToday && health.day?.steps ? ` · ${health.day.steps.toLocaleString('en-SG')} steps` : '';
   const caloriesBurned = Math.round(todayCaloriesBurned);
-  const netCalories = caloriesEaten - caloriesBurned;
   const effectiveGoal = biometrics?.eatBackWorkouts
     ? goals.caloriesKcal + caloriesBurned
     : goals.caloriesKcal;
-  const isOverNet = netCalories > effectiveGoal;
+  const energySummary = useMemo(
+    () =>
+      buildEnergySummary({
+        biometrics,
+        latestWeightKg: adaptiveTdee.latestWeightKg,
+        eatenKcal: caloriesEaten,
+        exerciseKcal: caloriesBurned,
+        targetKcal: goals.caloriesKcal,
+        adaptiveTdee,
+      }),
+    [adaptiveTdee, biometrics, caloriesBurned, caloriesEaten, goals.caloriesKcal],
+  );
+  const energyStripLabel = energySummary.current
+    ? `Energy. Eaten ${caloriesEaten.toLocaleString('en-SG')} kilocalories. ` +
+      `Resting burn about ${energySummary.current.bmrKcal.toLocaleString('en-SG')} kilocalories for a full day. ` +
+      `Exercise ${caloriesBurned.toLocaleString('en-SG')} kilocalories.`
+    : `Energy. Eaten ${caloriesEaten.toLocaleString('en-SG')} kilocalories. ` +
+      `Resting burn not set up yet. Exercise ${caloriesBurned.toLocaleString('en-SG')} kilocalories. ` +
+      `Tap to add your details.`;
 
   const totalTrainingMin = useMemo(
     () => Math.round(workoutsToday.reduce((sum, w) => sum + Math.max(0, w.durationMin || 0), 0)),
@@ -926,42 +946,90 @@ export function TodayScreen({
 
         <TodaysThree onLogMeal={() => onOpenScan('snap')} onMove={() => (onOpenExercise ?? onOpenTrain)?.()} />
 
-        {/* Sleek Net Energy Strip (only shown when workouts burned calories to avoid duplicating Eaten) */}
-        {caloriesBurned > 0 ? (
-        <View style={styles.netStrip}>
-          <View style={styles.netCell}>
-            <Text maxFontSizeMultiplier={1.4} style={styles.netLabel}>EATEN</Text>
-            <Text maxFontSizeMultiplier={1.5} style={styles.netValue}>{caloriesEaten.toLocaleString('en-SG')}</Text>
-          </View>
-          <View style={styles.netPipe} />
-          <View style={styles.netCell}>
-            <Text maxFontSizeMultiplier={1.4} style={styles.netLabel}>BURNED</Text>
-            <Text
-              maxFontSizeMultiplier={1.5}
-              style={[
-                styles.netValue,
-                caloriesBurned > 0 && { color: colors.protein },
-              ]}
-            >
-              {caloriesBurned > 0 ? `−${caloriesBurned.toLocaleString('en-SG')}` : '0'}
-            </Text>
-          </View>
-          <View style={styles.netPipe} />
-          <View style={styles.netCell}>
-            <Text maxFontSizeMultiplier={1.4} style={styles.netLabel}>NET</Text>
-            <Text
-              maxFontSizeMultiplier={1.5}
-              style={[
-                styles.netValue,
-                isOverNet && caloriesEaten > 0 && { color: colors.primaryDark },
-              ]}
-            >
-              {netCalories.toLocaleString('en-SG').replace('-', '−')}
-              <Text style={styles.netUnit}> kcal</Text>
-            </Text>
-          </View>
-        </View>
-        ) : null}
+        {/* Compact Energy Strip (always visible except future days; tap for full breakdown) */}
+        {isFuture ? null : (
+          <Pressable
+            onPress={() => {
+              playTap();
+              setEnergySheetOpen(true);
+            }}
+            android_ripple={androidRipple()}
+            style={({ pressed }) => [styles.netStrip, pressed && styles.pressedCard]}
+            accessibilityRole="button"
+            accessibilityLabel={energyStripLabel}
+            accessibilityHint="Opens your daily energy breakdown"
+          >
+            <View style={styles.netCell}>
+              <Text maxFontSizeMultiplier={1.3} style={styles.netLabel} numberOfLines={1}>
+                EATEN
+              </Text>
+              <Text
+                maxFontSizeMultiplier={1.4}
+                style={styles.netValue}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.78}
+              >
+                {caloriesEaten.toLocaleString('en-SG')}
+                <Text style={styles.netUnit}> kcal</Text>
+              </Text>
+            </View>
+            <View style={styles.netPipe} />
+            <View style={styles.netCell}>
+              <Text maxFontSizeMultiplier={1.3} style={styles.netLabel} numberOfLines={1}>
+                RESTING BURN
+              </Text>
+              {energySummary.current ? (
+                <>
+                  <Text
+                    maxFontSizeMultiplier={1.4}
+                    style={styles.netValue}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.78}
+                  >
+                    ~{energySummary.current.bmrKcal.toLocaleString('en-SG')}
+                  </Text>
+                  <Text maxFontSizeMultiplier={1.3} style={styles.netSub} numberOfLines={1}>
+                    full day
+                  </Text>
+                </>
+              ) : (
+                <Text
+                  maxFontSizeMultiplier={1.35}
+                  style={[styles.netValue, styles.netSetupValue]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
+                >
+                  Add details
+                </Text>
+              )}
+            </View>
+            <View style={styles.netPipe} />
+            <View style={styles.netCell}>
+              <Text maxFontSizeMultiplier={1.3} style={styles.netLabel} numberOfLines={1}>
+                EXERCISE
+              </Text>
+              <Text
+                maxFontSizeMultiplier={1.4}
+                style={[
+                  styles.netValue,
+                  caloriesBurned > 0 && { color: colors.protein },
+                ]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.78}
+              >
+                {caloriesBurned.toLocaleString('en-SG')}
+                <Text style={styles.netUnit}> kcal</Text>
+              </Text>
+            </View>
+            <View style={styles.netChevron}>
+              <ChevronRightIcon size={13} color={colors.inkMuted} />
+            </View>
+          </Pressable>
+        )}
 
         {/* Today's Meals Section */}
         <View style={styles.sectionBlock}>
@@ -1532,6 +1600,17 @@ export function TodayScreen({
       </ScrollView>
 
 
+      {/* Your Energy Today Breakdown Sheet */}
+      <EnergySheet
+        visible={energySheetOpen}
+        isToday={isToday}
+        dateLabel={dateLabel}
+        summary={energySummary}
+        biometrics={biometrics}
+        onClose={() => setEnergySheetOpen(false)}
+        onOpenPlanEditor={openOnboardingModal}
+      />
+
       {/* Weight & Smart Target Info Modal */}
       <Modal
         visible={smartTargetInfoOpen}
@@ -1862,24 +1941,30 @@ const styles = StyleSheet.create({
     borderRadius: radii.lg,
     borderWidth: 1,
     borderColor: colors.border,
-    paddingVertical: 11,
+    minHeight: 52,
+    paddingVertical: 9,
+    paddingLeft: spacing.xs,
+    paddingRight: spacing.xs,
     marginTop: -6,
+    overflow: 'hidden',
     ...shadows.soft,
   },
   netCell: {
     flex: 1,
+    minWidth: 0,
     alignItems: 'center',
-    gap: 2,
+    paddingHorizontal: 4,
+    gap: 1,
   },
   netPipe: {
     width: 1,
-    height: 24,
+    height: 28,
     backgroundColor: colors.divider,
   },
   netLabel: {
     fontSize: 9.5,
     fontWeight: '700',
-    letterSpacing: 0.7,
+    letterSpacing: 0.6,
     color: colors.inkMuted,
   },
   netValue: {
@@ -1889,10 +1974,26 @@ const styles = StyleSheet.create({
     letterSpacing: -0.2,
     ...tabularNums,
   },
+  netSetupValue: {
+    fontSize: 13,
+    color: colors.primaryDark,
+  },
+  netSub: {
+    fontSize: 10,
+    lineHeight: 12,
+    fontWeight: '500',
+    color: colors.inkMuted,
+  },
   netUnit: {
     fontSize: 11,
     fontWeight: '500',
     color: colors.inkMuted,
+  },
+  netChevron: {
+    paddingLeft: 2,
+    paddingRight: 4,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   quickPillPressed: {
     opacity: 0.75,
