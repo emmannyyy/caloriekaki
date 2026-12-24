@@ -14,6 +14,8 @@ export interface MetricRow {
   latest: DayValue;
   /** "Today so far", "Last night", "Yesterday" or a date. */
   when: string;
+  /** Set when the newest reading isn't today's: "Yesterday" or a date. */
+  old: string | null;
   range: UsualRange | null;
   week: number | null;
   /** The comparison in a few words, or null when there isn't enough. */
@@ -35,7 +37,7 @@ export function rowFor(metric: Metric, series: Series, today: string): MetricRow
   const when = latest.dateKey === today
     ? metric.total ? 'Today so far' : nightly ? 'Last night' : 'Today'
     : nightly && latest.dateKey !== addDaysToDateKey(today, -1) ? `Night to ${shortDate(latest.dateKey)}` : capital(dayLabel(latest.dateKey, today));
-  const base = { metric, series, latest, when };
+  const base = { metric, series, latest, when, old: latest.dateKey < today ? capital(dayLabel(latest.dateKey, today)) : null };
 
   if (metric.compare === 'trend') {
     const trend = trendChange(series.comparable, today, metric);
@@ -56,7 +58,7 @@ export function rowFor(metric: Metric, series: Series, today: string): MetricRow
   const have = series.comparable.filter((day) => day.dateKey < today && day.dateKey >= addDaysToDateKey(today, -28)).length;
   const lines = [
     ...(week !== null ? [`7-day average ${formatValue(metric, week)}`] : []),
-    range ? `Usual ${formatValue(metric, range.low)} to ${formatValue(metric, range.high)}` : `${have} of ${MIN_USUAL_DAYS} days to learn your usual`,
+    range ? `Usual ${formatValue(metric, range.low)} to ${formatValue(metric, range.high)}` : `Learning: ${have} of ${MIN_USUAL_DAYS} days`,
   ];
   return { ...base, range, week, compare, lines };
 }

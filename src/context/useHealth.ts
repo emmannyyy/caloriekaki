@@ -144,7 +144,7 @@ export function useHealth(deps: {
       setConnected(true);
       setLastSync(health.lastSync);
       setFoodOn(health.foodSince !== null);
-      void hasMoreToShare().then(setMoreToShare);
+      void hasMoreToShare(health.foodSince !== null).then(setMoreToShare);
       if (health.day?.dateKey === getSgtDateKey()) setDay(health.day);
       await sync();
     })();
@@ -160,13 +160,13 @@ export function useHealth(deps: {
 
   const connect = useCallback(async () => {
     try {
-      if (!(await requestHealthAccess())) return false;
+      if (!(await requestHealthAccess((await loadTrainStore()).health.foodSince !== null))) return false;
     } catch {
       return false;
     }
     await updateTrainStore((s) => ({ health: { ...s.health, connected: true } }));
     setConnected(true);
-    setMoreToShare(await hasMoreToShare());
+    setMoreToShare(await hasMoreToShare((await loadTrainStore()).health.foodSince !== null));
     await sync();
     return true;
   }, [sync]);

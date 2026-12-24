@@ -46,10 +46,13 @@ const phraseFor = (signal: Signal) => PHRASE[signal.id][signal.place === 'above'
 export function bodyToday(history: BodyHistory, today: string): BodyToday {
   const signals: Signal[] = [];
   let hasUsual = false;
-  let most = 0;
+  let any = false;
+  /** Finished days so far, counted the way the rows count them. */
+  let have = 0;
   for (const id of SIGNALS) {
     const days = history.series[id]?.comparable ?? [];
-    most = Math.max(most, between(days, today, 0, USUAL_DAYS).length);
+    any ||= between(days, today, 0, USUAL_DAYS).length > 0;
+    have = Math.max(have, between(days, today, 1, USUAL_DAYS).length);
     const metric = metricById(id);
     const range = usualRange(days, today, metric);
     if (!range) continue;
@@ -57,12 +60,12 @@ export function bodyToday(history: BodyHistory, today: string): BodyToday {
     const now = days.find((day) => day.dateKey === today);
     if (now) signals.push({ id, value: now.value, range, ...placeIn(now.value, range, metric.decimals) });
   }
-  if (most === 0) return { state: 'none' };
+  if (!any) return { state: 'none' };
   if (!hasUsual) {
     return {
       state: 'learning',
-      have: most,
-      line: `Getting to know your usual: ${most} of ${MIN_USUAL_DAYS} days so far. Wear your watch or band to sleep and this fills in by itself.`,
+      have,
+      line: `Getting to know your usual: ${have} of ${MIN_USUAL_DAYS} days so far. Wear your watch or band to sleep and this fills in by itself.`,
     };
   }
   if (signals.length === 0) {

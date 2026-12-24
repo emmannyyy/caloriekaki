@@ -67,15 +67,22 @@ export async function isHealthAvailable(): Promise<boolean> {
 }
 
 /** Shows Apple's permission sheet the first time. */
-export async function requestHealthAccess(): Promise<boolean> {
-  return (await load()).requestAuthorization({ toRead: READ, toShare: WRITE });
+export async function requestHealthAccess(foodOn: boolean): Promise<boolean> {
+  return (await load()).requestAuthorization(accessList(foodOn));
 }
 
+const WEIGHT = 'HKQuantityTypeIdentifierBodyMass';
+/**
+ * Each request replaces the last one for a type, so weight has to be asked for
+ * both ways every time once food is on. Leaving one half out makes Apple forget it.
+ */
+const accessList = (foodOn: boolean) => ({ toRead: READ, toShare: foodOn ? [...WRITE, WEIGHT] as const : WRITE });
+
 /** True when the sheet would ask about something new. Never opens it. */
-export async function hasMoreToShare(): Promise<boolean> {
+export async function hasMoreToShare(foodOn: boolean): Promise<boolean> {
   try {
     const hk = await load();
-    return (await hk.getRequestStatusForAuthorization({ toRead: READ, toShare: WRITE })) === hk.AuthorizationRequestStatus.shouldRequest;
+    return (await hk.getRequestStatusForAuthorization(accessList(foodOn))) === hk.AuthorizationRequestStatus.shouldRequest;
   } catch {
     return false;
   }
@@ -85,7 +92,8 @@ export async function hasMoreToShare(): Promise<boolean> {
 export async function requestFoodAccess(): Promise<boolean> {
   const hk = await load();
   const types = FOOD_KEYS.map((key) => FOOD_TYPES[key].type);
-  await hk.requestAuthorization({ toRead: [], toShare: types });
+  // Weight both ways: see `accessList`.
+  await hk.requestAuthorization({ toRead: [WEIGHT], toShare: types });
   return types.some((type) => hk.authorizationStatusFor(type) === hk.AuthorizationStatus.sharingAuthorized);
 }
 

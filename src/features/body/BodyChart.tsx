@@ -165,7 +165,7 @@ export function BodyChart({
         ) : null}
       </View>
       <View style={styles.ends}>
-        <Text style={styles.end}>{shortDate(firstDay)}</Text>
+        <Text style={styles.end}>{shortDate(firstDay)}{firstDay.slice(0, 4) === today.slice(0, 4) ? '' : ` ${firstDay.slice(0, 4)}`}</Text>
         <Text style={styles.end}>Today</Text>
       </View>
       {range ? (

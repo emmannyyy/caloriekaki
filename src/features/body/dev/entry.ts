@@ -2,10 +2,12 @@
  * Opens the app with a made-up person, for looking at the Body and run screens in the
  * simulator. Bundle this file instead of index.ts:
  *   npx expo export:embed --platform ios --dev false --entry-file src/features/body/dev/entry.ts ...
- * Then switch people with otterlyfit://train?sample=garmin (see PROFILES).
+ * Then switch people with otterlyfit://train?sample=garmin (see PROFILES), and
+ * otterlyfit://train?narrow=1 squeezes the app to iPhone SE width.
  */
 import { registerRootComponent } from 'expo';
-import { Linking } from 'react-native';
+import { createElement, useEffect, useState } from 'react';
+import { Linking, View } from 'react-native';
 import App from '../../../../App';
 import { addDaysToDateKey, ExpoSqliteRepository, getSgtDateKey } from '../../../db/repository';
 import { ExpoSqliteWorkoutRepo } from '../../../db/workoutRepo';
@@ -61,4 +63,13 @@ void updateTrainStore((store) => ({ health: { ...store.health, connected: true, 
 void seedLog().catch(() => undefined);
 void Linking.getInitialURL().then(pick);
 Linking.addEventListener('url', ({ url }) => pick(url));
-registerRootComponent(App);
+
+function Frame() {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const sub = Linking.addEventListener('url', ({ url }) => url.includes('narrow=') && setNarrow(url.includes('narrow=1')));
+    return () => sub.remove();
+  }, []);
+  return createElement(View, { style: { flex: 1, alignSelf: 'center', width: narrow ? 320 : '100%' } }, createElement(App));
+}
+registerRootComponent(Frame);

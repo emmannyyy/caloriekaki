@@ -206,7 +206,7 @@ export function HealthSheet({ open, onClose }: { open: boolean; onClose: () => v
                 Log a workout here that your watch also recorded, and we keep one entry with the watch’s calories.
               </Text>
               <Text style={styles.text}>
-                Only workouts count as calories burned. Your daily target already allows for steps and normal movement.
+                Only workouts count as calories burned. Your daily target already allows for steps and everyday movement.
               </Text>
               <Text style={styles.text}>Watch calories are estimates too, so treat them as a guide.</Text>
               <Text style={styles.text}>

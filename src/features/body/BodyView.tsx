@@ -83,11 +83,10 @@ function WeekCard({ lines }: { lines: WeekLine[] }) {
 }
 
 function Row({ row, today, big, last, onOpen }: { row: MetricRow; today: string; big: boolean; last: boolean; onOpen: (metric: Metric) => void }) {
-  const { metric, latest, lines, range, when } = row;
+  const { metric, latest, lines, range, when, old } = row;
   const value = formatValue(metric, latest.value);
-  // A reading from days ago mustn't pass for today's.
-  const old = latest.dateKey < addDaysToDateKey(today, -1);
-  const note = metric.total && latest.dateKey === today ? 'so far today' : old ? when : metric.unit;
+  // Yesterday's reading mustn't pass for today's.
+  const note = old ?? (metric.total ? 'so far today' : metric.unit);
   return (
     <Pressable
       onPress={() => {
