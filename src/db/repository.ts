@@ -81,6 +81,7 @@ export interface StorageAdapter {
   saveMeal(meal: MealLog): Promise<void>;
   updateMeal(meal: MealLog): Promise<void>;
   deleteMeal(id: string): Promise<void>;
+  getMealById?(id: string): Promise<MealLog | null>;
   getMealsByDate(dateKey: string): Promise<MealLog[]>;
   getMealsRange(start: string, end: string): Promise<MealLog[]>;
   getDailySummary(dateKey: string): Promise<DailySummary>;
@@ -157,6 +158,11 @@ export class InMemoryRepository implements StorageAdapter {
 
   async deleteMeal(id: string): Promise<void> {
     this.meals.delete(id);
+  }
+
+  async getMealById(id: string): Promise<MealLog | null> {
+    const meal = this.meals.get(id);
+    return meal ? clone(meal) : null;
   }
 
   async getMealsByDate(dateKey: string): Promise<MealLog[]> {
@@ -669,6 +675,12 @@ export class ExpoSqliteRepository implements StorageAdapter {
       await db.runAsync('DELETE FROM meal_items WHERE meal_id = ?', [id]);
       await db.runAsync('DELETE FROM meals WHERE id = ?', [id]);
     });
+  }
+
+  async getMealById(id: string): Promise<MealLog | null> {
+    const db = await this.getDb();
+    const row = await db.getFirstAsync<MealRow>('SELECT * FROM meals WHERE id = ?', [id]);
+    return row ? rowToMeal(row) : null;
   }
 
   async getMealsByDate(dateKey: string): Promise<MealLog[]> {
