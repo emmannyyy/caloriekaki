@@ -1073,7 +1073,7 @@ function mealsToCsv(
 const MCP_TOOLS = [
   {
     name: 'search_sg_food',
-    description: 'Search 2,782 verified Singapore HPB SG FoodID and local chain restaurant nutrition entries.',
+    description: 'Search 2,857 verified Singapore HPB SG FoodID, local chain restaurant and packaged drink nutrition entries.',
     inputSchema: {
       type: 'object',
       properties: {
