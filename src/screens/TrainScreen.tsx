@@ -1746,7 +1746,7 @@ export function TrainScreen({
               accessibilityState={{ selected: view === key }}
               style={[styles.viewTab, view === key && styles.viewTabActive]}
             >
-              <Text style={[styles.viewTabText, view === key && styles.viewTabTextActive]}>
+              <Text maxFontSizeMultiplier={1.45} style={[styles.viewTabText, view === key && styles.viewTabTextActive]}>
                 {key === 'log' ? 'Log' : key === 'progress' ? 'Progress' : 'Body'}
               </Text>
             </Pressable>

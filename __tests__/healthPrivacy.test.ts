@@ -2,7 +2,8 @@ import { describe, expect, it } from '@jest/globals';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { workoutsForCoach } from '../src/ai/coachWorkouts';
-import type { WorkoutSession } from '../src/types';
+import { workoutForExport } from '../src/db/exportWorkouts';
+import type { WorkoutLogStub, WorkoutSession } from '../src/types';
 
 /* Apple Health data stays on the phone. These follow the imports, so a new path out is caught too. */
 
@@ -76,6 +77,18 @@ describe('Apple Health stays on the phone', () => {
     const sent = workoutsForCoach([session('typed'), session('watch', { uuid: 'u', source: 'WHOOP', imported: true }), session('linked', { uuid: 'v', source: 'Apple Watch', imported: false })], '2026-12-24');
     expect(sent).toEqual([{ id: 'typed', title: 'Run', durationMin: 30, caloriesBurned: 300 }]);
     expect(JSON.stringify(sent)).not.toMatch(/151|WHOOP/);
+  });
+
+  it('leaves the export without anything a watch measured', () => {
+    const row = (health?: WorkoutSession['health']): WorkoutLogStub => ({
+      id: 'w', loggedAt: '', dateKey: '2026-12-24', title: 'Run', activityType: 'run', durationMin: 30, caloriesBurned: 341,
+      exercisesJson: JSON.stringify({ v: 2, session: { id: 'w', category: 'running', durationMin: 30, caloriesBurned: 341, exercises: [], runMetrics: { distanceKm: 5, avgHr: 151 }, health } }),
+    });
+    expect(workoutForExport(row())).toEqual([row()]);
+    expect(workoutForExport(row({ uuid: 'u', source: 'WHOOP', imported: true }))).toEqual([]);
+    const [linked] = workoutForExport(row({ uuid: 'u', source: 'WHOOP', imported: false }));
+    expect(linked.exercisesJson).toContain('"distanceKm":5');
+    expect(JSON.stringify(linked)).not.toMatch(/WHOOP|151|341/);
   });
 
   it('is never logged or kept on disk by the Body view', () => {

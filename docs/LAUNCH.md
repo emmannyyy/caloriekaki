@@ -67,7 +67,7 @@ See today's spending: `npx convex run --prod ai:status`.
 
 ## Apple Health
 
-- Reads workouts, steps, active energy, distance, heart rate, resting heart rate, sleep and weight. Writes workouts.
+- What is read and written, and the rules behind it, are in [HEALTH.md](HEALTH.md).
 - `src/services/healthMerge.ts` keeps one entry when a watch and a person log the same session.
 - Only workouts count as burned calories. Steps and other movement are already in the daily target.
 - Sessions linked to Health are left out of what Coach is sent.

@@ -54,7 +54,7 @@ function TodayCard({ today, onOpen }: { today: BodyToday; onOpen: (metric: Metri
       {today.state === 'ready' ? (
         <>
           <View style={styles.headlineBlock}>
-            <Text style={styles.headline}>{today.headline}</Text>
+            <Text maxFontSizeMultiplier={1.7} style={styles.headline}>{today.headline}</Text>
             {today.detail ? <Text style={styles.text}>{today.detail}</Text> : null}
           </View>
           <View>{today.signals.map((signal) => <SignalRow key={signal.id} signal={signal} onOpen={onOpen} />)}</View>
@@ -82,7 +82,7 @@ function WeekCard({ lines }: { lines: WeekLine[] }) {
   );
 }
 
-function Row({ row, today, big, last, onOpen }: { row: MetricRow; today: string; big: boolean; last: boolean; onOpen: (metric: Metric) => void }) {
+function Row({ row, today, big, narrow, last, onOpen }: { row: MetricRow; today: string; big: boolean; narrow: boolean; last: boolean; onOpen: (metric: Metric) => void }) {
   const { metric, latest, lines, range, when, old } = row;
   const value = formatValue(metric, latest.value);
   // Yesterday's reading mustn't pass for today's.
@@ -96,13 +96,13 @@ function Row({ row, today, big, last, onOpen }: { row: MetricRow; today: string;
       accessibilityRole="button"
       accessibilityLabel={`${metric.name}, ${value} ${metric.unit}, ${when}. ${lines.join('. ')}.`}
       accessibilityHint="Opens the chart"
-      style={({ pressed }) => [styles.row, big && styles.rowBig, !last && styles.divided, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.row, narrow && styles.rowNarrow, big && styles.rowBig, !last && styles.divided, pressed && styles.pressed]}
     >
       <View style={big ? null : styles.rowCopy}>
         <Text style={styles.rowName}>{metric.name}</Text>
         {lines.map((line) => <Text key={line} style={styles.small}>{line}</Text>)}
       </View>
-      {big ? null : <Spark days={metric.total ? row.series.days.filter((day) => day.dateKey < today) : row.series.days} today={today} range={range} back={metric.compare === 'trend' ? 90 : 28} />}
+      {big ? null : <Spark days={metric.total ? row.series.days.filter((day) => day.dateKey < today) : row.series.days} today={today} range={range} back={metric.compare === 'trend' ? 90 : 28} width={narrow ? 38 : 60} />}
       <View style={big ? styles.valueBig : styles.value}>
         <Text style={styles.rowValue} numberOfLines={1} adjustsFontSizeToFit={!big}>{value}</Text>
         {note ? <Text style={styles.unit}>{note}</Text> : null}
@@ -111,7 +111,7 @@ function Row({ row, today, big, last, onOpen }: { row: MetricRow; today: string;
   );
 }
 
-function GroupCard({ rows, today, big, onOpen }: { rows: GroupRows; today: string; big: boolean; onOpen: (metric: Metric) => void }) {
+function GroupCard({ rows, today, big, narrow, onOpen }: { rows: GroupRows; today: string; big: boolean; narrow: boolean; onOpen: (metric: Metric) => void }) {
   const [all, setAll] = useState(false);
   const shown = all ? [...rows.main, ...rows.more] : rows.main;
   const hidden = !all && rows.more.length > 0;
@@ -119,7 +119,7 @@ function GroupCard({ rows, today, big, onOpen }: { rows: GroupRows; today: strin
     <View style={[styles.card, styles.group]}>
       <Text style={styles.groupTitle} accessibilityRole="header">{rows.group}</Text>
       {shown.map((row, i) => (
-        <Row key={row.metric.id} row={row} today={today} big={big} last={i === shown.length - 1 && !hidden} onOpen={onOpen} />
+        <Row key={row.metric.id} row={row} today={today} big={big} narrow={narrow} last={i === shown.length - 1 && !hidden} onOpen={onOpen} />
       ))}
       {hidden ? (
         <Pressable
@@ -186,11 +186,13 @@ export function BodyView({ sessions }: { sessions: readonly WorkoutSession[] }) 
     [food, full, goals, sessions, today],
   );
   const big = fontScale > 1.35;
+  /** iPhone SE. */
+  const [narrow, setNarrow] = useState(false);
   const waiting = health.connected && (!history || !history.full) && (loading || health.syncing);
   const fromHealth = Object.keys(history?.series ?? {}).length > 0;
 
   return (
-    <View style={styles.stack}>
+    <View style={styles.stack} onLayout={(event) => setNarrow(event.nativeEvent.layout.width < 330)}>
       {!health.connected && health.available ? (
         <>
           <Text style={styles.intro}>See how your heart, sleep and weight are doing against your own usual. Connect your watch, band or iPhone to start.</Text>
@@ -208,7 +210,7 @@ export function BodyView({ sessions }: { sessions: readonly WorkoutSession[] }) 
       {health.connected && !waiting && !fromHealth ? (
         <View style={[styles.card, styles.empty]}>
           <MyKaki size={110} pose="wave" animated rest={8} />
-          <Text style={styles.headline}>Nothing to show yet</Text>
+          <Text maxFontSizeMultiplier={1.7} style={styles.headline}>Nothing to show yet</Text>
           <Text style={[styles.text, styles.centred]}>
             Apple Health hasn’t given us any heart, sleep or movement data. Check that your watch or band saves to Apple Health, and which readings are shared with Otterly Fit.
           </Text>
@@ -232,7 +234,7 @@ export function BodyView({ sessions }: { sessions: readonly WorkoutSession[] }) 
 
       <WeekCard lines={lines} />
 
-      {groups.map((rows) => <GroupCard key={rows.group} rows={rows} today={today} big={big} onOpen={setOpen} />)}
+      {groups.map((rows) => <GroupCard key={rows.group} rows={rows} today={today} big={big} narrow={narrow} onOpen={setOpen} />)}
 
       {fromHealth && now.state === 'none' ? (
         <Text style={styles.foot}>Heart rate and sleep need a watch, band or ring that saves to Apple Health.</Text>
@@ -286,6 +288,7 @@ const styles = StyleSheet.create({
   group: { gap: 0, paddingBottom: spacing.xs },
   groupTitle: { fontSize: 17, lineHeight: 22, fontWeight: '700', letterSpacing: -0.3, color: colors.ink, marginBottom: spacing.xs },
   row: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md },
+  rowNarrow: { gap: spacing.sm },
   rowBig: { flexDirection: 'column', alignItems: 'flex-start', gap: spacing.xs },
   divided: { borderBottomWidth: 1, borderBottomColor: colors.divider },
   rowCopy: { flex: 1, gap: 1 },

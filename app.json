@@ -141,8 +141,8 @@
       [
         "@kingstinct/react-native-healthkit",
         {
-          "NSHealthShareUsageDescription": "Otterly Fit reads your workouts, steps, active calories, heart rate, sleep and weight to track your training and keep your calories accurate. This stays on your phone.",
-          "NSHealthUpdateUsageDescription": "Otterly Fit adds the workouts you log to Apple Health.",
+          "NSHealthShareUsageDescription": "Otterly Fit reads your workouts, heart, sleep, activity and body measurements to show how your training and body are changing against your own usual. This stays on your phone.",
+          "NSHealthUpdateUsageDescription": "Otterly Fit adds the workouts you log to Apple Health, with the route of runs you record. If you turn it on, it adds your meals and the weight you type in too.",
           "background": false
         }
       ],
