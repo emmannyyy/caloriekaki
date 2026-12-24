@@ -1838,7 +1838,7 @@ export function SettingsScreen({
                     >
                       <CopyIcon size={13} color={colors.primaryDark} />
                       <Text style={[styles.smallBtnText, { color: colors.primaryDark }]}>
-                        Copy address
+                        Copy or send address
                       </Text>
                     </Pressable>
                   </View>
@@ -1877,7 +1877,7 @@ export function SettingsScreen({
                       >
                         <CopyIcon size={13} color={colors.primaryDark} />
                         <Text style={[styles.smallBtnText, { color: colors.primaryDark }]}>
-                          Copy key
+                          Copy or send key
                         </Text>
                       </Pressable>
                     ) : null}
@@ -1890,8 +1890,8 @@ export function SettingsScreen({
                 </View>
                 <Text style={styles.devSubCaption}>
                   {providerState.mcpToken
-                    ? 'On. Meals you log, edit or delete are copied to our server while this is on, and meals your AI logs show up on this phone. Making a new key cancels the old one.'
-                    : 'Off. Turning this on copies the meals you log to our server while it is on, so your AI can read and add meals.'}
+                    ? 'On. Your daily goals and the meals you log, edit or delete are copied to our server while this is on. Meals your AI logs, changes or deletes show up here. Making a new key cancels the old one.'
+                    : 'Off. Turning this on copies your daily goals and the meals you log to our server while it is on, so your AI can read, add, change and delete meals.'}
                 </Text>
 
                 <View style={styles.mcpTabs}>
@@ -1918,7 +1918,7 @@ export function SettingsScreen({
 
                 {mcpClient === 'claude' ? (
                   <View style={styles.claudeSteps}>
-                    <Text style={styles.devSubCaption}>1. Turn on the connector above and copy the key.</Text>
+                    <Text style={styles.devSubCaption}>1. Turn on the connector above, then copy the key or send it to your computer.</Text>
                     <Text style={styles.devSubCaption}>2. On claude.ai, open Customize &gt; Connectors (or Settings &gt; Connectors) and pick Add custom connector.</Text>
                     <Text style={styles.devSubCaption}>3. Paste the address above.</Text>
                     <Text style={styles.devSubCaption}>4. Choose API key, pick &quot;Authorization: Bearer&quot;, and paste the key.</Text>

@@ -466,8 +466,16 @@ export const deleteMeal = internalMutation({
     const meal = await findUserMeal(ctx, userKey, clientId);
     if (!meal) return { deleted: false };
     const changeSeq = await nextMealSeq(ctx, userKey);
-    // Keep a tombstone so phones can pull the delete; ai.cleanUp purges it after 90 days.
+    // Keep a blank tombstone so phones can pull the delete; ai.cleanUp purges it after 90 days.
     await ctx.db.patch(meal._id, {
+      title: '',
+      itemsJson: '[]',
+      notes: undefined,
+      photoUrl: undefined,
+      totalCalories: 0,
+      totalProteinG: 0,
+      totalCarbsG: 0,
+      totalFatG: 0,
       deleted: true,
       deletedAt: now,
       updatedAt: now,
