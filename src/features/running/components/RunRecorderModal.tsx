@@ -14,6 +14,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronRightIcon, XIcon } from '../../../components/AppIcons';
 import { formatRunTime } from '../../../services/ippt';
+import { stageRunTrack } from '../../../services/healthRun';
 import { formatDuration } from '../../../services/workoutEngine';
 import { colors, radii, spacing, tabularNums } from '../../../theme/tokens';
 import type { WorkoutSession } from '../../../types';
@@ -228,7 +229,7 @@ export function RunRecorderModal({
       const toStart = route && fix ? guideToStart(fix, route.start) : null;
       setFollowing(!toStart || toStart.atStart || !toStart.walkable);
       const started = createRunState({
-        id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        id: `gps_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         startedAtMs: Date.now(),
         route,
         autoPauseEnabled: autoPause,
@@ -351,6 +352,7 @@ export function RunRecorderModal({
             pendingSamples: [],
             savedAtMs: Date.now(),
           }),
+        stageTrack: stageRunTrack,
         saveWorkout: async (session) => {
           if (onSaveWorkout) {
             await onSaveWorkout(session);

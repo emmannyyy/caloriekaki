@@ -4,7 +4,7 @@
  */
 import { getSgtDateKey } from '../db/repository';
 import type { TrainingStyle, WorkoutSession } from '../types';
-import { computeWorkoutXp, estimateWorkoutCalories } from './workoutEngine';
+import { computeWorkoutXp, estimateRunCalories, estimateWorkoutCalories } from './workoutEngine';
 
 export interface HealthWorkout {
   uuid: string;
@@ -42,6 +42,9 @@ export function activityName(activity: string): string {
   const spaced = activity.replace(/([A-Z])/g, ' $1').toLowerCase().trim();
   return NAMES[activity] ?? spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
+
+/** Garmin's app calls itself just "Connect" in Apple Health. */
+const sourceName = (source: string) => (/^(garmin )?connect$/i.test(source.trim()) ? 'Garmin' : source);
 
 function categoryOf(activity: string): TrainingStyle {
   return activity === 'running' ? 'running' : GYM.has(activity) ? 'gym' : 'other';
@@ -86,6 +89,9 @@ function newSession(workout: HealthWorkout, weightKg: number): WorkoutSession {
   const category = categoryOf(workout.activity);
   const durationMin = Math.max(1, Math.round(workout.minutes));
   const runMetrics = runMetricsFor(workout);
+  const estimate = runMetrics
+    ? estimateRunCalories({ distanceKm: runMetrics.distanceKm, movingSec: runMetrics.durationSec, weightKg })
+    : estimateWorkoutCalories(category, durationMin, weightKg, 'low');
   return {
     id: `health_${workout.uuid}`,
     loggedAt: workout.end.toISOString(),
@@ -94,12 +100,21 @@ function newSession(workout: HealthWorkout, weightKg: number): WorkoutSession {
     title: activityName(workout.activity),
     ...(category === 'other' ? { activity: activityName(workout.activity) } : {}),
     durationMin,
-    caloriesBurned: Math.round(workout.kcal ?? estimateWorkoutCalories(category, durationMin, weightKg, 'low')),
+    caloriesBurned: Math.round(workout.kcal ?? estimate),
     xpEarned: computeWorkoutXp({ category, durationMin, runMetrics, exercises: [] }),
     exercises: [],
     ...(runMetrics ? { runMetrics } : {}),
-    health: { uuid: workout.uuid, source: workout.source, imported: true },
+    health: { uuid: workout.uuid, source: sourceName(workout.source), imported: true },
   };
+}
+
+/** Recorded here with GPS, so its times are real. */
+const isRecordedRun = (session: WorkoutSession) => session.id.startsWith('wo_run_gps_');
+
+/** The watch and the phone were both running at the same time. */
+function ranTogether(session: WorkoutSession, workout: HealthWorkout): boolean {
+  const end = Date.parse(session.loggedAt);
+  return overlap(end - session.durationMin * 60000, end, +workout.start, +workout.end) >= 0.3;
 }
 
 /** Is this hand-logged session the one the watch recorded? */
@@ -108,7 +123,9 @@ function isSameSession(session: WorkoutSession, workout: HealthWorkout): boolean
   const isClass = ['hyrox', 'bft', 'revel', 'ippt'].includes(session.category);
   const sameKind = session.category === kind || (isClass && kind !== 'running') || workout.activity === 'other';
   const end = Date.parse(session.loggedAt);
-  if (overlap(end - session.durationMin * 60000, end, +workout.start, +workout.end) >= 0.3) return sameKind || isClass;
+  if (ranTogether(session, workout)) return sameKind || isClass;
+  // Its times are exact, so a run of the same length earlier that day is a different run.
+  if (isRecordedRun(session)) return false;
   // Logged later in the day, so compare what was done instead of when.
   if (!sameKind || session.dateKey !== getSgtDateKey(workout.start) || end < +workout.end) return false;
   if (session.category === 'other' && session.activity !== activityName(workout.activity)) return false;
@@ -132,19 +149,26 @@ export function mergeHealthWorkouts(input: {
   weightKg: number;
 }): HealthMerge {
   const save: WorkoutSession[] = [];
+  const replaced: string[] = [];
   const linked = new Map(input.existing.flatMap((s) => (s.health ? [[s.health.uuid, s] as const] : [])));
   const matched = new Set<string>();
   const kept = withoutDoubles(input.workouts.filter((w) => w.minutes >= 5 && !input.ignored.has(w.uuid)));
 
   for (const workout of kept) {
     const known = linked.get(workout.uuid);
-    if (known) {
+    // The watch's copy can arrive while the phone is still recording. The phone's has the route, so it stays.
+    const recorded =
+      known?.health?.imported &&
+      input.existing.find((s) => !s.health && !matched.has(s.id) && isRecordedRun(s) && isSameSession(s, workout));
+    if (known && recorded) replaced.push(known.id);
+    else if (known) {
       // A watch keeps adding calories for a while after the session ends.
       const kcal = Math.round(workout.kcal ?? 0);
       if (kcal > 0 && kcal !== known.caloriesBurned) save.push({ ...known, caloriesBurned: kcal });
       continue;
     }
-    const byHand = input.existing.find((s) => !s.health && !matched.has(s.id) && isSameSession(s, workout));
+    const candidates = input.existing.filter((s) => !s.health && !matched.has(s.id) && isSameSession(s, workout));
+    const byHand = candidates.find((s) => ranTogether(s, workout)) ?? candidates[0];
     if (!byHand) {
       save.push(newSession(workout, input.weightKg));
       continue;
@@ -153,10 +177,11 @@ export function mergeHealthWorkouts(input: {
     save.push({
       ...byHand,
       ...(workout.kcal ? { caloriesBurned: Math.round(workout.kcal) } : {}),
-      ...(byHand.runMetrics && workout.avgHr && !byHand.runMetrics.avgHr
+      // A recorded run keeps its own heart rate, read from the whole run rather than a workout's summary.
+      ...(byHand.runMetrics && workout.avgHr && !byHand.runMetrics.avgHr && !isRecordedRun(byHand)
         ? { runMetrics: { ...byHand.runMetrics, avgHr: Math.round(workout.avgHr) } }
         : {}),
-      health: { uuid: workout.uuid, source: workout.source, imported: false },
+      health: { uuid: workout.uuid, source: sourceName(workout.source), imported: false },
     });
   }
 
@@ -166,7 +191,7 @@ export function mergeHealthWorkouts(input: {
     input.workouts.length === 0
       ? []
       : input.existing.filter((s) => s.health?.imported && !current.has(s.health.uuid)).map((s) => s.id);
-  return { save, remove };
+  return { save, remove: [...replaced, ...remove] };
 }
 
 /** Minutes asleep, counting time only once when two devices tracked the night. */

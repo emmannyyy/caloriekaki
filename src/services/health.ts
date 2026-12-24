@@ -7,6 +7,7 @@ import { Platform } from 'react-native';
 import { getSgtDateKey } from '../db/repository';
 import type { WorkoutSession } from '../types';
 import { minutesAsleep, type HealthWorkout } from './healthMerge';
+import { hasRunTrack, saveRunToHealth } from './healthRun';
 
 export interface HealthDay {
   dateKey: string;
@@ -128,6 +129,8 @@ export async function readHealth(since: Date, now = new Date()): Promise<HealthS
 export async function saveToHealth(session: WorkoutSession): Promise<string | null> {
   const hk = await load();
   if (hk.authorizationStatusFor('HKWorkoutTypeIdentifier') !== hk.AuthorizationStatus.sharingAuthorized) return null;
+  // A run recorded here has real times and a route; everything below is for sessions typed in.
+  if (hasRunTrack(session.id)) return saveRunToHealth(hk, session);
   const type = hk.WorkoutActivityType;
   const activity =
     session.category === 'running' ? type.running
