@@ -63,7 +63,7 @@ export function SessionSheet({
             <View key={entry.exerciseId} style={styles.exercise}>
               <Text style={styles.name}>{entry.name}</Text>
               <Text style={styles.sets}>
-                {entry.sets.filter((set) => set.completed).map((set) => describeSet(set)).join('   ')}
+                {entry.sets.filter((set) => set.completed).map((set) => (set.durationSec || set.weightKg ? describeSet(set).replace('×', ' kg × ') : `${set.reps ?? 0} reps`)).join('   ')}
               </Text>
             </View>
           ))}

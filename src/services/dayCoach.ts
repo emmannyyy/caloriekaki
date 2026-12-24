@@ -18,6 +18,8 @@ export interface DayState {
   hasWorkout: boolean;
   /** Singapore hour, 0-23. Omit when looking at another day. */
   hour?: number;
+  /** A day that hasn't come yet. */
+  future?: boolean;
 }
 
 const kcal = (value: number) => Math.round(value).toLocaleString('en-SG');
@@ -27,6 +29,12 @@ export function describeDay(day: DayState): { mood: DayMood; line: string } {
   const proteinLeft = Math.round(day.proteinGoalG - day.proteinG);
   const past = day.hour === undefined;
 
+  if (day.future) {
+    return {
+      mood: 'happy',
+      line: day.mealsCount === 0 ? 'Planning ahead? Meals you add here count on that day.' : `Planned so far: ${kcal(day.caloriesEaten)} of ${kcal(day.caloriesGoal)} kcal.`,
+    };
+  }
   if (day.mealsCount === 0) {
     if (past) return { mood: 'happy', line: 'Nothing logged on this day.' };
     if (day.hasWorkout) return { mood: 'proud', line: 'Workout done! Now refuel. Snap your next meal.' };

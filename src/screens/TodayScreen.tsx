@@ -252,7 +252,7 @@ function buildHabitDisplayRow(
     return {
       habit,
       kind: 'toggle',
-      title: 'Zero-sugar drinks today',
+      title: 'Zero-sugar drinks only',
       subtitle: 'Kopi O Kosong, plain water, or unsweetened tea',
       current: done ? 1 : 0,
       target: 1,
@@ -269,7 +269,7 @@ function buildHabitDisplayRow(
       habit,
       kind: 'toggle',
       title: habit.name,
-      subtitle: done ? 'Done for today' : 'Tap to mark complete',
+      subtitle: done ? 'Done' : 'Tap to mark complete',
       current: done ? 1 : 0,
       target: 1,
       progressPct: done ? 100 : 0,
@@ -338,6 +338,7 @@ export function TodayScreen({
 
   /** Logs finished scans as they are, at the time they were snapped. */
   const addingScans = useRef(new Set<string>()).current;
+  const scanAddedAt = useRef(0);
   const addScans = async (jobs: ScanJob[]) => {
     let last: MealLog | null = null;
     for (const job of jobs) {
@@ -351,6 +352,7 @@ export function TodayScreen({
         addingScans.delete(job.id);
         throw error;
       }
+      scanAddedAt.current = Date.now();
       removeScan(job.id, { keepPhotos: true });
     }
     if (last && jobs.length === 1) onLogged?.(last);
@@ -410,6 +412,7 @@ export function TodayScreen({
     Math.round(goals.caloriesKcal) === Math.round(adaptiveTdee.suggestedDailyKcal);
 
   const isToday = selectedDateKey === todayDateKey;
+  const isFuture = selectedDateKey > todayDateKey;
   const dateLabel = formatFriendlyDate(selectedDateKey, todayDateKey);
   const caloriesEaten = Math.round(todaySummary.totalCalories);
   const stepsText = isToday && health.day?.steps ? ` · ${health.day.steps.toLocaleString('en-SG')} steps` : '';
@@ -471,9 +474,9 @@ export function TodayScreen({
       fatG: todaySummary.totalFatG,
       fatGoalG: goals.fatG,
       hasWorkout: workoutsToday.length > 0,
-      ...(isToday ? { hour: getSgtClock().hour } : {}),
+      ...(isToday ? { hour: getSgtClock().hour } : { future: isFuture }),
     }),
-    [caloriesEaten, effectiveGoal, goals.fatG, goals.proteinG, isToday, todaySummary, workoutsToday.length],
+    [caloriesEaten, effectiveGoal, goals.fatG, goals.proteinG, isFuture, isToday, todaySummary, workoutsToday.length],
   );
   const ideas = useMemo(
     () => (isToday ? suggestWhatFits(dayState, selectedDateKey) : []),
@@ -814,7 +817,13 @@ export function TodayScreen({
           }}
         />
 
-        <KakiSays day={dayState} onPress={() => onOpenCoach?.()} />
+        <KakiSays
+          day={dayState}
+          onPress={() => {
+            // The bubble slides up under a finger double-tapping Add; that tap wasn't for Kaki.
+            if (Date.now() - scanAddedAt.current > 800) onOpenCoach?.();
+          }}
+        />
 
         <TodaysThree onLogMeal={() => onOpenScan('snap')} onMove={() => onOpenTrain?.()} />
 
@@ -848,7 +857,7 @@ export function TodayScreen({
                 isOverNet && caloriesEaten > 0 && { color: colors.primaryDark },
               ]}
             >
-              {netCalories.toLocaleString('en-SG')}
+              {netCalories.toLocaleString('en-SG').replace('-', '−')}
               <Text style={styles.netUnit}> kcal</Text>
             </Text>
           </View>
@@ -864,7 +873,7 @@ export function TodayScreen({
               </Text>
               <View style={styles.spendDivider} />
               <Text maxFontSizeMultiplier={1.5} style={styles.spendLabel}>
-                This Month · <Text maxFontSizeMultiplier={1.5} style={styles.spendAmount}>S${monthSpendSgd.toFixed(2)}</Text>
+                This month · <Text maxFontSizeMultiplier={1.5} style={styles.spendAmount}>S${monthSpendSgd.toFixed(2)}</Text>
               </Text>
             </View>
           )}
@@ -1126,7 +1135,7 @@ export function TodayScreen({
                             <Text maxFontSizeMultiplier={1.3} style={styles.habitToggleTextDone}>Done</Text>
                           </>
                         ) : (
-                          <Text maxFontSizeMultiplier={1.3} style={styles.habitToggleText}>Mark Done</Text>
+                          <Text maxFontSizeMultiplier={1.3} style={styles.habitToggleText}>Mark done</Text>
                         )}
                       </View>
                     ) : null}
@@ -1214,7 +1223,8 @@ export function TodayScreen({
           <ChevronRightIcon size={17} color={colors.inkMuted} />
         </Pressable>
 
-        {/* Weight & Smart Target Card (plain English, zero jargon) */}
+        {/* Weight & Smart Target Card (plain English, zero jargon). Nobody can weigh in ahead of time. */}
+        {isFuture ? null : (
         <View style={styles.weightCard}>
           <View style={styles.weightTopRow}>
             <View style={styles.weightTitleCol}>
@@ -1354,7 +1364,7 @@ export function TodayScreen({
                   <View
                     style={[
                       styles.tdeeProgressFill,
-                      { width: `${Math.max(4, Math.round(weightProgressRatio * 100))}%` },
+                      { width: `${Math.round(weightProgressRatio * 100)}%` },
                     ]}
                   />
                 </View>
@@ -1411,7 +1421,7 @@ export function TodayScreen({
                         ? 'Applied'
                         : applyingTarget
                           ? 'Applying…'
-                          : 'Apply Goal'}
+                          : 'Apply goal'}
                     </Text>
                   </Pressable>
                 )}
@@ -1419,7 +1429,7 @@ export function TodayScreen({
             )}
           </View>
         </View>
-
+        )}
       </ScrollView>
 
 
@@ -1440,7 +1450,7 @@ export function TodayScreen({
           />
           <View style={styles.infoCard}>
             <View style={styles.infoHeader}>
-              <Text style={styles.infoTitle}>How Smart Target Works</Text>
+              <Text style={styles.infoTitle}>How your smart target works</Text>
               <Pressable
                 onPress={() => {
                   playTap();
@@ -1457,7 +1467,7 @@ export function TodayScreen({
             <ScrollView style={styles.infoScroll} contentContainerStyle={styles.infoScrollBody} showsVerticalScrollIndicator={false}>
             <Text style={styles.infoBody}>
               We compare your 7-day average weight with what you eat, then suggest a daily calorie
-              goal. Your goal only changes when you tap Apply Goal.
+              goal. Your goal only changes when you tap Apply goal.
             </Text>
             <View style={styles.infoBullets}>
               <View style={styles.infoBulletRow}>
@@ -2500,6 +2510,8 @@ const styles = StyleSheet.create({
   },
   spendStrip: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    rowGap: 2,
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.md,

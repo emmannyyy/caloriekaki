@@ -75,6 +75,8 @@ function habitLogId(habitId: string, dateKey: string): string {
 }
 
 export interface StorageAdapter {
+  /** True when this launch made the database, so nothing was logged here before. */
+  isNew?(): Promise<boolean>;
   saveMeal(meal: MealLog): Promise<void>;
   updateMeal(meal: MealLog): Promise<void>;
   deleteMeal(id: string): Promise<void>;
@@ -467,6 +469,7 @@ function rowToWorkout(row: WorkoutRow): WorkoutLogStub {
 
 export class ExpoSqliteRepository implements StorageAdapter {
   private dbPromise: Promise<SQLiteDatabase> | null = null;
+  private created = false;
 
   constructor(private readonly databaseName: string = 'caloriekaki.db') {}
 
@@ -494,8 +497,15 @@ export class ExpoSqliteRepository implements StorageAdapter {
           "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('seeded', '1')",
         );
       });
+      this.created = true;
     }
     return db;
+  }
+
+  /** True when this launch made the database, so nothing was logged here before. */
+  async isNew(): Promise<boolean> {
+    await this.getDb();
+    return this.created;
   }
 
   private getDb(): Promise<SQLiteDatabase> {

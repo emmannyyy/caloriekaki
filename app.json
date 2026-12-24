@@ -11,6 +11,7 @@
       "bundleIdentifier": "com.emmannyyy.caloriekaki",
       "supportsTablet": false,
       "infoPlist": {
+        "CFBundleName": "Otterly Fit",
         "ITSAppUsesNonExemptEncryption": false,
         "NSFaceIDUsageDescription": "Otterly Fit uses Face ID to lock your private on-device Physique Progress Vault.",
         "NSCameraUsageDescription": "Otterly Fit uses your camera to snap meals, nutrition labels, barcodes, and private on-device physique check-ins.",

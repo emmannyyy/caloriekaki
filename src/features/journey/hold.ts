@@ -17,6 +17,9 @@ export function holdCelebrations(): () => void {
   };
 }
 
+/** How many screens have a modal open right now. */
+export const openModals = (): number => holders.size;
+
 export const celebrationsHeld = (): boolean => holders.size > 0;
 
 function subscribe(listener: () => void): () => void {
@@ -31,3 +34,13 @@ export function useHoldCelebrations(active: boolean): void {
 }
 
 export const useCelebrationsHeld = (): boolean => useSyncExternalStore(subscribe, celebrationsHeld, celebrationsHeld);
+
+/** Same, for a system page such as the photo picker that closes when its promise settles. */
+export async function whileOpen<T>(page: Promise<T>): Promise<T> {
+  const release = holdCelebrations();
+  try {
+    return await page;
+  } finally {
+    release();
+  }
+}

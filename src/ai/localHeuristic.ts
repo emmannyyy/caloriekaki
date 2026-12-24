@@ -795,8 +795,13 @@ function computeSizeMultiplier(sizeWord: SizeWord | undefined, item: SgFoodItem)
 function formatPortionLabel(servingDesc: string, multiplier: number): string {
   const desc = servingDesc.trim() || '1 serving';
   if (Math.abs(multiplier - 1) < 0.001) return desc;
+  const noun = /^1\s+([a-z]+)$/i.exec(desc)?.[1];
+  if (noun) {
+    const plural = multiplier > 1 ? `${noun}${/(s|x|sh|ch)$/i.test(noun) ? 'es' : 's'}` : noun;
+    return `${formatNumber(multiplier)} ${plural}`;
+  }
   if (/^1\s+/.test(desc)) {
-    return desc.replace(/^1\s+/, `${formatNumber(multiplier)} `);
+    return desc.replace(/^1\s+/, `${formatNumber(multiplier)} × `);
   }
   return `${formatNumber(multiplier)} × ${desc}`;
 }

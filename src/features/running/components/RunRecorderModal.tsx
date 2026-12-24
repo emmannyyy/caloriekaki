@@ -487,7 +487,7 @@ export function RunRecorderModal({
 
       <View style={styles.autoRow}>
         <Text style={styles.autoLabel}>Pause when I stop moving</Text>
-        <Switch style={styles.switch} value={autoPause} onValueChange={handleToggleAutoPause} trackColor={{ true: colors.success }} />
+        <Switch accessibilityLabel="Auto-pause" style={styles.switch} value={autoPause} onValueChange={handleToggleAutoPause} trackColor={{ true: colors.success }} />
       </View>
 
       <View style={styles.actionRow}>
@@ -552,7 +552,7 @@ export function RunRecorderModal({
             ) : null}
             <View style={styles.autoRow}>
               <Text style={styles.autoLabel}>Pause when I stop moving</Text>
-              <Switch style={styles.switch} value={run.autoPauseEnabled} onValueChange={handleToggleAutoPause} trackColor={{ true: colors.success }} />
+              <Switch accessibilityLabel="Auto-pause" style={styles.switch} value={run.autoPauseEnabled} onValueChange={handleToggleAutoPause} trackColor={{ true: colors.success }} />
             </View>
             <Text style={styles.hint}>
               {backgroundOk

@@ -66,12 +66,15 @@ import type {
   SgFoodItem,
   StreamEvent,
 } from '../types';
-import type { ScanInitialMode } from './TodayScreen';
+import { whileOpen } from '../features/journey/hold';
+import { formatFriendlyDate, type ScanInitialMode } from './TodayScreen';
 
 export interface ScanScreenProps {
   visible: boolean;
   initialMode: ScanInitialMode;
   onClose: () => void;
+  /** Leaves for Today, where snapped meals wait to be checked. */
+  onCheckQueue?: () => void;
   onSaved?: (meal: MealLog) => void;
   /** A background scan to check, instead of starting a new one. */
   job?: ScanJob | null;
@@ -155,7 +158,7 @@ const TWEAK_APPLIES: Record<string, RegExp> = {
   'sg-mod-no-skin': /chicken|duck|ayam|goose/i,
   'sg-mod-extra-gravy': /rice|noodle|mee|nasi|curry|hor fun|prata/i,
   'sg-mod-less-oil': /fried|stir|kway teow|mee|noodle|carrot cake|prata/i,
-  'sg-mod-siu-dai': /kopi|teh|coffee|tea|milo|bandung|yuan ?yang/i,
+  'sg-mod-siu-dai': /\b(kopi|teh|coffee|tea|milo|bandung|yuan ?yang)\b/i,
 };
 
 function tweaksFor(items: MealItem[]): Array<{ id: string; label: string; active: boolean }> {
@@ -250,10 +253,11 @@ function rescaleFromBase(base: MealItem, nextMult: number, nextGrams?: number): 
   };
 }
 
-export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null }: ScanScreenProps) {
+export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSaved, job = null }: ScanScreenProps) {
   const {
     toolDeps,
     selectedDateKey,
+    todayDateKey,
     expenseTrackingEnabled,
     pro,
     saveMeal,
@@ -261,6 +265,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
     cloudUsage,
     refreshCloudUsage,
     saveSubscriptionPlan,
+    subscriptionPlan,
     frequentMeals,
   } = useApp();
   const { jobs, keepSnapping, setKeepSnapping, queueScan, removeScan, resolveScanConfig } = useScanQueue();
@@ -439,6 +444,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
     return () => animation.stop();
   }, [isAnalyzing, barcodeBusy, progressAnim]);
 
+  const logDay = job?.dateKey ?? selectedDateKey;
   const searchResults = useMemo(() => {
     const q = debouncedSearchQuery.trim();
     if (chainFilter !== 'All') {
@@ -447,7 +453,12 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
     if (!q) {
       return searchSgFoodDb('chicken rice', 12);
     }
-    return searchSgFoodDb(q, 25);
+    // Some drinks are listed by both HPB and the kopitiam menu; the same row twice only confuses.
+    const seen = new Set<string>();
+    return searchSgFoodDb(q, 25).filter((food) => {
+      const key = `${food.name.toLowerCase()}|${Math.round(food.calories)}|${food.servingDesc}`;
+      return !seen.has(key) && Boolean(seen.add(key));
+    });
   }, [debouncedSearchQuery, chainFilter]);
 
   const runAnalysis = useCallback(
@@ -688,12 +699,12 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
   const handlePickGallery = async () => {
     try {
       // The system picker only shares what is chosen, so no permission prompt is needed.
-      const res = await ImagePicker.launchImageLibraryAsync({
+      const res = await whileOpen(ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         quality: 0.8,
         allowsMultipleSelection: true,
         selectionLimit: batching ? 10 : Math.max(1, MAX_SNAP_PHOTOS - photoUris.length),
-      });
+      }));
       if (res.canceled) return;
       const uris = res.assets.map((asset) => asset.uri).filter(Boolean);
       if (batching) queuePhotos(uris);
@@ -1014,7 +1025,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
           <CaptureView
             adding={addingPhoto}
             barcodeHint={mode === 'barcode' && !addingPhoto}
-            scansLeft={cloudUsage?.trialActive && !addingPhoto ? cloudUsage.photosLeftToday : undefined}
+            scansLeft={cloudUsage?.trialActive && subscriptionPlan !== 'none' && !addingPhoto ? cloudUsage.photosLeftToday : undefined}
             keepSnapping={addingPhoto || mode === 'barcode' ? undefined : keepSnapping}
             onKeepSnapping={setKeepSnapping}
             snapped={snapped}
@@ -1036,6 +1047,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
             onEnterBarcode={() => setManualBarcode(true)}
             onInfo={() => setInfoOpen(true)}
             onClose={addingPhoto ? () => setAddingPhoto(false) : onClose}
+            onDone={onCheckQueue ?? onClose}
           />
         </>
       ) : (
@@ -1199,7 +1211,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
                       ]}
                       accessibilityRole="button"
                     >
-                      <Text style={styles.errorRetryBtnText}>Try Again</Text>
+                      <Text style={styles.errorRetryBtnText}>Try again</Text>
                     </Pressable>
                     <Pressable
                       onPress={() => {
@@ -1470,7 +1482,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
                         style={({ pressed }) => [styles.lookupBtn, pressed && styles.primaryBtnPressed]}
                       >
                         <Text style={styles.lookupBtnText}>
-                          {barcodeBusy ? '…' : 'Lookup'}
+                          {barcodeBusy ? '…' : 'Look up'}
                         </Text>
                       </Pressable>
                     </View>
@@ -1743,7 +1755,10 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
                 <Text style={styles.saveBtnText}>
                   {isSaving
                     ? 'Saving…'
-                    : `Log ${Math.round(finalDraft.totalCalories).toLocaleString('en-SG')} kcal`}
+                    : `Log ${Math.round(finalDraft.totalCalories).toLocaleString('en-SG')} kcal${
+                        // Someone looking at another day should see that's where it goes.
+                        logDay === todayDateKey ? '' : ` · ${formatFriendlyDate(logDay, todayDateKey)}`
+                      }`}
                 </Text>
               </Pressable>
             </View>

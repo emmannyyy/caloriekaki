@@ -44,6 +44,7 @@ import {
   type PhysiqueMonthSummary,
 } from '../services/physiqueVault';
 import { setVaultPrivacyCover } from '../services/vaultProtection';
+import { useHoldCelebrations, whileOpen } from '../features/journey/hold';
 import { colors, radii, shadows, spacing, tabularNums } from '../theme/tokens';
 import type { PhysiqueAngle, PhysiqueEntry } from '../types';
 
@@ -450,6 +451,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
 
   // Viewer modal state
   const [activeEntry, setActiveEntry] = useState<PhysiqueEntry | null>(null);
+  useHoldCelebrations(checkInOpen || monthPickerSlot !== null || activeEntry !== null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [wiping, setWiping] = useState(false);
 
@@ -629,7 +631,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
       if (result.error && result.error !== 'user_cancel' && result.error !== 'app_cancel') {
         setAuthError(result.error);
       } else {
-        setAuthError('Unlock cancelled. Tap below to try again.');
+        setAuthError('Unlock cancelled. Tap Unlock to try again.');
       }
     } finally {
       setAuthBusy(false);
@@ -711,11 +713,11 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
         );
         return;
       }
-      const res = await ImagePicker.launchCameraAsync({
+      const res = await whileOpen(ImagePicker.launchCameraAsync({
         mediaTypes: ['images'],
         quality: 0.85,
         allowsEditing: false,
-      });
+      }));
       acceptPicked(res);
     } catch {
       Alert.alert(
@@ -729,11 +731,11 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
     setDraftError(null);
     try {
       // The system picker only shares what is chosen, so no permission prompt is needed.
-      const res = await ImagePicker.launchImageLibraryAsync({
+      const res = await whileOpen(ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         quality: 0.85,
         allowsEditing: false,
-      });
+      }));
       acceptPicked(res);
     } catch {
       Alert.alert('Couldn’t open your photos', 'Please try again.');
@@ -835,9 +837,9 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
           style: 'destructive',
           onPress: () => {
             Alert.alert(
-              'Final Confirmation',
+              'Last check',
               entries.length > 0
-                ? `Permanently delete ${entries.length} check-in${entries.length === 1 ? '' : 's'} and erase the vault directory? This cannot be undone.`
+                ? `Permanently delete ${entries.length} check-in${entries.length === 1 ? '' : 's'}? This cannot be undone.`
                 : 'Erase the private vault directory and reset its Keychain index?',
               [
                 { text: 'Cancel', style: 'cancel' },
@@ -854,8 +856,8 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
                         ).catch(() => {});
                         clearSensitiveMemory();
                         Alert.alert(
-                          'Vault Wiped',
-                          'All local physique photos and index records have been permanently deleted.',
+                          'Vault wiped',
+                          'Every photo, measurement and note in it is gone.',
                         );
                       } catch {
                         Alert.alert(
@@ -1019,6 +1021,8 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
 
   const beforeEntry = pair?.before ?? null;
   const afterEntry = pair?.after ?? null;
+  /** Before a second month there is nothing to compare, but the first photo is still worth showing. */
+  const onlyEntry = entries.find((entry) => entry.angle === selectedAngle && entry.monthKey === months[0]?.monthKey) ?? null;
 
   return (
     <View style={styles.screen}>
@@ -1194,7 +1198,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
                         onBroken={markImageBroken}
                       />
                       <View style={styles.compareOverlayBadge}>
-                        <Text style={styles.compareOverlayMonth}>{monthA}</Text>
+                        <Text style={styles.compareOverlayMonth}>{formatMonthLabel(monthA)}</Text>
                         <Text style={styles.compareOverlayDate}>
                           {formatShortDate(beforeEntry.dateKey)}
                         </Text>
@@ -1229,7 +1233,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
                         onBroken={markImageBroken}
                       />
                       <View style={styles.compareOverlayBadge}>
-                        <Text style={styles.compareOverlayMonth}>{monthB}</Text>
+                        <Text style={styles.compareOverlayMonth}>{formatMonthLabel(monthB)}</Text>
                         <Text style={styles.compareOverlayDate}>
                           {formatShortDate(afterEntry.dateKey)}
                         </Text>
@@ -1279,13 +1283,17 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
           ) : (
             <View style={styles.comparePreviewBox}>
               <View style={styles.comparePreviewFrames}>
-                <View style={styles.comparePreviewSlot}>
-                  <AngleSilhouetteGuide angle={selectedAngle} color={colors.inkMuted} />
+                <View style={[styles.comparePreviewSlot, onlyEntry && styles.comparePreviewSlotFull]}>
+                  {onlyEntry ? (
+                    <VaultPhoto entry={onlyEntry} broken={brokenImages.has(onlyEntry.id)} onBroken={markImageBroken} />
+                  ) : (
+                    <AngleSilhouetteGuide angle={selectedAngle} color={colors.inkMuted} />
+                  )}
                   <Text style={styles.comparePreviewTag}>
                     {months[0] ? formatMonthLabel(months[0].monthKey) : 'Month A'}
                   </Text>
                 </View>
-                <View style={styles.comparePreviewSlot}>
+                <View style={[styles.comparePreviewSlot, onlyEntry && { padding: 0 }]}>
                   <CompareGhostIcon size={22} color={colors.inkMuted} />
                   <Text style={styles.comparePreviewSub}>Next Month</Text>
                 </View>
@@ -1576,6 +1584,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
                   placeholder="e.g. 72.4"
                   placeholderTextColor={colors.inkMuted}
                   keyboardType="decimal-pad"
+                  returnKeyType="done"
                   style={styles.input}
                   maxLength={6}
                 />
@@ -1588,6 +1597,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
                   placeholder="e.g. 80.0"
                   placeholderTextColor={colors.inkMuted}
                   keyboardType="decimal-pad"
+                  returnKeyType="done"
                   style={styles.input}
                   maxLength={6}
                 />
@@ -1902,6 +1912,7 @@ const styles = StyleSheet.create({
     ...shadows.elevated,
   },
   lockTitle: {
+    textAlign: 'center',
     fontSize: 28,
     lineHeight: 33,
     fontWeight: '700',
@@ -2464,6 +2475,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: spacing.sm,
   },
+  comparePreviewSlotFull: { padding: 0, overflow: 'hidden', borderStyle: 'solid', borderColor: colors.border },
   comparePreviewTag: {
     position: 'absolute',
     bottom: spacing.sm + 2,

@@ -1457,7 +1457,7 @@ describe('cloudSession and onboarding plan', () => {
     expect(plan.headline).toContain('kcal');
     expect(plan.headline).toContain('protein');
     expect(plan.summary.length).toBeGreaterThan(40);
-    expect(plan.whyThisTarget).toContain('TDEE');
+    expect(plan.whyThisTarget).toContain('a day aims for about');
     expect(plan.dailyStrategy.length).toBeGreaterThanOrEqual(4);
     expect(plan.sgMealSwaps.length).toBeGreaterThanOrEqual(3);
     for (const swap of plan.sgMealSwaps) {

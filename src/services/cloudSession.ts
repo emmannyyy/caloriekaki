@@ -362,8 +362,26 @@ function formatKg(value: number): string {
   return `${Math.round(value * 10) / 10} kg`;
 }
 
+/** The daily numbers the plan screen already shows, so the words match them. */
+export interface PlanTarget {
+  caloriesKcal: number;
+  proteinG: number;
+}
+
+const STYLE_NAMES: Record<string, string> = {
+  gym: 'gym',
+  running: 'running',
+  hyrox: 'HYROX',
+  bft: 'BFT',
+  revel: 'Revel',
+  ippt: 'IPPT',
+};
+
+const LOCAL_PLAN = 'caloriekaki-smart-fallback';
+
 export function buildFallbackOnboardingPlan(
   biometrics: Partial<UserBiometrics> | null | undefined,
+  target?: PlanTarget,
 ): PersonalizedAiPlan {
   const b = (biometrics ?? {}) as Partial<UserBiometrics>;
   const sex = b.sex ?? 'unspecified';
@@ -398,8 +416,8 @@ export function buildFallbackOnboardingPlan(
   );
   const floor = sex === 'female' ? 1200 : 1400;
   const rawTarget = tdeeKcal + (weeklyRateKg * 7700) / 7;
-  const targetCalories = Math.max(floor, roundToNearest(rawTarget, 10));
-  const targetProteinG = Math.max(
+  const targetCalories = target?.caloriesKcal ?? Math.max(floor, roundToNearest(rawTarget, 10));
+  const targetProteinG = target?.proteinG ?? Math.max(
     60,
     Math.round(
       currentWeightKg *
@@ -410,6 +428,7 @@ export function buildFallbackOnboardingPlan(
             : 1.6),
     ),
   );
+  const kcal = (value: number) => Math.round(value).toLocaleString('en-SG');
   const weeklyRateLabel =
     Math.abs(weeklyRateKg) > 0.01
       ? `${weeklyRateKg > 0 ? '+' : ''}${weeklyRateKg.toFixed(2)} kg/week`
@@ -427,12 +446,15 @@ export function buildFallbackOnboardingPlan(
 
   const trainingLine =
     trainingStyles.length > 0
-      ? `Anchor your week around ${trainingStyles.join(', ')} sessions and keep training days fuelled.`
+      ? `Anchor your week around your ${trainingStyles
+          .map((style) => STYLE_NAMES[style] ?? style)
+          .join(', ')
+          .replace(/, ([^,]*)$/, ' and $1')} sessions and keep training days fuelled.`
       : 'Add 2-3 strength sessions and 6-8k steps daily so the calorie target works with your training.';
 
   const dailyStrategy = [
-    `Hit about ${targetCalories} kcal and ${targetProteinG}g protein per day — build each meal around a palm-sized protein plus veg and a controlled portion of rice/noodles.`,
-    'Order kopi/teh o kosong or teh c kosong instead of default condensed-milk drinks to save 80-130 kcal per cup.',
+    `Hit about ${kcal(targetCalories)} kcal and ${targetProteinG}g protein per day — build each meal around a palm-sized protein plus veg and a controlled portion of rice/noodles.`,
+    'Order kopi/teh o kosong or teh c kosong instead of default condensed-milk drinks to save 80–130 kcal per cup.',
     'Use cai fan as 1 carb + 2 veg + 1 lean protein (steamed egg, tofu, fish); ask for less rice and extra gravy on the side.',
     trainingLine,
     `Drink ~${Math.max(2000, Math.round(currentWeightKg * 35 / 100) * 100)} ml water daily and keep a light protein snack (soy milk, yoghurt, eggs) ready for hungry afternoons.`,
@@ -478,12 +500,16 @@ export function buildFallbackOnboardingPlan(
   return {
     headline,
     summary: `Built around your BMR (~${Math.round(bmrKcal)} kcal) and estimated TDEE (~${Math.round(tdeeKcal)} kcal), this ${goalLabel} plan targets ${targetCalories} kcal and ${targetProteinG}g protein daily with ${weeklyRateLabel} — ${timeline}. It is designed around Singapore hawker and kopitiam choices so you can keep eating the way you live.`,
-    whyThisTarget: `Your body burns roughly ${Math.round(tdeeKcal)} kcal a day including activity (TDEE), while resting needs are about ${Math.round(bmrKcal)} kcal (BMR). Adjusting intake by the equivalent of ${weeklyRateLabel} sets ${targetCalories} kcal as a sustainable target; ${targetProteinG}g protein protects muscle and keeps you full between Singapore meals.`,
+    whyThisTarget: `You burn about ${kcal(tdeeKcal)} kcal a day with your activity, and about ${kcal(bmrKcal)} kcal at rest. Eating ${kcal(targetCalories)} kcal a day ${
+      Math.abs(weeklyRateKg) > 0.01
+        ? `aims for about ${Math.abs(Math.round(weeklyRateKg * 100) / 100)} kg ${weeklyRateKg < 0 ? 'lost' : 'gained'} a week`
+        : 'aims to hold your weight steady'
+    }, and ${targetProteinG}g protein protects your muscle and keeps you full between meals.`,
     dailyStrategy,
     sgMealSwaps,
     weeklyMilestones,
     mascotGreeting: `Eh, Kaki here! Your ${goalLabel} mission is set — ${targetCalories} kcal and ${targetProteinG}g protein a day, one kopi o kosong at a time. Let's make Singapore hawker food work for you!`,
-    generatedBy: 'caloriekaki-smart-fallback',
+    generatedBy: LOCAL_PLAN,
   };
 }
 
@@ -549,8 +575,9 @@ export async function generateAiOnboardingPlan(
   biometrics: UserBiometrics,
   siteUrl?: string,
   options?: CloudRequestOptions,
+  target?: PlanTarget,
 ): Promise<PersonalizedAiPlan> {
-  const fallback = buildFallbackOnboardingPlan(biometrics);
+  const fallback = buildFallbackOnboardingPlan(biometrics, target);
   try {
     const session = await ensureCloudSession(siteUrl, options);
     const fetchFn = resolveFetch(options);
@@ -567,7 +594,7 @@ export async function generateAiOnboardingPlan(
               Accept: 'application/json',
               Authorization: `Bearer ${authToken}`,
             },
-            body: JSON.stringify({ biometrics }),
+            body: JSON.stringify({ biometrics: target ? { ...biometrics, dailyTarget: target } : biometrics }),
           },
           options?.timeoutMs ?? 20000,
         );
@@ -589,7 +616,9 @@ export async function generateAiOnboardingPlan(
           !Array.isArray(payload) &&
           typeof (payload as Record<string, unknown>).headline === 'string' &&
           Boolean(((payload as Record<string, unknown>).headline as string).trim());
-        if (hasHeadline) {
+        // The server's own stand-in works the target out its own way; ours matches the screen.
+        const standIn = (payload as Record<string, unknown> | null)?.generatedBy === LOCAL_PLAN;
+        if (hasHeadline && !(target && standIn)) {
           const normalized = normalizePersonalizedAiPlan(payload, fallback);
           await cacheOnboardingPlan(normalized);
           return normalized;

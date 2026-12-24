@@ -396,7 +396,7 @@ interface ComputedPlan {
 /**
  * Pure Mifflin-St Jeor calculation tuned for lean retention & SG hybrid training.
  */
-function computeTailoredPlan(params: {
+export function computeTailoredPlan(params: {
   sex: BiologicalSex;
   age: number;
   heightCm: number;
@@ -758,6 +758,12 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
   // Trigger Step 5 animated 3-step AI analysis in parallel with generateAiOnboardingPlan
   const biometricsRef = useRef<UserBiometrics>(builtBiometrics);
   biometricsRef.current = builtBiometrics;
+  const planTarget = useMemo(
+    () => ({ caloriesKcal: plan.caloriesKcal, proteinG: plan.proteinG }),
+    [plan.caloriesKcal, plan.proteinG],
+  );
+  const planTargetRef = useRef(planTarget);
+  planTargetRef.current = planTarget;
 
   const startStep5Analysis = useCallback(() => {
     setAnalysisPhase('analyzing');
@@ -780,16 +786,17 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
     let cancelled = false;
     const timers: ReturnType<typeof setTimeout>[] = [];
     const currentBiometrics = biometricsRef.current;
+    const currentTarget = planTargetRef.current;
 
     startStep5Analysis();
 
     // Parallel AI plan generation with graceful local fallback
     const planPromise: Promise<PersonalizedAiPlan> = Promise.race([
-      generateAiOnboardingPlan(currentBiometrics),
+      generateAiOnboardingPlan(currentBiometrics, undefined, undefined, currentTarget),
       new Promise<PersonalizedAiPlan>((_, reject) => {
         timers.push(setTimeout(() => reject(new Error('plan timeout')), MAX_PLAN_WAIT_MS));
       }),
-    ]).catch(() => buildFallbackOnboardingPlan(currentBiometrics));
+    ]).catch(() => buildFallbackOnboardingPlan(currentBiometrics, currentTarget));
 
     const minTimerPromise = new Promise<void>((resolve) => {
       timers.push(
@@ -845,8 +852,8 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
   }, [analysisBarAnim, revealFadeAnim, startStep5Analysis, step, visible]);
 
   const activePlanDetails = useMemo(
-    () => aiPlan ?? buildFallbackOnboardingPlan(builtBiometrics),
-    [aiPlan, builtBiometrics],
+    () => aiPlan ?? buildFallbackOnboardingPlan(builtBiometrics, planTarget),
+    [aiPlan, builtBiometrics, planTarget],
   );
 
   const displayStrategies = useMemo(
@@ -919,6 +926,8 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
   const handleSelectGoalType = (next: FitnessGoalType) => {
     playTap();
     setGoalType(next);
+    // A target on the wrong side of the new goal can't be kept, so suggest one that fits.
+    if (targetProblem(next, currentWeightKg, targetWeightKg)) setHasEditedTargetWeight(false);
   };
 
   const handleToggleTrainingStyle = (styleId: TrainingStyle) => {
@@ -1042,7 +1051,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
   };
 
   const goalDeltaLabel =
-    plan.dailyDeltaKcal === 0
+    Math.abs(plan.dailyDeltaKcal) < 10 // the target is rounded to the nearest 10
       ? 'Maintenance'
       : `${plan.dailyDeltaKcal > 0 ? '+' : '−'}${Math.abs(plan.dailyDeltaKcal)} kcal/day`;
 
@@ -1121,7 +1130,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                   </View>
 
                   <Text style={styles.welcomeEyebrow}>OTTERLY FIT · SINGAPORE</Text>
-                  <Text style={styles.welcomeTitle}>
+                  <Text maxFontSizeMultiplier={1.3} style={styles.welcomeTitle}>
                     Singapore&apos;s smartest food &amp; fitness companion.
                   </Text>
                   <Text style={styles.welcomeSubtitle}>
@@ -1202,6 +1211,8 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                             playTap();
                             setSex(opt.id);
                           }}
+                          accessibilityRole="radio"
+                          accessibilityState={{ checked: active }}
                           style={({ pressed }) => [
                             styles.selectCard,
                             active && styles.selectCardActive,
@@ -1450,6 +1461,8 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                       <Pressable
                         key={opt.id}
                         onPress={() => handleSelectGoalType(opt.id)}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: active }}
                         style={({ pressed }) => [
                           styles.selectCard,
                           active && styles.selectCardActive,
@@ -1557,6 +1570,8 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                                 playTap();
                                 setPaceKgPerWeek(pace.rate);
                               }}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected: active }}
                               style={[styles.paceChip, active && styles.paceChipActive]}
                             >
                               <Text style={[styles.paceLabel, active && styles.paceLabelActive]}>
@@ -1600,6 +1615,8 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                             playTap();
                             setActivityLevel(opt.id);
                           }}
+                          accessibilityRole="radio"
+                          accessibilityState={{ checked: active }}
                           style={({ pressed }) => [
                             styles.selectCard,
                             active && styles.selectCardActive,
@@ -1632,6 +1649,8 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                         <Pressable
                           key={styleOpt.id}
                           onPress={() => handleToggleTrainingStyle(styleOpt.id)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: active }}
                           style={[styles.styleChip, active && styles.styleChipActive]}
                         >
                           {active && (
@@ -1655,7 +1674,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                         <BellIcon size={16} color={colors.protein} />
                       </View>
                       <View style={styles.reminderCardHeadText}>
-                        <Text style={styles.reminderCardTitle}>Daily Meal Nudges</Text>
+                        <Text style={styles.reminderCardTitle}>Meal reminders</Text>
                         <Text style={styles.reminderCardSub}>
                           When do you usually eat?
                         </Text>
@@ -1694,6 +1713,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                                 />
                                 <View style={styles.reminderLabelStack}>
                                   <Text
+                                    maxFontSizeMultiplier={1.2}
                                     style={[
                                       styles.reminderMealTitle,
                                       !cfg.enabled && styles.reminderMealTitleMuted,
@@ -1702,7 +1722,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                                   >
                                     {meta.label}
                                   </Text>
-                                  <Text style={styles.reminderMealSub}>
+                                  <Text maxFontSizeMultiplier={1.4} style={styles.reminderMealSub}>
                                     {cfg.enabled ? time12 : 'Off'}
                                   </Text>
                                 </View>
@@ -1747,6 +1767,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                                     accessibilityLabel={`Toggle quick presets for ${meta.label}, currently ${time12}`}
                                   >
                                     <Text
+                                      maxFontSizeMultiplier={1.2}
                                       style={[
                                         styles.inlineTimeValue,
                                         isExpanded && styles.inlineTimeValueActive,
@@ -1773,6 +1794,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                                 </View>
 
                                 <Switch
+                                  accessibilityLabel={`${meta.label} reminder`}
                                   value={cfg.enabled}
                                   onValueChange={(v) =>
                                     handleToggleOnboardingReminder(mealKey, v)
@@ -1914,8 +1936,8 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
             {step === 5 && analysisPhase === 'ready' && (
               <Animated.View style={[styles.stepWrap, { opacity: revealFadeAnim }]}>
                 <View style={styles.stepHeader}>
-                  <Text style={styles.overline}>STEP 5 · YOUR PERSONAL PLAN</Text>
-                  <Text style={styles.title}>Your Personal Plan</Text>
+                  <Text style={styles.overline}>STEP 5 · YOUR TARGETS</Text>
+                  <Text style={styles.title}>Your personal plan</Text>
                   <Text style={styles.subtitle}>
                     Built around your body, training week, and everyday Singapore food.
                   </Text>
@@ -2165,7 +2187,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                   {[
                     'Snap any hawker plate or cai fan for instant macro breakdowns',
                     'Verified Singapore hawker, kopitiam & restaurant nutrition',
-                    'Personal coach plus Gym, HYROX, BFT & IPPT tracking',
+                    'A coach who logs, fixes and plans with you',
                   ].map((perk) => (
                     <View key={perk} style={styles.perkRow}>
                       <View style={styles.perkCheck}>
@@ -2185,7 +2207,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                     {saving ? (
                       <ActivityIndicator size="small" color={colors.inkInverse} />
                     ) : (
-                      <Text style={styles.primaryBtnText}>Start 3-Day Free Trial</Text>
+                      <Text style={styles.primaryBtnText}>Start my 3-day free trial</Text>
                     )}
                   </Pressable>
 
@@ -2235,6 +2257,8 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
               </Pressable>
               {step === 0 ? (
                 <Text style={styles.microFooterNote}>Under a minute. No account needed.</Text>
+              ) : step === 4 ? (
+                <Text style={styles.microFooterNote}>Kaki’s AI writes your plan from the details you gave.</Text>
               ) : null}
               {step === 4 ? (
                 <Text style={styles.microFooterNote}>
@@ -2260,7 +2284,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
             <View style={styles.sheetContainer}>
               <View style={styles.sheetHandle} />
               <View style={styles.sheetHeader}>
-                <View>
+                <View style={styles.flex}>
                   <Text style={styles.overline}>THE SCIENCE</Text>
                   <Text style={styles.sheetTitle}>How this was calculated</Text>
                 </View>

@@ -3,6 +3,7 @@ import { rememberStart, workoutDay, type Started } from '../services/startDay';
 import {
   Alert,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -214,7 +215,7 @@ const BFT_MEDALS: ReadonlyArray<'None' | NonNullable<BftSessionMetrics['medal']>
 ];
 
 const EQUIPMENT_OPTIONS: ReadonlyArray<{ key: 'all' | EquipmentType; label: string }> = [
-  { key: 'all', label: 'All Gear' },
+  { key: 'all', label: 'All gear' },
   { key: 'barbell', label: 'Barbell' },
   { key: 'dumbbell', label: 'Dumbbell' },
   { key: 'cable', label: 'Cable' },
@@ -573,13 +574,15 @@ function ExercisePickerModal({
                 <Text style={styles.pickerName} numberOfLines={1}>
                   {item.name}
                 </Text>
-                <View style={styles.pickerCatPill}>
-                  <Text style={styles.pickerCatText}>{item.category.toUpperCase()}</Text>
-                </View>
+                {item.category === 'gym' ? null : (
+                  <View style={styles.pickerCatPill}>
+                    <Text style={styles.pickerCatText}>{item.category.toUpperCase()}</Text>
+                  </View>
+                )}
               </View>
               <Text style={styles.pickerMeta} numberOfLines={1}>
                 {item.muscleGroup} · {item.equipment}
-                {item.defaultTarget ? ` · ${item.defaultTarget}` : ''}
+                {item.defaultTarget ? ` · ${item.defaultTarget.replace(/ x /gi, ' × ')}` : ''}
               </Text>
             </View>
           </Pressable>
@@ -631,7 +634,7 @@ function ExercisePickerModal({
       >
         <View style={styles.modalHeader}>
           <View>
-            <Text style={styles.modalTitle}>Add Exercise</Text>
+            <Text style={styles.modalTitle}>Add an exercise</Text>
             <Text style={styles.modalSubtitle}>
               {filtered.length} of {EXERCISES.length} movements
             </Text>
@@ -1103,7 +1106,7 @@ export function TrainScreen({
       const title = session.title.trim();
       if (session.category !== 'gym' || session.exercises.length === 0) continue;
       if (own.some((item) => item.title.toLowerCase() === title.toLowerCase())) continue;
-      own.push({ label: title, title, exerciseIds: session.exercises.map((e) => e.exerciseId) });
+      own.push({ label: title.replace(/ day$/i, ''), title, exerciseIds: session.exercises.map((e) => e.exerciseId) });
       if (own.length === 3) break;
     }
     const basics = GYM_TEMPLATES.filter(
@@ -1207,12 +1210,14 @@ export function TrainScreen({
   const toggleSet = (exKey: string, set: GymSetDraft) => {
     playTap();
     updateGymSet(exKey, set.key, { completed: !set.completed });
+    // The rest timer would start out of sight behind it.
+    Keyboard.dismiss();
     if (!set.completed && restSec > 0) setRestEndsAt(Date.now() + restSec * 1000);
   };
 
   const handleLogGym = async () => {
     if (gymExercises.length === 0) {
-      Alert.alert('Add an exercise first', 'Tap + Add Exercise or pick a quick template.');
+      Alert.alert('Add an exercise first', 'Tap Add exercise, or pick a workout.');
       return;
     }
     if (gymComputed.completedSets === 0) {
@@ -1981,7 +1986,7 @@ export function TrainScreen({
                           style={({ pressed }) => [styles.formGuidePill, pressed && styles.pressedSubtle]}
                         >
                           <InfoIcon size={11} color={colors.primaryDark} />
-                          <Text style={styles.formGuidePillText}>Form Guide</Text>
+                          <Text style={styles.formGuidePillText}>Form guide</Text>
                         </Pressable>
                       </View>
 
@@ -2091,7 +2096,7 @@ export function TrainScreen({
                         style={({ pressed }) => [styles.addSetBtn, pressed && styles.pressedSubtle]}
                       >
                         <PlusIcon size={13} color={colors.inkSecondary} strokeWidth={2.3} />
-                        <Text style={styles.addSetText}>Add Set</Text>
+                        <Text style={styles.addSetText}>Add set</Text>
                       </Pressable>
                       {ex.sets.length > 1 ? (
                         <Pressable
@@ -2100,7 +2105,7 @@ export function TrainScreen({
                           }
                           hitSlop={14}
                         >
-                          <Text style={styles.removeSetText}>Remove Last</Text>
+                          <Text style={styles.removeSetText}>Remove last</Text>
                         </Pressable>
                       ) : null}
                     </View>
@@ -2119,7 +2124,7 @@ export function TrainScreen({
               ]}
             >
               <Text style={styles.primaryCtaText}>
-                {saving ? 'Saving...' : 'Log Workout'}
+                {saving ? 'Saving...' : 'Log workout'}
               </Text>
               {gymExercises.length > 0 ? (
                 <View style={styles.ctaMetaPill}>
@@ -2446,7 +2451,7 @@ export function TrainScreen({
               onPress={() => void handleLogRun()}
               style={({ pressed }) => [styles.primaryCta, pressed && styles.primaryCtaPressed]}
             >
-              <Text style={styles.primaryCtaText}>{saving ? 'Saving...' : 'Log Run'}</Text>
+              <Text style={styles.primaryCtaText}>{saving ? 'Saving...' : 'Log run'}</Text>
               <View style={styles.ctaMetaPill}>
                 <Text style={styles.ctaMetaText}>{runComputed.caloriesBurned} kcal</Text>
               </View>
@@ -2561,7 +2566,7 @@ export function TrainScreen({
                               row.kind === 'run' ? styles.hyroxRunTitle : styles.hyroxStationTitle,
                               row.completed && styles.hyroxTitleDone,
                             ]}
-                            numberOfLines={1}
+                            numberOfLines={2}
                           >
                             {row.kind === 'run'
                               ? `Run ${row.order} · 1 km`
@@ -2737,7 +2742,7 @@ export function TrainScreen({
               onPress={() => void handleLogBft()}
               style={({ pressed }) => [styles.primaryCta, pressed && styles.primaryCtaPressed]}
             >
-              <Text style={styles.primaryCtaText}>{saving ? 'Saving...' : 'Log BFT Class'}</Text>
+              <Text style={styles.primaryCtaText}>{saving ? 'Saving...' : 'Log BFT class'}</Text>
               <View style={styles.ctaMetaPill}>
                 <Text style={styles.ctaMetaText}>{bftComputed.caloriesBurned} kcal</Text>
               </View>
@@ -2861,7 +2866,7 @@ export function TrainScreen({
               onPress={() => void handleLogRevel()}
               style={({ pressed }) => [styles.primaryCta, pressed && styles.primaryCtaPressed]}
             >
-              <Text style={styles.primaryCtaText}>{saving ? 'Saving...' : 'Log Revel Class'}</Text>
+              <Text style={styles.primaryCtaText}>{saving ? 'Saving...' : 'Log Revel class'}</Text>
               <View style={styles.ctaMetaPill}>
                 <Text style={styles.ctaMetaText}>{revelComputed.caloriesBurned} kcal</Text>
               </View>
@@ -3004,7 +3009,7 @@ export function TrainScreen({
             />
             <StepperRow
               label="2.4km Run"
-              subText={`${ipptResult.runPts} / 50 pts · ${ipptSplits.paceLabel.replace(" /", "/")}`}
+              subText={`${ipptResult.runPts} / 50 pts\n${ipptSplits.paceLabel.replace(" /", "/")}`}
               valueText={formatRunTime(ipptRunSec)}
               smallStep={5}
               largeStep={15}
@@ -3120,7 +3125,7 @@ export function TrainScreen({
               style={({ pressed }) => [styles.primaryCta, pressed && styles.primaryCtaPressed]}
             >
               <Text style={styles.primaryCtaText}>
-                {saving ? 'Saving...' : 'Log IPPT Attempt'}
+                {saving ? 'Saving...' : 'Log IPPT attempt'}
               </Text>
               <View style={styles.ctaMetaPill}>
                 <Text style={styles.ctaMetaText}>{ipptCalories} kcal</Text>
@@ -3132,7 +3137,7 @@ export function TrainScreen({
         {/* 4. Recent Sessions List */}
         <View style={styles.recentSection}>
           <View style={styles.recentHeader}>
-            <Text style={styles.recentTitle}>Recent Sessions</Text>
+            <Text style={styles.recentTitle}>Recent sessions</Text>
             <Text style={styles.recentCount}>{allSessions.length}</Text>
           </View>
 
@@ -3158,7 +3163,7 @@ export function TrainScreen({
                       setOpenSession(session);
                     }}
                     accessibilityRole="button"
-                    accessibilityLabel={`${session.title}, ${session.durationMin} minutes. Open details.`}
+                    accessibilityLabel={`${session.title}, ${session.durationMin} ${session.durationMin === 1 ? 'minute' : 'minutes'}. Open details.`}
                     style={({ pressed }) => [styles.recentRow, idx > 0 && styles.recentRowBorder, pressed && styles.pressedSubtle]}
                   >
                     <View style={styles.recentRowLeft}>
