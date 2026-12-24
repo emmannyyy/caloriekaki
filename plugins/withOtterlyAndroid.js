@@ -167,6 +167,8 @@ function withLightSystemBars(config) {
       setItem('android:windowLightStatusBar', 'true');
       setItem('android:windowLightNavigationBar', 'true');
       setItem('android:enforceNavigationBarContrast', 'false');
+      setItem('colorAccent', '#E85D2A');
+      setItem('colorControlActivated', '#E85D2A');
     }
     return modConfig;
   });

@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Appearance,
+  BackHandler,
   Linking,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -35,6 +37,8 @@ import { SettingsScreen } from './src/screens/SettingsScreen';
 import { TodayScreen, type ScanInitialMode } from './src/screens/TodayScreen';
 import { TrainScreen } from './src/screens/TrainScreen';
 import { playLogSuccess, playTap } from './src/services/feedback';
+import { setVaultPrivacyCover } from './src/services/vaultProtection';
+import { androidRipple } from './src/theme/platform';
 import type { MealLog } from './src/types';
 import { colors, radii, shadows, spacing } from './src/theme/tokens';
 
@@ -77,6 +81,7 @@ function TabBar({
         accessibilityRole="tab"
         accessibilityState={{ selected: active }}
         accessibilityLabel={key === 'today' && toCheck > 0 ? `${label}, ${toCheck} to check` : label}
+        android_ripple={androidRipple()}
         style={styles.tabItem}
       >
         <View>
@@ -177,6 +182,26 @@ function MainShell() {
   const { jobs: scanJobs, discarded, undoDiscard, finishDiscard } = useScanQueue();
   const [scanMode, setScanMode] = useState<ScanInitialMode>('snap');
   useHoldCelebrations(covered);
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    void setVaultPrivacyCover(physiqueOpen);
+    return () => {
+      if (physiqueOpen) void setVaultPrivacyCover(false);
+    };
+  }, [physiqueOpen]);
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (scanOpen || collageOpen || physiqueOpen || onboardingModalOpen) return false;
+      if (activeTab !== 'today') {
+        setSelectedDateKey(todayDateKey);
+        setActiveTab('today');
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [activeTab, collageOpen, onboardingModalOpen, physiqueOpen, scanOpen, setSelectedDateKey, todayDateKey]);
   const { openJourney, closeJourney } = useJourney();
   const [justLogged, setJustLogged] = useState<MealLog | null>(null);
   const showLogged = useCallback((meal: MealLog) => {

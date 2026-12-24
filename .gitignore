@@ -15,6 +15,7 @@ expo-env.d.ts
 *.jks
 *.keystore
 signing.properties
+modules/vault-guard/android/build/
 *.p8
 *.p12
 *.key

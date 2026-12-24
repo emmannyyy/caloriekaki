@@ -1,9 +1,0 @@
-expo.modules.vaultguard.vault-guard-pngs-0 /Users/emmanuel/ck-lanes/android/modules/vault-guard/android/build/generated/res/pngs/debug
-expo.modules.vaultguard.vault-guard-updated_navigation_xml-1 /Users/emmanuel/ck-lanes/android/modules/vault-guard/android/build/generated/updated_navigation_xml/debug
-expo.modules.vaultguard.vault-guard-mergeDebugResources-2 /Users/emmanuel/ck-lanes/android/modules/vault-guard/android/build/intermediates/incremental/debug/mergeDebugResources/merged.dir
-expo.modules.vaultguard.vault-guard-mergeDebugResources-3 /Users/emmanuel/ck-lanes/android/modules/vault-guard/android/build/intermediates/incremental/debug/mergeDebugResources/stripped.dir
-expo.modules.vaultguard.vault-guard-debug-4 /Users/emmanuel/ck-lanes/android/modules/vault-guard/android/build/intermediates/merged_res/debug/mergeDebugResources
-expo.modules.vaultguard.vault-guard-debug-5 /Users/emmanuel/ck-lanes/android/modules/vault-guard/android/build/intermediates/packaged_res/debug/packageDebugResources
-expo.modules.vaultguard.vault-guard-debug-6 /Users/emmanuel/ck-lanes/android/modules/vault-guard/android/src/debug/res
-expo.modules.vaultguard.vault-guard-main-7 /Users/emmanuel/ck-lanes/android/modules/vault-guard/android/src/main/res
-gradleHome-0 /Volumes/Regular Files/Builds/gradle

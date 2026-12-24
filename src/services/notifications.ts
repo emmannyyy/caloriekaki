@@ -199,7 +199,6 @@ export async function scheduleMealReminders(
       await Notifications.setNotificationChannelAsync(MEAL_NUDGE_CHANNEL_ID, {
         name: 'Meal reminders',
         importance: Notifications.AndroidImportance.DEFAULT,
-        sound: 'default',
       });
     } catch {
       // Channel API is Android-only; safe to ignore elsewhere.
@@ -262,7 +261,6 @@ export async function scheduleRestAlert(endsAt: number): Promise<void> {
       await Notifications.setNotificationChannelAsync(REST_TIMER_CHANNEL_ID, {
         name: 'Rest timer',
         importance: Notifications.AndroidImportance.HIGH,
-        sound: 'default',
       });
     } catch {
       // Android only.
@@ -362,7 +360,6 @@ export function syncJourneyReminders(plan: readonly JourneyReminder[]): Promise<
         await Notifications.setNotificationChannelAsync(JOURNEY_CHANNEL_ID, {
           name: 'Evening check-in',
           importance: Notifications.AndroidImportance.DEFAULT,
-          sound: 'default',
         });
       } catch {
         // Android only.
