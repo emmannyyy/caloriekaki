@@ -1601,7 +1601,7 @@ export function SettingsScreen({
                   <View style={{ flex: 1 }}>
                     <Text style={styles.switchTitle}>Developer BYOK Mode</Text>
                     <Text style={styles.switchSub}>
-                      All keys stay strictly in device Keychain / Keystore
+                      All keys stay strictly in device {keystoreName()}
                     </Text>
                   </View>
                   <Switch
@@ -1821,7 +1821,7 @@ export function SettingsScreen({
 
                 <View style={styles.tokenDisplay}>
                   <Text style={styles.devSubCaption}>Address</Text>
-                  <Text style={styles.tokenValue} numberOfLines={1} selectable>
+                  <Text style={styles.tokenValue} numberOfLines={Platform.OS === 'android' ? undefined : 1} selectable>
                     {HOSTED_CONVEX_MCP_URL}
                   </Text>
                   <View style={styles.tokenActions}>
@@ -1840,7 +1840,7 @@ export function SettingsScreen({
 
                 <View style={styles.tokenDisplay}>
                   <Text style={styles.devSubCaption}>Key</Text>
-                  <Text style={styles.tokenValue} numberOfLines={1} selectable>
+                  <Text style={styles.tokenValue} numberOfLines={Platform.OS === 'android' ? undefined : 1} selectable>
                     {providerState.mcpToken || 'Not turned on yet'}
                   </Text>
                   <View style={styles.tokenActions}>
