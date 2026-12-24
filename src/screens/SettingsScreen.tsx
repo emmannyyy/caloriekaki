@@ -2021,7 +2021,7 @@ export function SettingsScreen({
           <View style={styles.sheetContainer}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
-              <View>
+              <View style={styles.flex}>
                 <Text style={styles.sheetEyebrow}>THE SCIENCE</Text>
                 <Text style={styles.sheetTitle}>How your plan works</Text>
               </View>
@@ -2078,7 +2078,7 @@ export function SettingsScreen({
           <View style={styles.sheetContainer}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
-              <View>
+              <View style={styles.flex}>
                 <Text style={styles.sheetEyebrow}>PRIVACY &amp; TRUST</Text>
                 <Text style={styles.sheetTitle}>How we protect you</Text>
               </View>

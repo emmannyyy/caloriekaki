@@ -1130,7 +1130,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                   </View>
 
                   <Text style={styles.welcomeEyebrow}>OTTERLY FIT · SINGAPORE</Text>
-                  <Text style={styles.welcomeTitle}>
+                  <Text maxFontSizeMultiplier={1.3} style={styles.welcomeTitle}>
                     Singapore&apos;s smartest food &amp; fitness companion.
                   </Text>
                   <Text style={styles.welcomeSubtitle}>
@@ -1713,6 +1713,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                                 />
                                 <View style={styles.reminderLabelStack}>
                                   <Text
+                                    maxFontSizeMultiplier={1.2}
                                     style={[
                                       styles.reminderMealTitle,
                                       !cfg.enabled && styles.reminderMealTitleMuted,
@@ -1721,7 +1722,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                                   >
                                     {meta.label}
                                   </Text>
-                                  <Text style={styles.reminderMealSub}>
+                                  <Text maxFontSizeMultiplier={1.4} style={styles.reminderMealSub}>
                                     {cfg.enabled ? time12 : 'Off'}
                                   </Text>
                                 </View>
@@ -1766,6 +1767,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                                     accessibilityLabel={`Toggle quick presets for ${meta.label}, currently ${time12}`}
                                   >
                                     <Text
+                                      maxFontSizeMultiplier={1.2}
                                       style={[
                                         styles.inlineTimeValue,
                                         isExpanded && styles.inlineTimeValueActive,
@@ -2277,7 +2279,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
             <View style={styles.sheetContainer}>
               <View style={styles.sheetHandle} />
               <View style={styles.sheetHeader}>
-                <View>
+                <View style={styles.flex}>
                   <Text style={styles.overline}>THE SCIENCE</Text>
                   <Text style={styles.sheetTitle}>How this was calculated</Text>
                 </View>

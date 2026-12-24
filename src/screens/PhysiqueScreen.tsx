@@ -1906,6 +1906,7 @@ const styles = StyleSheet.create({
     ...shadows.elevated,
   },
   lockTitle: {
+    textAlign: 'center',
     fontSize: 28,
     lineHeight: 33,
     fontWeight: '700',
