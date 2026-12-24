@@ -7,6 +7,7 @@
  *     - https://raw.githubusercontent.com/theepicflyer/bao/main/data/reference/sgfoodid.jsonl.gz
  *     - https://raw.githubusercontent.com/theepicflyer/bao/main/data/reference/aliases.json
  *  2. Published Singapore chain menu items from src/data/sgChains.ts
+ *  3. Packaged drink labels from src/data/sgDrinks.ts
  *
  * Output: src/data/sgFoodIndex.json (compact, minified JSON)
  * Run:    node scripts/build_sg_food_db.mjs
@@ -128,11 +129,11 @@ function buildHpbItems(rawItems, rawAliases) {
 }
 
 /**
- * Load SG_CHAIN_ITEMS from src/data/sgChains.ts by transpiling the TypeScript
+ * Load an exported item array from src/data by transpiling the TypeScript
  * data module to CommonJS in memory (no ts-node needed for `node script.mjs`).
  */
-function loadChainItems() {
-  const filePath = path.join(DATA_DIR, 'sgChains.ts');
+function loadItems(fileName, exportName) {
+  const filePath = path.join(DATA_DIR, fileName);
   const source = fs.readFileSync(filePath, 'utf8');
   const js = ts.transpileModule(source, {
     fileName: filePath,
@@ -148,16 +149,16 @@ function loadChainItems() {
   fn(
     mod.exports,
     (id) => {
-      throw new Error(`Unexpected runtime import "${id}" in sgChains.ts (use import type only)`);
+      throw new Error(`Unexpected runtime import "${id}" in ${fileName} (use import type only)`);
     },
     mod,
     filePath,
     DATA_DIR,
   );
 
-  const items = mod.exports.SG_CHAIN_ITEMS || mod.exports.default;
+  const items = mod.exports[exportName];
   if (!Array.isArray(items)) {
-    throw new Error('sgChains.ts did not export an SG_CHAIN_ITEMS array');
+    throw new Error(`${fileName} did not export an ${exportName} array`);
   }
   return items;
 }
@@ -215,7 +216,10 @@ async function main() {
   console.log(`Parsed ${rawItems.length} SG FoodID rows and ${Object.keys(rawAliases).length} alias entries.`);
 
   const hpbItems = buildHpbItems(rawItems, rawAliases);
-  const chainItems = cleanChainItems(loadChainItems());
+  const chainItems = cleanChainItems([
+    ...loadItems('sgChains.ts', 'SG_CHAIN_ITEMS'),
+    ...loadItems('sgDrinks.ts', 'SG_DRINK_ITEMS'),
+  ]);
   const items = [...hpbItems, ...chainItems];
 
   const seenIds = new Set();

@@ -102,6 +102,14 @@ Chain nutrition values are per stated serving and are subject to recipe,
 portion and seasonal variation. Values marked as estimates or derived from
 published component panels should be treated as guidance, not lab-measured facts.
 
+### Packaged drinks
+
+Bottled, canned and packet drinks in `src/data/sgDrinks.ts` are nutrition facts copied from Singapore labels, as
+published by the brand (coca-cola.com/sg, 100plus.com.sg, redbull.com/sg-en) or by FairPrice
+(https://www.fairprice.com.sg), read on 24 December 2026. Each entry carries its own source link. Recipes change, so
+the label on the pack is always the better source. Otterly Fit is not affiliated with or endorsed by these brands or
+FairPrice.
+
 ## 3. Open Food Facts (barcode lookups)
 
 `src/services/barcode.ts` queries the Open Food Facts API at runtime for

@@ -1,5 +1,7 @@
 import { internalMutation, internalQuery } from './_generated/server';
 import { v } from 'convex/values';
+import { withPackagedDrink } from '../src/services/packagedDrinks';
+import type { SgFoodItem } from '../src/types';
 
 const foodValidator = v.object({
   foodId: v.string(),
@@ -42,7 +44,7 @@ export const searchFoods = internalQuery({
       })
       .take(limit);
 
-    return results.map((doc) => ({
+    const foods = results.map((doc) => ({
       id: doc.foodId,
       name: doc.name,
       aliases: doc.aliases,
@@ -56,10 +58,11 @@ export const searchFoods = internalQuery({
       fiberG: doc.fiberG,
       sodiumMg: doc.sodiumMg,
       sugarG: doc.sugarG,
-      source: doc.source,
+      source: doc.source as SgFoodItem['source'],
       chainName: doc.chainName,
       sourceUrl: doc.sourceUrl,
     }));
+    return args.chainName ? foods : withPackagedDrink(trimmed, foods, limit);
   },
 });
 

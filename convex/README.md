@@ -1,7 +1,7 @@
 # Otterly Fit Convex Backend (Production Live)
 
 Otterly Fit uses **Convex** (`$0/mo` free tier, up to 40 deployments/team, never pauses) for:
-- **2,782-item Singapore Food Index** (`sg_foods` with native full-text search index `search_sg_foods`)
+- **2,857-item Singapore Food Index** (`sg_foods` with native full-text search index `search_sg_foods`)
 - **Cloud Sync** (`profiles`, `meals`, `habits`, `habit_logs`, v1.1 `workouts` stub)
 - **Hosted Streamable HTTP MCP** (`POST /mcp`) & **Bearer-Token REST API** (`/api/foods`, `/api/summary`, `/api/meals`, `/api/habits/log`, `/api/export`, `/api/tokens`)
 - **AI for meals and Coach** (`POST /ai/analyze`, `/ai/chat`, `/ai/onboarding-plan`). `aiRequest.ts` rebuilds each request and prices it; `ai.ts` reserves and settles its cost. Limits are set in `ai.ts`, `core.ts` and `limits.ts`
@@ -21,6 +21,6 @@ npx convex deploy --yes
 # Set OpenRouter key for Pro tier streaming proxy
 npx convex env set --prod OPENROUTER_API_KEY <your-openrouter-key>
 
-# Seed / refresh all 2,782 HPB + SG chain foods
+# Seed / refresh all 2,857 HPB + SG chain + packaged drink foods
 node scripts/seed_convex_foods.mjs --prod
 ```

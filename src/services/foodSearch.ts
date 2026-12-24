@@ -1,6 +1,7 @@
 import type { SgFoodItem } from '../types';
 import rawIndex from '../data/sgFoodIndex.json';
 import rawRegional from '../data/regionalDishes.json';
+import { drinkBrandIn, isPackagedDrink, sameSugar, withPackagedDrink } from './packagedDrinks';
 
 interface SgFoodIndexShape {
   version: number;
@@ -42,6 +43,8 @@ const PHRASE_REPLACEMENTS: Array<[RegExp, string]> = [
   [/\bno\s+sugar\b/g, 'kosong'],
   [/\bwithout\s+sugar\b/g, 'kosong'],
   [/\bunsweetened\b/g, 'kosong'],
+  [/\b7up\b/g, '7 up'],
+  [/\b100plus\b/g, '100 plus'],
 ];
 
 function normalizeText(input: string): string {
@@ -118,6 +121,8 @@ interface SearchEntry {
   aliasNormSet: Set<string>;
   aliasNorms: string[];
   chainKey: string;
+  /** Set only for branded packaged drinks. */
+  drinkBrand: string | null;
   tokens: EntryToken[];
 }
 
@@ -155,7 +160,8 @@ function buildEntry(item: SgFoodItem, index: number): SearchEntry {
     for (const token of tokenize(normAlias)) addToken(token, 'inAlias');
   }
 
-  const chainKey = item.chainName ? normalizeChainKey(item.chainName) : '';
+  // A canned drink's brand is not a restaurant, so it stays off the chain menus.
+  const chainKey = item.chainName && !isPackagedDrink(item) ? normalizeChainKey(item.chainName) : '';
   if (item.chainName) {
     for (const token of tokenize(normalizeText(item.chainName))) addToken(token, 'inMeta');
   }
@@ -174,6 +180,7 @@ function buildEntry(item: SgFoodItem, index: number): SearchEntry {
     aliasNormSet,
     aliasNorms,
     chainKey,
+    drinkBrand: isPackagedDrink(item) ? drinkBrandIn(item.name) : null,
     tokens: [...tokenMap.values()],
   };
 }
@@ -431,11 +438,16 @@ function rankEntries(
   queryTokens: string[],
   limit: number,
   chainKey: string | null,
+  query: string,
 ): SgFoodItem[] {
   const scored: Array<{ entry: SearchEntry; score: number }> = [];
+  const brand = drinkBrandIn(query);
   for (const entry of scope) {
     if (chainKey !== null && entry.chainKey !== chainKey) continue;
-    const score = scoreEntry(entry, normQuery, queryTokens);
+    if (brand && entry.drinkBrand && brand !== entry.drinkBrand) continue;
+    let score = scoreEntry(entry, normQuery, queryTokens);
+    // Without the brand, or with a different sugar level, a branded drink must not outrank a plain one.
+    if (score > 0 && isPackagedDrink(entry.item) && !(brand && sameSugar(query, entry.item.name))) score *= 0.5;
     if (score > 0) scored.push({ entry, score });
   }
 
@@ -476,8 +488,10 @@ function cacheSet(key: string, value: SgFoodItem[]): void {
 
 function prepareQuery(query: unknown, limit: number): { normQuery: string; queryTokens: string[]; safeLimit: number } | null {
   if (typeof query !== 'string') return null;
-  const normQuery = normalizeText(query);
-  if (!normQuery) return null;
+  const fullQuery = normalizeText(query);
+  if (!fullQuery) return null;
+  // "500ml" is in no food's name, so it only drags the right match down.
+  const normQuery = fullQuery.replace(/\b\d+( \d+)? ?(ml|l|litres?)\b/g, ' ').replace(/\s+/g, ' ').trim() || fullQuery;
   const queryTokens = tokenize(normQuery);
   if (queryTokens.length === 0) return null;
   const safeLimit = Number.isFinite(limit) && limit > 0 ? Math.min(Math.floor(limit), 200) : 20;
@@ -497,7 +511,7 @@ export function searchSgFoodDb(query: string, limit = 20, chainFilter?: string):
   if (!prepared) return [];
   const { normQuery, queryTokens, safeLimit } = prepared;
 
-  const cacheKey = `${normQuery}|${safeLimit}|${chainFilter ?? ''}`;
+  const cacheKey = `${normalizeText(query)}|${safeLimit}|${chainFilter ?? ''}`;
   const cached = cacheGet(cacheKey);
   if (cached) return cached.slice();
 
@@ -514,13 +528,14 @@ export function searchSgFoodDb(query: string, limit = 20, chainFilter?: string):
   const candidates = collectCandidates(queryTokens, index);
   const scope: SearchEntry[] = [];
   for (const entryIndex of candidates) scope.push(index.entries[entryIndex]);
-  let results = rankEntries(scope, normQuery, queryTokens, safeLimit, chainKey);
+  let results = rankEntries(scope, normQuery, queryTokens, safeLimit, chainKey, query);
 
   // Safety net: the candidate set is already complete by construction, but if
   // it somehow yields nothing, fall back to the full fuzzy scan.
   if (results.length === 0 && candidates.size < index.entries.length) {
-    results = rankEntries(index.entries, normQuery, queryTokens, safeLimit, chainKey);
+    results = rankEntries(index.entries, normQuery, queryTokens, safeLimit, chainKey, query);
   }
+  if (chainKey === null) results = withPackagedDrink(query, results, safeLimit);
 
   cacheSet(cacheKey, results);
   return results.slice();
@@ -533,7 +548,9 @@ export function searchSgFoodDb(query: string, limit = 20, chainFilter?: string):
 export function searchSgFoodDbExhaustive(query: string, limit = 20, chainFilter?: string): SgFoodItem[] {
   const prepared = prepareQuery(query, limit);
   if (!prepared) return [];
-  return rankEntries(resolveScope(chainFilter), prepared.normQuery, prepared.queryTokens, prepared.safeLimit, null);
+  const { normQuery, queryTokens, safeLimit } = prepared;
+  const results = rankEntries(resolveScope(chainFilter), normQuery, queryTokens, safeLimit, null, query);
+  return chainFilter?.trim() ? results : withPackagedDrink(query, results, safeLimit);
 }
 
 /**

@@ -1,4 +1,5 @@
 import type { MealDraft, MealItem, MealType, SgFoodItem, StreamEvent } from '../types';
+import { findPackagedDrink } from '../services/packagedDrinks';
 import { inferSgtMealType, formatSgtClock } from './prompts';
 import {
   executeToolCall,
@@ -446,6 +447,10 @@ const PROTECTED_PHRASES: Array<[RegExp, string]> = [
   [/fish\s+(?:and|&)\s+chips/gi, `fish${JOINER_PLACEHOLDER}chips`],
   [/mac\s+(?:and|&)\s+cheese/gi, `mac${JOINER_PLACEHOLDER}cheese`],
   [/bread\s+(?:and|&)\s+butter/gi, `bread${JOINER_PLACEHOLDER}butter`],
+  [/heaven\s*(?:and|&)\s*earth/gi, `heaven${JOINER_PLACEHOLDER}earth`],
+  [/\b7\s*-?\s*up\b/gi, 'zzsevenupdrink'],
+  [/\ba\s*(?:&|and)\s*w\b/gi, `a${JOINER_PLACEHOLDER}w`],
+  [/\bf\s*(?:&|and)\s*n\b/gi, `f${JOINER_PLACEHOLDER}n`],
   [/100\s*(?:and|&|\+)?\s*plus/gi, 'zz100plusdrink'],
 ];
 
@@ -462,7 +467,8 @@ const WORD_NUMBERS: Record<string, number> = {
 function restoreProtected(text: string): string {
   return text
     .replace(new RegExp(JOINER_PLACEHOLDER.trim(), 'gi'), ' and ')
-    .replace(/zz100plusdrink/gi, '100 plus');
+    .replace(/zz100plusdrink/gi, '100 plus')
+    .replace(/zzsevenupdrink/gi, '7 up');
 }
 
 function capitalizeFirst(text: string): string {
@@ -545,6 +551,7 @@ function cleanQueryText(text: string): string {
   cleaned = cleaned.replace(/\b(value\s+)?(meal|set|combo)\b/gi, ' ');
   cleaned = cleaned.replace(/\b(please|thanks|thank you)\b/gi, ' ');
   cleaned = cleaned.replace(/[()[\]{}"'“”‘’]/g, ' ');
+  cleaned = cleaned.replace(/\b\d+(?:\.\d+)?\s*(?:ml|l|litres?)\b/gi, ' ');
   return normalizeSpaces(cleaned).toLowerCase();
 }
 
@@ -567,8 +574,18 @@ export function splitSingaporeMealText(text: string): ParsedMealComponent[] {
     .map((part) => normalizeSpaces(part))
     .filter((part) => part.replace(/[^a-z0-9\u4e00-\u9fff]/gi, '').length > 0);
 
+  // At a restaurant "coke" is a cup from its own menu, not a can.
+  const chain = detectChain(text);
+  const packaged = !chain || chain.name === 'A&W';
+
   const components: ParsedMealComponent[] = [];
   for (const rawPart of rawParts) {
+    // Read whole, before "2 bottles of" or "7" is cut off the name.
+    const whole = restoreProtected(rawPart);
+    if (packaged && findPackagedDrink(whole)) {
+      components.push({ raw: whole, query: whole.toLowerCase(), quantity: 1 });
+      continue;
+    }
     const { quantity, text, sizeWord } = extractQuantityAndClean(rawPart);
     const query = cleanQueryText(text);
     if (!query) continue;
@@ -643,6 +660,9 @@ function scoreFoodMatch(item: SgFoodItem, query: string): number {
 
 function pickBestFoodMatch(items: SgFoodItem[], query: string): SgFoodItem | null {
   if (items.length === 0) return null;
+  const drinkId = findPackagedDrink(query)?.item.id;
+  const drink = items.find((item) => item.id === drinkId);
+  if (drink) return drink;
   let best: SgFoodItem | null = null;
   let bestScore = -Infinity;
   for (const item of items) {

@@ -9,6 +9,7 @@
  */
 import type { FoodSource, MealItem, MealType, SgFoodItem } from '../types';
 import { formatSourceLabel, type ToolDependencies } from './tools';
+import { drinkBrandIn, drinkForMl, findPackagedDrink, isPackagedDrink, type DrinkMatch } from '../services/packagedDrinks';
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -220,18 +221,27 @@ function isSelfConsistent(food: SgFoodItem): boolean {
 export interface FoodMatch {
   food: SgFoodItem;
   similarity: number;
+  /** Set when this is an exact bottled or canned product with a label of its own. */
+  drink?: DrinkMatch;
 }
 
 export const MIN_MATCH_SIMILARITY = 0.6;
 /** Database and visual energy density must roughly agree, or it is a different food. */
 const MAX_DENSITY_RATIO = 1.7;
+/** A branded drink we have no label for only borrows another row that says nearly the same. */
+const MAX_DENSITY_RATIO_OTHER_BRAND = 1.25;
 /** An exact dish name outweighs a poor energy guess, unless the two are wildly apart. */
 const MAX_DENSITY_RATIO_EXACT = 3;
 
 async function findMatch(
-  item: Pick<VisionItem, 'name' | 'search' | 'kcal100'>,
+  item: Pick<VisionItem, 'name' | 'search' | 'kcal100'> & { kind?: VisionItemKind },
   search: NonNullable<ToolDependencies['searchSgFoodDb']>,
 ): Promise<FoodMatch | null> {
+  const brand = drinkBrandIn(item.name);
+  for (const text of brand ? [item.name, ...item.search] : [item.name]) {
+    const drink = findPackagedDrink(text);
+    if (drink) return { food: drink.item, similarity: 1, drink };
+  }
   const queries = [...new Set([item.name, ...item.search].map((query) => query.trim()))].filter(Boolean);
   let best: FoodMatch | null = null;
   let bestRank = 0;
@@ -246,10 +256,16 @@ async function findMatch(
     for (const candidate of candidates) {
       if (!isRecord(candidate) || typeof candidate.name !== 'string') continue;
       const food = candidate as unknown as SgFoodItem;
+      if (isPackagedDrink(food)) continue;
       if (!(food.servingGrams > 0) || !(food.calories >= 0) || !isSelfConsistent(food)) continue;
       const score = nameSimilarity(query, food);
       if (score < MIN_MATCH_SIMILARITY) continue;
       const density = (food.calories / food.servingGrams) * 100;
+      const sameProduct = drinkBrandIn(food.name) === brand && nameSimilarity(item.name, food) >= 0.99;
+      if (brand && item.kind === 'drink' && !sameProduct) {
+        const ratio = Math.max(density, 1) / Math.max(item.kcal100, 1);
+        if (Math.max(ratio, 1 / ratio) > MAX_DENSITY_RATIO_OTHER_BRAND && Math.abs(density - item.kcal100) > 3) continue;
+      }
       let rank = score;
       if (item.kcal100 > 0) {
         const ratio = Math.max(density, 5) / Math.max(item.kcal100, 5);
@@ -300,6 +316,7 @@ function describePortion(item: VisionItem, food: SgFoodItem | undefined, grams: 
 }
 
 function toMealItem(item: VisionItem, match: FoodMatch | null, index: number, described: boolean): MealItem {
+  const labelled = match?.drink && drinkForMl(match.drink.drink, item.grams);
   const visualKcal = (item.grams * item.kcal100) / 100;
   let grams = item.grams;
   let calories = visualKcal;
@@ -315,7 +332,10 @@ function toMealItem(item: VisionItem, match: FoodMatch | null, index: number, de
     // A side of 90 g must never take on the weight of a 700 g plate.
     const servingGap = (food.servingGrams * item.portion) / Math.max(1, item.grams);
     const fitsServing = item.kind === 'component' ? servingGap <= 1.5 && servingGap >= 0.6 : servingGap <= 1.7;
-    if (described && fitsServing && WHOLE_SERVING.test(food.servingDesc ?? '')) {
+    if (labelled) {
+      // The label is exact per ml, so only the amount is left to estimate.
+      calories = labelled.calories;
+    } else if (described && fitsServing && WHOLE_SERVING.test(food.servingDesc ?? '')) {
       // Named rather than photographed: the standard serving is the best answer.
       grams = food.servingGrams * item.portion;
       calories = food.calories * item.portion;
@@ -329,7 +349,7 @@ function toMealItem(item: VisionItem, match: FoodMatch | null, index: number, de
     } else {
       calories = item.kcal100 > 0 ? item.grams * blend(density, item.kcal100 / 100, 0.6) : item.grams * density;
     }
-    const scale = food.calories > 0 ? calories / food.calories : grams / food.servingGrams;
+    const scale = food.calories > 0 && !labelled ? calories / food.calories : grams / food.servingGrams;
     per = { protein: food.proteinG * scale, carbs: food.carbsG * scale, fat: food.fatG * scale };
     if (typeof food.fiberG === 'number') fiberG = round1(food.fiberG * scale);
     if (typeof food.sodiumMg === 'number') sodiumMg = Math.round(food.sodiumMg * scale);
@@ -345,7 +365,7 @@ function toMealItem(item: VisionItem, match: FoodMatch | null, index: number, de
     id: `item_${index + 1}_${item.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 28)}`,
     name: item.name,
     ...(match ? { matchedFoodId: match.food.id } : {}),
-    portionLabel: describePortion(item, match?.food, grams),
+    portionLabel: labelled ? labelled.servingDesc : describePortion(item, match?.food, grams),
     portionMultiplier: 1,
     grams: Math.max(1, Math.round(grams)),
     calories: Math.max(0, Math.round(calories)),
@@ -439,15 +459,19 @@ const NEEDS_INTERPRETING = /\b(less|more|extra|no|without|half|double|large|big|
  */
 export async function matchTypedMeal(text: string, toolDeps: ToolDependencies): Promise<MealItem[] | null> {
   const search = toolDeps.searchSgFoodDb;
-  if (!search || NEEDS_INTERPRETING.test(text)) return null;
-  const parts = text.split(/\s*(?:\+|,|;|&|\band\b|\n)\s*/i).map((part) => part.trim()).filter(Boolean);
+  if (!search) return null;
+  // "A&W root beer" is one drink, not two foods.
+  const oneDrink = !/[,;\n]|\+\s*\S/.test(text) && findPackagedDrink(text) !== null;
+  const parts = oneDrink ? [text] : text.split(/\s*(?:\+|,|;|&|\band\b|\n)\s*/i).map((part) => part.trim()).filter(Boolean);
   if (parts.length === 0 || parts.length > 6) return null;
   const items: MealItem[] = [];
   for (const part of parts) {
+    const drink = findPackagedDrink(part);
+    if (!drink && NEEDS_INTERPRETING.test(part)) return null;
     const counted = /^(\d{1,2})\s*x?\s+(.+)$/i.exec(part);
-    const count = counted ? Number(counted[1]) : 1;
+    const count = counted && !drink ? Number(counted[1]) : 1;
     const name = counted ? counted[2] : part;
-    const match = await findMatch({ name, search: [], kcal100: 0 }, search);
+    const match = drink ? { food: drink.item, similarity: 1, drink } : await findMatch({ name, search: [], kcal100: 0 }, search);
     if (!match || match.similarity < 0.99 || count < 1) return null;
     const { food } = match;
     items.push(
