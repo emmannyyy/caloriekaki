@@ -3,6 +3,7 @@ import {
   ANTHROPIC_MODELS_URL,
   anthropicHeaders,
   fromAnthropicResponse,
+  NATIVE_BLOCKS,
   toAnthropicRequest,
 } from './anthropicAdapter';
 
@@ -166,10 +167,24 @@ function problemMessage(plan: AiPlanId, problem: AiPlanProblem, resetsAt?: strin
   }
 }
 
+/** Another provider may take over mid-conversation, and would refuse a field it doesn't know. */
+function withoutNativeBlocks(body: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(body.messages)) return body;
+  return {
+    ...body,
+    messages: body.messages.map((message: Record<string, unknown>) => {
+      if (!(NATIVE_BLOCKS in message)) return message;
+      const { [NATIVE_BLOCKS]: _native, ...rest } = message;
+      return rest;
+    }),
+  };
+}
+
 function buildPlanBody(plan: AiPlan, body: Record<string, unknown>, model: string): Record<string, unknown> {
   if (plan.protocol === 'anthropic') {
     return toAnthropicRequest(body, model);
   }
+  body = withoutNativeBlocks(body);
   if (plan.id === 'openai') {
     const { max_tokens: maxTokens, temperature: _temperature, ...rest } = body;
     return {

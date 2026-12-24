@@ -13,6 +13,7 @@
 import { COACH_TOOL_DEFINITIONS, type CoachJsonSchema } from './coachTools';
 import { screenMessage } from './guard';
 import { AiPlanError, requestOnPlan, type AiPlanKey } from './aiPlans';
+import { NATIVE_BLOCKS } from './anthropicAdapter';
 import type { DailyGoals, MealType, SgFoodItem } from '../types';
 import {
   buildCoachSystemPrompt,
@@ -1062,6 +1063,8 @@ interface NormalizedToolCall {
 interface NormalizedAssistantMessage {
   content: string;
   toolCalls: NormalizedToolCall[];
+  /** Claude's turn as it came, needed to answer its tool calls. */
+  nativeBlocks?: unknown[];
 }
 
 function extractOpenAiAssistant(payload: unknown): NormalizedAssistantMessage {
@@ -1124,7 +1127,7 @@ function extractOpenAiAssistant(payload: unknown): NormalizedAssistantMessage {
     }
   }
 
-  return { content: content.trim(), toolCalls };
+  return { content: content.trim(), toolCalls, ...(Array.isArray(message[NATIVE_BLOCKS]) ? { nativeBlocks: message[NATIVE_BLOCKS] as unknown[] } : {}) };
 }
 
 interface CoachConversationOptions {
@@ -1156,6 +1159,7 @@ async function runOpenAiStyleConversation(
           type: 'function',
           function: { name: call.name, arguments: call.arguments },
         })),
+        ...(assistant.nativeBlocks ? { [NATIVE_BLOCKS]: assistant.nativeBlocks } : {}),
       });
       for (const call of assistant.toolCalls) {
         const result = await executeCoachTool(
@@ -2104,6 +2108,9 @@ async function runGeminiByokMode(ctx: ModeRunContext): Promise<{ reply: string; 
   throw new CoachUpstreamError('Gemini did not finish the reply.', { reason: 'empty_reply' });
 }
 
+/** Same words as the server uses for its own AI. */
+const WORDS_ONLY = 'No tools can run on this turn. Reply to the person in plain words now, using what you already have.';
+
 async function runOwnPlanMode(ctx: ModeRunContext): Promise<{ reply: string; providerUsed: string }> {
   const fetchFn = ctx.resolveFetch();
   const hasPhotos = ctx.images.length > 0;
@@ -2123,11 +2130,13 @@ async function runOwnPlanMode(ctx: ModeRunContext): Promise<{ reply: string; pro
           plans,
           hasPhotos,
           body: {
-            messages,
+            messages: allowTools ? messages : [{ role: 'system', content: `${ctx.systemPrompt}\n\n${WORDS_ONLY}` }, ...messages.slice(1)],
             stream: false,
             temperature: ctx.temperature,
             max_tokens: ctx.maxOutputTokens ?? 1024,
-            ...(allowTools ? { tools: COACH_TOOL_DEFINITIONS, tool_choice: 'auto' } : {}),
+            // Always listed: without them, a model that has just used tools writes another call as text, which is then hidden.
+            tools: COACH_TOOL_DEFINITIONS,
+            tool_choice: allowTools ? 'auto' : 'none',
           },
           fetchFn,
           timeoutMs: ctx.params.timeoutMs ?? 30_000,

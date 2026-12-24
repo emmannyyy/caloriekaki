@@ -10,6 +10,9 @@ export const ANTHROPIC_MODELS_URL = 'https://api.anthropic.com/v1/models?limit=1
 const MIN_MAX_TOKENS = 2048;
 const ALLOWED_MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
 
+/** Where a turn that called tools keeps Claude's original blocks. Only ever sent back to Anthropic. */
+export const NATIVE_BLOCKS = 'anthropic_blocks';
+
 type Block = Record<string, unknown>;
 type Msg = Record<string, unknown>;
 
@@ -73,16 +76,16 @@ function toContentBlocks(content: unknown): Block[] {
   return blocks;
 }
 
+/** Claude can hold itself to a schema; plain JSON mode has no equivalent, so that is asked for in words. */
+function schemaFormat(responseFormat: unknown): Block | undefined {
+  if (!isObj(responseFormat) || responseFormat.type !== 'json_schema' || !isObj(responseFormat.json_schema)) return undefined;
+  const { schema } = responseFormat.json_schema;
+  return isObj(schema) ? { type: 'json_schema', schema } : undefined;
+}
+
 function formatInstruction(responseFormat: unknown): string {
   if (!isObj(responseFormat)) return '';
   if (responseFormat.type === 'json_object') {
-    return 'Reply with valid JSON only. No markdown fences or extra text.';
-  }
-  if (responseFormat.type === 'json_schema' && isObj(responseFormat.json_schema)) {
-    const schema = responseFormat.json_schema.schema;
-    if (schema) {
-      return `Reply with valid JSON only (no markdown fences or extra text), matching this schema:\n${JSON.stringify(schema)}`;
-    }
     return 'Reply with valid JSON only. No markdown fences or extra text.';
   }
   return '';
@@ -143,6 +146,11 @@ export function toAnthropicRequest(body: Record<string, unknown>, model: string)
       continue;
     }
     if (role === 'assistant') {
+      // Claude's own turn goes back exactly as it came: it needs its thinking blocks beside the tool results.
+      if (Array.isArray(raw[NATIVE_BLOCKS])) {
+        pushMessage(messages, 'assistant', [...(raw[NATIVE_BLOCKS] as Block[])]);
+        continue;
+      }
       const blocks = toContentBlocks(raw.content);
       const toolCalls = Array.isArray(raw.tool_calls) ? raw.tool_calls : [];
       for (const call of toolCalls) {
@@ -165,6 +173,7 @@ export function toAnthropicRequest(body: Record<string, unknown>, model: string)
     }
   }
 
+  const format = schemaFormat(body.response_format);
   const fmtHint = formatInstruction(body.response_format);
   if (fmtHint) systemParts.push(fmtHint);
 
@@ -177,7 +186,7 @@ export function toAnthropicRequest(body: Record<string, unknown>, model: string)
   return {
     model,
     max_tokens: maxTokens,
-    output_config: { effort: 'low' },
+    output_config: { effort: 'low', ...(format ? { format } : {}) },
     ...(systemParts.length > 0 ? { system: systemParts.join('\n\n') } : {}),
     messages,
     ...(tools.length > 0 ? { tools } : {}),
@@ -224,7 +233,7 @@ export function fromAnthropicResponse(payload: unknown): Record<string, unknown>
   const message: Record<string, unknown> = {
     role: 'assistant',
     content: textParts.join('\n').trim(),
-    ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+    ...(toolCalls.length > 0 ? { tool_calls: toolCalls, [NATIVE_BLOCKS]: blocks } : {}),
   };
 
   const usage = isObj(record.usage) ? record.usage : null;

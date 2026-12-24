@@ -134,14 +134,13 @@ describe('anthropicAdapter', () => {
 
     expect(req.model).toBe('claude-haiku-5-5');
     expect(req.max_tokens).toBe(2048);
-    expect(req.output_config).toEqual({ effort: 'low' });
+    expect(req.output_config).toEqual({ effort: 'low', format: { type: 'json_schema', schema: { type: 'object' } } });
     expect(req).not.toHaveProperty('temperature');
     expect(req).not.toHaveProperty('top_p');
     expect(req).not.toHaveProperty('top_k');
     expect(req).not.toHaveProperty('stream');
     expect(req).not.toHaveProperty('response_format');
-    expect(req.system).toContain('You are helpful.');
-    expect(req.system).toContain('Reply with valid JSON only');
+    expect(req.system).toBe('You are helpful.');
     expect(req.messages).toEqual([
       {
         role: 'user',
@@ -252,6 +251,22 @@ describe('Claude and OpenAI API key plans', () => {
       ok: false,
       message: expect.stringContaining('credit and billing'),
     });
+  });
+
+  it('sends a tool turn back to Claude untouched, thinking included, and never to anyone else', async () => {
+    const blocks = [
+      { type: 'thinking', thinking: '', signature: 'sig' },
+      { type: 'tool_use', id: 'toolu_1', name: 'search_sg_food_db', input: { query: 'laksa' } },
+    ];
+    const reply = fromAnthropicResponse({ content: blocks, stop_reason: 'tool_use' }) as any;
+    const turn = reply.choices[0].message;
+    const messages = [{ role: 'user', content: 'Laksa?' }, turn, { role: 'tool', tool_call_id: 'toolu_1', content: '590 kcal' }];
+    expect((toAnthropicRequest({ messages }, 'claude-haiku-5-5').messages as any[])[1]).toEqual({ role: 'assistant', content: blocks });
+
+    const server = mockServer(() => openAiText('590 kcal.'));
+    await requestOnPlan({ plans: [OPENAI], hasPhotos: false, body: { messages }, fetchFn: server.fetchFn as any });
+    expect(JSON.stringify(server.calls[0].body)).not.toContain('anthropic_blocks');
+    expect(server.calls[0].body.messages[1].tool_calls).toHaveLength(1);
   });
 
   it('sorts credit exhaustion, rate limit, bad key and overloaded errors accurately', () => {
