@@ -1,5 +1,5 @@
 /**
- * Opens the app with a made-up person, for looking at the Body screens in the
+ * Opens the app with a made-up person, for looking at the Body and run screens in the
  * simulator. Bundle this file instead of index.ts:
  *   npx expo export:embed --platform ios --dev false --entry-file src/features/body/dev/entry.ts ...
  * Then switch people with otterlyfit://train?sample=garmin (see PROFILES).
@@ -12,8 +12,10 @@ import { ExpoSqliteWorkoutRepo } from '../../../db/workoutRepo';
 import { listWeightLogs, upsertWeightLog } from '../../../services/adaptiveTdee';
 import { updateTrainStore } from '../../../services/trainStore';
 import type { MealLog, WorkoutSession } from '../../../types';
+import { saveRunRecording } from '../../running/storage/runRecordings';
 import { setBodyReader } from '../reader';
 import { body } from '../store';
+import { sampleRuns } from './runs';
 import { PROFILES, sampleReader } from './samples';
 
 setBodyReader(sampleReader('watch'));
@@ -47,6 +49,10 @@ async function seedLog(): Promise<void> {
         caloriesBurned: 260, xpEarned: 40, exercises: [],
       } as WorkoutSession);
     }
+  }
+  for (const { run, session } of sampleRuns()) {
+    await saveRunRecording(run);
+    await workouts.saveWorkoutSession(session);
   }
   if ((await listWeightLogs()).length === 0) for (let ago = 27; ago >= 0; ago -= 3) await upsertWeightLog(71.4 + ago * 0.04, addDaysToDateKey(today, -ago), 'health');
 }

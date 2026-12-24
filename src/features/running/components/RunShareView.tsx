@@ -11,6 +11,19 @@ import { RunShareCard, SHARE_CARD } from './RunShareCard';
 /** Lets the full-size picture be drawn before it is captured. */
 const DRAW_MS = 180;
 
+/** The share sheet shows the file's name, so give it one a person would. */
+async function named(uri: string): Promise<string> {
+  try {
+    const fs = await import('expo-file-system/legacy');
+    const to = `${fs.cacheDirectory}Otterly-Fit-run.png`;
+    await fs.deleteAsync(to, { idempotent: true });
+    await fs.moveAsync({ from: uri.startsWith('file:') ? uri : `file://${uri}`, to });
+    return to;
+  } catch {
+    return uri;
+  }
+}
+
 /** Fills the run summary rather than opening another modal, which iOS can hide behind this one. */
 export function RunShareView({ run, path, best, onBack }: { run: RecordedRun; path: readonly LatLng[]; best?: string; onBack: () => void }) {
   const insets = useSafeAreaInsets();
@@ -31,7 +44,7 @@ export function RunShareView({ run, path, best, onBack }: { run: RecordedRun; pa
       const uri = await shot.current?.capture?.();
       const Sharing = await import('expo-sharing');
       if (!uri || !(await Sharing.isAvailableAsync())) throw new Error('Sharing unavailable');
-      await Sharing.shareAsync(uri, { mimeType: 'image/png', dialogTitle: 'Share your run' });
+      await Sharing.shareAsync(await named(uri), { mimeType: 'image/png', dialogTitle: 'Share your run' });
     } catch {
       Alert.alert('Couldn’t share that', 'Please try again in a moment.');
     } finally {

@@ -272,7 +272,7 @@ export function RunningHub({
                   {runTitle(rec)}
                 </Text>
                 <Text style={styles.recentMeta}>
-                  {shortDate(rec.dateKey)} · {rec.distanceKm.toFixed(2)} km · {formatDuration(rec.movingSec)}
+                  {shortDate(rec.dateKey)}{rec.routeName ? ` · ${rec.distanceKm.toFixed(2)} km` : ''} · {formatDuration(rec.movingSec)}
                 </Text>
               </View>
               <Text style={styles.recentPace}>

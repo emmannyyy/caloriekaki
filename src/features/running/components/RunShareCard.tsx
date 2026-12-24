@@ -59,7 +59,8 @@ export function RunShareCard({
       <View style={styles.map}>
         {shape ? (
           <Svg width={MAP.width} height={MAP.height}>
-            <Path d={shape.d} fill="none" stroke="#7A2408" strokeOpacity={0.45} strokeWidth={11} strokeLinecap="round" strokeLinejoin="round" transform="translate(0 3)" />
+            {/* A solid colour: a see-through one shows a dark dot wherever two pieces meet. */}
+            <Path d={shape.d} fill="none" stroke="#9E3813" strokeWidth={11} strokeLinecap="round" strokeLinejoin="round" transform="translate(0 3)" />
             <Path d={shape.d} fill="none" stroke={CREAM} strokeWidth={6} strokeLinecap="round" strokeLinejoin="round" />
             {!hideEnds ? (
               <>

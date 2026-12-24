@@ -329,6 +329,9 @@ export async function readRunBody(run: RecordedRun, age: number | null, nowMs = 
     body.heart = before.heart;
   } else if (summary || watch.highest) {
     body.heart = { highest: Math.max(summary?.highest ?? 0, watch.highest ?? 0) };
+  } else if (before?.heart) {
+    // Nothing this time, perhaps because Health was locked. Keep what we already knew.
+    body.heart = before.heart;
   }
   const cadence = cadenceFrom(
     (steps ?? []).flatMap((m) => (m.startDate && m.sumQuantity ? [{ startMs: +m.startDate, steps: m.sumQuantity.quantity }] : [])),

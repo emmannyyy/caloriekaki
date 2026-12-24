@@ -164,3 +164,22 @@ export function runEndLabels(
     { id: 'start', text: 'START', coord: start, tone: 'start' },
   ];
 }
+
+const BUTTONS_PT = 74;
+const EDGE_PT = 46;
+/** Half of the native "START / FINISH" label. The short ones already fit. */
+const WIDE_LABEL_HALF_PT = 60;
+
+/** Room to leave left and right of a route so a wide label at its edge isn't cut off or under the map buttons. */
+export function labelSides(points: readonly LatLng[], labels: ReadonlyArray<{ text: string; coord: LatLng }>): { left: number; right: number } {
+  const wide = labels.filter((label) => label.text.length > 8);
+  if (wide.length === 0 || points.length < 2) return { left: EDGE_PT, right: BUTTONS_PT };
+  const lngs = points.map((point) => point.lng);
+  const west = Math.min(...lngs);
+  const across = Math.max(1e-9, Math.max(...lngs) - west);
+  const at = wide.map((label) => (label.coord.lng - west) / across);
+  return {
+    left: Math.min(...at) < 0.2 ? WIDE_LABEL_HALF_PT + 8 : EDGE_PT,
+    right: Math.max(...at) > 0.7 ? BUTTONS_PT + WIDE_LABEL_HALF_PT - 12 : BUTTONS_PT,
+  };
+}

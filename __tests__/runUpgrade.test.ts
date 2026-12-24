@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, jest, test } from '@jest/globals';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { climbFromPoints, climbWithHysteresis } from '../src/features/running/engine/climb';
-import { runEndLabels } from '../src/features/running/engine/guidance';
+import { labelSides, runEndLabels } from '../src/features/running/engine/guidance';
 import {
   ageMaxHr,
   bucketHeart,
@@ -156,6 +156,14 @@ describe('map labels', () => {
     expect(runEndLabels(square(30)).map((l) => l.text)).toEqual(['START / FINISH']);
     expect(runEndLabels(square(400)).map((l) => l.text)).toEqual(['FINISH', 'START']);
     expect(runEndLabels([])).toEqual([]);
+  });
+
+  test('a loop label at the edge of the map keeps clear of the buttons', () => {
+    const line = [{ lat: 0, lng: 0 }, { lat: 1, lng: 1 }];
+    const at = (lng: number, text = 'START / FINISH') => labelSides(line, [{ text, coord: { lat: 0, lng } }]);
+    expect(at(1).right).toBeGreaterThan(at(0.5).right);
+    expect(at(0).left).toBeGreaterThan(at(0.5).left);
+    expect(at(1, 'FINISH')).toEqual(at(0.5));
   });
 });
 
@@ -502,6 +510,8 @@ describe('Apple Health', () => {
     expect((await readRunBody(run(), 30, T0)).body).toEqual({ checkedAtMs: T0 });
     const heart = { highest: 170, detail: { avg: 150, bucketSec: 15, bpm: [150], coverage: 1 } };
     expect((await readRunBody(run({ body: { checkedAtMs: 1, heart, cadenceSpm: 170 } }), 30, T0)).body).toMatchObject({ heart, cadenceSpm: 170 });
+    // A lone highest, as Garmin gives, isn't lost either.
+    expect((await readRunBody(run({ body: { checkedAtMs: 1, heart: { highest: 171 } } }), 30, T0)).body?.heart).toEqual({ highest: 171 });
     kit.queryQuantitySamples = jest.fn(async () => { throw new Error('locked'); });
     await expect(readRunBody(run(), 30, T0)).resolves.toBeDefined();
   });
@@ -553,6 +563,7 @@ test('nothing that talks to an AI or a server can reach a run’s heart rate or 
     .filter((path) => !path.includes('features/running/'))
     .filter((path) => /healthRun'|runRecordings'|SessionRunSummary'/.test(readFileSync(path, 'utf8')))
     .map((path) => path.slice(root.length + 1))
+    .filter((file) => !file.startsWith('src/features/body/dev/')) // Sample data, never in the app: healthPrivacy.test.ts checks.
     .sort();
   // The log, deleting, and the Health writer. Anything new here needs a look.
   expect(readers).toEqual(['src/components/train/SessionSheet.tsx', 'src/context/AppContext.tsx', 'src/context/useHealth.ts', 'src/services/health.ts']);
