@@ -962,7 +962,7 @@ export function SettingsScreen({
               {[
                 'Instant hawker & restaurant photo meal scans',
                 'Verified Singapore food & portion matching',
-                'Smart coaching plus Gym, HYROX, BFT & IPPT tracking',
+                'A coach who logs and plans with you',
               ].map((perk) => (
                 <View key={perk} style={styles.perkRow}>
                   <CheckIcon size={13} color={colors.protein} strokeWidth={2.6} />
@@ -1081,7 +1081,9 @@ export function SettingsScreen({
                 <View style={styles.bioCell}>
                   <Text maxFontSizeMultiplier={1.15} style={styles.bioLabel}>WEIGHT</Text>
                   <Text maxFontSizeMultiplier={1.4} style={styles.bioValue}>
-                    {biometrics.currentWeightKg}→{biometrics.targetWeightKg}
+                    {biometrics.currentWeightKg === biometrics.targetWeightKg
+                      ? biometrics.currentWeightKg
+                      : `${biometrics.currentWeightKg}→${biometrics.targetWeightKg}`}
                     <Text style={styles.bioUnit}> kg</Text>
                   </Text>
                 </View>
@@ -1132,7 +1134,7 @@ export function SettingsScreen({
             style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedSubtle]}
           >
             <RefreshIcon size={14} color={colors.ink} />
-            <Text style={styles.secondaryBtnText}>Update my plan</Text>
+            <Text style={styles.secondaryBtnText}>{biometrics ? 'Update my plan' : 'Build my plan'}</Text>
           </Pressable>
         </View>
 

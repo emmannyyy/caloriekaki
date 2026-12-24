@@ -1051,7 +1051,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
   };
 
   const goalDeltaLabel =
-    plan.dailyDeltaKcal === 0
+    Math.abs(plan.dailyDeltaKcal) < 10 // the target is rounded to the nearest 10
       ? 'Maintenance'
       : `${plan.dailyDeltaKcal > 0 ? '+' : '−'}${Math.abs(plan.dailyDeltaKcal)} kcal/day`;
 
@@ -2187,7 +2187,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                   {[
                     'Snap any hawker plate or cai fan for instant macro breakdowns',
                     'Verified Singapore hawker, kopitiam & restaurant nutrition',
-                    'Personal coach plus Gym, HYROX, BFT & IPPT tracking',
+                    'A coach who logs, fixes and plans with you',
                   ].map((perk) => (
                     <View key={perk} style={styles.perkRow}>
                       <View style={styles.perkCheck}>

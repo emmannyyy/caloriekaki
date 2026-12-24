@@ -1688,7 +1688,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       return;
     }
     Alert.alert(
-      'Attach Meal Photo',
+      'Add a meal photo',
       'Snap your meal or pick up to 3 photos for Kaki to log directly.',
       [
         { text: 'Take Photo', onPress: () => void handleAttachFromCamera() },
