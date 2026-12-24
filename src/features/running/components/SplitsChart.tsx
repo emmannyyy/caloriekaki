@@ -1,120 +1,84 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { formatRunTime } from '../../../services/ippt';
+import { formatDuration } from '../../../services/workoutEngine';
 import { colors, radii, spacing, tabularNums } from '../../../theme/tokens';
 import type { RunKmSplit } from '../types';
 
-export function SplitsChart({ splits }: { splits: readonly RunKmSplit[] }) {
+/** GPS is only good to a few metres, so a pace over less than this would be mostly error. */
+const MIN_PACE_M = 100;
+
+const metres = (split: RunKmSplit) => Math.round(split.distanceM / 10) * 10;
+
+/** Pace per kilometre, with average heart rate beside it when a watch measured one. */
+export function SplitsChart({ splits, heart }: { splits: readonly RunKmSplit[]; heart?: ReadonlyArray<number | null> }) {
   if (splits.length === 0) {
-    return (
-      <Text style={styles.empty}>Run at least 100 m to see kilometre splits.</Text>
-    );
+    return <Text style={styles.empty}>Run at least 100 m to see kilometre splits.</Text>;
   }
 
-  const paces = splits.map((s) => s.paceSecPerKm).filter((p) => p > 0);
+  const whole = splits.filter((s) => !s.partial);
+  const rows = splits.filter((s) => !s.partial || s.distanceM >= MIN_PACE_M);
+  const rest = splits.find((s) => s.partial);
+  const paces = rows.map((s) => s.paceSecPerKm);
   const fastest = Math.min(...paces);
   const slowest = Math.max(...paces);
-  const fullPaces = splits.filter((s) => !s.partial && s.paceSecPerKm > 0).map((s) => s.paceSecPerKm);
-  const bestFull = fullPaces.length > 0 ? Math.min(...fullPaces) : fastest;
+  const best = whole.length > 1 ? Math.min(...whole.map((s) => s.paceSecPerKm)) : null;
   const span = Math.max(20, slowest - fastest);
+  const showHeart = Boolean(heart?.some((bpm) => bpm !== null));
 
   return (
     <View style={styles.list}>
-      <View style={styles.headRow}>
-        <Text style={styles.headCol}>KM</Text>
-        <Text style={styles.headPace}>PACE</Text>
+      <View style={styles.row} accessible={false}>
+        <Text style={[styles.head, styles.km]}>KM</Text>
+        <View style={styles.flex} />
+        {showHeart ? <Text style={[styles.head, styles.heart]}>BPM</Text> : null}
+        <Text style={[styles.head, styles.pace]}>PACE</Text>
       </View>
-      {splits.map((split) => {
-        const isFastest = !split.partial && split.paceSecPerKm === bestFull;
-        // Faster splits render wider bars (strava-style intuitive speed visual).
-        const widthPct =
-          paces.length <= 1
-            ? 82
-            : 45 + ((slowest - split.paceSecPerKm) / span) * 52;
-        const label = split.partial
-          ? `${(split.distanceM / 1000).toFixed(2)} km`
-          : `${split.km}`;
+      {rows.map((split) => {
+        const isBest = !split.partial && split.paceSecPerKm === best;
+        const label = split.partial ? `${metres(split)} m` : `${split.km}`;
+        const bpm = heart?.[splits.indexOf(split)] ?? null;
+        // Faster is longer.
+        const width = paces.length === 1 ? 82 : 45 + ((slowest - split.paceSecPerKm) / span) * 52;
         return (
           <View
-            key={`${split.km}-${split.distanceM}`}
+            key={split.km}
             style={styles.row}
             accessible
-            accessibilityLabel={`Split ${label}, pace ${formatRunTime(split.paceSecPerKm)} per kilometre`}
+            accessibilityLabel={`${split.partial ? `Last ${label}` : `Kilometre ${label}`}, pace ${formatRunTime(split.paceSecPerKm)} per kilometre${isBest ? ', your fastest' : ''}${bpm ? `, ${bpm} beats a minute` : ''}`}
           >
-            <Text style={styles.kmLabel} numberOfLines={1}>
-              {label}
-            </Text>
+            <Text style={[styles.text, styles.km]} numberOfLines={1}>{label}</Text>
             <View style={styles.track}>
-              <View
-                style={[
-                  styles.bar,
-                  { width: `${Math.max(20, Math.min(100, widthPct))}%` },
-                  isFastest && styles.barFast,
-                  split.partial && styles.barPartial,
-                ]}
-              />
+              <View style={[styles.bar, { width: `${width}%` }, isBest && styles.barBest, split.partial && styles.barPart]} />
             </View>
-            <Text style={[styles.paceLabel, isFastest && styles.paceFast]}>
-              {formatRunTime(split.paceSecPerKm)}/km
-            </Text>
+            {showHeart ? <Text style={[styles.text, styles.heart]}>{bpm ?? '–'}</Text> : null}
+            <Text style={[styles.text, styles.pace, isBest && styles.best]}>{formatRunTime(split.paceSecPerKm)}/km</Text>
           </View>
         );
       })}
+      {rest && whole.length > 0 ? (
+        <Text style={styles.note}>
+          The last {metres(rest)} m took {formatDuration(rest.durationSec)}.
+        </Text>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   list: { gap: spacing.sm },
+  flex: { flex: 1 },
   empty: { fontSize: 14, lineHeight: 20, color: colors.inkSecondary },
-  headRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingBottom: 2,
-  },
-  headCol: { fontSize: 11, fontWeight: '700', letterSpacing: 0.7, color: colors.inkMuted },
-  headPace: { fontSize: 11, fontWeight: '700', letterSpacing: 0.7, color: colors.inkMuted },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    minHeight: 28,
-  },
-  kmLabel: {
-    minWidth: 50,
-    fontSize: 13.5,
-    fontWeight: '600',
-    color: colors.ink,
-    ...tabularNums,
-  },
-  track: {
-    flex: 1,
-    height: 12,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surfaceSubtle,
-    overflow: 'hidden',
-  },
-  bar: {
-    height: 12,
-    borderRadius: radii.pill,
-    backgroundColor: '#E8A58D',
-  },
-  barFast: {
-    backgroundColor: colors.primary,
-  },
-  barPartial: {
-    backgroundColor: colors.borderStrong,
-  },
-  paceLabel: {
-    minWidth: 66,
-    textAlign: 'right',
-    fontSize: 13.5,
-    fontWeight: '600',
-    color: colors.inkSecondary,
-    ...tabularNums,
-  },
-  paceFast: {
-    color: colors.primaryDark,
-    fontWeight: '700',
-  },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 28 },
+  head: { fontSize: 11, fontWeight: '700', letterSpacing: 0.7, color: colors.inkMuted },
+  text: { fontSize: 13.5, fontWeight: '600', color: colors.inkSecondary, ...tabularNums },
+  km: { minWidth: 46, color: colors.ink },
+  heart: { minWidth: 34, textAlign: 'right' },
+  pace: { minWidth: 66, textAlign: 'right' },
+  best: { color: colors.primaryDark, fontWeight: '700' },
+  track: { flex: 1, height: 12, borderRadius: radii.pill, backgroundColor: colors.surfaceSubtle, overflow: 'hidden' },
+  bar: { height: 12, borderRadius: radii.pill, backgroundColor: '#E8A58D' },
+  barBest: { backgroundColor: colors.primary },
+  barPart: { backgroundColor: colors.borderStrong },
+  note: { fontSize: 13, lineHeight: 19, color: colors.inkSecondary, ...tabularNums },
 });

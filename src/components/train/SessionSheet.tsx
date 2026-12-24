@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SessionRunSummary, useSessionRecording } from '../../features/running/components/SessionRunSummary';
 import { formatRunTime } from '../../services/ippt';
 import { describeSet } from '../../services/trainProgress';
 import { formatDuration } from '../../services/workoutEngine';
@@ -21,15 +22,19 @@ export function SessionSheet({
   onDelete: (session: WorkoutSession) => void;
 }) {
   const insets = useSafeAreaInsets();
+  const recorded = useSessionRecording(session);
+  const [runOpen, setRunOpen] = useState(false);
+  useEffect(() => setRunOpen(false), [session?.id]);
   if (!session) return null;
   const run = session.runMetrics;
   const done = session.exercises.filter((entry) => entry.sets.some((set) => set.completed));
   const skipped = session.exercises.filter((entry) => !done.includes(entry));
+  const avgHr = recorded.run ? recorded.run.body?.heart?.detail?.avg : run?.avgHr;
   const facts = [
-    ['Time', `${session.durationMin} min`],
+    ['Time', run ? formatDuration(run.durationSec) : `${session.durationMin} min`],
     ['Burned', `${session.caloriesBurned} kcal`],
     ...(run ? [['Distance', `${run.distanceKm} km`], ['Pace', `${formatRunTime(run.paceSecPerKm)}/km`]] : []),
-    ...(run?.avgHr ? [['Avg heart rate', String(run.avgHr)]] : []),
+    ...(avgHr ? [['Average heart rate', `${avgHr} bpm`]] : []),
     ...(session.totalVolumeKg ? [['Lifted', `${Math.round(session.totalVolumeKg).toLocaleString('en-SG')} kg`]] : []),
     ...(session.ipptResult ? [['Score', `${session.ipptResult.totalPts}, ${session.ipptResult.award}`]] : []),
   ];
@@ -76,6 +81,11 @@ export function SessionSheet({
           ))}
           {session.notes ? <Text style={styles.text}>{session.notes}</Text> : null}
 
+          {recorded.run ? (
+            <Pressable onPress={() => setRunOpen(true)} style={({ pressed }) => [styles.button, pressed && styles.pressed]} accessibilityRole="button">
+              <Text style={styles.buttonText}>See map, splits and share</Text>
+            </Pressable>
+          ) : null}
           {session.exercises.length > 0 ? (
             <Pressable onPress={() => onRepeat(session)} style={({ pressed }) => [styles.button, pressed && styles.pressed]} accessibilityRole="button">
               <Text style={styles.buttonText}>Do this workout again</Text>
@@ -86,6 +96,9 @@ export function SessionSheet({
           </Pressable>
         </ScrollView>
       </View>
+      {runOpen && recorded.run ? (
+        <SessionRunSummary run={recorded.run} all={recorded.all} onUpdated={recorded.reload} onClose={() => setRunOpen(false)} />
+      ) : null}
     </Modal>
   );
 }
