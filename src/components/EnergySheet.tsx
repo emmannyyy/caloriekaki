@@ -277,7 +277,7 @@ export function EnergySheet({
                   </Text>
                 ) : null}
 
-                {summary.goalLine ? (
+                {summary.goalLine && !summary.adaptive ? (
                   <View style={styles.goalBox}>
                     <Text maxFontSizeMultiplier={1.5} style={styles.goalText}>
                       {summary.goalLine}
@@ -306,6 +306,11 @@ export function EnergySheet({
                     {summary.adaptive.daysLogged === 1 ? 'day' : 'days'} and your food log. This
                     already counts your movement and workouts.
                   </Text>
+                  {summary.goalLine ? (
+                    <Text maxFontSizeMultiplier={1.5} style={styles.goalText}>
+                      {summary.goalLine}
+                    </Text>
+                  ) : null}
                 </View>
               ) : null}
             </>

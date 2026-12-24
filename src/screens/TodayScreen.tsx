@@ -906,46 +906,6 @@ export function TodayScreen({
           fatGoalG={goals.fatG}
         />
 
-        {/* On screen the moment the app opens, food and exercise side by side. */}
-        {logActionRow}
-
-        <PendingScans
-          jobs={scanJobs}
-          onReview={onReviewScan}
-          onAdd={(job) => void addScans([job])}
-          onAddAll={(jobs) => void addScans(jobs)}
-          onRetry={(jobs) => jobs.forEach((job) => retryScan(job.id))}
-          onRemove={confirmRemoveScans}
-          onDiscard={(job) => {
-            // The next meal slides up under a finger double-tapping delete; that one wasn't meant.
-            if (Date.now() - scanAddedAt.current < 500) return;
-            scanAddedAt.current = Date.now();
-            void Haptics.selectionAsync().catch(() => {});
-            discardScan(job.id);
-          }}
-          onStartTrial={() => void startTrialAndScan()}
-          onUpgrade={pro.offers.length > 0 && providerConfig.mode !== 'own_plan' ? () => setUpgradeOpen(true) : undefined}
-        />
-        <UpgradeSheet
-          visible={upgradeOpen}
-          onClose={() => setUpgradeOpen(false)}
-          onBought={() => {
-            for (const job of scanJobs) if (job.status === 'failed') retryScan(job.id);
-          }}
-        />
-
-        <KakiSays
-          day={dayState}
-          onPress={() => {
-            // The bubble slides up under a finger double-tapping Add; that tap wasn't for Kaki.
-            if (Date.now() - scanAddedAt.current > 800) onOpenCoach?.();
-          }}
-        />
-
-        {isToday ? <BodyNote onOpen={() => onOpenTrain?.()} /> : null}
-
-        <TodaysThree onLogMeal={() => onOpenScan('snap')} onMove={() => (onOpenExercise ?? onOpenTrain)?.()} />
-
         {/* Compact Energy Strip (always visible except future days; tap for full breakdown) */}
         {isFuture ? null : (
           <Pressable
@@ -1030,6 +990,46 @@ export function TodayScreen({
             </View>
           </Pressable>
         )}
+
+        {/* On screen the moment the app opens, food and exercise side by side. */}
+        {logActionRow}
+
+        <PendingScans
+          jobs={scanJobs}
+          onReview={onReviewScan}
+          onAdd={(job) => void addScans([job])}
+          onAddAll={(jobs) => void addScans(jobs)}
+          onRetry={(jobs) => jobs.forEach((job) => retryScan(job.id))}
+          onRemove={confirmRemoveScans}
+          onDiscard={(job) => {
+            // The next meal slides up under a finger double-tapping delete; that one wasn't meant.
+            if (Date.now() - scanAddedAt.current < 500) return;
+            scanAddedAt.current = Date.now();
+            void Haptics.selectionAsync().catch(() => {});
+            discardScan(job.id);
+          }}
+          onStartTrial={() => void startTrialAndScan()}
+          onUpgrade={pro.offers.length > 0 && providerConfig.mode !== 'own_plan' ? () => setUpgradeOpen(true) : undefined}
+        />
+        <UpgradeSheet
+          visible={upgradeOpen}
+          onClose={() => setUpgradeOpen(false)}
+          onBought={() => {
+            for (const job of scanJobs) if (job.status === 'failed') retryScan(job.id);
+          }}
+        />
+
+        <KakiSays
+          day={dayState}
+          onPress={() => {
+            // The bubble slides up under a finger double-tapping Add; that tap wasn't for Kaki.
+            if (Date.now() - scanAddedAt.current > 800) onOpenCoach?.();
+          }}
+        />
+
+        {isToday ? <BodyNote onOpen={() => onOpenTrain?.()} /> : null}
+
+        <TodaysThree onLogMeal={() => onOpenScan('snap')} onMove={() => (onOpenExercise ?? onOpenTrain)?.()} />
 
         {/* Today's Meals Section */}
         <View style={styles.sectionBlock}>
