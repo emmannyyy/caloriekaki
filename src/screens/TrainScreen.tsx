@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { rememberStart, workoutDay, type Started } from '../services/startDay';
 import {
   Alert,
   FlatList,
@@ -1234,7 +1235,7 @@ export function TrainScreen({
     const session: WorkoutSession = {
       id: makeId('wo_gym'),
       loggedAt: new Date().toISOString(),
-      dateKey,
+      dateKey: workoutDay(gymStartedAt, dateKey, todayDateKey),
       category: 'gym',
       title,
       durationMin: gymDurationMin,
@@ -1357,7 +1358,9 @@ export function TrainScreen({
   const [hyroxDivision, setHyroxDivision] = useState<HyroxDivision>('men_open');
   const [hyroxRows, setHyroxRows] = useState<HyroxRowState[]>(() => buildInitialHyroxRows());
 
+  const hyroxStart = useRef<Started | null>(null);
   const toggleHyroxRow = (key: string) => {
+    hyroxStart.current = rememberStart(hyroxStart.current, dateKey);
     playTap();
     setHyroxRows((prev) =>
       prev.map((row) => (row.key === key ? { ...row, completed: !row.completed } : row)),
@@ -1419,7 +1422,7 @@ export function TrainScreen({
     const session: WorkoutSession = {
       id: makeId('wo_hyrox'),
       loggedAt: new Date().toISOString(),
-      dateKey,
+      dateKey: workoutDay(hyroxStart.current?.at ?? null, dateKey, todayDateKey),
       category: 'hyrox',
       title: isFull ? `HYROX Full Sim · ${divLabel}` : `HYROX Training · ${divLabel}`,
       durationMin: hyroxComputed.durationMin,
@@ -1429,7 +1432,7 @@ export function TrainScreen({
       hyroxDivision,
       hyroxSplits: hyroxComputed.splits,
     };
-    await persistWorkout(session);
+    if (await persistWorkout(session)) hyroxStart.current = null;
   };
 
   /* ----------------------------- 4. BFT STATE ------------------------------ */
@@ -1540,6 +1543,7 @@ export function TrainScreen({
   const [timerStation, setTimerStation] = useState<'Push-Ups' | 'Sit-Ups'>('Push-Ups');
   const [timerSecLeft, setTimerSecLeft] = useState(60);
   const [timerRunning, setTimerRunning] = useState(false);
+  const ipptStart = useRef<Started | null>(null);
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -1591,7 +1595,7 @@ export function TrainScreen({
     const session: WorkoutSession = {
       id: makeId('wo_ippt'),
       loggedAt: new Date().toISOString(),
-      dateKey,
+      dateKey: workoutDay(ipptStart.current?.at ?? null, dateKey, todayDateKey),
       category: 'ippt',
       title: `IPPT Attempt · ${ipptResult.totalPts} pts`,
       durationMin: ipptDurationMin,
@@ -1600,7 +1604,7 @@ export function TrainScreen({
       exercises: [],
       ipptResult,
     };
-    await persistWorkout(session);
+    if (await persistWorkout(session)) ipptStart.current = null;
   };
 
   /* ----------------------------- 7. OTHER SPORTS --------------------------- */
@@ -2231,7 +2235,6 @@ export function TrainScreen({
           <RunningHub
             recentWorkouts={allSessions}
             userWeightKg={safeWeightKg}
-            dateKey={todayDateKey}
             onSaveWorkout={saveLiveRun}
           />
         )}
@@ -3042,6 +3045,7 @@ export function TrainScreen({
                   <Pressable
                     onPress={() => {
                       playTap();
+                      ipptStart.current = rememberStart(ipptStart.current, dateKey);
                       if (timerSecLeft === 0) {
                         setTimerSecLeft(60);
                         setTimerRunning(true);

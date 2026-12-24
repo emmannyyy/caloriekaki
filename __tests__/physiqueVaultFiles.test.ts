@@ -24,6 +24,7 @@ jest.mock('expo-file-system/legacy', () => ({
     return mockState.docs;
   },
   getInfoAsync: async (uri: string) => ({
+    modificationTime: Date.UTC(2026, 10, 3, 4) / 1000,
     exists: mockFiles.has(uri) || (uri.endsWith('/') && [...mockFiles].some((file) => file.startsWith(uri))),
   }),
   makeDirectoryAsync: async () => undefined,
@@ -51,6 +52,7 @@ jest.mock('expo', () => ({
 
 import {
   PHYSIQUE_VAULT_INDEX_KEY as INDEX,
+  RECOVERED_NOTE,
   addPhysiqueEntry,
   deletePhysiqueEntry,
   discardVaultDraft,
@@ -111,6 +113,61 @@ it('removes leftover photos on open, but only ones without a record', async () =
   mockFiles.add(`${vault()}leftover.jpg`);
   await openPhysiqueVault();
   expect([...mockFiles]).toEqual([kept.localFilePath]);
+});
+
+describe('photos whose list did not come with them', () => {
+  /** A phone restored from a backup: the files are there, the this-device-only list isn't. */
+  const restored = async () => {
+    await add();
+    await add();
+    mockKeychain.clear();
+    moveApp();
+    return [...mockFiles].sort();
+  };
+
+  it('are recovered, not deleted, and stay on the next open', async () => {
+    const files = await restored();
+    expect(await openPhysiqueVault()).toEqual({ recovered: 2 });
+    expect(await openPhysiqueVault()).toEqual({ recovered: 0 });
+    expect([...mockFiles].sort()).toEqual(files);
+    const entries = await listPhysiqueEntries();
+    expect(entries.map((entry) => entry.localFilePath).sort()).toEqual(files);
+    expect(entries[0]).toMatchObject({ angle: 'front', dateKey: '2026-11-03', monthKey: '2026-11', note: RECOVERED_NOTE });
+  });
+
+  it('are kept when the new list can’t be saved', async () => {
+    const files = await restored();
+    mockState.failWrites = true;
+    await expect(openPhysiqueVault()).rejects.toThrow();
+    mockState.failWrites = false;
+    expect([...mockFiles].sort()).toEqual(files);
+    // Adding a photo first must not turn the old ones into leftovers.
+    await add();
+    await openPhysiqueVault();
+    expect(await listPhysiqueEntries()).toHaveLength(3);
+    expect(mockFiles.size).toBe(3);
+  });
+
+  it('are recovered when an older version already started a new list', async () => {
+    await restored();
+    const added = await add();
+    // As the older version saved it: only the new photo, with its full path.
+    mockKeychain.set(INDEX, JSON.stringify([added]));
+    expect(await openPhysiqueVault()).toEqual({ recovered: 2 });
+    expect(await listPhysiqueEntries()).toHaveLength(3);
+    expect(mockFiles.size).toBe(3);
+  });
+});
+
+it('opens empty on a new install, and after the last photo is deleted', async () => {
+  expect(await openPhysiqueVault()).toEqual({ recovered: 0 });
+  expect(mockKeychain.size).toBe(0);
+  const entry = await add();
+  await deletePhysiqueEntry(entry.id);
+  mockFiles.add(`${vault()}leftover.jpg`);
+  expect(await openPhysiqueVault()).toEqual({ recovered: 0 });
+  expect(await listPhysiqueEntries()).toEqual([]);
+  expect(mockFiles.size).toBe(0);
 });
 
 describe('photos are safe when their records can’t be read', () => {

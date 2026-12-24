@@ -536,7 +536,13 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
     setLoadingData(true);
     try {
       if (tidy) {
-        await openPhysiqueVault();
+        const { recovered } = await openPhysiqueVault();
+        if (recovered > 0) {
+          Alert.alert(
+            'Photos recovered',
+            `We found ${recovered} vault photo${recovered === 1 ? '' : 's'} without details on this phone and kept ${recovered === 1 ? 'it' : 'them'}. Dates and angles are a guess.`,
+          );
+        }
         setOutOfBackups(await protectPhysiqueVault());
       }
       const [allEntries, monthList] = await Promise.all([

@@ -1,11 +1,11 @@
 import { finalizeRun, pauseRun, type RunTrackerState } from './runTracker';
 import type { FinishedRunResult, RecordedRun } from '../types';
 import type { WorkoutSession } from '../../../types';
+import { getSgtDateKey } from '../../../db/repository';
 
 export interface FinishRunFlowDeps {
   state: RunTrackerState;
   userWeightKg: number;
-  dateKey: string;
   endedAtMs: number;
   stopLocation: () => Promise<void>;
   flushDraft: (pausedState: RunTrackerState) => Promise<void>;
@@ -37,7 +37,8 @@ export async function executeFinishRun(deps: FinishRunFlowDeps): Promise<FinishR
 
   const result = finalizeRun(pausedState, {
     userWeightKg: deps.userWeightKg,
-    dateKey: deps.dateKey,
+    // The day it began: a run can cross midnight, or be picked up again the next morning.
+    dateKey: getSgtDateKey(new Date(pausedState.startedAtMs)),
     endedAtMs: deps.endedAtMs,
   });
 

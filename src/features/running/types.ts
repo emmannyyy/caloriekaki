@@ -187,8 +187,6 @@ export interface RunningHubProps {
   recentWorkouts?: WorkoutSession[];
   /** User body weight in kg for net active calorie estimation. */
   userWeightKg?: number;
-  /** Current Singapore date key (YYYY-MM-DD). */
-  dateKey?: string;
   /** Called when a finished live run is saved. Must persist the normal WorkoutSession. */
   onSaveWorkout?: (session: WorkoutSession) => Promise<void>;
   /** Optional callback invoked right after a run is finished and saved. */

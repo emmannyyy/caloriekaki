@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { rememberStart, startedEarlier, type Started } from '../services/startDay';
 import {
   Alert,
   Animated,
@@ -303,6 +304,14 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
   const [detectedDishNames, setDetectedDishNames] = useState<string[]>([]);
   const [finalDraft, setFinalDraft] = useState<MealDraft | null>(null);
   const [analysisError, setAnalysisError] = useState<ScanProblem | null>(null);
+  /** The day this meal was started, so one open across midnight stays on it. */
+  const startedRef = useRef<Started | null>(null);
+  const begun = visible && (isAnalyzing || finalDraft !== null);
+  useEffect(() => {
+    startedRef.current = visible ? rememberStart(startedRef.current, selectedDateKey) : null;
+    // Only opening the sheet or beginning a meal starts the clock, not the date moving on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, begun]);
   const [isSaving, setIsSaving] = useState(false);
   const [scanThumbHeight, setScanThumbHeight] = useState(140);
 
@@ -575,7 +584,8 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
         photoUris: running.input.imageUris ?? [],
         text: running.input.text,
         scanId: running.input.scanId,
-        dateKey: selectedDateKey,
+        dateKey: startedRef.current?.dateKey ?? selectedDateKey,
+        createdAt: startedRef.current ? startedEarlier(startedRef.current) : undefined,
         mealType: inferDefaultMealType(),
       },
       running.result,
@@ -940,8 +950,8 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
       const fromQueue = jobRef.current;
       const meal = draftToMeal(finalDraft, {
         photoUris,
-        dateKey: fromQueue?.dateKey ?? selectedDateKey,
-        loggedAt: fromQueue?.createdAt,
+        dateKey: fromQueue?.dateKey ?? startedRef.current?.dateKey ?? selectedDateKey,
+        loggedAt: fromQueue?.createdAt ?? (startedRef.current ? startedEarlier(startedRef.current) : undefined),
         costSgd: parsedCost,
       });
       await saveMeal(meal);

@@ -159,14 +159,38 @@ describe('meal sync', () => {
     expect(reopened.state.saved).toEqual([]);
   });
 
-  it('forgets everything when turned off, but not when that failed', async () => {
+  it('keeps queueing while the server is asked, and sends it all if that failed', async () => {
+    const { sync, state } = setup();
+    await sync.start();
+    sync.push({ op: 'add', id: 'a', meal: meal('a') });
+    const paused = sync.pause();
+    sync.push({ op: 'delete', id: 'b' });
+    await paused;
+    sync.push({ op: 'edit', id: 'a', meal: meal('a', 'Mee siam') });
+    await sync.flush();
+    expect(state.sent).toEqual(['add a Laksa']);
+    expect(state.saved.map(show)).toEqual(['delete b', 'edit a Mee siam']); // Safe if the app closes now.
+    sync.resume();
+    await sync.flush();
+    expect(state.sent).toEqual(['add a Laksa', 'delete b', 'edit a Mee siam']);
+  });
+
+  it('stays off when resumed without being on', async () => {
+    const { sync, state } = setup();
+    await sync.pause();
+    sync.push({ op: 'delete', id: 'a' });
+    sync.resume();
+    await sync.flush();
+    expect(state.sent).toEqual([]);
+  });
+
+  it('forgets everything once turned off', async () => {
     const { sync, state } = setup();
     state.online = false;
     await sync.start();
+    await sync.pause();
     sync.push({ op: 'delete', id: 'a' });
-    await sync.stop({ keep: true });
     expect(state.saved.map(show)).toEqual(['delete a']);
-    await sync.start();
     await sync.stop();
     expect(state.saved).toEqual([]);
     state.online = true;

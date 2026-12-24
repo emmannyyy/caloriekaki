@@ -69,11 +69,6 @@ const SURFACE_CHIPS: ReadonlyArray<{ key: RouteFilters['surface']; label: string
   { key: 'track', label: 'Track' },
 ];
 
-function getDefaultSgtDateKey(): string {
-  const sgt = new Date(Date.now() + 8 * 60 * 60 * 1000);
-  return sgt.toISOString().slice(0, 10);
-}
-
 /**
  * Self-contained entry component for Otterly Fit's Singapore running experience.
  * Drop into the Run tab of `TrainScreen` with no restructuring required.
@@ -81,12 +76,10 @@ function getDefaultSgtDateKey(): string {
 export function RunningHub({
   recentWorkouts = [],
   userWeightKg = 70,
-  dateKey,
   onSaveWorkout,
   onRunFinished,
   onRequestManualLog,
 }: RunningHubProps) {
-  const effectiveDateKey = dateKey ?? getDefaultSgtDateKey();
   const [mapOpen, setMapOpen] = useState(false);
   const [filters, setFilters] = useState<RouteFilters>(DEFAULT_FILTERS);
   const [moreFilters, setMoreFilters] = useState(false);
@@ -453,7 +446,6 @@ export function RunningHub({
         session={recorder}
         location={location}
         userWeightKg={userWeightKg}
-        dateKey={effectiveDateKey}
         onSaveWorkout={onSaveWorkout}
         onFinished={handleRunFinished}
         onClose={() => {

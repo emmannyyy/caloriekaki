@@ -86,7 +86,6 @@ export function RunRecorderModal({
   session,
   location,
   userWeightKg,
-  dateKey,
   onSaveWorkout,
   onFinished,
   onClose,
@@ -94,7 +93,6 @@ export function RunRecorderModal({
   session: RecorderSession | null;
   location: LocationAccessControl;
   userWeightKg: number;
-  dateKey: string;
   onSaveWorkout?: (session: WorkoutSession) => Promise<void>;
   onFinished: (result: FinishedRunResult) => Promise<void>;
   /** Closed without a saved run: backed out before starting, or discarded. */
@@ -345,7 +343,6 @@ export function RunRecorderModal({
       const { pausedState, result } = await executeFinishRun({
         state: current,
         userWeightKg,
-        dateKey,
         endedAtMs,
         stopLocation: stopLiveRunLocation,
         flushDraft: (paused) =>
