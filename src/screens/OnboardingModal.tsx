@@ -396,7 +396,7 @@ interface ComputedPlan {
 /**
  * Pure Mifflin-St Jeor calculation tuned for lean retention & SG hybrid training.
  */
-function computeTailoredPlan(params: {
+export function computeTailoredPlan(params: {
   sex: BiologicalSex;
   age: number;
   heightCm: number;
@@ -1792,6 +1792,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                                 </View>
 
                                 <Switch
+                                  accessibilityLabel={`${meta.label} reminder`}
                                   value={cfg.enabled}
                                   onValueChange={(v) =>
                                     handleToggleOnboardingReminder(mealKey, v)
@@ -2204,7 +2205,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                     {saving ? (
                       <ActivityIndicator size="small" color={colors.inkInverse} />
                     ) : (
-                      <Text style={styles.primaryBtnText}>Start 3-Day Free Trial</Text>
+                      <Text style={styles.primaryBtnText}>Start my 3-day free trial</Text>
                     )}
                   </Pressable>
 

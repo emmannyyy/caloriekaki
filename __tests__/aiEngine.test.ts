@@ -1033,7 +1033,7 @@ describe('local_heuristic fallback', () => {
     expect(draft.items[0].portionMultiplier).toBe(2);
     expect(draft.items[0].grams).toBe(840);
     expect(draft.items[0].calories).toBe(1214);
-    expect(draft.items[0].portionLabel).toBe('2 plate (420 g)');
+    expect(draft.items[0].portionLabel).toBe('2 × plate (420 g)');
     expect(draft.items[0].proteinG).toBe(64);
 
     // The mock returns the medium fries row; "large" scales it by 1.3.

@@ -252,7 +252,7 @@ function buildHabitDisplayRow(
     return {
       habit,
       kind: 'toggle',
-      title: 'Zero-sugar drinks today',
+      title: 'Zero-sugar drinks only',
       subtitle: 'Kopi O Kosong, plain water, or unsweetened tea',
       current: done ? 1 : 0,
       target: 1,
@@ -269,7 +269,7 @@ function buildHabitDisplayRow(
       habit,
       kind: 'toggle',
       title: habit.name,
-      subtitle: done ? 'Done for today' : 'Tap to mark complete',
+      subtitle: done ? 'Done' : 'Tap to mark complete',
       current: done ? 1 : 0,
       target: 1,
       progressPct: done ? 100 : 0,
@@ -410,6 +410,7 @@ export function TodayScreen({
     Math.round(goals.caloriesKcal) === Math.round(adaptiveTdee.suggestedDailyKcal);
 
   const isToday = selectedDateKey === todayDateKey;
+  const isFuture = selectedDateKey > todayDateKey;
   const dateLabel = formatFriendlyDate(selectedDateKey, todayDateKey);
   const caloriesEaten = Math.round(todaySummary.totalCalories);
   const stepsText = isToday && health.day?.steps ? ` · ${health.day.steps.toLocaleString('en-SG')} steps` : '';
@@ -471,9 +472,9 @@ export function TodayScreen({
       fatG: todaySummary.totalFatG,
       fatGoalG: goals.fatG,
       hasWorkout: workoutsToday.length > 0,
-      ...(isToday ? { hour: getSgtClock().hour } : {}),
+      ...(isToday ? { hour: getSgtClock().hour } : { future: isFuture }),
     }),
-    [caloriesEaten, effectiveGoal, goals.fatG, goals.proteinG, isToday, todaySummary, workoutsToday.length],
+    [caloriesEaten, effectiveGoal, goals.fatG, goals.proteinG, isFuture, isToday, todaySummary, workoutsToday.length],
   );
   const ideas = useMemo(
     () => (isToday ? suggestWhatFits(dayState, selectedDateKey) : []),
@@ -1214,7 +1215,8 @@ export function TodayScreen({
           <ChevronRightIcon size={17} color={colors.inkMuted} />
         </Pressable>
 
-        {/* Weight & Smart Target Card (plain English, zero jargon) */}
+        {/* Weight & Smart Target Card (plain English, zero jargon). Nobody can weigh in ahead of time. */}
+        {isFuture ? null : (
         <View style={styles.weightCard}>
           <View style={styles.weightTopRow}>
             <View style={styles.weightTitleCol}>
@@ -1411,7 +1413,7 @@ export function TodayScreen({
                         ? 'Applied'
                         : applyingTarget
                           ? 'Applying…'
-                          : 'Apply Goal'}
+                          : 'Apply goal'}
                     </Text>
                   </Pressable>
                 )}
@@ -1419,7 +1421,7 @@ export function TodayScreen({
             )}
           </View>
         </View>
-
+        )}
       </ScrollView>
 
 
@@ -1440,7 +1442,7 @@ export function TodayScreen({
           />
           <View style={styles.infoCard}>
             <View style={styles.infoHeader}>
-              <Text style={styles.infoTitle}>How Smart Target Works</Text>
+              <Text style={styles.infoTitle}>How your smart target works</Text>
               <Pressable
                 onPress={() => {
                   playTap();
@@ -1457,7 +1459,7 @@ export function TodayScreen({
             <ScrollView style={styles.infoScroll} contentContainerStyle={styles.infoScrollBody} showsVerticalScrollIndicator={false}>
             <Text style={styles.infoBody}>
               We compare your 7-day average weight with what you eat, then suggest a daily calorie
-              goal. Your goal only changes when you tap Apply Goal.
+              goal. Your goal only changes when you tap Apply goal.
             </Text>
             <View style={styles.infoBullets}>
               <View style={styles.infoBulletRow}>

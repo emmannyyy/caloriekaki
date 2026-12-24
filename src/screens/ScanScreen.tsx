@@ -65,7 +65,7 @@ import type {
   SgFoodItem,
   StreamEvent,
 } from '../types';
-import type { ScanInitialMode } from './TodayScreen';
+import { formatFriendlyDate, type ScanInitialMode } from './TodayScreen';
 
 export interface ScanScreenProps {
   visible: boolean;
@@ -253,6 +253,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
   const {
     toolDeps,
     selectedDateKey,
+    todayDateKey,
     expenseTrackingEnabled,
     pro,
     saveMeal,
@@ -260,6 +261,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
     cloudUsage,
     refreshCloudUsage,
     saveSubscriptionPlan,
+    subscriptionPlan,
     frequentMeals,
   } = useApp();
   const { jobs, keepSnapping, setKeepSnapping, queueScan, removeScan, resolveScanConfig } = useScanQueue();
@@ -430,6 +432,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
     return () => animation.stop();
   }, [isAnalyzing, barcodeBusy, progressAnim]);
 
+  const logDay = job?.dateKey ?? selectedDateKey;
   const searchResults = useMemo(() => {
     const q = debouncedSearchQuery.trim();
     if (chainFilter !== 'All') {
@@ -438,7 +441,12 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
     if (!q) {
       return searchSgFoodDb('chicken rice', 12);
     }
-    return searchSgFoodDb(q, 25);
+    // Some drinks are listed by both HPB and the kopitiam menu; the same row twice only confuses.
+    const seen = new Set<string>();
+    return searchSgFoodDb(q, 25).filter((food) => {
+      const key = `${food.name.toLowerCase()}|${Math.round(food.calories)}|${food.servingDesc}`;
+      return !seen.has(key) && Boolean(seen.add(key));
+    });
   }, [debouncedSearchQuery, chainFilter]);
 
   const runAnalysis = useCallback(
@@ -1004,7 +1012,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
           <CaptureView
             adding={addingPhoto}
             barcodeHint={mode === 'barcode' && !addingPhoto}
-            scansLeft={cloudUsage?.trialActive && !addingPhoto ? cloudUsage.photosLeftToday : undefined}
+            scansLeft={cloudUsage?.trialActive && subscriptionPlan !== 'none' && !addingPhoto ? cloudUsage.photosLeftToday : undefined}
             keepSnapping={addingPhoto || mode === 'barcode' ? undefined : keepSnapping}
             onKeepSnapping={setKeepSnapping}
             snapped={snapped}
@@ -1733,7 +1741,10 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
                 <Text style={styles.saveBtnText}>
                   {isSaving
                     ? 'Saving…'
-                    : `Log ${Math.round(finalDraft.totalCalories).toLocaleString('en-SG')} kcal`}
+                    : `Log ${Math.round(finalDraft.totalCalories).toLocaleString('en-SG')} kcal${
+                        // Someone looking at another day should see that's where it goes.
+                        logDay === todayDateKey ? '' : ` · ${formatFriendlyDate(logDay, todayDateKey)}`
+                      }`}
                 </Text>
               </Pressable>
             </View>

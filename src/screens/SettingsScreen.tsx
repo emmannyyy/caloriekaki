@@ -67,7 +67,9 @@ import type {
   DailyGoals,
   MealReminderConfig,
   TrainingStyle,
+  UserBiometrics,
 } from '../types';
+import { computeTailoredPlan } from './OnboardingModal';
 
 export interface SettingsScreenProps {
   onRerunOnboarding?: () => void;
@@ -162,14 +164,28 @@ function ClockIcon({
 const HOSTED_CONVEX_MCP_URL = 'https://pleasant-schnauzer-634.convex.site/mcp';
 const OPENROUTER_CAP_OPTIONS = [50, 150, 300, 500] as const;
 
-const GOAL_PRESETS: Record<
-  DailyGoals['goalMode'],
-  { label: string; kcal: number; protein: number; carbs: number; fat: number }
-> = {
-  cut: { label: 'Lose Fat', kcal: 1750, protein: 145, carbs: 175, fat: 52 },
+type GoalPreset = { label: string; kcal: number; protein: number; carbs: number; fat: number };
+
+const GOAL_PRESETS: Record<DailyGoals['goalMode'], GoalPreset> = {
+  cut: { label: 'Lose fat', kcal: 1750, protein: 145, carbs: 175, fat: 52 },
   maintain: { label: 'Maintain', kcal: 2050, protein: 140, carbs: 225, fat: 65 },
-  bulk: { label: 'Gain Muscle', kcal: 2550, protein: 165, carbs: 310, fat: 72 },
+  bulk: { label: 'Gain muscle', kcal: 2550, protein: 165, carbs: 310, fat: 72 },
 };
+
+/** The goal in use keeps its own numbers; the others are worked out for this body when we know it. */
+function goalPreset(mode: DailyGoals['goalMode'], goals: DailyGoals, body: UserBiometrics | null): GoalPreset {
+  const { label } = GOAL_PRESETS[mode];
+  if (goals.goalMode === mode) {
+    return { label, kcal: Math.round(goals.caloriesKcal), protein: Math.round(goals.proteinG), carbs: Math.round(goals.carbsG), fat: Math.round(goals.fatG) };
+  }
+  if (!body) return GOAL_PRESETS[mode];
+  const plan = computeTailoredPlan({
+    ...body,
+    goalType: mode === 'cut' ? 'lose_fat' : mode === 'bulk' ? 'lean_bulk' : 'maintain',
+    paceKgPerWeek: mode === 'bulk' ? 0.25 : 0.5,
+  });
+  return { label, kcal: plan.caloriesKcal, protein: plan.proteinG, carbs: plan.carbsG, fat: plan.fatG };
+}
 
 const TRAINING_STYLE_LABELS: Record<TrainingStyle, string> = {
   gym: 'Gym',
@@ -183,7 +199,7 @@ const TRAINING_STYLE_LABELS: Record<TrainingStyle, string> = {
 
 const PLAN_BADGE_LABELS: Record<SubscriptionPlan, string> = {
   none: 'Free',
-  trial: '3-Day Trial',
+  trial: '3-day trial',
   pro_monthly: 'Pro',
   pro_annual: 'Pro',
   byok_dev: 'Developer Key',
@@ -871,7 +887,7 @@ export function SettingsScreen({
             </View>
             <View style={styles.cardHeadText}>
               <Text style={styles.cardTitle}>
-                {testerName ? 'Tester access' : isTrialActive ? '3-Day Free Trial Active' : 'Otterly Fit Pro'}
+                {testerName ? 'Tester access' : isTrialActive ? '3-day free trial' : 'Otterly Fit Pro'}
               </Text>
               <Text style={styles.cardSub}>
                 {testerName
@@ -997,7 +1013,7 @@ export function SettingsScreen({
               <LockBadgeIcon size={18} color="#FBD3C5" />
             </View>
             <View style={styles.vaultTextCol}>
-              <Text style={styles.vaultTitle}>Private Physique Vault</Text>
+              <Text style={styles.vaultTitle}>Private physique vault</Text>
               <Text style={styles.vaultSub}>
                 Locked with Face ID or your passcode
               </Text>
@@ -1013,7 +1029,7 @@ export function SettingsScreen({
               <TargetIcon size={17} color={colors.ink} />
             </View>
             <View style={styles.cardHeadText}>
-              <Text style={styles.cardTitle}>Your Personal Plan</Text>
+              <Text style={styles.cardTitle}>Your personal plan</Text>
               <Text style={styles.cardSub}>
                 {biometrics
                   ? `${Math.round(goals.caloriesKcal).toLocaleString('en-SG')} kcal daily target · Saved on your phone`
@@ -1093,7 +1109,7 @@ export function SettingsScreen({
             style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedSubtle]}
           >
             <RefreshIcon size={14} color={colors.ink} />
-            <Text style={styles.secondaryBtnText}>Update My Plan</Text>
+            <Text style={styles.secondaryBtnText}>Update my plan</Text>
           </Pressable>
         </View>
 
@@ -1104,14 +1120,14 @@ export function SettingsScreen({
               <BellIcon size={17} color={colors.protein} />
             </View>
             <View style={styles.cardHeadText}>
-              <Text style={styles.cardTitle}>Goals &amp; Meal Reminders</Text>
+              <Text style={styles.cardTitle}>Goals &amp; meal reminders</Text>
               <Text style={styles.cardSub}>Daily targets, gentle nudges &amp; feedback</Text>
             </View>
           </View>
 
           <View style={styles.presetRow}>
             {(['cut', 'maintain', 'bulk'] as const).map((gm) => {
-              const p = GOAL_PRESETS[gm];
+              const p = goalPreset(gm, goals, biometrics);
               const active = goalMode === gm;
               return (
                 <Pressable
@@ -1184,7 +1200,7 @@ export function SettingsScreen({
             style={({ pressed }) => [styles.primaryBtn, pressed && styles.btnPressed]}
           >
             <CheckIcon size={15} color="#FFFFFF" />
-            <Text style={styles.primaryBtnText}>{savingGoals ? 'Saving…' : 'Save Goals'}</Text>
+            <Text style={styles.primaryBtnText}>{savingGoals ? 'Saving…' : 'Save goals'}</Text>
           </Pressable>
 
           <View style={styles.divider} />
@@ -1288,6 +1304,7 @@ export function SettingsScreen({
                         </Pressable>
 
                         <Switch
+                          accessibilityLabel={`${mealTypeMeta[mealKey].label} reminder`}
                           value={cfg.enabled}
                           onValueChange={(v) => void handleToggleReminder(mealKey, v)}
                           trackColor={{ false: colors.borderStrong, true: colors.primary }}
@@ -1400,11 +1417,12 @@ export function SettingsScreen({
                 <SoundIcon size={15} color={colors.ink} />
               </View>
               <View style={styles.flex}>
-                <Text style={styles.switchTitle}>Sound Effects &amp; Haptics</Text>
+                <Text style={styles.switchTitle}>Sounds &amp; vibration</Text>
                 <Text style={styles.switchSub}>Celebratory chimes &amp; gentle taps</Text>
               </View>
             </View>
             <Switch
+              accessibilityLabel="Sounds and vibration"
               value={soundEnabled}
               onValueChange={(v) => void handleToggleSound(v)}
               trackColor={{ false: colors.borderStrong, true: colors.primary }}
@@ -1420,13 +1438,14 @@ export function SettingsScreen({
                 <WalletIcon size={15} color={colors.ink} />
               </View>
               <View style={styles.flex}>
-                <Text style={styles.switchTitle}>Track Meal Expenses (S$)</Text>
+                <Text style={styles.switchTitle}>Track meal costs (S$)</Text>
                 <Text style={styles.switchSub}>
                   Optional — log what each meal costs alongside calories
                 </Text>
               </View>
             </View>
             <Switch
+              accessibilityLabel="Track meal costs"
               value={expenseTrackingEnabled}
               onValueChange={(v) => void handleToggleExpenseTracking(v)}
               trackColor={{ false: colors.borderStrong, true: colors.primary }}
@@ -1448,7 +1467,7 @@ export function SettingsScreen({
           </View>
 
           <Text style={styles.privacyBodyText}>
-            Your meals and workouts are saved on your phone, and private Physique Vault photos are never sent to us or to AI. What you read in from Apple Health stays here too. When you use Kaki AI, it gets the photos and messages you send, plus what it needs to answer, like your saved notes and that day’s meals and workouts. Your age, height, weight and goal are sent when it writes your plan. Your meals are copied to our server only if you turn on the AI connector.
+            Your meals, workouts and photos are saved on this phone. Vault photos are never sent anywhere. Kaki AI only gets what you send it, plus what it needs to answer, like your saved notes and that day’s meals.
           </Text>
 
           <Pressable
@@ -1542,6 +1561,7 @@ export function SettingsScreen({
                     </Text>
                   </View>
                   <Switch
+                    accessibilityLabel="Developer mode"
                     value={devModeSwitch}
                     onValueChange={(v) => {
                       setDevModeSwitch(v);
@@ -1848,7 +1868,7 @@ export function SettingsScreen({
                 <View style={styles.devSubHead}>
                   <DownloadIcon size={15} color={colors.ink} />
                   <View style={styles.flex}>
-                    <Text style={styles.devSubTitle}>Data Export &amp; Reset</Text>
+                    <Text style={styles.devSubTitle}>Data export</Text>
                     <Text style={styles.devSubCaption}>
                       Everything in your diary as a file
                     </Text>
@@ -2079,11 +2099,11 @@ export function SettingsScreen({
               <View style={styles.infoCard}>
                 <Text style={styles.infoCardTitle}>Stored safely on your phone</Text>
                 <Text style={styles.infoCardBody}>
-                  Your meals and workouts are saved on your phone, and private Physique Vault photos are never sent to us or to AI. What you read in from Apple Health stays here too. When you use Kaki AI, it gets the photos and messages you send, plus what it needs to answer, like your saved notes and that day’s meals and workouts. Your age, height, weight and goal are sent when it writes your plan. Your meals are copied to our server only if you turn on the AI connector.
+                  Your meals and workouts are saved on your phone, and physique vault photos are never sent to us or to AI. What you read in from Apple Health stays here too. When you use Kaki AI, it gets the photos and messages you send, plus what it needs to answer, like your saved notes and that day’s meals and workouts. Your age, height, weight and goal are sent when it writes your plan. Your meals are copied to our server only if you turn on the AI connector.
                 </Text>
               </View>
               <View style={styles.infoCard}>
-                <Text style={styles.infoCardTitle}>Private Physique Vault stays locked</Text>
+                <Text style={styles.infoCardTitle}>Your physique vault stays locked</Text>
                 <Text style={styles.infoCardBody}>
                   Progress photos open only with Face ID, Touch ID or your passcode. They are never sent to our server or to AI, and never included in exports. Open the vault to see if they are left out of iPhone backups.
                 </Text>
@@ -2484,7 +2504,8 @@ const styles = StyleSheet.create({
   },
   macroInputsGrid: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    flexBasis: '45%',
+    flexGrow: 1,
     gap: spacing.sm,
   },
   macroInputCell: {
