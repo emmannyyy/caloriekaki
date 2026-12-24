@@ -8,9 +8,13 @@
  * @module
  */
 
+import type * as ai from "../ai.js";
+import type * as aiRequest from "../aiRequest.js";
 import type * as core from "../core.js";
+import type * as crons from "../crons.js";
 import type * as foods from "../foods.js";
 import type * as http from "../http.js";
+import type * as limits from "../limits.js";
 import type * as purchases from "../purchases.js";
 import type * as testerCode from "../testerCode.js";
 import type * as testers from "../testers.js";
@@ -22,9 +26,13 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  ai: typeof ai;
+  aiRequest: typeof aiRequest;
   core: typeof core;
+  crons: typeof crons;
   foods: typeof foods;
   http: typeof http;
+  limits: typeof limits;
   purchases: typeof purchases;
   testerCode: typeof testerCode;
   testers: typeof testers;

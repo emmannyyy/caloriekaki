@@ -86,7 +86,6 @@ export function RunRecorderModal({
   session,
   location,
   userWeightKg,
-  dateKey,
   onSaveWorkout,
   onFinished,
   onClose,
@@ -94,7 +93,6 @@ export function RunRecorderModal({
   session: RecorderSession | null;
   location: LocationAccessControl;
   userWeightKg: number;
-  dateKey: string;
   onSaveWorkout?: (session: WorkoutSession) => Promise<void>;
   onFinished: (result: FinishedRunResult) => Promise<void>;
   /** Closed without a saved run: backed out before starting, or discarded. */
@@ -345,7 +343,6 @@ export function RunRecorderModal({
       const { pausedState, result } = await executeFinishRun({
         state: current,
         userWeightKg,
-        dateKey,
         endedAtMs,
         stopLocation: stopLiveRunLocation,
         flushDraft: (paused) =>
@@ -490,7 +487,7 @@ export function RunRecorderModal({
 
       <View style={styles.autoRow}>
         <Text style={styles.autoLabel}>Pause when I stop moving</Text>
-        <Switch style={styles.switch} value={autoPause} onValueChange={handleToggleAutoPause} trackColor={{ true: colors.success }} />
+        <Switch accessibilityLabel="Auto-pause" style={styles.switch} value={autoPause} onValueChange={handleToggleAutoPause} trackColor={{ true: colors.success }} />
       </View>
 
       <View style={styles.actionRow}>
@@ -555,7 +552,7 @@ export function RunRecorderModal({
             ) : null}
             <View style={styles.autoRow}>
               <Text style={styles.autoLabel}>Pause when I stop moving</Text>
-              <Switch style={styles.switch} value={run.autoPauseEnabled} onValueChange={handleToggleAutoPause} trackColor={{ true: colors.success }} />
+              <Switch accessibilityLabel="Auto-pause" style={styles.switch} value={run.autoPauseEnabled} onValueChange={handleToggleAutoPause} trackColor={{ true: colors.success }} />
             </View>
             <Text style={styles.hint}>
               {backgroundOk

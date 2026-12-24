@@ -5,6 +5,7 @@ import type {
   MealType,
 } from '../types';
 import { getSgtClock } from '../db/repository';
+import type { JourneyReminder } from '../features/journey/reminders';
 
 export type NudgeMealType = 'breakfast' | 'lunch' | 'dinner';
 
@@ -290,4 +291,73 @@ export async function notifyScansReady(count: number): Promise<void> {
   } catch {
     // The results are waiting on Today either way.
   }
+}
+
+/* ---------------------------- journey reminders ---------------------------- */
+
+const JOURNEY_CHANNEL_ID = 'journey';
+
+/** Whether reminders can show, and whether iOS would still ask. Never prompts. */
+export async function getReminderPermission(): Promise<{ granted: boolean; canAsk: boolean }> {
+  try {
+    const permission = await (await loadNotifications())?.getPermissionsAsync();
+    return { granted: permission?.granted ?? false, canAsk: permission?.canAskAgain ?? false };
+  } catch {
+    return { granted: false, canAsk: false };
+  }
+}
+
+/** Shows the system prompt. Only call this right after someone said yes. */
+export async function askReminderPermission(): Promise<boolean> {
+  try {
+    return (await (await loadNotifications())?.requestPermissionsAsync())?.granted ?? false;
+  } catch {
+    return false;
+  }
+}
+
+let journeySync = 0;
+let journeyWork: Promise<void> = Promise.resolve();
+
+/**
+ * Replaces the scheduled streak and hello reminders with this plan; an empty
+ * plan clears them. Runs one at a time, and only the newest plan is used.
+ */
+export function syncJourneyReminders(plan: readonly JourneyReminder[]): Promise<void> {
+  journeySync += 1;
+  const turn = journeySync;
+  journeyWork = journeyWork.then(async () => {
+    if (turn !== journeySync) return;
+    const Notifications = await loadNotifications();
+    if (!Notifications) return;
+    try {
+      const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+      for (const request of scheduled) {
+        if (request.content?.data?.kind === 'journey') {
+          await Notifications.cancelScheduledNotificationAsync(request.identifier);
+        }
+      }
+      if (plan.length === 0 || !(await Notifications.getPermissionsAsync()).granted) return;
+      await configureNotificationHandler();
+      try {
+        await Notifications.setNotificationChannelAsync(JOURNEY_CHANNEL_ID, {
+          name: 'Evening check-in',
+          importance: Notifications.AndroidImportance.DEFAULT,
+          sound: 'default',
+        });
+      } catch {
+        // Android only.
+      }
+      for (const { dateKey, at, title, body } of plan) {
+        await Notifications.scheduleNotificationAsync({
+          identifier: `journey-${dateKey}`,
+          content: { title, body, sound: 'default', data: { kind: 'journey' } },
+          trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: JOURNEY_CHANNEL_ID },
+        });
+      }
+    } catch {
+      // Reminders are a bonus; the streak itself doesn't depend on them.
+    }
+  });
+  return journeyWork;
 }

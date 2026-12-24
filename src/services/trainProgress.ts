@@ -8,7 +8,9 @@ import type { ExerciseDefinition, WorkoutSession, WorkoutSet } from '../types';
 import { calculateEpley1RM, computeWorkoutVolumeKg } from './workoutEngine';
 
 const round1 = (value: number) => Math.round(value * 10) / 10;
-const newestFirst = (a: WorkoutSession, b: WorkoutSession) => b.loggedAt.localeCompare(a.loggedAt);
+/** By day first, so a workout added late sits where it happened. */
+export const newestFirst = (a: WorkoutSession, b: WorkoutSession) =>
+  b.dateKey.localeCompare(a.dateKey) || b.loggedAt.localeCompare(a.loggedAt);
 
 /* ---------------------------------- weeks --------------------------------- */
 

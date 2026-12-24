@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { MyKaki } from '../../features/journey';
 import { formatRunTime } from '../../services/ippt';
 import { playTap } from '../../services/feedback';
 import {
@@ -41,9 +42,10 @@ export function ProgressView({ sessions, todayKey, weeklyGoal }: { sessions: Wor
 
   if (sessions.length === 0) {
     return (
-      <View style={styles.card}>
+      <View style={[styles.card, styles.empty]}>
+        <MyKaki size={120} pose="run" animated rest={8} />
         <Text style={styles.title}>Your progress starts with one workout</Text>
-        <Text style={styles.text}>Log a session or connect your watch. Your weekly activity, strength and running charts will build up here.</Text>
+        <Text style={[styles.text, styles.centred]}>Log a session or connect your watch. Your weekly activity, strength and running charts will build up here.</Text>
       </View>
     );
   }
@@ -197,6 +199,8 @@ export function ProgressView({ sessions, todayKey, weeklyGoal }: { sessions: Wor
 }
 
 const styles = StyleSheet.create({
+  empty: { alignItems: 'center' },
+  centred: { textAlign: 'center' },
   stack: { gap: spacing.md },
   card: { backgroundColor: colors.surface, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, padding: spacing.lg, gap: spacing.md },
   title: { fontSize: 17, lineHeight: 22, fontWeight: '700', letterSpacing: -0.3, color: colors.ink },

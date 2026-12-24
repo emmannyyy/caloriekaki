@@ -31,7 +31,8 @@ import {
 } from '../components/AppIcons';
 import { applyMealChanges } from '../services/mealEdits';
 import { addDaysToDateKey } from '../db/repository';
-import { KakiMascot } from '../components/KakiMascot';
+import { MyKaki, useHoldCelebrations } from '../features/journey';
+import { whileOpen } from '../features/journey/hold';
 import { orderedPlanKeys, useApp, round1 } from '../context/AppContext';
 import { UpgradeSheet } from '../components/UpgradeSheet';
 import { findActivity } from '../data/activities';
@@ -51,6 +52,7 @@ import {
   deleteCoachFact,
   loadCoachMemory,
   saveCoachFact,
+  saveCoachMemoryState,
   type CoachMemoryCategory,
   type CoachMemoryFact,
   type CoachMemoryState,
@@ -201,17 +203,20 @@ function formatFriendlyWarning(rawWarning: string): string {
   if (lower.includes('cap reached')) {
     return "You've reached this month's chat allowance. I answered offline for now!";
   }
-  return 'Kaki answered offline right now. Your message is still saved!';
+  return 'Kaki’s AI didn’t answer, so this is offline help right now.';
 }
 
 function formatToolPillLabel(action: CoachToolAction): string {
-  const summary = action.summary.trim().replace(/\.$/, '');
+  const summary = action.summary
+    .trim()
+    .replace(/\.$/, '')
+    .replace(/\b\d{4,}(?= kcal)/g, (value) => Number(value).toLocaleString('en-SG'));
   if (!action.ok) return summary || 'Action skipped';
 
   switch (action.tool) {
     case 'log_meal': {
       // e.g. "Logged Roasted Chicken Rice (lunch): 607 kcal ..."
-      const kcalMatch = summary.match(/(\d+)\s*kcal/i);
+      const kcalMatch = summary.match(/([\d,]+)\s*kcal/i);
       const titleMatch = summary.match(/^Logged\s+([^(:\n]+?)(?:\s*\([^)]*\))?(?::|$)/i);
       if (titleMatch && kcalMatch) {
         return `Logged ${titleMatch[1].trim()} · ${kcalMatch[1]} kcal`;
@@ -408,7 +413,7 @@ function ThinkingDots() {
 }
 
 /* -------------------------------------------------------------------------- */
-/*  What Kaki Remembers Sheet                                                 */
+/*  What Kaki remembers Sheet                                                 */
 /* -------------------------------------------------------------------------- */
 
 function MemorySheetModal({
@@ -456,7 +461,7 @@ function MemorySheetModal({
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Clear Chat',
+          text: 'Clear chat',
           style: 'destructive',
           onPress: () => {
             void onClearHistory();
@@ -479,7 +484,7 @@ function MemorySheetModal({
       >
         <View style={styles.sheetHeader}>
           <View style={styles.sheetHeaderText}>
-            <Text style={styles.sheetTitle}>What Kaki Remembers</Text>
+            <Text style={styles.sheetTitle}>What Kaki remembers</Text>
             <Text style={styles.sheetSubtitle}>
               Allergies, training days, and usual hawker orders Kaki keeps in mind.
             </Text>
@@ -650,7 +655,7 @@ function MemorySheetModal({
                 !hasMessages && { color: colors.inkMuted },
               ]}
             >
-              Clear Chat History
+              Clear chat history
             </Text>
           </Pressable>
         </ScrollView>
@@ -706,6 +711,9 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
     steps: Array<() => Promise<void>>;
     state: 'ready' | 'done';
   } | null>(null);
+
+  /** An offline guess waiting for one tap before it is saved. */
+  const [guess, setGuess] = useState<{ messageId: string; save: () => Promise<void> } | null>(null);
 
   const [memory, setMemory] = useState<CoachMemoryState>(() =>
     createEmptyCoachMemory(),
@@ -769,7 +777,8 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
     const showSub = Keyboard.addListener(showEvent, () => {
       setKeyboardOpen(true);
-      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
+      // Again once the keyboard has settled: the first can run before the list has shrunk.
+      for (const wait of [80, 400]) setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), wait);
     });
     const hideSub = Keyboard.addListener(hideEvent, () => {
       setKeyboardOpen(false);
@@ -912,6 +921,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
   );
 
   const [upgradeOpen, setUpgradeOpen] = useState(false);
+  useHoldCelebrations(upgradeOpen || memorySheetOpen);
   const [showPrevious, setShowPrevious] = useState(false);
 
   const handleUndo = useCallback(async () => {
@@ -938,6 +948,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       playTap();
       setVoiceHint(null);
       setIsSending(true);
+      setGuess(null);
 
       const now = new Date();
       const attachedPhotoUris = photosToSend.map((p) => p.uri);
@@ -970,6 +981,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       const prevCalories = todaySummary.totalCalories;
       const prevProtein = todaySummary.totalProteinG;
       let goalJustCompleted = false;
+      let savingGuess = false;
       const undoSteps: Array<() => Promise<void>> = [];
 
       const mode = resolveCoachMode(Boolean(options.isVoice));
@@ -1097,13 +1109,14 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
                 totalCarbsG,
                 totalFatG,
                 uncertaintyPct,
-                aiProvider:
-                  mode === 'gemini_byok'
+                aiProvider: savingGuess
+                  ? 'local_heuristic'
+                  : mode === 'gemini_byok'
                     ? 'gemini_byok'
                     : mode === 'local_fallback'
                       ? 'local_heuristic'
                       : 'openrouter_paid',
-                aiModel: 'kaki-coach',
+                aiModel: savingGuess ? 'kaki-offline-guess' : 'kaki-coach',
                 items,
                 ...(costSgd !== undefined ? { costSgd } : {}),
               };
@@ -1257,6 +1270,28 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         const lastMessage = mergedMessages[mergedMessages.length - 1];
         if (undoSteps.length > 0 && lastMessage) {
           setUndo({ messageId: lastMessage.id, steps: undoSteps.reverse(), state: 'ready' });
+        }
+
+        const { pendingGuess } = result;
+        if (pendingGuess && lastMessage) {
+          const messageId = lastMessage.id;
+          setGuess({
+            messageId,
+            save: async () => {
+              savingGuess = true;
+              const { reply, action } = await pendingGuess.log();
+              const answered = {
+                ...result.updatedMemory,
+                messages: mergedMessages.map((msg) =>
+                  msg.id === messageId ? { ...msg, content: reply, toolActions: [action] } : msg,
+                ),
+              };
+              setMemory(answered);
+              if (undoSteps.length > 0) setUndo({ messageId, steps: undoSteps.reverse(), state: 'ready' });
+              if (action.ok) playLogSuccess();
+              await saveCoachMemoryState(answered).catch(() => undefined);
+            },
+          });
         }
 
         if (result.spendWarning) {
@@ -1427,20 +1462,25 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       return;
     }
 
+    setVoiceHint('Starting the microphone…');
+    // iOS can hang in any of these steps without an error, which left the button dead and silent.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const inTime = <T,>(work: Promise<T> | T, limit = 5000): Promise<T> =>
+      Promise.race([
+        Promise.resolve(work),
+        new Promise<never>((_, reject) => {
+          clearTimeout(timer);
+          timer = setTimeout(() => reject(new Error('Microphone did not start')), limit);
+        }),
+      ]);
     try {
-      const perm = await requestPerm();
+      // Long enough to read and answer the permission question.
+      const perm = await inTime(requestPerm(), 30_000);
       if (!perm?.granted) {
         setVoiceHint(
           'Allow microphone access in Settings to talk to Kaki, or use keyboard dictation instead.',
         );
         return;
-      }
-
-      if (setAudioMode) {
-        await setAudioMode({
-          allowsRecording: true,
-          playsInSilentMode: true,
-        });
       }
 
       const preset = runtime?.RecordingPresets?.LOW_QUALITY ?? {
@@ -1449,9 +1489,12 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         numberOfChannels: 1,
         bitRate: 48000,
       };
+      if (setAudioMode) {
+        await inTime(setAudioMode({ allowsRecording: true, playsInSilentMode: true }));
+      }
       const recorder = new RecorderCtor(preset);
       if (typeof recorder.prepareToRecordAsync === 'function') {
-        await recorder.prepareToRecordAsync(preset);
+        await inTime(recorder.prepareToRecordAsync(preset));
       }
       if (typeof recorder.record !== 'function') {
         throw new Error('Recorder unavailable');
@@ -1459,14 +1502,16 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       recorder.record();
       recorderRef.current = recorder;
       setIsRecording(true);
+      setVoiceHint(null);
     } catch {
       recorderRef.current = null;
       setIsRecording(false);
-      await resetAudioMode(runtime);
       setVoiceHint(
         "Couldn't access microphone — you can type or use keyboard dictation instead.",
       );
+      void resetAudioMode(runtime);
     } finally {
+      clearTimeout(timer);
       startingRef.current = false;
     }
   }, [handleSend, inputText, isRecording, isSending, resetAudioMode]);
@@ -1501,11 +1546,13 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
     setShowPrevious(false);
     setSpendWarning(null);
     setUndo(null);
+    setGuess(null);
   }, []);
 
   const handleClearHistory = useCallback(async () => {
     const next = await clearCoachHistory();
     setMemory(next);
+    setGuess(null);
     setSpendWarning(null);
   }, []);
 
@@ -1528,12 +1575,12 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         setVoiceHint('Allow camera access in Settings to snap a meal photo.');
         return;
       }
-      const res = await ImagePicker.launchCameraAsync({
+      const res = await whileOpen(ImagePicker.launchCameraAsync({
         mediaTypes: ['images'],
         quality: 0.7,
         base64: true,
         allowsEditing: false,
-      });
+      }));
       if (!res.canceled && res.assets[0]?.uri) {
         const asset = res.assets[0];
         let finalBase64 = asset.base64 ?? '';
@@ -1582,14 +1629,14 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         setVoiceHint('Allow photo library access in Settings to attach meal photos.');
         return;
       }
-      const res = await ImagePicker.launchImageLibraryAsync({
+      const res = await whileOpen(ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         quality: 0.7,
         base64: true,
         allowsMultipleSelection: true,
         selectionLimit: remaining,
         allowsEditing: false,
-      });
+      }));
       if (!res.canceled && res.assets.length > 0) {
         const additions: StagedCoachPhoto[] = [];
         for (const asset of res.assets) {
@@ -1641,7 +1688,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       return;
     }
     Alert.alert(
-      'Attach Meal Photo',
+      'Add a meal photo',
       'Snap your meal or pick up to 3 photos for Kaki to log directly.',
       [
         { text: 'Take Photo', onPress: () => void handleAttachFromCamera() },
@@ -1664,10 +1711,10 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       <View style={styles.header}>
         <View style={styles.headerLeft}>
           <View style={styles.mascotWrap}>
-            <KakiMascot size={42} face />
+            <MyKaki size={42} face pose={isSending ? 'think' : 'idle'} animated={isSending} />
           </View>
           <View style={styles.headerTitleCol}>
-            <Text style={styles.headerTitle}>Kaki Coach</Text>
+            <Text maxFontSizeMultiplier={1.3} style={styles.headerTitle}>Kaki Coach</Text>
             <View
               style={[
                 styles.statusPill,
@@ -1683,6 +1730,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
                 ]}
               />
               <Text
+                maxFontSizeMultiplier={1.3}
                 style={[
                   styles.statusText,
                   isSending && styles.statusTextThinking,
@@ -1709,7 +1757,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
           style={({ pressed }) => [styles.memoryPill, pressed && styles.btnPressed]}
         >
           <BrainIcon size={15} color={colors.primaryDark} />
-          <Text style={styles.memoryPillText}>Memory ({memory.facts.length})</Text>
+          <Text maxFontSizeMultiplier={1.3} style={styles.memoryPillText}>Memory ({memory.facts.length})</Text>
         </Pressable>
         {memory.messages.length > 0 ? (
           <Pressable
@@ -1729,7 +1777,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         <View style={styles.warningBanner}>
           <View style={styles.warningTextCol}>
             <Text style={styles.warningText}>{spendWarning}</Text>
-            {onOpenProfile && pro.offers.length > 0 ? (
+            {onOpenProfile && pro.offers.length > 0 && !/AI didn’t answer|catching a quick breath/.test(spendWarning) ? (
               <Pressable
                 onPress={() => {
                   playTap();
@@ -1795,7 +1843,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         ) : memory.messages.length === 0 ? (
           <View style={styles.emptyState}>
             <View style={styles.emptyMascotHalo}>
-              <KakiMascot size={120} />
+              <MyKaki size={122} pose="wave" animated />
             </View>
             <Text style={styles.emptyTitle}>I’m Kaki, your coach</Text>
             <Text style={styles.emptySubtitle}>
@@ -1870,12 +1918,25 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
               <View key={msg.id} style={styles.assistantGroup}>
                 <View style={styles.assistantRow}>
                   <View style={styles.assistantAvatar}>
-                    <KakiMascot size={28} face />
+                    <MyKaki size={28} face />
                   </View>
                   <View style={styles.assistantCol}>
                     <View style={styles.assistantBubble}>
                       <Text style={styles.assistantText}>{msg.content}</Text>
                     </View>
+                    {guess?.messageId === msg.id ? (
+                      <Pressable
+                        onPress={() => {
+                          playTap();
+                          setGuess(null);
+                          void guess.save();
+                        }}
+                        style={({ pressed }) => [styles.guessBtn, pressed && styles.promptChipPressed]}
+                        accessibilityRole="button"
+                      >
+                        <Text style={styles.undoText}>Save this guess</Text>
+                      </Pressable>
+                    ) : null}
                     {msg.toolActions && msg.toolActions.length > 0 ? (
                       <View style={styles.toolPillsWrap}>
                         {visibleActions(msg.toolActions).map((action, idx) => (
@@ -1930,7 +1991,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         {isSending ? (
           <View style={styles.assistantRow}>
             <View style={styles.assistantAvatar}>
-              <KakiMascot size={28} face />
+              <MyKaki size={28} face pose="think" animated />
             </View>
             <View style={styles.thinkingBubble}>
               <ThinkingDots />
@@ -2090,7 +2151,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
                 placeholder={
                   stagedPhotos.length > 0
                     ? 'Add a note (optional)...'
-                    : 'Tell Kaki what you ate or trained...'
+                    : 'Tell Kaki anything...'
                 }
                 placeholderTextColor={colors.inkMuted}
                 multiline
@@ -2129,7 +2190,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       <MemorySheetModal
         visible={memorySheetOpen}
         facts={memory.facts}
-        hasMessages={memory.messages.length > 0}
+        hasMessages={memory.messages.length > 0 || Boolean(memory.previous?.length)}
         cloudUsageSummary={cloudUsageSummary}
         onClose={() => setMemorySheetOpen(false)}
         onAddFact={handleAddMemoryFact}
@@ -2153,6 +2214,17 @@ const styles = StyleSheet.create({
   previousWho: { fontWeight: '700' },
   previousEnd: { height: 1, marginVertical: spacing.sm, backgroundColor: colors.border },
   undoBtn: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 12 },
+  guessBtn: {
+    minHeight: 44,
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
+    paddingHorizontal: 16,
+    marginTop: 6,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
   undoText: { fontSize: 14, fontWeight: '700', color: colors.primaryDark },
   undoTextDone: { color: colors.inkMuted },
   root: {
@@ -2308,19 +2380,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm,
   },
   emptyMascotHalo: {
-    width: 104,
-    height: 104,
-    borderRadius: 28,
-    backgroundColor: colors.surfaceWarm,
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
+    width: 136,
+    height: 136,
+    borderRadius: 68,
+    backgroundColor: colors.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: spacing.md,
-    ...shadows.soft,
   },
   emptyTitle: {
     fontSize: 22,
+    textAlign: 'center',
     fontWeight: '700',
     letterSpacing: -0.4,
     color: colors.ink,
@@ -2464,7 +2533,7 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingHorizontal: 9,
     paddingVertical: 4,
-    borderRadius: radii.pill,
+    borderRadius: radii.md,
     borderWidth: 1,
   },
   toolPillOk: {
@@ -2476,6 +2545,7 @@ const styles = StyleSheet.create({
     borderColor: colors.borderStrong,
   },
   toolPillText: {
+    flexShrink: 1,
     fontSize: 12,
     fontWeight: '600',
   },

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { rememberStart, startedEarlier, type Started } from '../services/startDay';
 import {
   Alert,
   Animated,
@@ -65,12 +66,15 @@ import type {
   SgFoodItem,
   StreamEvent,
 } from '../types';
-import type { ScanInitialMode } from './TodayScreen';
+import { whileOpen } from '../features/journey/hold';
+import { formatFriendlyDate, type ScanInitialMode } from './TodayScreen';
 
 export interface ScanScreenProps {
   visible: boolean;
   initialMode: ScanInitialMode;
   onClose: () => void;
+  /** Leaves for Today, where snapped meals wait to be checked. */
+  onCheckQueue?: () => void;
   onSaved?: (meal: MealLog) => void;
   /** A background scan to check, instead of starting a new one. */
   job?: ScanJob | null;
@@ -154,7 +158,7 @@ const TWEAK_APPLIES: Record<string, RegExp> = {
   'sg-mod-no-skin': /chicken|duck|ayam|goose/i,
   'sg-mod-extra-gravy': /rice|noodle|mee|nasi|curry|hor fun|prata/i,
   'sg-mod-less-oil': /fried|stir|kway teow|mee|noodle|carrot cake|prata/i,
-  'sg-mod-siu-dai': /kopi|teh|coffee|tea|milo|bandung|yuan ?yang/i,
+  'sg-mod-siu-dai': /\b(kopi|teh|coffee|tea|milo|bandung|yuan ?yang)\b/i,
 };
 
 function tweaksFor(items: MealItem[]): Array<{ id: string; label: string; active: boolean }> {
@@ -249,10 +253,11 @@ function rescaleFromBase(base: MealItem, nextMult: number, nextGrams?: number): 
   };
 }
 
-export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null }: ScanScreenProps) {
+export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSaved, job = null }: ScanScreenProps) {
   const {
     toolDeps,
     selectedDateKey,
+    todayDateKey,
     expenseTrackingEnabled,
     pro,
     saveMeal,
@@ -260,6 +265,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
     cloudUsage,
     refreshCloudUsage,
     saveSubscriptionPlan,
+    subscriptionPlan,
     frequentMeals,
   } = useApp();
   const { jobs, keepSnapping, setKeepSnapping, queueScan, removeScan, resolveScanConfig } = useScanQueue();
@@ -303,6 +309,14 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
   const [detectedDishNames, setDetectedDishNames] = useState<string[]>([]);
   const [finalDraft, setFinalDraft] = useState<MealDraft | null>(null);
   const [analysisError, setAnalysisError] = useState<ScanProblem | null>(null);
+  /** The day this meal was started, so one open across midnight stays on it. */
+  const startedRef = useRef<Started | null>(null);
+  const begun = visible && (isAnalyzing || finalDraft !== null);
+  useEffect(() => {
+    startedRef.current = visible ? rememberStart(startedRef.current, selectedDateKey) : null;
+    // Only opening the sheet or beginning a meal starts the clock, not the date moving on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, begun]);
   const [isSaving, setIsSaving] = useState(false);
   const [scanThumbHeight, setScanThumbHeight] = useState(140);
 
@@ -371,6 +385,9 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
       setCustomGrams('');
       setCustomFormError(null);
       setCostInput('');
+      setSearchQuery('');
+      setDebouncedSearchQuery('');
+      setChainFilter('All');
       itemBaseRef.current = {};
       lastAnalysisInputRef.current = null;
       progressAnim.setValue(0);
@@ -427,6 +444,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
     return () => animation.stop();
   }, [isAnalyzing, barcodeBusy, progressAnim]);
 
+  const logDay = job?.dateKey ?? selectedDateKey;
   const searchResults = useMemo(() => {
     const q = debouncedSearchQuery.trim();
     if (chainFilter !== 'All') {
@@ -435,7 +453,12 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
     if (!q) {
       return searchSgFoodDb('chicken rice', 12);
     }
-    return searchSgFoodDb(q, 25);
+    // Some drinks are listed by both HPB and the kopitiam menu; the same row twice only confuses.
+    const seen = new Set<string>();
+    return searchSgFoodDb(q, 25).filter((food) => {
+      const key = `${food.name.toLowerCase()}|${Math.round(food.calories)}|${food.servingDesc}`;
+      return !seen.has(key) && Boolean(seen.add(key));
+    });
   }, [debouncedSearchQuery, chainFilter]);
 
   const runAnalysis = useCallback(
@@ -572,7 +595,8 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
         photoUris: running.input.imageUris ?? [],
         text: running.input.text,
         scanId: running.input.scanId,
-        dateKey: selectedDateKey,
+        dateKey: startedRef.current?.dateKey ?? selectedDateKey,
+        createdAt: startedRef.current ? startedEarlier(startedRef.current) : undefined,
         mealType: inferDefaultMealType(),
       },
       running.result,
@@ -675,12 +699,12 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
   const handlePickGallery = async () => {
     try {
       // The system picker only shares what is chosen, so no permission prompt is needed.
-      const res = await ImagePicker.launchImageLibraryAsync({
+      const res = await whileOpen(ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         quality: 0.8,
         allowsMultipleSelection: true,
         selectionLimit: batching ? 10 : Math.max(1, MAX_SNAP_PHOTOS - photoUris.length),
-      });
+      }));
       if (res.canceled) return;
       const uris = res.assets.map((asset) => asset.uri).filter(Boolean);
       if (batching) queuePhotos(uris);
@@ -703,7 +727,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
     try {
       const item = await lookupBarcode(code);
       if (!item) {
-        setFriendlyError(`Barcode ${code} was not found in Open Food Facts. Try SG Search instead.`);
+        setFriendlyError(`Barcode ${code} isn’t in Open Food Facts. Try Search instead.`);
         return;
       }
       const mealItem = sgFoodToDraftItem(item);
@@ -937,8 +961,8 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
       const fromQueue = jobRef.current;
       const meal = draftToMeal(finalDraft, {
         photoUris,
-        dateKey: fromQueue?.dateKey ?? selectedDateKey,
-        loggedAt: fromQueue?.createdAt,
+        dateKey: fromQueue?.dateKey ?? startedRef.current?.dateKey ?? selectedDateKey,
+        loggedAt: fromQueue?.createdAt ?? (startedRef.current ? startedEarlier(startedRef.current) : undefined),
         costSgd: parsedCost,
       });
       await saveMeal(meal);
@@ -963,6 +987,21 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
   }, []);
 
   const showReview = Boolean(finalDraft) && !addingToReview && !busy;
+  // The review reuses the search list's scroll view, so it would open part-way down.
+  const bodyRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  useEffect(() => {
+    bodyRef.current?.scrollTo({ y: 0, animated: false });
+  }, [showReview, addingToReview]);
+
+  /** Looks for another food for the meal on screen, from a clean search. */
+  const addAnotherFood = () => {
+    setSearchQuery('');
+    setDebouncedSearchQuery('');
+    setChainFilter('All');
+    setShowCustomFoodForm(false);
+    setMode('search');
+    setAddingToReview(true);
+  };
   const showCapture =
     addingPhoto ||
     (!busy && !finalDraft && !analysisError && !needsTrial && (mode === 'snap' || (mode === 'barcode' && !manualBarcode)));
@@ -986,27 +1025,29 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
           <CaptureView
             adding={addingPhoto}
             barcodeHint={mode === 'barcode' && !addingPhoto}
-            scansLeft={cloudUsage?.trialActive && !addingPhoto ? cloudUsage.photosLeftToday : undefined}
+            scansLeft={cloudUsage?.trialActive && subscriptionPlan !== 'none' && !addingPhoto ? cloudUsage.photosLeftToday : undefined}
             keepSnapping={addingPhoto || mode === 'barcode' ? undefined : keepSnapping}
             onKeepSnapping={setKeepSnapping}
             snapped={snapped}
             stillCounting={jobs.filter((entry) => entry.status === 'waiting' || entry.status === 'working').length}
+            notCounted={jobs.some((entry) => entry.status === 'failed')}
             onPhoto={(uri) => (batching ? queuePhotos([uri]) : scanPhotos([uri]))}
             onBarcode={(code) => void handleBarcodeLookup(code)}
             onPickLibrary={() => void handlePickGallery()}
             onType={() => {
               setAddingPhoto(false);
-              if (finalDraft) setAddingToReview(true);
-              setMode(finalDraft ? 'search' : 'type');
+              if (finalDraft) addAnotherFood();
+              else setMode('type');
             }}
             onSearch={() => {
               setAddingPhoto(false);
-              if (finalDraft) setAddingToReview(true);
-              setMode('search');
+              if (finalDraft) addAnotherFood();
+              else setMode('search');
             }}
             onEnterBarcode={() => setManualBarcode(true)}
             onInfo={() => setInfoOpen(true)}
             onClose={addingPhoto ? () => setAddingPhoto(false) : onClose}
+            onDone={onCheckQueue ?? onClose}
           />
         </>
       ) : (
@@ -1081,6 +1122,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
           )}
 
           <ScrollView
+            ref={bodyRef}
             contentContainerStyle={styles.scrollBody}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
@@ -1169,7 +1211,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
                       ]}
                       accessibilityRole="button"
                     >
-                      <Text style={styles.errorRetryBtnText}>Try Again</Text>
+                      <Text style={styles.errorRetryBtnText}>Try again</Text>
                     </Pressable>
                     <Pressable
                       onPress={() => {
@@ -1355,10 +1397,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
                     if (mod) handleToggleHawkerModifier(mod);
                   }}
                   onAddPhoto={() => setAddingPhoto(true)}
-                  onAddSearch={() => {
-                    setMode('search');
-                    setAddingToReview(true);
-                  }}
+                  onAddSearch={addAnotherFood}
                   onCorrect={handleCorrect}
                   onInfo={() => setInfoOpen(true)}
                   onShares={handleShares}
@@ -1443,7 +1482,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
                         style={({ pressed }) => [styles.lookupBtn, pressed && styles.primaryBtnPressed]}
                       >
                         <Text style={styles.lookupBtnText}>
-                          {barcodeBusy ? '…' : 'Lookup'}
+                          {barcodeBusy ? '…' : 'Look up'}
                         </Text>
                       </Pressable>
                     </View>
@@ -1502,7 +1541,9 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
 
                     <View style={styles.searchMetaRow}>
                       <Text style={styles.fieldLabel}>
-                        {searchQuery !== debouncedSearchQuery
+                        {!searchQuery.trim() && chainFilter === 'All'
+                          ? 'Suggestions'
+                          : searchQuery !== debouncedSearchQuery
                           ? `${searchResults.length} matches…`
                           : `${searchResults.length} ${searchResults.length === 1 ? 'match' : 'matches'}`}
                       </Text>
@@ -1538,7 +1579,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
                     {showCustomFoodForm && (
                       <View style={styles.customFoodCard}>
                         <View style={styles.customFoodHead}>
-                          <Text style={styles.fieldLabel}>CUSTOM FOOD / LABEL QUICK-ADD</Text>
+                          <Text style={styles.fieldLabel}>ADD YOUR OWN</Text>
                           <Text style={styles.customFoodHint}>Home-cooked or shakes</Text>
                         </View>
 
@@ -1660,7 +1701,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
                             accessibilityLabel={`Add ${meal.title}, ${Math.round(meal.totalCalories)} kcal`}
                           >
                             <Text style={styles.usualName} numberOfLines={2}>{meal.title}</Text>
-                            <Text style={styles.usualKcal}>{Math.round(meal.totalCalories)} kcal</Text>
+                            <Text style={styles.usualKcal}>{Math.round(meal.totalCalories).toLocaleString('en-SG')} kcal</Text>
                             <PlusIcon size={16} color={colors.primaryDark} strokeWidth={2.4} />
                           </Pressable>
                         ))}
@@ -1669,7 +1710,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
                     {searchResults.length === 0 ? (
                       <View style={styles.emptySearch}>
                         <Text style={styles.emptySearchText}>
-                          No exact match found. Try another keyword or switch to Quick Type AI.
+                          No match. Try another word, or tap Add my own.
                         </Text>
                       </View>
                     ) : (
@@ -1684,7 +1725,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
                               {item.name}
                             </Text>
                             <View style={styles.resultKcalWrap}>
-                              <Text style={styles.resultKcal}>{Math.round(item.calories)}</Text>
+                              <Text style={styles.resultKcal}>{Math.round(item.calories).toLocaleString('en-SG')}</Text>
                               <Text style={styles.resultKcalUnit}>kcal</Text>
                             </View>
                           </View>
@@ -1714,7 +1755,10 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
                 <Text style={styles.saveBtnText}>
                   {isSaving
                     ? 'Saving…'
-                    : `Log ${Math.round(finalDraft.totalCalories).toLocaleString('en-SG')} kcal`}
+                    : `Log ${Math.round(finalDraft.totalCalories).toLocaleString('en-SG')} kcal${
+                        // Someone looking at another day should see that's where it goes.
+                        logDay === todayDateKey ? '' : ` · ${formatFriendlyDate(logDay, todayDateKey)}`
+                      }`}
                 </Text>
               </Pressable>
             </View>
@@ -2290,7 +2334,8 @@ const styles = StyleSheet.create({
     borderColor: colors.borderStrong,
     borderRadius: radii.sm,
     paddingHorizontal: 10,
-    paddingVertical: 8,
+    minHeight: 40,
+    paddingVertical: 0,
     fontSize: 14,
     color: colors.ink,
     ...tabularNums,

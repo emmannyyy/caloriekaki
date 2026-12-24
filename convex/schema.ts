@@ -21,6 +21,12 @@ export default defineSchema({
     /** Pro's AI allowance starts again every 30 days from here. */
     allowanceStartedAt: v.optional(v.number()),
     testerId: v.optional(v.id('testers')),
+    testerExpiresAt: v.optional(v.number()),
+    /** Real AI cost in US$: over the whole trial, and in this 30-day Pro allowance when there is no purchase. */
+    trialSpendUsd: v.optional(v.number()),
+    aiSpendUsd: v.optional(v.number()),
+    /** How many rows this person has added. */
+    rows: v.optional(v.object({ meals: v.number(), habitLogs: v.number() })),
   }).index('by_user_key', ['userKey']),
 
   testers: defineTable({
@@ -37,12 +43,20 @@ export default defineSchema({
 
   purchases: defineTable({
     originalTransactionId: v.string(),
-    userKey: v.string(),
+    /** Missing until a phone sends the receipt. */
+    userKey: v.optional(v.string()),
     productId: v.string(),
     expiresAt: v.number(),
     revoked: v.boolean(),
     sandbox: v.boolean(),
     signedAt: v.number(),
+    /** When Apple's grace period for a failed payment ends. */
+    graceEndsAt: v.optional(v.number()),
+    /** The subscription's AI allowance, whichever phone it is on. */
+    allowanceStartedAt: v.optional(v.number()),
+    aiSpendUsd: v.optional(v.number()),
+    /** Moves to a new phone in the last 30 days. */
+    moves: v.optional(v.array(v.object({ from: v.string(), to: v.string(), at: v.number() }))),
   })
     .index('by_transaction', ['originalTransactionId'])
     .index('by_user', ['userKey']),
@@ -88,6 +102,8 @@ export default defineSchema({
   meals: defineTable({
     mealId: v.string(),
     userKey: v.string(),
+    /** The phone's own id for this meal. */
+    clientId: v.optional(v.string()),
     loggedAt: v.string(),
     dateKey: v.string(),
     mealType: v.string(),
@@ -106,6 +122,7 @@ export default defineSchema({
   })
     .index('by_meal_id', ['mealId'])
     .index('by_user_date', ['userKey', 'dateKey'])
+    .index('by_user_client', ['userKey', 'clientId'])
     .index('by_user', ['userKey']),
 
   habits: defineTable({
@@ -155,7 +172,53 @@ export default defineSchema({
     key: v.string(),
     windowStartMs: v.number(),
     count: v.number(),
-  }).index('by_key', ['key']),
+  })
+    .index('by_key', ['key'])
+    .index('by_window', ['windowStartMs']),
+
+  /** AI calls that are running. Each is deleted when its real cost is known; see ai.ts. */
+  ai_reservations: defineTable({
+    profileId: v.id('profiles'),
+    purchaseId: v.optional(v.id('purchases')),
+    accountId: v.string(),
+    isTrial: v.boolean(),
+    dateKey: v.string(),
+    usd: v.number(),
+    pools: v.array(v.string()),
+    dailyKey: v.optional(v.string()),
+    /** The scans this call is a try of. */
+    scans: v.optional(v.array(v.object({ id: v.id('photo_scans'), hashes: v.array(v.string()) }))),
+    /** No longer written. */
+    photoKeys: v.optional(v.array(v.string())),
+    isPlan: v.boolean(),
+    createdAt: v.number(),
+  }).index('by_created', ['createdAt']),
+
+  /** One photo scan off someone's daily count, and the photos it covers. See ai.ts. */
+  photo_scans: defineTable({
+    accountId: v.string(),
+    /** The app's id for the meal, so a side or drink can join it. */
+    scanId: v.optional(v.string()),
+    dateKey: v.string(),
+    dailyKey: v.string(),
+    photos: v.array(v.object({ hash: v.string(), tries: v.number() })),
+    /** Calls that are running or were answered. At zero the scan is given back. */
+    uses: v.number(),
+    createdAt: v.number(),
+  })
+    .index('by_account', ['accountId', 'createdAt'])
+    .index('by_created', ['createdAt']),
+
+  /** What each account's AI cost, by day. */
+  ai_daily_spend: defineTable({
+    accountId: v.string(),
+    kind: v.string(),
+    dateKey: v.string(),
+    usd: v.number(),
+    requests: v.number(),
+  })
+    .index('by_account', ['accountId', 'dateKey'])
+    .index('by_day_spend', ['dateKey', 'usd']),
 
   coach_memories: defineTable({
     userKey: v.string(),

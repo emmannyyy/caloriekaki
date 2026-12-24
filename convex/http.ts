@@ -1,8 +1,29 @@
 import { normalizeTesterCode } from './testerCode';
-import { httpRouter } from 'convex/server';
+import { httpRouter, type FunctionReference } from 'convex/server';
 import { httpAction } from './_generated/server';
 import { internal } from './_generated/api';
-import { COACH_TOOL_NAMES, KAKI_POLICY, SCAN_POLICY, screenMessage } from '../src/ai/guard';
+import { ConvexError } from 'convex/values';
+import { screenMessage } from '../src/ai/guard';
+import {
+  cleanMessages,
+  coachSystem,
+  estimateUsd,
+  MAX_AI_BODY_CHARS,
+  maxTokens,
+  ownTools,
+  replyFormat,
+  scanSystem,
+  sizeOf,
+  temperature,
+  toolChoice,
+  usageUsd,
+  WORDS_ONLY,
+  type Provider,
+} from './aiRequest';
+import { COACH_TOOL_DEFINITIONS } from '../src/ai/coachTools';
+import { isRecord, LIMITS, networkKey, readClientId, readDateKey, readHabitDelta, readJson, readMealFields, RequestError } from './limits';
+
+export { MAX_MEDIA_PARTS } from './aiRequest';
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -10,7 +31,7 @@ const http = httpRouter();
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, Mcp-Session-Id',
 };
 
@@ -19,10 +40,6 @@ function jsonResponse(body: unknown, status = 200, extraHeaders: Record<string, 
     status,
     headers: { 'Content-Type': 'application/json', ...CORS_HEADERS, ...extraHeaders },
   });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 async function sha256Hex(input: string): Promise<string> {
@@ -41,93 +58,110 @@ function randomHex(bytes: number): string {
     .join('');
 }
 
-function resolveClientIp(request: Request): string {
-  const cfConnectingIp = request.headers.get('cf-connecting-ip')?.trim();
-  if (cfConnectingIp) return cfConnectingIp;
-  const forwarded = (request.headers.get('x-forwarded-for') || '')
-    .split(',')
-    .map((part) => part.trim())
-    .filter(Boolean);
-  if (forwarded.length > 0) return forwarded[forwarded.length - 1];
-  const realIp = request.headers.get('x-real-ip')?.trim();
-  if (realIp) return realIp;
-  return 'unknown';
+type HttpCtx = Parameters<Parameters<typeof httpAction>[0]>[0];
+
+const isConflict = (error: unknown) => error instanceof Error && /changed while this mutation was being run/.test(error.message);
+
+/**
+ * Runs a mutation, trying again when others were writing to the same row. That
+ * error means nothing was saved, so trying again can't count something twice.
+ */
+async function mutate<Args extends Record<string, unknown>, Result>(
+  ctx: HttpCtx,
+  mutation: FunctionReference<'mutation', 'internal', Args, Result>,
+  args: Args,
+): Promise<Result> {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return await (ctx.runMutation as (ref: unknown, args: unknown) => Promise<Result>)(mutation, args);
+    } catch (error) {
+      if (tries >= 5 || !isConflict(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 100 * tries * (0.5 + Math.random())));
+    }
+  }
 }
 
-function clampRequestMaxTokens(body: Record<string, unknown>): number {
-  const requested = body.max_tokens ?? body.maxTokens;
-  return Math.min(Math.max(1, Number(requested) || 1200), 2500);
+/** The caller's network. Convex's own record of the address comes first, because headers can be made up. */
+async function networkOf(ctx: HttpCtx, request: Request): Promise<string> {
+  let ip: string | null = null;
+  try {
+    ip = (await ctx.meta.getRequestMetadata()).ip;
+  } catch {
+    // Not available everywhere; use the header Convex's edge sets.
+  }
+  return networkKey(ip ?? request.headers.get('cf-connecting-ip'));
 }
 
-/** Generous for the app, too small to use the server as a general AI service. */
-const MAX_SYSTEM_CHARS = 28_000;
-const MAX_MESSAGE_CHARS = 12_000;
-const MAX_TOTAL_CHARS = 60_000;
-const MAX_CHAT_TOKENS = 1024;
-const ALLOWED_TOOLS: ReadonlySet<string> = new Set(COACH_TOOL_NAMES);
+/* -------------------------------------------------------------------------- */
+/* Who may call what                                                          */
+/* -------------------------------------------------------------------------- */
 
-function textOf(content: unknown): string {
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
-  return content.map((part) => (isRecord(part) && typeof part.text === 'string' ? part.text : '')).join('\n');
+interface Caller {
+  userKey: string;
+  kind: 'session' | 'connector';
+}
+
+async function callerOf(ctx: HttpCtx, request: Request): Promise<Caller | null> {
+  const token = /^Bearer\s+(\S+)$/i.exec((request.headers.get('authorization') ?? '').trim())?.[1];
+  if (!token || token.length > 200) return null;
+  return await ctx.runQuery(internal.core.resolveApiToken, { tokenHash: await sha256Hex(token) });
+}
+
+/** Turns a refusal from our own code into a response, and anything unexpected into a plain 500. */
+function failure(error: unknown): Response {
+  if (error instanceof RequestError) {
+    return jsonResponse({ error: error.message, ...(error.reason ? { reason: error.reason } : {}) }, error.status);
+  }
+  if (error instanceof ConvexError && isRecord(error.data)) {
+    return jsonResponse({ error: String(error.data.error) }, Number(error.data.status) || 400);
+  }
+  // Still too many writes to one row after several tries: someone is sending far too fast.
+  if (isConflict(error)) return TOO_FAST();
+  console.error('Request failed', error instanceof Error ? error.message : 'unknown');
+  return jsonResponse({ error: 'Something went wrong. Please try again.' }, 500);
+}
+
+const TOO_FAST = () => jsonResponse({ error: 'Too many requests. Please slow down.', reason: 'rate_limited' }, 429);
+
+/** For routes without a token. */
+function open(name: string, perMinute: number, handler: (ctx: HttpCtx, request: Request) => Promise<Response>) {
+  return httpAction(async (ctx, request) => {
+    try {
+      const network = await networkOf(ctx, request);
+      if (!(await mutate(ctx, internal.core.countRequest, { key: `${name}:${network}`, limit: perMinute }))) return TOO_FAST();
+      return await handler(ctx, request);
+    } catch (error) {
+      return failure(error);
+    }
+  });
 }
 
 /**
- * Puts our rules last in the system prompt and drops any other system message,
- * so a caller can add context but can't replace what the AI is for.
+ * For every route with a token. `phone` routes need the phone's own token;
+ * `diary` routes also take a connector token. AI routes have their own, tighter
+ * limits, so they aren't counted here.
  */
-function withPolicy(messages: Array<Record<string, unknown>>, policy: string): Array<Record<string, unknown>> {
-  const [first] = messages;
-  const context =
-    first?.role === 'system' ? textOf(first.content).split(policy).join('').trim().slice(0, MAX_SYSTEM_CHARS) : '';
-  return [
-    { role: 'system', content: context ? `${context}\n\n${policy}` : policy },
-    ...messages.filter((message) => message.role === 'user' || message.role === 'assistant' || message.role === 'tool'),
-  ];
+function withToken(
+  access: 'phone' | 'diary',
+  handler: (ctx: HttpCtx, request: Request, caller: Caller) => Promise<Response>,
+  options: { isAi?: boolean; refused?: (status: number, message: string) => Response } = {},
+) {
+  const refused = options.refused ?? ((status, message) => jsonResponse({ error: message }, status));
+  return httpAction(async (ctx, request) => {
+    try {
+      const caller = await callerOf(ctx, request);
+      if (!caller) return refused(401, 'Unauthorized');
+      if (access === 'phone' && caller.kind !== 'session') return refused(403, 'A connector token can’t do this');
+      if (!options.isAi && !(await countCaller(ctx, caller))) return TOO_FAST();
+      return await handler(ctx, request, caller);
+    } catch (error) {
+      return failure(error);
+    }
+  });
 }
 
-/** Coach's saved notes, added by the app or by us, can hold allergies and conditions. */
-function hasSavedNotes(messages: Array<Record<string, unknown>>): boolean {
-  return messages.some(
-    (message) =>
-      message.role === 'system' &&
-      /## User memory|## Earlier conversation summary|Saved user facts from shared (?:Otterly Fit|CalorieKaki) memory/.test(
-        textOf(message.content),
-      ),
-  );
-}
-
-function textTooLong(messages: Array<Record<string, unknown>>): boolean {
-  let total = 0;
-  for (const message of messages) {
-    const length = textOf(message.content).length;
-    if (message.role !== 'system' && length > MAX_MESSAGE_CHARS) return true;
-    total += length;
-  }
-  return total > MAX_TOTAL_CHARS;
-}
-
-/** Known tools only, so the AI can't be handed someone else's. */
-function allowedTools(value: unknown): Array<Record<string, unknown>> | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const tools = value
-    .filter(isRecord)
-    .filter((tool) => isRecord(tool.function) && ALLOWED_TOOLS.has(String(tool.function.name)));
-  return tools.length > 0 && JSON.stringify(tools).length <= 24_000 ? tools : undefined;
-}
-
-async function authenticateBearer(
-  ctx: Parameters<Parameters<typeof httpAction>[0]>[0],
-  request: Request,
-): Promise<{ userKey: string; scopes: string[] } | null> {
-  const auth = request.headers.get('authorization') || '';
-  const match = auth.match(/^Bearer\s+(.+)$/i);
-  if (!match) return null;
-  const rawToken = match[1].trim();
-  if (!rawToken) return null;
-  const tokenHash = await sha256Hex(rawToken);
-  return await ctx.runQuery(internal.core.resolveApiToken, { tokenHash });
-}
+const countCaller = (ctx: HttpCtx, caller: Caller) =>
+  mutate(ctx, internal.core.countRequest, { key: caller.userKey, limit: LIMITS.requestsPerMinute });
 
 /* -------------------------------------------------------------------------- */
 /* Upstream routing (Token Pass -> OpenCode Go -> OpenRouter) + key redaction  */
@@ -176,14 +210,25 @@ export interface UpstreamLlmRequest {
   visionRoute?: string;
   /** Body details or saved health notes. Vercel's AI terms bar health information, so these skip Token Pass. */
   hasHealthNotes?: boolean;
+  /** When the caller stops waiting. No attempt runs past this. */
+  deadlineMs?: number;
   /** Ignored: client-supplied model names are never honoured (server allowlist only). */
   model?: string;
 }
 
 export interface UpstreamLlmResult {
   response: Response;
-  provider: 'token_pass' | 'opencode_go' | 'openrouter';
+  provider: Provider;
   model: string;
+  /** What the provider says this answer used. Missing for streams, which report it at the end. */
+  usage?: unknown;
+  /** Call when a stream has ended. */
+  finish?: () => void;
+}
+
+/** Adds up what attempts cost, including ones that gave no answer. */
+export interface CostMeter {
+  usd: number;
 }
 
 function buildChatPayload(
@@ -195,6 +240,7 @@ function buildChatPayload(
     model,
     messages: request.messages,
     stream,
+    ...(stream ? { stream_options: { include_usage: true } } : {}),
     temperature:
       typeof request.temperature === 'number' && Number.isFinite(request.temperature)
         ? request.temperature
@@ -217,19 +263,12 @@ function buildChatPayload(
   };
 }
 
-function dedupeStrings(values: string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const value of values) {
-    const trimmed = value.trim();
-    if (!trimmed || seen.has(trimmed)) continue;
-    seen.add(trimmed);
-    out.push(trimmed);
-  }
-  return out;
-}
-
-const UPSTREAM_ATTEMPT_TIMEOUT_MS = 25_000;
+const UPSTREAM_ATTEMPT_TIMEOUT_MS = 18_000;
+/** The app stops waiting after 30 seconds for a scan, 25 for Coach and 20 for the first plan. */
+const DEADLINE_MS = { scan: 29_000, chat: 24_000, onboarding_plan: 19_000 } as const;
+/** An attempt that got no clean refusal may still be charged for, so stop after two. */
+const MAX_BILLABLE_ATTEMPTS = 2;
+const MIN_ATTEMPT_MS = 2_000;
 const OPENCODE_GO_MODEL = 'deepseek-v4.1-flash';
 const OPENROUTER_MODELS = [
   'deepseek/deepseek-v4.1-flash',
@@ -254,11 +293,6 @@ const PLAN_VISION_ROUTES: Record<string, string> = {
   glm: 'glm-5.3-flash',
 };
 const OPENROUTER_AUDIO_MODEL = 'google/gemini-3.5-flash-lite';
-/** Maximum image/media parts accepted per /ai/analyze or /ai/chat request. */
-export const MAX_MEDIA_PARTS = 4;
-/** Bound total inline base64 media size (characters) per request. */
-export const MAX_MEDIA_BASE64_CHARS = 6_000_000;
-
 function extractUpstreamErrorDetail(text: string): string | null {
   const trimmed = text.trim();
   if (!trimmed) return null;
@@ -383,180 +417,112 @@ async function peekStreamingResponse(
   };
 }
 
-function countRequestMedia(messages: Array<Record<string, unknown>>): {
-  parts: number;
-  base64Chars: number;
-} {
-  let parts = 0;
-  let base64Chars = 0;
-  for (const message of messages) {
-    const content = message.content;
-    if (!Array.isArray(content)) continue;
-    for (const part of content) {
-      if (!isRecord(part)) continue;
-      const type = typeof part.type === 'string' ? part.type.toLowerCase() : '';
-      const isImage =
-        type.includes('image') ||
-        Boolean(part.image_url) ||
-        Boolean(part.inline_data) ||
-        Boolean(part.inlineData);
-      const isAudio =
-        type === 'input_audio' || type.includes('audio') || Boolean(part.input_audio);
-      if (!isImage && !isAudio) continue;
-      if (isImage) parts += 1;
-      const candidates: unknown[] = [
-        isRecord(part.image_url) ? part.image_url.url : part.image_url,
-        isRecord(part.inline_data) ? part.inline_data.data : undefined,
-        isRecord(part.inlineData) ? part.inlineData.data : undefined,
-        isRecord(part.input_audio) ? part.input_audio.data : undefined,
-        typeof part.data === 'string' ? part.data : undefined,
-      ];
-      for (const value of candidates) {
-        if (typeof value === 'string') base64Chars += value.length;
-      }
-    }
-  }
-  return { parts, base64Chars };
-}
-
-function validateMediaPayload(
-  messages: Array<Record<string, unknown>>,
-): { ok: true } | { ok: false; status: number; error: string } {
-  const media = countRequestMedia(messages);
-  if (media.parts > MAX_MEDIA_PARTS) {
-    return {
-      ok: false,
-      status: 400,
-      error: `Too many images (max ${MAX_MEDIA_PARTS} per request)`,
-    };
-  }
-  if (media.base64Chars > MAX_MEDIA_BASE64_CHARS) {
-    return {
-      ok: false,
-      status: 413,
-      error: 'Image payload too large',
-    };
-  }
-  return { ok: true };
-}
-
-interface UpstreamAttemptConfig {
+interface UpstreamAttempt {
   url: string;
-  provider: 'token_pass' | 'opencode_go' | 'openrouter';
+  provider: Provider;
   model: string;
   headers: Record<string, string>;
-  request: UpstreamLlmRequest;
-  failures: string[];
   /** Provider-specific body fields, e.g. switching off hidden reasoning. */
   extraBody?: Record<string, unknown>;
 }
 
-async function attemptUpstream({
-  url,
-  provider,
-  model,
-  headers,
-  request,
-  failures,
-  extraBody,
-}: UpstreamAttemptConfig): Promise<UpstreamLlmResult | null> {
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller
-    ? setTimeout(() => controller.abort(), UPSTREAM_ATTEMPT_TIMEOUT_MS)
-    : null;
+type AttemptResult =
+  | { ok: true; result: UpstreamLlmResult }
+  /** `mayBill`: the AI may have started writing before it failed. */
+  | { ok: false; failure: string; mayBill: boolean };
+
+async function attemptUpstream(
+  { url, provider, model, headers, extraBody }: UpstreamAttempt,
+  request: UpstreamLlmRequest,
+  /** For the whole reply, or for a stream to begin. */
+  timeoutMs: number,
+  /** For a stream to end. */
+  streamMs: number,
+): Promise<AttemptResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, {
       method: 'POST',
       headers,
       body: JSON.stringify({ ...buildChatPayload(request, model), ...extraBody }),
-      ...(controller ? { signal: controller.signal } : {}),
+      signal: controller.signal,
     });
-    if (response.ok) {
-      if (request.stream) {
-        const peek = await peekStreamingResponse(response);
-        if (peek.errorDetail) {
-          const detail = redactUpstreamText(peek.errorDetail);
-          failures.push(`${provider} stream error: ${detail.slice(0, 160)}`);
-          return null;
-        }
-        return { response: peek.response, provider, model };
+    if (!response.ok) {
+      const detail = redactUpstreamText(await response.text().catch(() => ''));
+      return { ok: false, failure: `${provider} ${response.status}${detail ? `: ${detail.slice(0, 160)}` : ''}`, mayBill: false };
+    }
+    if (request.stream) {
+      const peek = await peekStreamingResponse(response);
+      if (peek.errorDetail) {
+        return { ok: false, failure: `${provider} stream error: ${redactUpstreamText(peek.errorDetail).slice(0, 160)}`, mayBill: false };
       }
-      // Some upstreams return HTTP 200 with `{ error: ... }` in JSON; treat that
-      // as a failure so we can fall back to the next allowlisted model/provider.
-      const rawText = await response.text();
-      let payload: unknown = null;
-      try {
-        payload = JSON.parse(rawText);
-      } catch {
-        payload = null;
-      }
-      if (isRecord(payload) && payload.error !== undefined && payload.error !== null) {
-        const detail = redactUpstreamText(
-          typeof payload.error === 'string' ? payload.error : JSON.stringify(payload.error),
-        );
-        failures.push(`${provider} 200 error: ${detail.slice(0, 160)}`);
-        return null;
-      }
-      return {
+      if (controller.signal.aborted) return { ok: false, failure: `${provider} timeout`, mayBill: true };
+      const streamTimer = setTimeout(() => controller.abort(), streamMs);
+      return { ok: true, result: { response: peek.response, provider, model, finish: () => clearTimeout(streamTimer) } };
+    }
+    // Some upstreams return HTTP 200 with `{ error: ... }` in JSON; treat that
+    // as a failure so we can fall back to the next allowlisted model/provider.
+    const rawText = await response.text();
+    let payload: unknown = null;
+    try {
+      payload = JSON.parse(rawText);
+    } catch {
+      return { ok: false, failure: `${provider} 200 with an unreadable reply`, mayBill: true };
+    }
+    if (isRecord(payload) && payload.error !== undefined && payload.error !== null) {
+      const detail = redactUpstreamText(typeof payload.error === 'string' ? payload.error : JSON.stringify(payload.error));
+      return { ok: false, failure: `${provider} 200 error: ${detail.slice(0, 160)}`, mayBill: payload.usage !== undefined };
+    }
+    return {
+      ok: true,
+      result: {
         response: new Response(rawText, {
           status: response.status,
-          headers: {
-            'Content-Type': response.headers.get('content-type') || 'application/json',
-          },
+          headers: { 'Content-Type': response.headers.get('content-type') || 'application/json' },
         }),
         provider,
         model,
-      };
-    }
-    let detail = '';
-    try {
-      detail = redactUpstreamText(await response.text());
-    } catch {
-      detail = '';
-    }
-    failures.push(`${provider} ${response.status}${detail ? `: ${detail.slice(0, 160)}` : ''}`);
-    return null;
+        usage: isRecord(payload) ? payload.usage : undefined,
+      },
+    };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    const reason = controller?.signal.aborted ? 'timeout' : 'network';
-    failures.push(`${provider} ${reason}: ${redactUpstreamText(message).slice(0, 120)}`);
-    return null;
+    const reason = controller.signal.aborted ? 'timeout' : 'network';
+    return { ok: false, failure: `${provider} ${reason}: ${redactUpstreamText(message).slice(0, 120)}`, mayBill: true };
   } finally {
-    if (timer !== null) clearTimeout(timer);
+    clearTimeout(timer);
   }
 }
 
 /**
- * Tries each provider in turn:
+ * The attempts to make, in order:
  *  1. Vercel Token Pass, except for requests with health notes.
  *  2. OpenCode Go.
  *  3. OpenRouter. Voice notes start here because the plans' models can't hear.
  *
  * Client-supplied model names are ignored: only the server allowlist is used.
- * Never includes upstream API keys in returned errors.
  */
-export async function callUpstreamLlm(
-  request: UpstreamLlmRequest,
-): Promise<UpstreamLlmResult> {
+function planAttempts(request: UpstreamLlmRequest): UpstreamAttempt[] {
   const tokenPassKey = process.env.TOKEN_PASS_API_KEY?.trim();
   const openCodeKey = process.env.OPENCODE_GO_API_KEY?.trim();
   const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
-  const failures: string[] = [];
-  let attempted = false;
+  const attempts: UpstreamAttempt[] = [];
 
   const hasAudio = messagesHaveAudio(request.messages);
-  const hasVision =
-    request.hasVision === true || messagesHaveVision(request.messages);
-
+  const hasVision = request.hasVision === true || messagesHaveVision(request.messages);
   const planModel = hasVision
     ? (PLAN_VISION_ROUTES[request.visionRoute ?? ''] ?? PLAN_VISION_MODEL)
     : OPENCODE_GO_MODEL;
   // Hidden reasoning makes scans slow without making them more accurate.
   const quick = hasVision || request.jsonMode === true;
+  const common = {
+    'Content-Type': 'application/json',
+    Accept: request.stream ? 'text/event-stream' : 'application/json',
+  };
 
   if (!hasAudio && !request.hasHealthNotes && tokenPassKey) {
-    attempted = true;
-    const result = await attemptUpstream({
+    attempts.push({
       url: TOKEN_PASS_URL,
       provider: 'token_pass',
       model: TOKEN_PASS_MODELS[planModel],
@@ -565,78 +531,85 @@ export async function callUpstreamLlm(
         // Never moves on to paid Vercel credits when the pass runs out.
         providerOptions: { gateway: { only: ['token-pass'] } },
       },
-      headers: {
-        Authorization: `Bearer ${tokenPassKey}`,
-        'Content-Type': 'application/json',
-        Accept: request.stream ? 'text/event-stream' : 'application/json',
-        'User-Agent': 'otterlyfit/1.0',
-      },
-      request,
-      failures,
+      headers: { Authorization: `Bearer ${tokenPassKey}`, ...common, 'User-Agent': 'otterlyfit/1.0' },
     });
-    if (result) return result;
   }
-
   if (!hasAudio && openCodeKey) {
-    attempted = true;
-    const base = (process.env.OPENCODE_GO_BASE_URL?.trim() || 'https://opencode.ai/inference/go/openai/v1').replace(
-      /\/+$/,
-      '',
-    );
-    const result = await attemptUpstream({
+    const base = (process.env.OPENCODE_GO_BASE_URL?.trim() || 'https://opencode.ai/inference/go/openai/v1').replace(/\/+$/, '');
+    attempts.push({
       url: `${base}/chat/completions`,
       provider: 'opencode_go',
       model: planModel,
       ...(quick ? { extraBody: { thinking: { type: 'disabled' } } } : {}),
       headers: {
         Authorization: `Bearer ${openCodeKey}`,
-        'Content-Type': 'application/json',
-        Accept: request.stream ? 'text/event-stream' : 'application/json',
+        ...common,
         'User-Agent': 'otterlyfit/1.0',
         'x-opencode-session': 'caloriekaki',
       },
-      request,
-      failures,
     });
-    if (result) return result;
   }
-
   if (openRouterKey) {
-    attempted = true;
-    const models = dedupeStrings(
-      hasVision
-        ? [...OPENROUTER_VISION_MODELS]
-        : hasAudio
-          ? [OPENROUTER_AUDIO_MODEL]
-          : [...OPENROUTER_MODELS],
-    );
-    for (const model of models) {
-      const result = await attemptUpstream({
+    // A voice note needs the one model that can hear. It can see too.
+    for (const model of hasAudio ? [OPENROUTER_AUDIO_MODEL] : hasVision ? OPENROUTER_VISION_MODELS : OPENROUTER_MODELS) {
+      attempts.push({
         url: 'https://openrouter.ai/api/v1/chat/completions',
         provider: 'openrouter',
         model,
         headers: {
           Authorization: `Bearer ${openRouterKey}`,
-          'Content-Type': 'application/json',
-          Accept: request.stream ? 'text/event-stream' : 'application/json',
+          ...common,
           'HTTP-Referer': 'https://otterlyfit.emmanbuilds.com',
           'X-Title': 'Otterly Fit',
         },
-        request,
-        failures,
       });
-      if (result) return result;
     }
   }
+  return attempts;
+}
 
-  if (!attempted) throw new UpstreamConfigError();
+const requestSize = (request: UpstreamLlmRequest) => sizeOf({ ...request, maxTokens: request.maxTokens ?? 2048 });
+
+/** The most this request should cost: its dearest attempts, up to the number we allow. */
+export function estimateRequestUsd(request: UpstreamLlmRequest): number {
+  const size = requestSize(request);
+  return planAttempts(request)
+    .map(({ provider, model }) => estimateUsd(size, provider, model))
+    .sort((a, b) => b - a)
+    .slice(0, MAX_BILLABLE_ATTEMPTS)
+    .reduce((total, usd) => total + usd, 0);
+}
+
+/**
+ * Tries each provider in turn until one answers, time runs out, or two attempts
+ * may have been charged for. Never includes upstream API keys in errors.
+ */
+export async function callUpstreamLlm(request: UpstreamLlmRequest, meter: CostMeter = { usd: 0 }): Promise<UpstreamLlmResult> {
+  const attempts = planAttempts(request);
+  if (attempts.length === 0) throw new UpstreamConfigError();
+  const deadline = Date.now() + (request.deadlineMs ?? DEADLINE_MS.scan);
+  const failures: string[] = [];
+  let billable = 0;
+  for (const attempt of attempts) {
+    const left = deadline - Date.now();
+    if (left < MIN_ATTEMPT_MS || billable >= MAX_BILLABLE_ATTEMPTS) break;
+    const outcome = await attemptUpstream(attempt, request, Math.min(left, UPSTREAM_ATTEMPT_TIMEOUT_MS), left);
+    const estimate = () => estimateUsd(requestSize(request), attempt.provider, attempt.model);
+    if (outcome.ok) {
+      const { result } = outcome;
+      // A stream's cost is added when it ends.
+      if (!request.stream) meter.usd += usageUsd(result.usage, result.provider, result.model) ?? estimate();
+      return result;
+    }
+    failures.push(outcome.failure);
+    if (outcome.mayBill) {
+      billable += 1;
+      meter.usd += estimate();
+    }
+  }
   // Keys are redacted before failures are recorded.
   console.error('AI providers failed', redactUpstreamText(failures.join(' | ')));
-  throw new Error(
-    redactUpstreamText(
-      `All upstream AI providers failed${failures.length ? `: ${failures.join('; ')}` : ''}`,
-    ),
-  );
+  throw new Error(redactUpstreamText(`All upstream AI providers failed${failures.length ? `: ${failures.join('; ')}` : ''}`));
 }
 
 function messagesHaveVision(messages: Array<Record<string, unknown>>): boolean {
@@ -674,34 +647,136 @@ function messagesHaveAudio(messages: Array<Record<string, unknown>>): boolean {
   return false;
 }
 
-function streamResponseFromUpstream(
-  upstream: UpstreamLlmResult,
-): Response {
-  if (!upstream.response.body) {
-    return jsonResponse({ error: 'Upstream AI provider returned an empty stream' }, 503);
-  }
-  const upstreamType = upstream.response.headers.get('content-type') || '';
-  const contentType = upstreamType.includes('text/event-stream')
-    ? 'text/event-stream; charset=utf-8'
-    : upstreamType || 'text/event-stream; charset=utf-8';
-  return new Response(upstream.response.body, {
-    status: 200,
-    headers: {
-      'Content-Type': contentType,
-      'Cache-Control': 'no-cache',
-      ...CORS_HEADERS,
-      'x-caloriekaki-provider': upstream.provider,
-      'x-caloriekaki-model': upstream.model,
+/** Passes a stream on unchanged, and reports what it used once it ends. */
+function watchStream(body: ReadableStream<Uint8Array>, onEnd: (usage: unknown) => Promise<void>): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let pending = '';
+  let usage: unknown;
+  let ended = false;
+  const readLines = (text: string) => {
+    const lines = (pending + text).split('\n');
+    pending = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line.startsWith('data:') || !line.includes('"usage"')) continue;
+      try {
+        const event: unknown = JSON.parse(line.slice(5));
+        if (isRecord(event) && event.usage) usage = event.usage;
+      } catch {
+        // Not a whole event; the estimate stands.
+      }
+    }
+  };
+  const end = async () => {
+    if (ended) return;
+    ended = true;
+    readLines('\n');
+    await onEnd(usage);
+  };
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { value, done } = await reader.read();
+        if (done) {
+          await end();
+          controller.close();
+          return;
+        }
+        readLines(decoder.decode(value, { stream: true }));
+        controller.enqueue(value);
+      } catch (error) {
+        await end();
+        controller.error(error);
+      }
+    },
+    async cancel(reason) {
+      await reader.cancel(reason).catch(() => undefined);
+      await end();
     },
   });
 }
 
-async function readUpstreamJsonBody(upstream: UpstreamLlmResult): Promise<unknown> {
+type AiKind = 'photo' | 'scan' | 'chat' | 'onboarding_plan';
+
+type AiOutcome =
+  /** `payload` is missing for streams. */
+  | { ok: true; upstream: UpstreamLlmResult; payload?: unknown }
+  | { ok: false; refusal: Record<string, unknown> & { reason: string; status: number } }
+  | { ok: false; refusal: null; notSetUp: boolean };
+
+/** The only way to the AI: takes the most it can cost, calls it, then settles to the real cost. */
+async function runAi(
+  ctx: HttpCtx,
+  request: Request,
+  caller: Caller,
+  use: { kind: AiKind; images?: string[]; isToolRound?: boolean; scanId?: string },
+  llm: UpstreamLlmRequest,
+): Promise<AiOutcome> {
+  const reserved = await mutate(ctx, internal.ai.reserve, {
+    userKey: caller.userKey,
+    kind: use.kind,
+    ...(use.images?.length ? { photos: await Promise.all(use.images.map(sha256Hex)) } : {}),
+    isToolRound: use.isToolRound === true,
+    ...(use.scanId ? { scanId: use.scanId } : {}),
+    estimatedUsd: estimateRequestUsd(llm),
+    network: await networkOf(ctx, request),
+  });
+  if (!reserved.allowed) return { ok: false, refusal: reserved };
+  const { reservationId } = reserved;
+  const settle = async (result: { usd?: number; failed: boolean }) => {
+    try {
+      await mutate(ctx, internal.ai.settle, { reservationId, ...result });
+    } catch (error) {
+      // The estimate stays in place, and the person still gets their answer.
+      console.error('Could not settle an AI call', error instanceof Error ? error.message : 'unknown');
+    }
+  };
+
+  const meter: CostMeter = { usd: 0 };
+  let upstream: UpstreamLlmResult;
   try {
-    return await upstream.response.json();
-  } catch {
-    return null;
+    upstream = await callUpstreamLlm(llm, meter);
+  } catch (error) {
+    await settle({ usd: meter.usd, failed: true });
+    return { ok: false, refusal: null, notSetUp: error instanceof UpstreamConfigError };
   }
+  if (llm.stream && upstream.response.body) {
+    const before = meter.usd;
+    const body = watchStream(upstream.response.body, async (usage) => {
+      upstream.finish?.();
+      const usd = usageUsd(usage, upstream.provider, upstream.model);
+      await settle({ ...(usd === null ? {} : { usd: before + usd }), failed: false });
+    });
+    return { ok: true, upstream: { ...upstream, response: new Response(body as unknown as BodyInit, upstream.response) } };
+  }
+  await settle({ usd: meter.usd, failed: false });
+  return { ok: true, upstream, payload: await upstream.response.json() };
+}
+
+function aiResponse(outcome: AiOutcome, limitMessage: (reason: string) => { error: string; reason: string }): Response {
+  if (!outcome.ok) {
+    if (outcome.refusal) {
+      const { tier, status, spendCapUsd, spendUsedUsd, remainingUsd, trialExpiresAt } = outcome.refusal;
+      return jsonResponse({ ...limitMessage(outcome.refusal.reason), tier, status, spendCapUsd, spendUsedUsd, remainingUsd, trialExpiresAt }, status);
+    }
+    return jsonResponse(
+      { error: outcome.notSetUp ? 'No upstream AI provider configured' : 'AI is temporarily unavailable. Please try again later.' },
+      503,
+    );
+  }
+  const headers = { 'x-caloriekaki-provider': outcome.upstream.provider, 'x-caloriekaki-model': outcome.upstream.model };
+  if (outcome.payload !== undefined) return jsonResponse(outcome.payload, 200, headers);
+  const { response } = outcome.upstream;
+  const type = response.headers.get('content-type') || '';
+  return new Response(response.body, {
+    status: 200,
+    headers: {
+      'Content-Type': !type || type.includes('text/event-stream') ? 'text/event-stream; charset=utf-8' : type,
+      'Cache-Control': 'no-cache',
+      ...CORS_HEADERS,
+      ...headers,
+    },
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1112,6 +1187,14 @@ const MCP_TOOLS = [
   },
 ];
 
+/** Coach's notes and full exports are for the phone only. */
+const PHONE_ONLY_TOOLS: ReadonlySet<string> = new Set(['export_data', 'save_memory', 'list_memories', 'forget_memory']);
+const toolsFor = (caller: Caller) => MCP_TOOLS.filter((tool) => caller.kind === 'session' || !PHONE_ONLY_TOOLS.has(tool.name));
+
+const MEALS_BY_CLIENT_ID = '/api/meals/by-client-id/';
+const SMALL_BODY = 4_000;
+const DIARY_BODY = 64_000;
+
 // CORS preflight
 for (const path of [
   '/health',
@@ -1134,67 +1217,58 @@ for (const path of [
     handler: httpAction(async () => new Response(null, { status: 204, headers: CORS_HEADERS })),
   });
 }
+http.route({
+  pathPrefix: MEALS_BY_CLIENT_ID,
+  method: 'OPTIONS',
+  handler: httpAction(async () => new Response(null, { status: 204, headers: CORS_HEADERS })),
+});
 
 http.route({
   path: '/health',
   method: 'GET',
-  handler: httpAction(async (ctx) => {
+  // Counts the whole food list each time, so it gets a small limit.
+  handler: open('health', 20, async (ctx) => {
     const stats = await ctx.runQuery(internal.foods.getStats, {});
-    return jsonResponse({
-      ok: true,
-      service: 'caloriekaki-convex',
-      version: '3.0.0',
-      foods: stats,
-    });
+    return jsonResponse({ ok: true, service: 'caloriekaki-convex', version: '3.0.0', foods: stats });
+  }),
+});
+
+/* ------------------------------ Connector token ---------------------------- */
+
+http.route({
+  path: '/api/tokens',
+  method: 'POST',
+  handler: withToken('phone', async (ctx, request, { userKey }) => {
+    const body = await readJson(request, SMALL_BODY).catch(() => null);
+    const label = (isRecord(body) && typeof body.label === 'string' && body.label.trim().slice(0, 60)) || 'Personal AI Agent';
+    const token = `ck_live_${randomHex(20)}`;
+    await mutate(ctx, internal.core.issueConnectorToken, { userKey, label, tokenHash: await sha256Hex(token) });
+    return jsonResponse({ token, userKey, label }, 201);
   }),
 });
 
 http.route({
   path: '/api/tokens',
-  method: 'POST',
-  handler: httpAction(async (ctx, request) => {
-    const auth = await authenticateBearer(ctx, request);
-    if (!auth) return jsonResponse({ error: 'Unauthorized' }, 401);
-    const body = (await request.json().catch(() => ({}))) as { label?: unknown };
-    // Always mint for the authenticated user — never trust a client-supplied userKey.
-    const userKey = auth.userKey;
-    const label =
-      typeof body.label === 'string' && body.label.trim()
-        ? body.label.trim()
-        : 'Personal AI Agent';
-    const rawToken = `ck_live_${randomHex(20)}`;
-    const tokenHash = await sha256Hex(rawToken);
-    await ctx.runMutation(internal.core.registerApiToken, { userKey, label, tokenHash });
-    return jsonResponse({ token: rawToken, userKey, label }, 201);
-  }),
+  method: 'DELETE',
+  handler: withToken('phone', async (ctx, _request, { userKey }) =>
+    jsonResponse({ ok: true, ...(await mutate(ctx, internal.core.revokeConnectorTokens, { userKey })) }),
+  ),
 });
+
+/* ---------------------------------- Billing -------------------------------- */
 
 http.route({
   path: '/billing/apple',
   method: 'POST',
-  handler: httpAction(async (ctx, request) => {
-    const auth = await authenticateBearer(ctx, request);
-    if (!auth) return jsonResponse({ error: 'Unauthorized' }, 401);
-    const body = (await request.json().catch(() => null)) as { transactions?: unknown } | null;
-    const transactions = Array.isArray(body?.transactions)
-      ? body.transactions.filter((item): item is string => typeof item === 'string' && item.length < 20_000).slice(0, 10)
-      : [];
+  handler: withToken('phone', async (ctx, request, { userKey }) => {
+    const body = await readJson(request, 220_000);
+    const transactions =
+      isRecord(body) && Array.isArray(body.transactions)
+        ? body.transactions.filter((item): item is string => typeof item === 'string' && item.length < 20_000).slice(0, 10)
+        : [];
     if (transactions.length === 0) return jsonResponse({ error: 'transactions is required' }, 400);
-    return jsonResponse(await ctx.runAction(internal.purchases.claim, { userKey: auth.userKey, transactions }));
-  }),
-});
-
-http.route({
-  path: '/auth/tester-code',
-  method: 'POST',
-  handler: httpAction(async (ctx, request) => {
-    const auth = await authenticateBearer(ctx, request);
-    if (!auth) return jsonResponse({ error: 'Unauthorized' }, 401);
-    const body = (await request.json().catch(() => null)) as { code?: unknown } | null;
-    const code = typeof body?.code === 'string' ? normalizeTesterCode(body.code.slice(0, 80)) : '';
-    if (!code) return jsonResponse({ error: 'code is required' }, 400);
-    const result = await ctx.runMutation(internal.testers.redeem, { userKey: auth.userKey, codeHash: await sha256Hex(code) });
-    return jsonResponse(result, result.ok ? 200 : 400);
+    if (!(await mutate(ctx, internal.core.countClaim, { userKey }))) return TOO_FAST();
+    return jsonResponse(await ctx.runAction(internal.purchases.claim, { userKey, transactions }));
   }),
 });
 
@@ -1202,164 +1276,168 @@ http.route({
 http.route({
   path: '/billing/apple-notifications',
   method: 'POST',
-  handler: httpAction(async (ctx, request) => {
-    const body = (await request.json().catch(() => null)) as { signedPayload?: unknown } | null;
-    if (typeof body?.signedPayload !== 'string' || body.signedPayload.length > 60_000) return jsonResponse({ error: 'Invalid' }, 400);
+  handler: open('apple', 300, async (ctx, request) => {
+    const body = await readJson(request, 70_000);
+    if (!isRecord(body) || typeof body.signedPayload !== 'string') return jsonResponse({ error: 'Invalid' }, 400);
     const ok = await ctx.runAction(internal.purchases.notify, { signedPayload: body.signedPayload });
     return jsonResponse({ ok }, ok ? 200 : 400);
+  }),
+});
+
+/* ---------------------------------- Account -------------------------------- */
+
+http.route({
+  path: '/auth/tester-code',
+  method: 'POST',
+  handler: withToken('phone', async (ctx, request, { userKey }) => {
+    if (/^(1|true|yes|on)$/i.test(process.env.TESTER_CODES_DISABLED?.trim() ?? '')) {
+      return jsonResponse({ ok: false, reason: 'not_found', error: 'Tester codes are closed' }, 404);
+    }
+    const body = await readJson(request, SMALL_BODY);
+    const code = isRecord(body) && typeof body.code === 'string' ? normalizeTesterCode(body.code.slice(0, 80)) : '';
+    if (!code) return jsonResponse({ error: 'code is required' }, 400);
+    const result = await mutate(ctx, internal.testers.redeem, { userKey, codeHash: await sha256Hex(code) });
+    return jsonResponse(result, result.ok ? 200 : 400);
   }),
 });
 
 http.route({
   path: '/api/account',
   method: 'DELETE',
-  handler: httpAction(async (ctx, request) => {
-    const auth = await authenticateBearer(ctx, request);
-    if (!auth) return jsonResponse({ error: 'Unauthorized' }, 401);
+  handler: withToken('phone', async (ctx, _request, { userKey }) => {
     for (let round = 0; round < 50; round += 1) {
-      const { done } = await ctx.runMutation(internal.core.deleteUserData, { userKey: auth.userKey });
+      const { done } = await mutate(ctx, internal.core.deleteUserData, { userKey });
       if (done) return jsonResponse({ ok: true });
     }
     return jsonResponse({ error: 'Not finished. Please try again.' }, 503);
   }),
 });
 
-/* ----------------------------- v3.0 Auth routes ---------------------------- */
-
 http.route({
   path: '/auth/device-session',
   method: 'POST',
-  handler: httpAction(async (ctx, request) => {
-    const body = (await request.json().catch(() => null)) as { deviceId?: unknown } | null;
-    const deviceId =
-      body && typeof body.deviceId === 'string' ? body.deviceId.trim() : '';
-    if (!deviceId) {
-      return jsonResponse({ error: 'deviceId is required' }, 400);
-    }
-    const resolvedIp = resolveClientIp(request);
-    const ip = resolvedIp === 'unknown' ? '' : resolvedIp;
+  handler: open('session', 60, async (ctx, request) => {
+    const body = await readJson(request, SMALL_BODY).catch(() => null);
+    const deviceId = isRecord(body) && typeof body.deviceId === 'string' ? body.deviceId.trim() : '';
+    if (!deviceId || deviceId.length > 200) return jsonResponse({ error: 'deviceId is required' }, 400);
     const deviceFingerprint = await sha256Hex(deviceId);
-    const userKey = `dev_${deviceFingerprint.slice(0, 24)}`;
-    const rawToken = `ck_live_${randomHex(24)}`;
-    const tokenHash = await sha256Hex(rawToken);
-    const result = await ctx.runMutation(internal.core.createDeviceSession, {
-      userKey,
+    const token = `ck_live_${randomHex(24)}`;
+    const result = await mutate(ctx, internal.core.createDeviceSession, {
+      userKey: `dev_${deviceFingerprint.slice(0, 24)}`,
       deviceFingerprint,
-      tokenHash,
-      ip,
+      tokenHash: await sha256Hex(token),
+      network: await networkOf(ctx, request),
     });
     if (!result.allowed) {
-      return jsonResponse(
-        {
-          error: 'Too many device sessions — try again later',
-          reason: result.reason,
-          ...(result.retryAfterSeconds !== undefined
-            ? { retryAfterSeconds: result.retryAfterSeconds }
-            : {}),
-        },
-        429,
-      );
+      const { reason, retryAfterSeconds } = result;
+      return jsonResponse({ error: 'Too many device sessions — try again later', reason, retryAfterSeconds }, 429);
     }
-    return jsonResponse(
-      {
-        token: rawToken,
-        userKey: result.userKey,
-        tier: result.tier,
-        trialExpiresAt: result.trialExpiresAt,
-        spendCapUsd: result.spendCapUsd,
-        spendUsedUsd: result.spendUsedUsd,
-      },
-      200,
-    );
+    const { userKey, tier, trialExpiresAt, spendCapUsd, spendUsedUsd } = result;
+    return jsonResponse({ token, userKey, tier, trialExpiresAt, spendCapUsd, spendUsedUsd });
   }),
 });
 
 http.route({
   path: '/auth/usage',
   method: 'GET',
-  handler: httpAction(async (ctx, request) => {
-    const auth = await authenticateBearer(ctx, request);
-    if (!auth) return jsonResponse({ error: 'Unauthorized' }, 401);
-    const usage = await ctx.runQuery(internal.core.getUsage, { userKey: auth.userKey });
-    return jsonResponse(usage);
-  }),
+  handler: withToken('phone', async (ctx, _request, { userKey }) => jsonResponse(await ctx.runQuery(internal.core.getUsage, { userKey }))),
 });
+
+/* ----------------------------------- Diary --------------------------------- */
 
 http.route({
   path: '/api/foods',
   method: 'GET',
-  handler: httpAction(async (ctx, request) => {
-    const url = new URL(request.url);
-    const q = url.searchParams.get('q') ?? '';
-    const chain = url.searchParams.get('chain') ?? undefined;
-    const limit = Number(url.searchParams.get('limit') ?? '10');
-    const results = await ctx.runQuery(internal.foods.searchFoods, {
-      query: q,
-      chainName: chain,
-      limit: Number.isFinite(limit) ? limit : 10,
-    });
+  handler: open('foods', LIMITS.publicPerMinute, async (ctx, request) => {
+    const params = new URL(request.url).searchParams;
+    const results = await ctx.runQuery(internal.foods.searchFoods, foodSearch(params.get('q'), params.get('chain'), Number(params.get('limit') ?? 10)));
     return jsonResponse({ count: results.length, items: results });
   }),
 });
 
+function foodSearch(query: unknown, chain: unknown, limit: unknown) {
+  return {
+    query: String(query ?? '').slice(0, 100),
+    ...(chain ? { chainName: String(chain).slice(0, 100) } : {}),
+    limit: typeof limit === 'number' && Number.isFinite(limit) ? Math.floor(limit) : 10,
+  };
+}
+
 http.route({
   path: '/api/summary',
   method: 'GET',
-  handler: httpAction(async (ctx, request) => {
-    const auth = await authenticateBearer(ctx, request);
-    if (!auth) return jsonResponse({ error: 'Unauthorized' }, 401);
-    const url = new URL(request.url);
-    const dateKey = url.searchParams.get('date') ?? undefined;
-    const summary = await ctx.runQuery(internal.core.getDailySummary, { userKey: auth.userKey, dateKey });
-    return jsonResponse(summary);
+  handler: withToken('diary', async (ctx, request, { userKey }) => {
+    const dateKey = readDateKey(new URL(request.url).searchParams.get('date'));
+    return jsonResponse(await ctx.runQuery(internal.core.getDailySummary, { userKey, dateKey }));
   }),
 });
+
+function newMeal(userKey: string, network: string, body: unknown, clientId?: unknown) {
+  const { title = 'Meal', mealType = 'lunch', items = [], ...rest } = readMealFields(body);
+  return { userKey, network, title, mealType, items, ...rest, ...(clientId === undefined || clientId === null ? {} : { clientId: readClientId(clientId) }) };
+}
 
 http.route({
   path: '/api/meals',
   method: 'POST',
-  handler: httpAction(async (ctx, request) => {
-    const auth = await authenticateBearer(ctx, request);
-    if (!auth) return jsonResponse({ error: 'Unauthorized' }, 401);
-    const body = (await request.json()) as any;
-    const saved = await ctx.runMutation(internal.core.logMeal, {
-      userKey: auth.userKey,
-      title: String(body.title || 'Meal'),
-      mealType: String(body.meal_type || body.mealType || 'lunch'),
-      dateKey: body.date_key || body.dateKey,
-      notes: body.notes,
-      items: Array.isArray(body.items) ? body.items : [],
-    });
-    return jsonResponse(saved, 201);
+  handler: withToken('diary', async (ctx, request, { userKey }) => {
+    const body = await readJson(request, DIARY_BODY);
+    const meal = newMeal(userKey, await networkOf(ctx, request), body, isRecord(body) ? body.clientId : undefined);
+    return jsonResponse(await mutate(ctx, internal.core.logMeal, meal), 201);
+  }),
+});
+
+function clientIdIn(request: Request): string {
+  try {
+    return readClientId(decodeURIComponent(new URL(request.url).pathname.slice(MEALS_BY_CLIENT_ID.length)));
+  } catch {
+    throw new RequestError(400, 'Invalid clientId');
+  }
+}
+
+http.route({
+  pathPrefix: MEALS_BY_CLIENT_ID,
+  method: 'PATCH',
+  handler: withToken('phone', async (ctx, request, { userKey }) => {
+    const clientId = clientIdIn(request);
+    const changes = readMealFields(await readJson(request, DIARY_BODY));
+    const meal = await mutate(ctx, internal.core.updateMeal, { userKey, network: await networkOf(ctx, request), clientId, ...changes });
+    return meal ? jsonResponse(meal) : jsonResponse({ error: 'No meal with that clientId' }, 404);
   }),
 });
 
 http.route({
+  pathPrefix: MEALS_BY_CLIENT_ID,
+  method: 'DELETE',
+  // Fine to repeat: a meal that is already gone is also a success.
+  handler: withToken('phone', async (ctx, request, { userKey }) =>
+    jsonResponse({ ok: true, ...(await mutate(ctx, internal.core.deleteMeal, { userKey, network: await networkOf(ctx, request), clientId: clientIdIn(request) })) }),
+  ),
+});
+
+function habitChange(userKey: string, habit: unknown, delta: unknown, dateKey: unknown) {
+  const name = String(habit || 'water').trim();
+  if (name.length > LIMITS.habitName) throw new RequestError(400, 'That habit name is too long');
+  return { userKey, habitNameOrId: name || 'water', delta: readHabitDelta(delta), dateKey: readDateKey(dateKey) };
+}
+
+http.route({
   path: '/api/habits/log',
   method: 'POST',
-  handler: httpAction(async (ctx, request) => {
-    const auth = await authenticateBearer(ctx, request);
-    if (!auth) return jsonResponse({ error: 'Unauthorized' }, 401);
-    const body = (await request.json()) as any;
-    const res = await ctx.runMutation(internal.core.logHabit, {
-      userKey: auth.userKey,
-      habitNameOrId: String(body.habit || body.habitId || 'water'),
-      delta: typeof body.delta === 'number' ? body.delta : 1,
-      dateKey: body.date_key || body.dateKey,
-    });
-    return jsonResponse(res);
+  handler: withToken('diary', async (ctx, request, { userKey }) => {
+    const body = await readJson(request, SMALL_BODY);
+    if (!isRecord(body)) return jsonResponse({ error: 'habit is required' }, 400);
+    const change = habitChange(userKey, body.habit || body.habitId, body.delta, body.date_key || body.dateKey);
+    return jsonResponse(await mutate(ctx, internal.core.logHabit, { ...change, network: await networkOf(ctx, request) }));
   }),
 });
 
 http.route({
   path: '/api/export',
   method: 'GET',
-  handler: httpAction(async (ctx, request) => {
-    const auth = await authenticateBearer(ctx, request);
-    if (!auth) return jsonResponse({ error: 'Unauthorized' }, 401);
-    const url = new URL(request.url);
-    const format = (url.searchParams.get('format') || 'json').toLowerCase();
-    const bundle = await ctx.runQuery(internal.core.exportUserData, { userKey: auth.userKey });
+  handler: withToken('phone', async (ctx, request, { userKey }) => {
+    const format = (new URL(request.url).searchParams.get('format') || 'json').toLowerCase();
+    const bundle = await ctx.runQuery(internal.core.exportUserData, { userKey });
     if (format === 'csv') {
       return new Response(mealsToCsv(bundle.meals), {
         status: 200,
@@ -1374,13 +1452,11 @@ http.route({
 http.route({
   path: '/mcp',
   method: 'POST',
-  handler: httpAction(async (ctx, request) => {
-    const auth = await authenticateBearer(ctx, request);
-    if (!auth) {
-      return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Unauthorized: Bearer ck_live_... token required' } }, 401);
-    }
-
-    const rpc = (await request.json().catch(() => null)) as any;
+  handler: withToken('diary', async (ctx, request, auth) => {
+    const rpc = (await readJson(request, DIARY_BODY).catch((error) => {
+      if (error instanceof RequestError && error.status === 413) throw error;
+      return null;
+    })) as any;
     if (!rpc || rpc.jsonrpc !== '2.0') {
       return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid JSON-RPC 2.0 request' } }, 400);
     }
@@ -1405,46 +1481,30 @@ http.route({
       return jsonResponse({
         jsonrpc: '2.0',
         id: rpc.id,
-        result: { tools: MCP_TOOLS },
+        result: { tools: toolsFor(auth) },
       });
     }
 
     if (rpc.method === 'tools/call') {
       const name = rpc.params?.name as string;
-      const args = (rpc.params?.arguments ?? {}) as Record<string, any>;
+      const args = (isRecord(rpc.params?.arguments) ? rpc.params.arguments : {}) as Record<string, any>;
       try {
         let payload: unknown;
-        switch (name) {
+        switch (toolsFor(auth).some((tool) => tool.name === name) ? name : undefined) {
           case 'search_sg_food':
-            payload = await ctx.runQuery(internal.foods.searchFoods, {
-              query: String(args.query ?? ''),
-              chainName: args.chain ? String(args.chain) : undefined,
-              limit: typeof args.limit === 'number' ? args.limit : 8,
-            });
+            payload = await ctx.runQuery(internal.foods.searchFoods, foodSearch(args.query, args.chain, args.limit ?? 8));
             break;
           case 'log_meal':
-            payload = await ctx.runMutation(internal.core.logMeal, {
-              userKey: auth.userKey,
-              title: String(args.title ?? 'Meal'),
-              mealType: String(args.meal_type ?? 'lunch'),
-              dateKey: args.date_key ? String(args.date_key) : undefined,
-              notes: args.notes ? String(args.notes) : undefined,
-              items: Array.isArray(args.items) ? args.items : [],
-            });
+            payload = await mutate(ctx, internal.core.logMeal, newMeal(auth.userKey, await networkOf(ctx, request), args));
             break;
           case 'get_daily_summary':
             payload = await ctx.runQuery(internal.core.getDailySummary, {
               userKey: auth.userKey,
-              dateKey: args.date_key ? String(args.date_key) : undefined,
+              dateKey: readDateKey(args.date_key),
             });
             break;
           case 'log_habit':
-            payload = await ctx.runMutation(internal.core.logHabit, {
-              userKey: auth.userKey,
-              habitNameOrId: String(args.habit ?? 'water'),
-              delta: typeof args.delta === 'number' ? args.delta : 1,
-              dateKey: args.date_key ? String(args.date_key) : undefined,
-            });
+            payload = await mutate(ctx, internal.core.logHabit, { ...habitChange(auth.userKey, args.habit, args.delta, args.date_key), network: await networkOf(ctx, request) });
             break;
           case 'get_goals':
             payload = await ctx.runQuery(internal.core.getGoals, { userKey: auth.userKey });
@@ -1455,15 +1515,16 @@ http.route({
             break;
           }
           case 'save_memory': {
-            const content = String(args.content ?? args.fact ?? '').trim();
-            if (!content) throw new Error('save_memory requires content');
+            const content = String(args.content ?? args.fact ?? '').trim().slice(0, LIMITS.memory);
+            if (!content) throw new RequestError(400, 'save_memory requires content');
             const rawCategory = String(args.category ?? 'note').toLowerCase();
             const category = ['preference', 'allergy', 'schedule', 'goal', 'note'].includes(rawCategory)
               ? rawCategory
               : 'note';
-            const memoryId = String(args.memory_id ?? args.memoryId ?? `mem_${randomHex(6)}`).trim();
-            payload = await ctx.runMutation(internal.core.saveCoachMemory, {
+            const memoryId = String(args.memory_id ?? args.memoryId ?? `mem_${randomHex(6)}`).trim().slice(0, 100);
+            payload = await mutate(ctx, internal.core.saveCoachMemory, {
               userKey: auth.userKey,
+              network: await networkOf(ctx, request),
               memoryId: memoryId || `mem_${randomHex(6)}`,
               category,
               content,
@@ -1477,7 +1538,7 @@ http.route({
             const memoryId = args.memory_id ?? args.memoryId;
             const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
             if (memoryId) {
-              payload = await ctx.runMutation(internal.core.deleteCoachMemory, {
+              payload = await mutate(ctx, internal.core.deleteCoachMemory, {
                 userKey: auth.userKey,
                 memoryId: String(memoryId),
               });
@@ -1488,7 +1549,7 @@ http.route({
               let deleted = 0;
               for (const memory of memories) {
                 if (String(memory.content).toLowerCase().includes(query)) {
-                  await ctx.runMutation(internal.core.deleteCoachMemory, {
+                  await mutate(ctx, internal.core.deleteCoachMemory, {
                     userKey: auth.userKey,
                     memoryId: memory.id,
                   });
@@ -1497,7 +1558,7 @@ http.route({
               }
               payload = { ok: true, deleted };
             } else {
-              throw new Error('forget_memory requires memory_id or query');
+              throw new RequestError(400, 'forget_memory requires memory_id or query');
             }
             break;
           }
@@ -1505,7 +1566,7 @@ http.route({
             return jsonResponse({
               jsonrpc: '2.0',
               id: rpc.id,
-              error: { code: -32601, message: `Unknown tool: ${name}` },
+              error: { code: -32601, message: `Unknown tool: ${String(name).slice(0, 100)}` },
             });
         }
         return jsonResponse({
@@ -1519,7 +1580,7 @@ http.route({
         return jsonResponse({
           jsonrpc: '2.0',
           id: rpc.id,
-          error: { code: -32000, message: err instanceof Error ? err.message : String(err) },
+          error: { code: -32000, message: toolProblem(err) },
         });
       }
     }
@@ -1527,347 +1588,184 @@ http.route({
     return jsonResponse({
       jsonrpc: '2.0',
       id: rpc.id ?? null,
-      error: { code: -32601, message: `Method not found: ${rpc.method}` },
+      error: { code: -32601, message: `Method not found: ${String(rpc.method).slice(0, 100)}` },
     });
+  }, {
+    refused: (status, message) =>
+      jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32001, message: `${message}: Bearer ck_live_... token required` } }, status),
   }),
 });
 
-/* ------------------------- v3.0 AI onboarding plan ------------------------- */
+/** What an agent is told when a tool fails. Unexpected errors stay in our logs. */
+function toolProblem(error: unknown): string {
+  if (error instanceof ConvexError && isRecord(error.data)) return String(error.data.error);
+  if (error instanceof RequestError) return error.message;
+  console.error('Tool failed', error instanceof Error ? error.message : 'unknown');
+  return 'Something went wrong. Please try again.';
+}
+
+/* ----------------------------------- AI ------------------------------------ */
 
 http.route({
   path: '/ai/onboarding-plan',
   method: 'POST',
-  handler: httpAction(async (ctx, request) => {
-    const auth = await authenticateBearer(ctx, request);
-    if (!auth) return jsonResponse({ error: 'Unauthorized' }, 401);
+  handler: withToken(
+    'phone',
+    async (ctx, request, caller) => {
+      const body = await readJson(request, 10_000);
+      const biometrics = isRecord(body) ? (isRecord(body.biometrics) ? body.biometrics : body) : {};
+      const biometricsJson = JSON.stringify(biometrics);
+      if (biometricsJson.length > 4096) return jsonResponse({ error: 'biometrics payload too large' }, 413);
+      const fallback = buildFallbackOnboardingPlan(biometrics);
 
-    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-    const biometrics =
-      body && isRecord(body.biometrics)
-        ? body.biometrics
-        : isRecord(body)
-          ? body
-          : {};
-    let biometricsJson = '';
-    try {
-      biometricsJson = JSON.stringify(biometrics);
-    } catch {
-      return jsonResponse({ error: 'Invalid biometrics payload' }, 400);
-    }
-    if (biometricsJson.length > 4096) {
-      return jsonResponse({ error: 'biometrics payload too large' }, 413);
-    }
-    const fallback = buildFallbackOnboardingPlan(biometrics);
-
-    const budget = await ctx.runMutation(internal.core.consumeBudgetAndRateLimit, {
-      userKey: auth.userKey,
-      endpoint: 'onboarding_plan',
-      estimatedUsd: 0.02,
-    });
-    if (!budget.allowed) {
-      return jsonResponse(
-        {
-          error: 'AI onboarding plan limit reached',
-          reason: budget.reason,
-          tier: budget.tier,
-          status: 429,
-          onboardingPlansUsed: budget.onboardingPlansUsed,
-          spendCapUsd: budget.spendCapUsd,
-          spendUsedUsd: budget.spendUsedUsd,
-          remainingUsd: budget.remainingUsd,
-        },
-        429,
-      );
-    }
-
-    try {
-      const now = new Date();
-      const sgt = new Date(now.getTime() + 8 * 60 * 60 * 1000);
-      const clockLabel = `${sgt.toISOString().slice(0, 10)} ${sgt
-        .toISOString()
-        .slice(11, 16)} SGT`;
-      const upstream = await callUpstreamLlm({
+      const clock = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString();
+      const outcome = await runAi(ctx, request, caller, { kind: 'onboarding_plan' }, {
         hasHealthNotes: true,
         jsonMode: true,
         messages: [
           { role: 'system', content: ONBOARDING_SYSTEM_PROMPT },
           {
             role: 'user',
-            content: `Create the personalised Otterly Fit plan for this user biometrics JSON:\n${biometricsJson}\nCurrent Singapore clock: ${clockLabel}. Return ONLY the JSON object.`,
+            content: `Create the personalised Otterly Fit plan for this user biometrics JSON:\n${biometricsJson}\nCurrent Singapore clock: ${clock.slice(0, 10)} ${clock.slice(11, 16)} SGT. Return ONLY the JSON object.`,
           },
         ],
         stream: false,
         hasVision: false,
         maxTokens: 2500,
         temperature: 0.4,
+        deadlineMs: DEADLINE_MS.onboarding_plan,
       });
-      const upstreamJson = await readUpstreamJsonBody(upstream);
-      const modelText = extractOpenAiCompletionText(upstreamJson);
-      const parsed = extractJsonObjectFromText(modelText);
-      const generatedBy = `${upstream.provider}:${upstream.model}`;
-      if (!parsed) {
-        return jsonResponse(fallback);
+      if (!outcome.ok) {
+        // Our AI failing still gives a plan; reaching a limit is said out loud.
+        if (!outcome.refusal) return jsonResponse(fallback);
+        const { reason, tier, onboardingPlansUsed, spendCapUsd, spendUsedUsd, remainingUsd } = outcome.refusal;
+        return jsonResponse(
+          { error: 'AI onboarding plan limit reached', reason, tier, status: 429, onboardingPlansUsed, spendCapUsd, spendUsedUsd, remainingUsd },
+          429,
+        );
       }
-      const plan = normalizeOnboardingPlan(parsed, fallback, generatedBy);
-      return jsonResponse(plan);
-    } catch (error) {
-      if (error instanceof UpstreamConfigError) {
-        return jsonResponse(fallback);
-      }
-      // Upstream failed/rate-limited: fall back cleanly without leaking details.
-      return jsonResponse(fallback);
-    }
-  }),
+      const parsed = extractJsonObjectFromText(extractOpenAiCompletionText(outcome.payload));
+      const { provider, model } = outcome.upstream;
+      return jsonResponse(parsed ? normalizeOnboardingPlan(parsed, fallback, `${provider}:${model}`) : fallback);
+    },
+    { isAi: true },
+  ),
 });
 
-/* ------------------------------- v3.0 AI chat ------------------------------ */
+/** Coach's notes saved on the server, unless the app already sent its own. */
+async function savedNotes(ctx: HttpCtx, userKey: string, clientSystem: string): Promise<string> {
+  if (/user memory|persistent memory/i.test(clientSystem)) return '';
+  try {
+    const memories = await ctx.runQuery(internal.core.listCoachMemories, { userKey });
+    if (memories.length === 0) return '';
+    return [
+      'Saved user facts from shared Otterly Fit memory (honour allergies strictly):',
+      ...memories.slice(-40).map((memory) => `- [${memory.category}] ${memory.content.slice(0, LIMITS.memory)}`),
+    ]
+      .join('\n')
+      .slice(0, 10_000);
+  } catch {
+    // Kaki can still answer without them.
+    return '';
+  }
+}
 
 http.route({
   path: '/ai/chat',
   method: 'POST',
-  handler: httpAction(async (ctx, request) => {
-    const auth = await authenticateBearer(ctx, request);
-    if (!auth) return jsonResponse({ error: 'Unauthorized' }, 401);
+  handler: withToken(
+    'phone',
+    async (ctx, request, caller) => {
+      const body = await readJson(request, MAX_AI_BODY_CHARS);
+      if (!isRecord(body)) throw new RequestError(400, 'messages array is required');
+      const asked = cleanMessages(body.messages);
 
-    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!isRecord(body) || !Array.isArray(body.messages)) {
-      return jsonResponse({ error: 'messages array is required' }, 400);
-    }
-    const messages = body.messages.filter(isRecord);
-    if (messages.length === 0) {
-      return jsonResponse({ error: 'messages array is required' }, 400);
-    }
-    if (messages.length > 30) {
-      return jsonResponse({ error: 'Too many messages (max 30)' }, 400);
-    }
-    const mediaCheck = validateMediaPayload(messages);
-    if (!mediaCheck.ok) {
-      return jsonResponse({ error: mediaCheck.error }, mediaCheck.status);
-    }
-    if (textTooLong(messages)) return jsonResponse({ error: 'Message too long' }, 413);
+      // Clear-cut cases get a ready answer: no AI, no cost.
+      const guarded = screenMessage(asked.lastUserText);
+      if (guarded) {
+        if (!(await countCaller(ctx, caller))) return TOO_FAST();
+        return jsonResponse(
+          { choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: guarded.reply } }] },
+          200,
+          { 'x-caloriekaki-provider': 'guard', 'x-caloriekaki-model': guarded.kind },
+        );
+      }
 
-    // Clear-cut cases get a ready answer: no AI, no cost.
-    const asked = messages.filter((message) => message.role === 'user').pop();
-    const guarded = asked ? screenMessage(textOf(asked.content)) : null;
-    if (guarded) {
-      return jsonResponse(
-        { choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: guarded.reply } }] },
-        200,
-        { 'x-caloriekaki-provider': 'guard', 'x-caloriekaki-model': guarded.kind },
-      );
-    }
-
-    // A photo sent to Coach is a photo scan. The follow-up rounds of the same answer are chat.
-    const newPhoto = messages[messages.length - 1].role === 'user' && messagesHaveVision(messages);
-    const giveBack = async () => {
-      if (newPhoto) await ctx.runMutation(internal.core.refundPhoto, { userKey: auth.userKey });
-    };
-    const budget = await ctx.runMutation(internal.core.consumeBudgetAndRateLimit, {
-      userKey: auth.userKey,
-      endpoint: newPhoto ? 'photo' : 'chat',
-      estimatedUsd: 0.015,
-    });
-    if (!budget.allowed) {
-      return jsonResponse(
+      const notes = await savedNotes(ctx, caller.userKey, asked.system);
+      // The app sends no tools on the turn where it needs words. The prompt still
+      // names them, and a model that can't see them writes a call out as text.
+      const asksForTools = ownTools(body.tools, 'chat');
+      const tools = asksForTools ?? ownTools(COACH_TOOL_DEFINITIONS, 'chat');
+      const wordsOnly = asksForTools ? '' : `\n\n${WORDS_ONLY}`;
+      const outcome = await runAi(
+        ctx,
+        request,
+        caller,
+        // A photo sent to Coach is a photo scan, wherever it is in the conversation.
+        { kind: asked.images.length > 0 ? 'photo' : 'chat', images: asked.images, isToolRound: asked.isToolRound },
         {
-          error: 'AI chat quota exceeded',
-          reason: newPhoto && budget.reason === 'daily_limit' ? 'daily_photo_limit' : budget.reason,
-          tier: budget.tier,
-          status: budget.status,
-          spendCapUsd: budget.spendCapUsd,
-          spendUsedUsd: budget.spendUsedUsd,
-          remainingUsd: budget.remainingUsd,
-          trialExpiresAt: budget.trialExpiresAt,
+          messages: [{ role: 'system', content: coachSystem(asked.system, notes) + wordsOnly }, ...asked.messages],
+          // Saved notes can hold allergies and conditions.
+          hasHealthNotes: Boolean(notes) || /## User memory|## Earlier conversation summary/.test(asked.system),
+          tools,
+          tool_choice: asksForTools ? toolChoice(body.tool_choice ?? body.toolChoice) : 'none',
+          stream: body.stream === true,
+          maxTokens: maxTokens(body, 1024),
+          temperature: temperature(body.temperature),
+          deadlineMs: DEADLINE_MS.chat,
         },
-        budget.status,
       );
-    }
-
-    // Inject shared persistent Coach memories (saved via app OR MCP) if any,
-    // unless the client's system prompt already carries them.
-    let outgoingMessages = messages;
-    try {
-      const firstMessage = messages[0];
-      const existingSystemPrompt =
-        firstMessage &&
-        firstMessage.role === 'system' &&
-        typeof firstMessage.content === 'string'
-          ? firstMessage.content
-          : '';
-      const clientAlreadyInjectedMemory = /user memory|persistent memory/i.test(
-        existingSystemPrompt,
-      );
-      if (!clientAlreadyInjectedMemory) {
-        const memories = await ctx.runQuery(internal.core.listCoachMemories, {
-          userKey: auth.userKey,
-        });
-        if (memories.length > 0) {
-          const memoryBlock = [
-            'Saved user facts from shared Otterly Fit memory (honour allergies strictly):',
-            ...memories.slice(-40).map((memory) => `- [${memory.category}] ${memory.content}`),
-          ].join('\n');
-          if (existingSystemPrompt) {
-            outgoingMessages = [
-              { ...firstMessage, content: `${existingSystemPrompt}\n\n${memoryBlock}` },
-              ...messages.slice(1),
-            ];
-          } else {
-            outgoingMessages = [{ role: 'system', content: memoryBlock }, ...messages];
-          }
-        }
-      }
-    } catch {
-      // Memory injection is best-effort.
-    }
-
-    outgoingMessages = withPolicy(outgoingMessages, KAKI_POLICY);
-    const tools = allowedTools(body.tools);
-    const toolChoice = body.tool_choice ?? body.toolChoice;
-    const stream = body.stream === true;
-    const hasVision = messagesHaveVision(outgoingMessages);
-    const maxTokens = Math.min(MAX_CHAT_TOKENS, clampRequestMaxTokens(body));
-    const temperature = typeof body.temperature === 'number' ? body.temperature : undefined;
-
-    try {
-      const upstream = await callUpstreamLlm({
-        messages: outgoingMessages,
-        hasHealthNotes: hasSavedNotes(outgoingMessages),
-        tools,
-        tool_choice: tools ? toolChoice : undefined,
-        stream,
-        hasVision,
-        maxTokens,
-        temperature,
-      });
-      if (stream) return streamResponseFromUpstream(upstream);
-      const payload = await readUpstreamJsonBody(upstream);
-      if (payload === null) {
-        await giveBack();
-        return jsonResponse({ error: 'Upstream returned an invalid response' }, 503);
-      }
-      return jsonResponse(payload, 200, {
-        'x-caloriekaki-provider': upstream.provider,
-        'x-caloriekaki-model': upstream.model,
-      });
-    } catch (error) {
-      await giveBack();
-      if (error instanceof UpstreamConfigError) {
-        return jsonResponse({ error: 'No upstream AI provider configured' }, 503);
-      }
-      return jsonResponse({ error: 'AI is temporarily unavailable. Please try again later.' }, 503);
-    }
-  }),
+      return aiResponse(outcome, (reason) => ({ error: 'AI chat quota exceeded', reason }));
+    },
+    { isAi: true },
+  ),
 });
 
-// Streaming SSE AI proxy (scan / meal analysis)
+/** Estimates a meal from photos or words. */
 http.route({
   path: '/ai/analyze',
   method: 'POST',
-  handler: httpAction(async (ctx, request) => {
-    const auth = await authenticateBearer(ctx, request);
-    if (!auth) return jsonResponse({ error: 'Unauthorized' }, 401);
-
-    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!isRecord(body)) {
-      return jsonResponse({ error: 'Invalid JSON body' }, 400);
-    }
-
-    let messages = Array.isArray(body.messages) ? body.messages.filter(isRecord) : [];
-    if (messages.length === 0 && typeof body.prompt === 'string' && body.prompt.trim()) {
-      messages = [{ role: 'user', content: body.prompt.trim() }];
-    }
-    if (messages.length === 0) {
-      return jsonResponse({ error: 'messages array is required' }, 400);
-    }
-    if (messages.length > 30) {
-      return jsonResponse({ error: 'Too many messages (max 30)' }, 400);
-    }
-    const mediaCheck = validateMediaPayload(messages);
-    if (!mediaCheck.ok) {
-      return jsonResponse({ error: mediaCheck.error }, mediaCheck.status);
-    }
-    if (textTooLong(messages)) return jsonResponse({ error: 'Description too long' }, 413);
-    messages = withPolicy(messages, SCAN_POLICY);
-
-    const hasVision =
-      body.hasVision === true ||
-      Boolean(body.image || body.imageBase64 || body.imageUrl) ||
-      Array.isArray(body.imagesBase64) ||
-      Array.isArray(body.images) ||
-      messagesHaveVision(messages);
-    const scanId =
-      hasVision && typeof body.scan_id === 'string' && /^[\w-]{8,64}$/.test(body.scan_id) ? body.scan_id : undefined;
-
-    const budget = await ctx.runMutation(internal.core.consumeBudgetAndRateLimit, {
-      userKey: auth.userKey,
-      endpoint: hasVision ? 'photo' : 'scan',
-      estimatedUsd: 0.02,
-      ...(scanId ? { scanId } : {}),
-    });
-    const giveBack = async () => {
-      if (hasVision) await ctx.runMutation(internal.core.refundPhoto, { userKey: auth.userKey, ...(scanId ? { scanId } : {}) });
-    };
-    if (!budget.allowed) {
-      return jsonResponse(
+  handler: withToken(
+    'phone',
+    async (ctx, request, caller) => {
+      const body = await readJson(request, MAX_AI_BODY_CHARS);
+      if (!isRecord(body)) return jsonResponse({ error: 'Invalid JSON body' }, 400);
+      const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+      const hasMessages = Array.isArray(body.messages) && body.messages.length > 0;
+      const asked = cleanMessages(!hasMessages && prompt ? [{ role: 'user', content: prompt }] : body.messages, 'Description too long');
+      const { system, isVision } = scanSystem(asked.system);
+      const hasVision = asked.images.length > 0;
+      const tools = ownTools(body.tools, 'scan');
+      const outcome = await runAi(
+        ctx,
+        request,
+        caller,
         {
-          error: `Quota exceeded: ${budget.reason}`,
-          reason: budget.reason,
-          tier: budget.tier,
-          status: budget.status,
-          spendCapUsd: budget.spendCapUsd,
-          spendUsedUsd: budget.spendUsedUsd,
-          remainingUsd: budget.remainingUsd,
-          trialExpiresAt: budget.trialExpiresAt,
+          kind: hasVision ? 'photo' : 'scan',
+          images: asked.images,
+          isToolRound: asked.isToolRound,
+          ...(typeof body.scan_id === 'string' && /^[\w-]{8,64}$/.test(body.scan_id) ? { scanId: body.scan_id } : {}),
         },
-        budget.status,
+        {
+          messages: [{ role: 'system', content: system }, ...asked.messages],
+          tools,
+          tool_choice: tools ? toolChoice(body.tool_choice ?? body.toolChoice) : undefined,
+          stream: body.stream !== false,
+          hasVision,
+          maxTokens: maxTokens(body, 2500),
+          temperature: temperature(body.temperature),
+          ...replyFormat(body.response_format, hasVision && isVision),
+          ...(typeof body.visionRoute === 'string' ? { visionRoute: body.visionRoute } : {}),
+          deadlineMs: DEADLINE_MS.scan,
+        },
       );
-    }
-
-    const tools = allowedTools(body.tools);
-    const toolChoice = body.tool_choice ?? body.toolChoice;
-    const stream = body.stream !== false;
-    const maxTokens = clampRequestMaxTokens(body);
-    const temperature = typeof body.temperature === 'number' ? body.temperature : undefined;
-
-    try {
-      // Client-supplied model names are ignored; the server picks allowlisted models.
-      const upstream = await callUpstreamLlm({
-        messages,
-        tools,
-        tool_choice: tools ? toolChoice : undefined,
-        stream,
-        hasVision,
-        maxTokens,
-        temperature,
-        jsonMode:
-          isRecord(body.response_format) &&
-          (body.response_format.type === 'json_object' || body.response_format.type === 'json_schema'),
-        ...(hasVision &&
-        isRecord(body.response_format) &&
-        isRecord(body.response_format.json_schema) &&
-        JSON.stringify(body.response_format.json_schema).length < 6000
-          ? { jsonSchema: body.response_format.json_schema }
-          : {}),
-        ...(typeof body.visionRoute === 'string' ? { visionRoute: body.visionRoute } : {}),
+      return aiResponse(outcome, (reason) => {
+        const known = reason === 'daily_photo_limit' ? 'daily_limit' : reason;
+        return { error: `Quota exceeded: ${known}`, reason: known };
       });
-      if (stream) return streamResponseFromUpstream(upstream);
-      const payload = await readUpstreamJsonBody(upstream);
-      if (payload === null) {
-        await giveBack();
-        return jsonResponse({ error: 'Upstream returned an invalid response' }, 503);
-      }
-      return jsonResponse(payload, 200, {
-        'x-caloriekaki-provider': upstream.provider,
-        'x-caloriekaki-model': upstream.model,
-      });
-    } catch (error) {
-      await giveBack();
-      if (error instanceof UpstreamConfigError) {
-        return jsonResponse({ error: 'No upstream AI provider configured' }, 503);
-      }
-      return jsonResponse({ error: 'AI is temporarily unavailable. Please try again later.' }, 503);
-    }
-  }),
+    },
+    { isAi: true },
+  ),
 });
 
 export default http;

@@ -1,7 +1,24 @@
-Otterly Fit 1.0 (19)
-CalorieKaki has a new name: Otterly Fit. Your meals, runs and settings are all still here.
+Otterly Fit 1.0 (20)
+Kaki grows up with you.
 
 New in this build
+Your journey (tap the flame on Today)
+- Log a meal or a workout each day to keep your streak. Kaki grows from Pup to Legend.
+- Unlock 9 outfits and 8 streak badges. Tap an outfit to dress Kaki.
+- Seven active days in a row earns a rest day pass. It covers a missed day so your streak stays.
+- Today's three: three small goals for the day.
+- An optional evening reminder, only on days with nothing logged. Turn it on in Profile.
+Better all round
+- Kaki is redrawn, moves, and reacts to what you just did.
+- Coach no longer sends blank replies, and asks before saving a guess made offline.
+- The photo vault always needs Face ID or your passcode, and its photos stay out of iPhone backups.
+- A meal or run that crosses midnight stays on the day it started.
+- About 60 other fixes, including large text, keyboards covering fields and double taps.
+Please try
+- Log a meal today and tomorrow. Does the streak feel right?
+- Open the photo vault with Face ID, and record a voice note for Coach.
+
+Also new recently
 Snap now, check later
 - In the camera, choose Keep snapping. Take a photo of each meal and carry on. Results wait under "to check" on Today.
 - Any scan that's taking a while has a "Don't wait, check it later" button.
@@ -13,7 +30,6 @@ Running (Train > Run)
 - See what a route looks like: photos pinned where they were taken, and street views you can look around in.
 - Please try it on a real run: is the start easy to find, and does the distance match?
 
-Also new recently
 AI keys
 - Easier to paste an AI key in Profile. Tester codes give you more photo scans.
 Exercises

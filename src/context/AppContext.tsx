@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import type { AnalyzerConfig } from '../ai/analyzer';
 import type { ToolDependencies } from '../ai/tools';
 import { scanQueue } from '../services/scanQueueStore';
@@ -70,6 +70,7 @@ import {
   getOpenRouterByokAnalyzerFields,
   getOpenRouterMonthlyScanCap,
   getOpenRouterQuotaStatus,
+  clearPreferredProvider,
   getPreferredProvider,
   getSubscriptionPlan,
   getSupabaseConfig,
@@ -83,6 +84,8 @@ import {
   setGeminiApiKey,
   saveAiPlanSettings,
   setMcpApiToken,
+  removeMcpApiToken,
+  tightenStoredKeys,
   type AiPlanSettings,
   setOpenRouterApiKey,
   setOpenRouterMonthlyScanCap,
@@ -96,9 +99,13 @@ import {
   type SubscriptionPlan,
   type UserTier,
 } from '../services/secureKeys';
-import { wipePhysiqueVault } from '../services/physiqueVault';
+import { computeJourney, type Journey } from '../features/journey/engine';
+import { protectPhysiqueVault, wipePhysiqueVault } from '../services/physiqueVault';
+import { createConnectorToken, mealSync, revokeConnectorTokens } from '../services/connector';
 import { clearTrainStore } from '../services/trainStore';
-import { clearLocalRunningData } from '../features/running/storage/runRecordings';
+import { clearAiTraces } from '../services/aiTrace';
+import { clearAllCoachMemory } from '../services/coachMemory';
+import { clearLocalRunningData, deleteRunRecording } from '../features/running/storage/runRecordings';
 import { computeStrictDaySummary } from '../services/workoutEngine';
 import { useHealth, type HealthState } from './useHealth';
 import { usePro, type ProState } from './usePro';
@@ -153,6 +160,12 @@ export interface AppContextValue {
   habitLogs: HabitLog[];
   habitStreaks: Record<string, number>;
   streakDays: number;
+  /** Null until the logs have been read. */
+  journey: Journey | null;
+  /** Every date with a meal or workout, future ones included. */
+  activeDateKeys: readonly string[];
+  /** Goes up when everything on the phone was replaced or deleted. */
+  dataVersion: number;
   foodStats: { totalItems: number; hpbCount: number; chainCount: number };
   providerState: ProviderSettingsState;
   providerConfig: AnalyzerConfig;
@@ -176,12 +189,11 @@ export interface AppContextValue {
   openRouterScansUsed: number;
   saveSubscriptionPlan: (plan: SubscriptionPlan) => Promise<void>;
   saveDeveloperByok: (updates: DeveloperByokUpdates) => Promise<void>;
-  /* v3.0 Cloud session, allowance & MCP sync */
+  /* v3.0 Cloud session & allowance */
   cloudSessionToken: string;
   cloudUsage: CloudUsage | null;
   ensureAndSyncCloudSession: () => Promise<string | null>;
   refreshCloudUsage: () => Promise<CloudUsage | null>;
-  syncMealToCloudMcp: (meal: MealLog) => Promise<void>;
   /* v5.0 Optional meal expense tracking */
   expenseTrackingEnabled: boolean;
   setExpenseTrackingEnabled: (enabled: boolean) => Promise<void>;
@@ -215,13 +227,18 @@ export interface AppContextValue {
     supabaseAnonKey?: string;
     userTier?: UserTier;
   }) => Promise<void>;
+  /** Turns the AI connector on, or replaces its token. Throws with what to tell the person. */
   generateMcpToken: () => Promise<string>;
+  /** Cancels the token and stops copying meals. Nothing changes when it returns `failed`. */
+  turnOffConnector: () => Promise<'revoked' | 'unsupported' | 'failed'>;
   recordProScanUsed: () => Promise<void>;
   completeOnboarding: (options?: { mode?: AiProviderMode; geminiKey?: string; goals?: DailyGoals }) => Promise<void>;
   exportDataJson: () => Promise<string>;
   exportDataCsv: () => Promise<string>;
   /** False when the server copy could not be reached; nothing is deleted then. */
   resetAllLocalData: () => Promise<boolean>;
+  /** Goes up after each full delete, so screens drop what they still hold in memory. */
+  resetCount: number;
 }
 
 const VALID_MODES: readonly AiProviderMode[] = [
@@ -254,15 +271,6 @@ function emptySummary(dateKey: string, goals: DailyGoals): DailySummary {
     streakDays: 0,
     meals: [],
   };
-}
-
-export function generateRandomToken(prefix = 'ck_live_'): string {
-  const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-  let out = '';
-  for (let i = 0; i < 32; i++) {
-    out += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return `${prefix}${out}`;
 }
 
 export function round1(val: number): number {
@@ -479,6 +487,8 @@ function buildSampleMealsForDate(dateKey: string): MealLog[] {
   ];
 }
 
+const NO_DATES: readonly string[] = [];
+
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
@@ -498,7 +508,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         : new ExpoSqliteWorkoutRepo(undefined, 'caloriekaki.db');
   }
 
-  const todayDateKey = useMemo(() => getSgtDateKey(), []);
+  const [todayDateKey, setTodayDateKey] = useState(() => getSgtDateKey());
   const foodStats = useMemo(() => {
     try {
       return getSgFoodStats();
@@ -508,6 +518,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const [selectedDateKey, setSelectedDateKey] = useState<string>(todayDateKey);
+  // The app often stays open overnight, so "today" has to move on by itself.
+  const todayRef = useRef(todayDateKey);
+  useEffect(() => {
+    const check = () => {
+      const next = getSgtDateKey();
+      const before = todayRef.current;
+      if (next === before) return;
+      todayRef.current = next;
+      setTodayDateKey(next);
+      setSelectedDateKey((selected) => (selected === before ? next : selected));
+    };
+    const timer = setInterval(check, 30_000);
+    const sub = AppState.addEventListener('change', (state) => state === 'active' && check());
+    return () => {
+      clearInterval(timer);
+      sub.remove();
+    };
+  }, []);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [hasOnboarded, setHasOnboarded] = useState<boolean>(true);
   const [onboardingModalOpen, setOnboardingModalOpen] = useState<boolean>(false);
@@ -518,7 +546,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [habits, setHabits] = useState<Habit[]>(DEFAULT_HABITS);
   const [habitLogs, setHabitLogs] = useState<HabitLog[]>([]);
   const [habitStreaks, setHabitStreaks] = useState<Record<string, number>>({});
-  const [streakDays, setStreakDays] = useState<number>(0);
+  const [activeDateKeys, setActiveDateKeys] = useState<readonly string[] | null>(null);
+  const [dataVersion, setDataVersion] = useState(0);
+  const journey = useMemo(
+    () => (activeDateKeys ? computeJourney(activeDateKeys, todayDateKey) : null),
+    [activeDateKeys, todayDateKey],
+  );
+  const streakDays = journey?.streak ?? 0;
   const [providerState, setProviderState] = useState<ProviderSettingsState>({
     preferredMode: 'local_heuristic',
     geminiKey: '',
@@ -585,55 +619,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [refreshCloudUsage]);
 
-  const syncMealToCloudMcp = useCallback(async (meal: MealLog): Promise<void> => {
-    try {
-      let token = cloudSessionTokenRef.current.trim();
-      if (!token) {
-        token = (await getCloudSessionToken())?.trim() ?? '';
-      }
-      if (!token) return;
-      const globalFetch = (globalThis as { fetch?: typeof fetch }).fetch;
-      if (typeof globalFetch !== 'function') return;
-
-      const items = (meal.items ?? []).map((item) => ({
-        name: item.name,
-        ...(item.matchedFoodId ? { matchedFoodId: item.matchedFoodId } : {}),
-        ...(item.portionLabel ? { portionLabel: item.portionLabel } : {}),
-        ...(typeof item.portionMultiplier === 'number'
-          ? { portionMultiplier: item.portionMultiplier }
-          : {}),
-        ...(typeof item.grams === 'number' ? { grams: item.grams } : {}),
-        calories: Math.round(item.calories || 0),
-        proteinG: round1(item.proteinG || 0),
-        carbsG: round1(item.carbsG || 0),
-        fatG: round1(item.fatG || 0),
-        ...(item.source ? { source: item.source } : {}),
-        ...(item.sourceLabel ? { sourceLabel: item.sourceLabel } : {}),
-        ...(typeof item.uncertaintyPct === 'number'
-          ? { uncertaintyPct: Math.round(item.uncertaintyPct) }
-          : {}),
-      }));
-
-      await globalFetch(`${DEFAULT_CONVEX_SITE_URL}/api/meals`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          title: meal.title,
-          meal_type: meal.mealType,
-          date_key: meal.dateKey,
-          ...(meal.notes ? { notes: meal.notes } : {}),
-          items,
-        }),
-      });
-    } catch {
-      // Best-effort sync must never disrupt local meal logging.
-    }
-  }, []);
-
   const ensureRepo = useCallback((): StorageAdapter => {
     return repoRef.current!;
   }, []);
@@ -676,6 +661,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (dateKeyOverride?: string) => {
       const targetDate = dateKeyOverride ?? activeDateRef.current;
       let wRepo = ensureWorkoutRepo();
+      let workoutDays: string[] = [];
       try {
         const [todayList, recentList, totalXp] = await Promise.all([
           wRepo.listWorkoutsByDate(targetDate),
@@ -685,6 +671,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setWorkoutsToday(todayList);
         setRecentWorkouts(recentList);
         setTotalWorkoutXp(totalXp);
+        workoutDays = recentList.map((entry) => entry.dateKey);
       } catch {
         // Fallback seamlessly to in-memory workout repo if SQLite is unavailable
         if (!(wRepo instanceof InMemoryWorkoutRepo)) {
@@ -695,8 +682,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setTotalWorkoutXp(0);
         }
       }
+      try {
+        const keys = [...new Set([...(await ensureRepo().getActiveDateKeys()), ...workoutDays])].sort();
+        // Same dates, same object: nothing that depends on the streak runs again.
+        setActiveDateKeys((before) => (before?.join() === keys.join() ? before : keys));
+      } catch {
+        // Keep the last known streak.
+      }
     },
-    [ensureWorkoutRepo],
+    [ensureRepo, ensureWorkoutRepo],
   );
 
   const refreshData = useCallback(
@@ -706,13 +700,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       const rangeStart = addDaysToDateKey(todayDateKey, -29);
       try {
-        const [summary, nextGoals, nextHabits, nextLogs, nextStreak, nextRecentMeals] =
+        const [summary, nextGoals, nextHabits, nextLogs, nextRecentMeals] =
           await Promise.all([
             repo.getDailySummary(targetDate),
             repo.getGoals(),
             repo.listHabits(),
             repo.getHabitLogsByDate(targetDate),
-            repo.getStreakDays(todayDateKey),
             repo.getMealsRange(rangeStart, todayDateKey),
           ]);
 
@@ -728,7 +721,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setHabits(nextHabits.filter((h) => !h.archived));
         setHabitLogs(nextLogs);
         setHabitStreaks(Object.fromEntries(streaksEntries));
-        setStreakDays(nextStreak);
         setRecentMeals(nextRecentMeals);
       } catch {
         // Fallback seamlessly to in-memory store if native SQLite is unavailable
@@ -747,7 +739,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setHabits(nextHabits.filter((h) => !h.archived));
           setHabitLogs(nextLogs);
           setHabitStreaks({});
-          setStreakDays(0);
           setRecentMeals(nextRecentMeals);
         }
       }
@@ -764,17 +755,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [ensureRepo, refreshWorkouts, todayDateKey],
   );
 
+  const refreshDataRef = useRef(refreshData);
+  refreshDataRef.current = refreshData;
+
   // Initial load: SQLite + Keychain secure settings + v2.0 biometric & BYOK state
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
+        // Before anything is read or saved, so it can't put an old value back.
+        await tightenStoredKeys();
+        void protectPhysiqueVault();
+        // iOS keeps the keychain when an app is deleted. A reinstall has no logs or
+        // goals left, so it gets the welcome screens again, filled in with what we kept.
+        if (await ensureRepo().isNew?.().catch(() => false)) await clearPreferredProvider();
         const [
           storedPreferred,
           geminiKey,
           deepseekKey,
           supabaseCfg,
-          mcpToken,
+          savedMcpToken,
           userTier,
           trialScansUsed,
           storedBiometrics,
@@ -802,6 +802,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           getCloudSessionToken(),
           getExpenseTrackingEnabled(),
         ]);
+
+        // Older versions could hand out the phone's own session token, or make one up when there was
+        // no session. Neither is a real connector token.
+        const fake = savedMcpToken === storedCloudSessionToken || !(await getCloudUserKey());
+        const mcpToken = fake ? null : savedMcpToken;
+        if (savedMcpToken && !mcpToken) await removeMcpApiToken();
+        if (mcpToken) void mealSync.start();
 
         if (!cancelled) {
           const resolvedMode: AiProviderMode = isAiProviderMode(storedPreferred)
@@ -854,7 +861,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const storedPlans = await getAiPlanSettings();
         if (!cancelled) setAiPlansState(storedPlans);
         await syncOpenRouterAnalyzerFields();
-        await refreshData(todayDateKey);
+        await refreshDataRef.current(todayRef.current);
       } finally {
         if (!cancelled) {
           setIsLoading(false);
@@ -865,7 +872,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [refreshData, syncOpenRouterAnalyzerFields, todayDateKey]);
+  }, [ensureRepo, syncOpenRouterAnalyzerFields]);
 
   // Refresh when date changes (after initial load)
   useEffect(() => {
@@ -982,17 +989,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (meal.dateKey !== activeDateRef.current) {
         setSelectedDateKey(meal.dateKey);
       }
-      // Meals leave the phone only after the person sets up the AI agent connector.
-      if (providerState.mcpToken.trim() && cloudSessionTokenRef.current.trim()) {
-        void syncMealToCloudMcp(meal);
-      }
+      // Meals leave the phone only while the AI agent connector is on.
+      mealSync.push({ op: 'add', id: meal.id, meal });
     },
-    [ensureRepo, providerState.mcpToken, refreshData, syncMealToCloudMcp],
+    [ensureRepo, refreshData],
   );
 
   const updateMeal = useCallback(
     async (meal: MealLog) => {
       await ensureRepo().updateMeal(meal);
+      mealSync.push({ op: 'edit', id: meal.id, meal });
       await refreshData(activeDateRef.current);
     },
     [ensureRepo, refreshData],
@@ -1001,6 +1007,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const deleteMeal = useCallback(
     async (id: string) => {
       await ensureRepo().deleteMeal(id);
+      mealSync.push({ op: 'delete', id });
       await refreshData(activeDateRef.current);
     },
     [ensureRepo, refreshData],
@@ -1074,6 +1081,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const session = (await wRepo.listRecentWorkouts(1000)).find((entry) => entry.id === id);
         await wRepo.deleteWorkoutSession(id);
         if (session) void workoutDeleted(session);
+        // Where they ran goes too, not just the line in the log.
+        await deleteRunRecording(id);
       } catch {
         // Ignore deletion error if fallback repo is empty
       }
@@ -1218,47 +1227,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [providerState.supabaseAnonKey, providerState.supabaseUrl],
   );
 
+  // Send what was logged offline when the app comes back.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void mealSync.flush();
+    });
+    return () => sub.remove();
+  }, []);
+
   const generateMcpToken = useCallback(async () => {
-    const sessionToken = cloudSessionTokenRef.current.trim();
-    let token = '';
-
-    if (sessionToken) {
-      const globalFetch = (globalThis as { fetch?: typeof fetch }).fetch;
-      if (typeof globalFetch === 'function') {
-        try {
-          const userKey = (await getCloudUserKey())?.trim() || undefined;
-          const res = await globalFetch(`${DEFAULT_CONVEX_SITE_URL}/api/tokens`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Accept: 'application/json',
-              Authorization: `Bearer ${sessionToken}`,
-            },
-            body: JSON.stringify({
-              ...(userKey ? { userKey } : {}),
-              label: 'Personal AI Agent',
-            }),
-          });
-          if (res.ok) {
-            const data = (await res.json()) as { token?: unknown };
-            if (typeof data.token === 'string' && data.token.trim()) {
-              token = data.token.trim();
-            }
-          }
-        } catch {
-          // Offline fallback handled below.
-        }
-      }
-      if (!token) {
-        token = sessionToken;
-      }
-    } else {
-      token = generateRandomToken('ck_live_');
-    }
-
+    const token = await createConnectorToken();
     await setMcpApiToken(token);
     setProviderState((prev) => ({ ...prev, mcpToken: token }));
+    setCloudSessionTokenState((await getCloudSessionToken()) ?? '');
+    void mealSync.start();
     return token;
+  }, []);
+
+  const turnOffConnector = useCallback(async () => {
+    await mealSync.pause();
+    const result = await revokeConnectorTokens();
+    if (result === 'failed') {
+      mealSync.resume();
+      return result;
+    }
+    await mealSync.stop();
+    await removeMcpApiToken();
+    setProviderState((prev) => ({ ...prev, mcpToken: '' }));
+    return result;
   }, []);
 
   const recordProScanUsed = useCallback(async () => {
@@ -1298,9 +1294,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return exportAndShareFile(csv, filename, 'text/csv');
   }, [ensureRepo, todayDateKey]);
 
+  const [resetCount, setResetCount] = useState(0);
   const resetAllLocalData = useCallback(async () => {
-    if (!(await deleteCloudData())) return false;
-    await wipePhysiqueVault();
+    await mealSync.pause();
+    if (!(await deleteCloudData())) {
+      mealSync.resume();
+      return false;
+    }
+    await mealSync.stop();
+    let vaultProblem: unknown;
+    try {
+      await wipePhysiqueVault();
+    } catch (error) {
+      vaultProblem = error; // Still delete the rest.
+    }
     const repo = ensureRepo();
     await repo.wipeAllLocalData();
     scanQueue.clear();
@@ -1324,6 +1331,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await clearTrainStore();
     await clearLocalRunningData();
     await clearAllSecureKeys();
+    await clearAllCoachMemory();
+    clearAiTraces();
     try {
       const existingWeights = await listWeightLogs();
       for (const entry of existingWeights) {
@@ -1360,6 +1369,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setTotalWorkoutXp(0);
     setSelectedDateKey(todayDateKey);
     await refreshData(todayDateKey);
+    setResetCount((count) => count + 1);
+    setDataVersion((version) => version + 1);
+    if (vaultProblem) throw new Error('Some vault photos couldn’t be deleted. Open the Physique Vault and wipe it there.');
     return true;
   }, [disconnectHealth, ensureRepo, ensureWorkoutRepo, refreshData, todayDateKey]);
 
@@ -1562,6 +1574,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       habitLogs,
       habitStreaks,
       streakDays,
+      journey,
+      activeDateKeys: activeDateKeys ?? NO_DATES,
+      dataVersion,
       foodStats,
       providerState,
       providerConfig,
@@ -1588,7 +1603,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       cloudUsage,
       ensureAndSyncCloudSession,
       refreshCloudUsage,
-      syncMealToCloudMcp,
       expenseTrackingEnabled,
       setExpenseTrackingEnabled,
       todaySpendSgd,
@@ -1611,11 +1625,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addHabit,
       saveProviderSettings,
       generateMcpToken,
+      turnOffConnector,
       recordProScanUsed,
       completeOnboarding,
       exportDataJson,
       exportDataCsv,
       resetAllLocalData,
+      resetCount,
     }),
     [
       ensureRepo,
@@ -1633,6 +1649,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       habitLogs,
       habitStreaks,
       streakDays,
+      journey,
+      activeDateKeys,
+      dataVersion,
       foodStats,
       providerState,
       providerConfig,
@@ -1659,7 +1678,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       cloudUsage,
       ensureAndSyncCloudSession,
       refreshCloudUsage,
-      syncMealToCloudMcp,
       expenseTrackingEnabled,
       setExpenseTrackingEnabled,
       todaySpendSgd,
@@ -1682,11 +1700,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addHabit,
       saveProviderSettings,
       generateMcpToken,
+      turnOffConnector,
       recordProScanUsed,
       completeOnboarding,
       exportDataJson,
       exportDataCsv,
       resetAllLocalData,
+      resetCount,
     ],
   );
 

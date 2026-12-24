@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  Keyboard,
   Modal,
   Pressable,
   RefreshControl,
@@ -20,7 +21,6 @@ import {
   ChevronRightIcon,
   DropletIcon,
   DumbbellIcon,
-  FlameIcon,
   MinusIcon,
   PlusIcon,
   TargetIcon,
@@ -28,7 +28,7 @@ import {
   UtensilsIcon,
   XIcon,
 } from '../components/AppIcons';
-import { KakiMascot } from '../components/KakiMascot';
+import { JourneyStrip, KakiSays, MyKaki, StreakPill, TodaysThree, useHoldCelebrations } from '../features/journey';
 import { MacroRings, MealCard } from '../components';
 import { useApp, round1 } from '../context/AppContext';
 import { addDaysToDateKey } from '../db/repository';
@@ -44,7 +44,7 @@ import { UpgradeSheet } from '../components/UpgradeSheet';
 import { useScanQueue } from '../context/ScanQueueContext';
 import { draftToMeal } from '../services/mealDraft';
 import type { ScanJob } from '../services/scanQueue';
-import { describeDay, suggestWhatFits } from '../services/dayCoach';
+import { suggestWhatFits } from '../services/dayCoach';
 import { getSgtClock } from '../db/repository';
 import type { FrequentMealSuggestion } from '../services/frequentMeals';
 import {
@@ -252,7 +252,7 @@ function buildHabitDisplayRow(
     return {
       habit,
       kind: 'toggle',
-      title: 'Zero-sugar drinks today',
+      title: 'Zero-sugar drinks only',
       subtitle: 'Kopi O Kosong, plain water, or unsweetened tea',
       current: done ? 1 : 0,
       target: 1,
@@ -269,7 +269,7 @@ function buildHabitDisplayRow(
       habit,
       kind: 'toggle',
       title: habit.name,
-      subtitle: done ? 'Done for today' : 'Tap to mark complete',
+      subtitle: done ? 'Done' : 'Tap to mark complete',
       current: done ? 1 : 0,
       target: 1,
       progressPct: done ? 100 : 0,
@@ -318,8 +318,6 @@ export function TodayScreen({
     expenseTrackingEnabled,
     todaySpendSgd,
     monthSpendSgd,
-    strictDay,
-    streakDays,
     biometrics,
     weightLogs,
     adaptiveTdee,
@@ -339,28 +337,52 @@ export function TodayScreen({
   const [upgradeOpen, setUpgradeOpen] = useState(false);
 
   /** Logs finished scans as they are, at the time they were snapped. */
+  const addingScans = useRef(new Set<string>()).current;
+  const scanAddedAt = useRef(0);
   const addScans = async (jobs: ScanJob[]) => {
     let last: MealLog | null = null;
     for (const job of jobs) {
-      if (!job.draft || job.draft.items.length === 0) continue;
+      // A double tap must not log the same scan twice.
+      if (!job.draft || job.draft.items.length === 0 || addingScans.has(job.id)) continue;
+      addingScans.add(job.id);
       last = draftToMeal(job.draft, { photoUris: job.photoUris, dateKey: job.dateKey, loggedAt: job.createdAt });
-      await saveMeal(last);
+      try {
+        await saveMeal(last);
+      } catch (error) {
+        addingScans.delete(job.id);
+        throw error;
+      }
+      scanAddedAt.current = Date.now();
       removeScan(job.id, { keepPhotos: true });
     }
     if (last && jobs.length === 1) onLogged?.(last);
     else if (last) playLogSuccess();
   };
 
+  /** An uncounted photo can't be got back, so ask first. */
+  const confirmRemoveScans = (jobs: ScanJob[]) => {
+    const many = jobs.length > 1;
+    const photo = jobs.some((job) => job.photoUris.length > 0);
+    const what = photo ? (many ? `these ${jobs.length} photos` : 'this photo') : many ? 'these meals' : 'this meal';
+    Alert.alert(`Remove ${what}?`, `${many ? 'They haven’t' : 'It hasn’t'} been counted yet.`, [
+      { text: 'Keep', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: () => jobs.forEach((job) => removeScan(job.id)) },
+    ]);
+  };
+
   const [refreshing, setRefreshing] = useState(false);
   const [editingMeal, setEditingMeal] = useState<MealLog | null>(null);
   const [editingCostInput, setEditingCostInput] = useState('');
   const [weightDraft, setWeightDraft] = useState<number | null>(null);
+  /** What's in the weight box while it's being typed. */
+  const [weightText, setWeightText] = useState<string | null>(null);
   const [savingWeight, setSavingWeight] = useState(false);
   const [weightSaved, setWeightSaved] = useState(false);
   const [applyingTarget, setApplyingTarget] = useState(false);
   const [reloggingKey, setReloggingKey] = useState<string | null>(null);
   const [repeatingMeal, setRepeatingMeal] = useState(false);
   const [smartTargetInfoOpen, setSmartTargetInfoOpen] = useState(false);
+  useHoldCelebrations(upgradeOpen || smartTargetInfoOpen || editingMeal !== null);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -373,6 +395,7 @@ export function TodayScreen({
 
   useEffect(() => {
     setWeightDraft(null);
+    setWeightText(null);
   }, [selectedDateKey]);
 
   const selectedDateWeight = useMemo(
@@ -389,6 +412,7 @@ export function TodayScreen({
     Math.round(goals.caloriesKcal) === Math.round(adaptiveTdee.suggestedDailyKcal);
 
   const isToday = selectedDateKey === todayDateKey;
+  const isFuture = selectedDateKey > todayDateKey;
   const dateLabel = formatFriendlyDate(selectedDateKey, todayDateKey);
   const caloriesEaten = Math.round(todaySummary.totalCalories);
   const stepsText = isToday && health.day?.steps ? ` · ${health.day.steps.toLocaleString('en-SG')} steps` : '';
@@ -450,11 +474,10 @@ export function TodayScreen({
       fatG: todaySummary.totalFatG,
       fatGoalG: goals.fatG,
       hasWorkout: workoutsToday.length > 0,
-      ...(isToday ? { hour: getSgtClock().hour } : {}),
+      ...(isToday ? { hour: getSgtClock().hour } : { future: isFuture }),
     }),
-    [caloriesEaten, effectiveGoal, goals.fatG, goals.proteinG, isToday, todaySummary, workoutsToday.length],
+    [caloriesEaten, effectiveGoal, goals.fatG, goals.proteinG, isFuture, isToday, todaySummary, workoutsToday.length],
   );
-  const kaki = useMemo(() => describeDay(dayState), [dayState]);
   const ideas = useMemo(
     () => (isToday ? suggestWhatFits(dayState, selectedDateKey) : []),
     [dayState, isToday, selectedDateKey],
@@ -490,18 +513,38 @@ export function TodayScreen({
     }
   };
 
+  /** The typed weight, or null when nothing usable was typed. */
+  const typedWeight = () => {
+    const typed = Number((weightText ?? '').trim().replace(',', '.'));
+    return typed >= 20 && typed <= 400 ? round1(typed) : null;
+  };
+
+  const handleWeightTyped = () => {
+    const typed = typedWeight();
+    if (typed !== null) setWeightDraft(typed);
+    setWeightText(null);
+  };
+
   const handleStepWeight = (delta: number) => {
     playTap();
-    const next = round1(Math.min(400, Math.max(20, displayedWeightKg + delta)));
+    const next = round1(Math.min(400, Math.max(20, (typedWeight() ?? displayedWeightKg) + delta)));
+    setWeightText(null);
     setWeightDraft(next);
     if (weightSaved) setWeightSaved(false);
   };
 
   const handleSaveWeight = async () => {
     if (savingWeight) return;
+    const typed = typedWeight();
+    if (weightText !== null && weightText.trim() && typed === null) {
+      Alert.alert('Check the weight', 'Type a weight between 20 and 400 kg.');
+      return;
+    }
+    Keyboard.dismiss();
     setSavingWeight(true);
     try {
-      await logWeight(displayedWeightKg, selectedDateKey);
+      await logWeight(typed ?? displayedWeightKg, selectedDateKey);
+      setWeightText(null);
       setWeightDraft(null);
       setWeightSaved(true);
       playLogSuccess();
@@ -549,9 +592,12 @@ export function TodayScreen({
     setRepeatingMeal(true);
     try {
       playTap();
-      await quickRelogMeal(editingMeal);
-      playLogSuccess();
+      // The button promises today, even when an older day is on screen.
+      const meal = await quickRelogMeal(editingMeal, todayDateKey);
+      setSelectedDateKey(todayDateKey);
       setEditingMeal(null);
+      if (onLogged) onLogged(meal);
+      else playLogSuccess();
     } finally {
       setRepeatingMeal(false);
     }
@@ -569,7 +615,10 @@ export function TodayScreen({
           : undefined;
       nextMeal = { ...editingMeal, costSgd: validCost };
     }
-    const finalized = recomputeMealTotals(nextMeal);
+    const finalized = recomputeMealTotals({
+      ...nextMeal,
+      title: nextMeal.title.trim() || nextMeal.items[0]?.name || 'Meal',
+    });
     await updateMeal(finalized);
     playLogSuccess();
     setEditingMeal(null);
@@ -600,23 +649,22 @@ export function TodayScreen({
             uncertaintyPct: 15,
           };
           const now = new Date();
-          void saveMeal(
-            recomputeMealTotals({
-              id: `meal-${now.getTime()}`,
-              loggedAt: now.toISOString(),
-              dateKey: selectedDateKey,
-              mealType: inferSgtMealType(now),
-              title: food.name,
-              items: [item],
-              totalCalories: 0,
-              totalProteinG: 0,
-              totalCarbsG: 0,
-              totalFatG: 0,
-              uncertaintyPct: 15,
-              aiProvider: 'local_heuristic',
-              aiModel: 'sg-food-db',
-            }),
-          ).then(playLogSuccess);
+          const meal = recomputeMealTotals({
+            id: `meal-${now.getTime()}`,
+            loggedAt: now.toISOString(),
+            dateKey: selectedDateKey,
+            mealType: inferSgtMealType(now),
+            title: food.name,
+            items: [item],
+            totalCalories: 0,
+            totalProteinG: 0,
+            totalCarbsG: 0,
+            totalFatG: 0,
+            uncertaintyPct: 15,
+            aiProvider: 'local_heuristic',
+            aiModel: 'sg-food-db',
+          });
+          void saveMeal(meal).then(() => (onLogged ? onLogged(meal) : playLogSuccess()));
         },
       },
     ]);
@@ -649,13 +697,14 @@ export function TodayScreen({
     ]);
   };
 
-  const hasActiveStreak = streakDays > 0 || strictDay.isStrictComplete;
-
   return (
     <View style={styles.screen}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -687,16 +736,7 @@ export function TodayScreen({
               </Pressable>
             ) : null}
 
-            <View
-              style={[styles.rankPill, hasActiveStreak && styles.rankPillActive]}
-              accessible
-              accessibilityLabel={`${streakDays} day streak`}
-            >
-              <FlameIcon size={12} color={hasActiveStreak ? colors.primary : colors.inkMuted} />
-              <Text maxFontSizeMultiplier={1.15} style={[styles.rankPillText, hasActiveStreak && styles.rankPillTextActive]}>
-                {streakDays}d
-              </Text>
-            </View>
+            <StreakPill />
           </View>
         </View>
 
@@ -707,7 +747,7 @@ export function TodayScreen({
               playTap();
               shiftSelectedDate(-1);
             }}
-            hitSlop={10}
+            hitSlop={12}
             accessibilityRole="button"
             accessibilityLabel="Previous day"
             style={({ pressed }) => [styles.dateChevron, pressed && styles.pressedSubtle]}
@@ -736,7 +776,7 @@ export function TodayScreen({
               playTap();
               shiftSelectedDate(1);
             }}
-            hitSlop={10}
+            hitSlop={12}
             accessibilityRole="button"
             accessibilityLabel="Next day"
             style={({ pressed }) => [styles.dateChevron, pressed && styles.pressedSubtle]}
@@ -744,6 +784,8 @@ export function TodayScreen({
             <ChevronRightIcon size={16} color={colors.inkSecondary} />
           </Pressable>
         </View>
+
+        <JourneyStrip />
 
         {/* Hero Macro Rings */}
         <MacroRings
@@ -763,7 +805,7 @@ export function TodayScreen({
           onAdd={(job) => void addScans([job])}
           onAddAll={(jobs) => void addScans(jobs)}
           onRetry={(jobs) => jobs.forEach((job) => retryScan(job.id))}
-          onRemove={(jobs) => jobs.forEach((job) => removeScan(job.id))}
+          onRemove={confirmRemoveScans}
           onStartTrial={() => void startTrialAndScan()}
           onUpgrade={pro.offers.length > 0 && providerConfig.mode !== 'own_plan' ? () => setUpgradeOpen(true) : undefined}
         />
@@ -775,34 +817,28 @@ export function TodayScreen({
           }}
         />
 
-        {/* Kaki's read on the day; opens the coach */}
-        <Pressable
+        <KakiSays
+          day={dayState}
           onPress={() => {
-            playTap();
-            onOpenCoach?.();
+            // The bubble slides up under a finger double-tapping Add; that tap wasn't for Kaki.
+            if (Date.now() - scanAddedAt.current > 800) onOpenCoach?.();
           }}
-          style={({ pressed }) => [styles.kakiCard, pressed && styles.pressedSubtle]}
-          accessibilityRole="button"
-          accessibilityLabel={`Kaki says: ${kaki.line} Open coach`}
-        >
-          <KakiMascot size={64} />
-          <View style={styles.kakiCopy}>
-            <Text style={styles.kakiLine}>{kaki.line}</Text>
-            <Text style={styles.kakiAsk}>Ask Kaki</Text>
-          </View>
-        </Pressable>
+        />
+
+        <TodaysThree onLogMeal={() => onOpenScan('snap')} onMove={() => onOpenTrain?.()} />
 
         {/* Sleek Net Energy Strip (only shown when workouts burned calories to avoid duplicating Eaten) */}
         {caloriesBurned > 0 ? (
         <View style={styles.netStrip}>
           <View style={styles.netCell}>
-            <Text style={styles.netLabel}>EATEN</Text>
-            <Text style={styles.netValue}>{caloriesEaten.toLocaleString('en-SG')}</Text>
+            <Text maxFontSizeMultiplier={1.4} style={styles.netLabel}>EATEN</Text>
+            <Text maxFontSizeMultiplier={1.5} style={styles.netValue}>{caloriesEaten.toLocaleString('en-SG')}</Text>
           </View>
           <View style={styles.netPipe} />
           <View style={styles.netCell}>
-            <Text style={styles.netLabel}>BURNED</Text>
+            <Text maxFontSizeMultiplier={1.4} style={styles.netLabel}>BURNED</Text>
             <Text
+              maxFontSizeMultiplier={1.5}
               style={[
                 styles.netValue,
                 caloriesBurned > 0 && { color: colors.protein },
@@ -813,14 +849,15 @@ export function TodayScreen({
           </View>
           <View style={styles.netPipe} />
           <View style={styles.netCell}>
-            <Text style={styles.netLabel}>NET</Text>
+            <Text maxFontSizeMultiplier={1.4} style={styles.netLabel}>NET</Text>
             <Text
+              maxFontSizeMultiplier={1.5}
               style={[
                 styles.netValue,
                 isOverNet && caloriesEaten > 0 && { color: colors.primaryDark },
               ]}
             >
-              {netCalories.toLocaleString('en-SG')}
+              {netCalories.toLocaleString('en-SG').replace('-', '−')}
               <Text style={styles.netUnit}> kcal</Text>
             </Text>
           </View>
@@ -830,13 +867,13 @@ export function TodayScreen({
         {/* Today's Meals Section */}
         <View style={styles.sectionBlock}>
           {expenseTrackingEnabled && (
-            <View style={styles.spendStrip} accessibilityLabel={`Food spend today S$${todaySpendSgd.toFixed(2)}, this month S$${monthSpendSgd.toFixed(2)}`}>
-              <Text style={styles.spendLabel}>
-                Today · <Text style={styles.spendAmount}>S${todaySpendSgd.toFixed(2)}</Text>
+            <View style={styles.spendStrip} accessibilityLabel={`Food spend ${isToday ? 'today' : dateLabel} S$${todaySpendSgd.toFixed(2)}, this month S$${monthSpendSgd.toFixed(2)}`}>
+              <Text maxFontSizeMultiplier={1.5} style={styles.spendLabel}>
+                {isToday ? 'Today' : dateLabel} · <Text maxFontSizeMultiplier={1.5} style={styles.spendAmount}>S${todaySpendSgd.toFixed(2)}</Text>
               </Text>
               <View style={styles.spendDivider} />
-              <Text style={styles.spendLabel}>
-                This Month · <Text style={styles.spendAmount}>S${monthSpendSgd.toFixed(2)}</Text>
+              <Text maxFontSizeMultiplier={1.5} style={styles.spendLabel}>
+                This month · <Text maxFontSizeMultiplier={1.5} style={styles.spendAmount}>S${monthSpendSgd.toFixed(2)}</Text>
               </Text>
             </View>
           )}
@@ -854,6 +891,7 @@ export function TodayScreen({
 
           {todaySummary.meals.length === 0 ? (
             <View style={styles.emptyCard}>
+              {isToday ? <MyKaki size={104} pose="eat" animated rest={8} /> : null}
               <Pressable
                 onPress={() => {
                   playTap();
@@ -863,7 +901,7 @@ export function TodayScreen({
                 accessibilityRole="button"
               >
                 <CameraIcon size={18} color={colors.inkInverse} strokeWidth={2.1} />
-                <Text style={styles.logFirstPrimaryBtnText}>Snap a meal</Text>
+                <Text maxFontSizeMultiplier={1.6} style={styles.logFirstPrimaryBtnText}>Snap a meal</Text>
               </Pressable>
               <Pressable
                 onPress={() => {
@@ -874,7 +912,7 @@ export function TodayScreen({
                 style={styles.typeInstead}
                 accessibilityRole="button"
               >
-                <Text style={styles.typeInsteadText}>Type it instead</Text>
+                <Text maxFontSizeMultiplier={1.6} style={styles.typeInsteadText}>Type it instead</Text>
               </Pressable>
             </View>
           ) : (
@@ -915,12 +953,12 @@ export function TodayScreen({
                   accessibilityLabel={`${food.name}, ${Math.round(food.calories)} kcal. Log it`}
                 >
                   <View style={styles.ideaCopy}>
-                    <Text style={styles.ideaName}>{food.name}</Text>
-                    <Text style={styles.ideaSub}>
+                    <Text maxFontSizeMultiplier={1.8} style={styles.ideaName}>{food.name}</Text>
+                    <Text maxFontSizeMultiplier={1.8} style={styles.ideaSub}>
                       {Math.round(food.proteinG)}g protein · leaves {leftAfter.toLocaleString('en-SG')} kcal
                     </Text>
                   </View>
-                  <Text style={styles.ideaKcal}>{Math.round(food.calories)} kcal</Text>
+                  <Text maxFontSizeMultiplier={1.6} style={styles.ideaKcal}>{Math.round(food.calories)} kcal</Text>
                 </Pressable>
               ))}
             </View>
@@ -932,7 +970,7 @@ export function TodayScreen({
           <View style={styles.relogSection}>
             <View style={styles.sectionHeader}>
               <Text maxFontSizeMultiplier={1.5} style={styles.sectionTitle}>Your usuals</Text>
-              <Text style={styles.sectionHint}>Tap to add</Text>
+              <Text maxFontSizeMultiplier={1.5} style={styles.sectionHint}>Tap to add</Text>
             </View>
             <ScrollView
               horizontal
@@ -955,11 +993,11 @@ export function TodayScreen({
                     accessibilityLabel={`Add ${suggestion.title}, ${Math.round(suggestion.totalCalories)} kcal`}
                   >
                     <View style={styles.relogPillTextWrap}>
-                      <Text style={styles.relogPillTitle} numberOfLines={1}>
+                      <Text maxFontSizeMultiplier={1.5} style={styles.relogPillTitle} numberOfLines={1}>
                         {suggestion.title}
                       </Text>
-                      <Text style={styles.relogPillKcal}>
-                        {Math.round(suggestion.totalCalories)} kcal
+                      <Text maxFontSizeMultiplier={1.5} style={styles.relogPillKcal}>
+                        {Math.round(suggestion.totalCalories).toLocaleString('en-SG')} kcal
                       </Text>
                     </View>
                     <View style={styles.relogPlusCircle}>
@@ -981,7 +1019,7 @@ export function TodayScreen({
                 {allHabitsDone ? (
                   <CheckIcon size={11} color={colors.protein} strokeWidth={2.6} />
                 ) : null}
-                <Text style={[styles.habitsCountText, allHabitsDone && styles.habitsCountTextDone]}>
+                <Text maxFontSizeMultiplier={1.4} style={[styles.habitsCountText, allHabitsDone && styles.habitsCountTextDone]}>
                   {completedHabitsCount} of {habitRows.length} done
                 </Text>
               </View>
@@ -989,8 +1027,8 @@ export function TodayScreen({
 
             {allHabitsDone && (
               <View style={styles.habitsCelebrationRow}>
-                <KakiMascot size={32} face />
-                <Text style={styles.habitsCelebrationText}>
+                <MyKaki size={32} face mood="proud" />
+                <Text maxFontSizeMultiplier={1.7} style={styles.habitsCelebrationText}>
                   All habits done today. Nice work!
                 </Text>
               </View>
@@ -1028,19 +1066,20 @@ export function TodayScreen({
 
                     <View style={styles.habitCopy}>
                       <Text
+                        maxFontSizeMultiplier={1.7}
                         style={[styles.habitCardTitle, row.done && styles.habitCardTitleDone]}
-                        numberOfLines={1}
+                        numberOfLines={2}
                       >
                         {row.title}
                       </Text>
-                      <Text style={styles.habitCardSub} numberOfLines={2}>
+                      <Text maxFontSizeMultiplier={1.7} style={styles.habitCardSub} numberOfLines={3}>
                         {row.subtitle}
                       </Text>
                     </View>
 
                     {isAuto ? (
                       <View style={[styles.autoPill, row.done && styles.autoPillDone]}>
-                        <Text style={[styles.autoPillText, row.done && styles.autoPillTextDone]}>
+                        <Text maxFontSizeMultiplier={1.3} style={[styles.autoPillText, row.done && styles.autoPillTextDone]}>
                           {row.done ? 'Done' : 'Auto'}
                         </Text>
                       </View>
@@ -1051,7 +1090,7 @@ export function TodayScreen({
                           disabled={row.current <= 0}
                           accessibilityRole="button"
                           accessibilityLabel={`Decrease ${row.title}`}
-                          hitSlop={6}
+                          hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
                           style={({ pressed }) => [
                             styles.habitStepBtn,
                             row.current <= 0 && styles.habitStepBtnDisabled,
@@ -1069,7 +1108,7 @@ export function TodayScreen({
                           onPress={() => void handleHabitStep(row, 1)}
                           accessibilityRole="button"
                           accessibilityLabel={`Increase ${row.title}`}
-                          hitSlop={6}
+                          hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
                           style={({ pressed }) => [
                             styles.habitStepBtn,
                             row.done ? styles.habitStepBtnDone : styles.habitStepBtnPlus,
@@ -1093,10 +1132,10 @@ export function TodayScreen({
                         {row.done ? (
                           <>
                             <CheckIcon size={12} color={colors.inkInverse} strokeWidth={2.7} />
-                            <Text style={styles.habitToggleTextDone}>Done</Text>
+                            <Text maxFontSizeMultiplier={1.3} style={styles.habitToggleTextDone}>Done</Text>
                           </>
                         ) : (
-                          <Text style={styles.habitToggleText}>Mark Done</Text>
+                          <Text maxFontSizeMultiplier={1.3} style={styles.habitToggleText}>Mark done</Text>
                         )}
                       </View>
                     ) : null}
@@ -1170,12 +1209,12 @@ export function TodayScreen({
             />
           </View>
           <View style={styles.trainingBody}>
-            <Text style={styles.trainingTitle}>
+            <Text maxFontSizeMultiplier={1.7} style={styles.trainingTitle}>
               {workoutsToday.length > 0
                 ? `${workoutsToday.length} ${workoutsToday.length === 1 ? 'Workout' : 'Workouts'} Logged`
-                : "Today’s training"}
+                : isToday ? 'Today’s training' : 'Training'}
             </Text>
-            <Text style={styles.trainingSub} numberOfLines={1}>
+            <Text maxFontSizeMultiplier={1.7} style={styles.trainingSub} numberOfLines={2}>
               {workoutsToday.length > 0
                 ? `${totalTrainingMin} min · ${caloriesBurned} kcal burned${stepsText}`
                 : stepsText ? stepsText.slice(3) : 'Log a gym session, run or any sport'}
@@ -1184,12 +1223,13 @@ export function TodayScreen({
           <ChevronRightIcon size={17} color={colors.inkMuted} />
         </Pressable>
 
-        {/* Weight & Smart Target Card (plain English, zero jargon) */}
+        {/* Weight & Smart Target Card (plain English, zero jargon). Nobody can weigh in ahead of time. */}
+        {isFuture ? null : (
         <View style={styles.weightCard}>
           <View style={styles.weightTopRow}>
             <View style={styles.weightTitleCol}>
               <View style={styles.weightTitleRow}>
-                <Text style={styles.weightCardTitle}>Weight and smart target</Text>
+                <Text maxFontSizeMultiplier={1.7} style={styles.weightCardTitle}>Weight and smart target</Text>
                 <Pressable
                   onPress={() => {
                     playTap();
@@ -1203,7 +1243,7 @@ export function TodayScreen({
                   <InfoIcon size={15} color={colors.inkMuted} />
                 </Pressable>
               </View>
-              <Text style={styles.weightCardSub}>
+              <Text maxFontSizeMultiplier={1.7} style={styles.weightCardSub}>
                 {adaptiveTdee.confidence === 'confident'
                   ? 'Strong estimate from your check-ins'
                   : adaptiveTdee.confidence === 'emerging'
@@ -1215,20 +1255,21 @@ export function TodayScreen({
 
           <View style={styles.weightStatsBand}>
             <View style={styles.weightStatCell}>
-              <Text style={styles.weightStatLabel}>Today&apos;s weight</Text>
-              <Text style={styles.weightStatValue}>
+              <Text maxFontSizeMultiplier={1.5} style={styles.weightStatLabel}>Latest weight</Text>
+              <Text maxFontSizeMultiplier={1.6} style={styles.weightStatValue}>
                 {adaptiveTdee.latestWeightKg !== null
                   ? `${adaptiveTdee.latestWeightKg.toFixed(1)}`
                   : '—'}
                 {adaptiveTdee.latestWeightKg !== null ? (
-                  <Text style={styles.weightStatUnit}> kg</Text>
+                  <Text maxFontSizeMultiplier={1.6} style={styles.weightStatUnit}> kg</Text>
                 ) : null}
               </Text>
             </View>
             <View style={styles.weightStatDivider} />
             <View style={styles.weightStatCell}>
-              <Text style={styles.weightStatLabel}>7-day average</Text>
+              <Text maxFontSizeMultiplier={1.5} style={styles.weightStatLabel}>7-day average</Text>
               <Text
+                maxFontSizeMultiplier={1.6}
                 style={[
                   styles.weightStatValue,
                   adaptiveTdee.trendWeightKg !== null && { color: colors.primaryDark },
@@ -1238,7 +1279,7 @@ export function TodayScreen({
                   ? `${adaptiveTdee.trendWeightKg.toFixed(1)}`
                   : '—'}
                 {adaptiveTdee.trendWeightKg !== null ? (
-                  <Text style={styles.weightStatUnit}> kg</Text>
+                  <Text maxFontSizeMultiplier={1.6} style={styles.weightStatUnit}> kg</Text>
                 ) : null}
               </Text>
             </View>
@@ -1248,27 +1289,43 @@ export function TodayScreen({
             <View style={styles.weightStepper}>
               <Pressable
                 onPress={() => handleStepWeight(-0.1)}
+                hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
                 style={({ pressed }) => [styles.weightStepBtn, pressed && styles.pressedSubtle]}
                 accessibilityRole="button"
                 accessibilityLabel="Decrease weight by 0.1 kg"
               >
                 <MinusIcon size={13} color={colors.ink} strokeWidth={2.2} />
-                <Text style={styles.weightStepLabel}>0.1</Text>
+                <Text maxFontSizeMultiplier={1.5} style={styles.weightStepLabel}>0.1</Text>
               </Pressable>
 
               <View style={styles.weightValueWrap}>
-                <Text style={styles.weightDraftValue}>{displayedWeightKg.toFixed(1)}</Text>
-                <Text style={styles.weightDraftUnit}>kg</Text>
+                <TextInput
+                  maxFontSizeMultiplier={1.5}
+                  style={styles.weightDraftValue}
+                  value={weightText ?? displayedWeightKg.toFixed(1)}
+                  onFocus={() => setWeightText(displayedWeightKg.toFixed(1))}
+                  onChangeText={(text) => {
+                    setWeightText(text);
+                    if (weightSaved) setWeightSaved(false);
+                  }}
+                  onBlur={handleWeightTyped}
+                  keyboardType="decimal-pad"
+                  maxLength={5}
+                  selectTextOnFocus
+                  accessibilityLabel="Weight in kilograms"
+                />
+                <Text maxFontSizeMultiplier={1.5} style={styles.weightDraftUnit}>kg</Text>
               </View>
 
               <Pressable
                 onPress={() => handleStepWeight(0.1)}
+                hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
                 style={({ pressed }) => [styles.weightStepBtn, pressed && styles.pressedSubtle]}
                 accessibilityRole="button"
                 accessibilityLabel="Increase weight by 0.1 kg"
               >
                 <PlusIcon size={13} color={colors.ink} strokeWidth={2.2} />
-                <Text style={styles.weightStepLabel}>0.1</Text>
+                <Text maxFontSizeMultiplier={1.5} style={styles.weightStepLabel}>0.1</Text>
               </Pressable>
             </View>
 
@@ -1286,7 +1343,7 @@ export function TodayScreen({
               {weightSaved ? (
                 <CheckIcon size={13} color={colors.protein} strokeWidth={2.5} />
               ) : null}
-              <Text style={[styles.weightSaveBtnText, weightSaved && styles.weightSaveBtnTextDone]}>
+              <Text maxFontSizeMultiplier={1.5} style={[styles.weightSaveBtnText, weightSaved && styles.weightSaveBtnTextDone]}>
                 {savingWeight ? 'Saving…' : weightSaved ? 'Saved' : 'Save'}
               </Text>
             </Pressable>
@@ -1296,10 +1353,10 @@ export function TodayScreen({
             {adaptiveTdee.estimatedTdeeKcal === null ? (
               <View style={styles.tdeeCalibratingBlock}>
                 <View style={styles.tdeeCalibratingTop}>
-                  <Text style={styles.tdeeCalibratingText}>
+                  <Text maxFontSizeMultiplier={1.7} style={styles.tdeeCalibratingText}>
                     Learning your body · {Math.min(5, adaptiveTdee.daysLogged)} of 5 weigh-ins
                   </Text>
-                  <Text style={styles.tdeeCalibratingPct}>
+                  <Text maxFontSizeMultiplier={1.6} style={styles.tdeeCalibratingPct}>
                     {Math.round(weightProgressRatio * 100)}%
                   </Text>
                 </View>
@@ -1307,12 +1364,12 @@ export function TodayScreen({
                   <View
                     style={[
                       styles.tdeeProgressFill,
-                      { width: `${Math.max(4, Math.round(weightProgressRatio * 100))}%` },
+                      { width: `${Math.round(weightProgressRatio * 100)}%` },
                     ]}
                   />
                 </View>
                 {adaptiveTdee.daysLogged >= 5 && adaptiveTdee.summaryText ? (
-                  <Text style={styles.tdeeHintText} numberOfLines={2}>
+                  <Text maxFontSizeMultiplier={1.7} style={styles.tdeeHintText} numberOfLines={2}>
                     {adaptiveTdee.summaryText}
                   </Text>
                 ) : null}
@@ -1320,13 +1377,13 @@ export function TodayScreen({
             ) : (
               <View style={styles.tdeeLiveRow}>
                 <View style={styles.tdeeLiveInfo}>
-                  <Text style={styles.tdeeLiveLabel}>
+                  <Text maxFontSizeMultiplier={1.7} style={styles.tdeeLiveLabel}>
                     Your body&apos;s daily burn{' '}
-                    <Text style={styles.tdeeLiveValue}>
+                    <Text maxFontSizeMultiplier={1.7} style={styles.tdeeLiveValue}>
                       {adaptiveTdee.estimatedTdeeKcal.toLocaleString('en-SG')} kcal
                     </Text>
                   </Text>
-                  <Text style={styles.tdeeLiveMeta} numberOfLines={1}>
+                  <Text maxFontSizeMultiplier={1.6} style={styles.tdeeLiveMeta} numberOfLines={1}>
                     {adaptiveTdee.weeklyWeightDeltaKg !== null
                       ? `${adaptiveTdee.weeklyWeightDeltaKg > 0 ? '+' : ''}${adaptiveTdee.weeklyWeightDeltaKg.toFixed(1)} kg/wk`
                       : 'Steady trend'}
@@ -1364,7 +1421,7 @@ export function TodayScreen({
                         ? 'Applied'
                         : applyingTarget
                           ? 'Applying…'
-                          : 'Apply Goal'}
+                          : 'Apply goal'}
                     </Text>
                   </Pressable>
                 )}
@@ -1372,7 +1429,7 @@ export function TodayScreen({
             )}
           </View>
         </View>
-
+        )}
       </ScrollView>
 
 
@@ -1393,7 +1450,7 @@ export function TodayScreen({
           />
           <View style={styles.infoCard}>
             <View style={styles.infoHeader}>
-              <Text style={styles.infoTitle}>How Smart Target Works</Text>
+              <Text style={styles.infoTitle}>How your smart target works</Text>
               <Pressable
                 onPress={() => {
                   playTap();
@@ -1407,15 +1464,16 @@ export function TodayScreen({
                 <XIcon size={16} color={colors.ink} />
               </Pressable>
             </View>
+            <ScrollView style={styles.infoScroll} contentContainerStyle={styles.infoScrollBody} showsVerticalScrollIndicator={false}>
             <Text style={styles.infoBody}>
-              We look at your 7-day average weight (ignoring daily water fluctuations) and adjust
-              your daily calorie goal automatically so you never plateau.
+              We compare your 7-day average weight with what you eat, then suggest a daily calorie
+              goal. Your goal only changes when you tap Apply goal.
             </Text>
             <View style={styles.infoBullets}>
               <View style={styles.infoBulletRow}>
                 <View style={styles.infoBulletDot} />
                 <Text style={styles.infoBulletText}>
-                  <Text style={styles.infoBulletStrong}>Today&apos;s weight:</Text> Your latest scale reading.
+                  <Text style={styles.infoBulletStrong}>Latest weight:</Text> Your last scale reading.
                 </Text>
               </View>
               <View style={styles.infoBulletRow}>
@@ -1431,6 +1489,7 @@ export function TodayScreen({
                 </Text>
               </View>
             </View>
+            </ScrollView>
             <Pressable
               onPress={() => {
                 playTap();
@@ -1463,6 +1522,7 @@ export function TodayScreen({
                   setEditingMeal(null);
                 }}
                 style={styles.modalIconBtn}
+                accessibilityRole="button"
                 accessibilityLabel="Close meal details"
               >
                 <XIcon size={20} color={colors.ink} />
@@ -1471,6 +1531,7 @@ export function TodayScreen({
               <Pressable
                 onPress={() => handleConfirmDelete(editingMeal)}
                 style={[styles.modalIconBtn, styles.deleteIconBtn]}
+                accessibilityRole="button"
                 accessibilityLabel="Delete meal"
               >
                 <TrashIcon size={18} color={colors.danger} />
@@ -1479,6 +1540,8 @@ export function TodayScreen({
 
             <ScrollView
               contentContainerStyle={styles.modalBody}
+              automaticallyAdjustKeyboardInsets
+              keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
             >
               <MealReview
@@ -1490,8 +1553,9 @@ export function TodayScreen({
                   playTap();
                   setEditingMeal((prev) => (prev ? { ...prev, mealType } : null));
                 }}
-                onGrams={(itemId, grams) => {
+                onGrams={(itemId, typed) => {
                   playTap();
+                  const grams = Math.min(5000, typed);
                   editItem(itemId, (item) => ({
                     ...rescaleItem(item, (item.portionMultiplier || 1) * (grams / Math.max(1, item.grams))),
                     grams,
@@ -1566,6 +1630,7 @@ export function TodayScreen({
             <View style={styles.modalFooter}>
               <View style={styles.modalFooterRow}>
                 <Pressable
+                  accessibilityRole="button"
                   onPress={() => void handleSaveEdit()}
                   style={({ pressed }) => [
                     styles.saveEditBtn,
@@ -1585,10 +1650,6 @@ export function TodayScreen({
 }
 
 const styles = StyleSheet.create({
-  kakiCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.xs, paddingHorizontal: spacing.xs },
-  kakiCopy: { flex: 1, gap: 2 },
-  kakiLine: { fontSize: 16, lineHeight: 22, fontWeight: '600', color: colors.ink },
-  kakiAsk: { fontSize: 14, lineHeight: 20, fontWeight: '600', color: colors.primaryDark },
   sectionHint: { fontSize: 13, color: colors.inkSecondary },
   addAgain: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48 },
   addAgainText: { fontSize: 15, fontWeight: '600', color: colors.primaryDark },
@@ -1652,32 +1713,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.inkSecondary,
   },
-  rankPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radii.pill,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    ...shadows.soft,
-  },
-  rankPillActive: {
-    backgroundColor: colors.primarySoft,
-    borderColor: colors.primaryBorder,
-  },
-  rankPillText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.inkSecondary,
-    ...tabularNums,
-  },
-  rankPillTextActive: {
-    color: colors.primaryDark,
-    fontWeight: '700',
-  },
   dateRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1686,8 +1721,8 @@ const styles = StyleSheet.create({
     marginTop: -6,
   },
   dateChevron: {
-    width: 30,
-    height: 30,
+    width: 32,
+    height: 32,
     borderRadius: radii.pill,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1820,6 +1855,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   weightCardTitle: {
+    flexShrink: 1,
     fontSize: 14.5,
     fontWeight: '700',
     color: colors.ink,
@@ -1872,11 +1908,12 @@ const styles = StyleSheet.create({
   },
   weightStepperRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: spacing.sm,
   },
   weightStepper: {
-    flex: 1,
+    flexGrow: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -1895,6 +1932,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.sm,
     borderWidth: 1,
     borderColor: colors.border,
+    minHeight: 36,
     paddingHorizontal: 9,
     paddingVertical: 6,
   },
@@ -1906,10 +1944,16 @@ const styles = StyleSheet.create({
   },
   weightValueWrap: {
     flexDirection: 'row',
-    alignItems: 'baseline',
+    alignItems: 'center',
     gap: 3,
   },
   weightDraftValue: {
+    minWidth: 52,
+    minHeight: 36,
+    paddingVertical: 0,
+    textAlign: 'right',
+    textDecorationLine: 'underline',
+    textDecorationColor: colors.borderStrong,
     fontSize: 15.5,
     fontWeight: '700',
     color: colors.ink,
@@ -1963,6 +2007,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   tdeeCalibratingText: {
+    flexShrink: 1,
     fontSize: 12,
     fontWeight: '600',
     color: colors.inkSecondary,
@@ -2340,7 +2385,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: spacing.xl,
   },
+  infoScroll: { flexGrow: 0, flexShrink: 1 },
+  infoScrollBody: { gap: spacing.md },
   infoCard: {
+    maxHeight: '86%',
     backgroundColor: colors.surface,
     borderRadius: radii.xl,
     borderWidth: 1,
@@ -2356,6 +2404,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   infoTitle: {
+    flexShrink: 1,
     fontSize: 18,
     fontWeight: '700',
     letterSpacing: -0.3,
@@ -2461,6 +2510,8 @@ const styles = StyleSheet.create({
   },
   spendStrip: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    rowGap: 2,
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.md,

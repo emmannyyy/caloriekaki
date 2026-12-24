@@ -795,8 +795,13 @@ function computeSizeMultiplier(sizeWord: SizeWord | undefined, item: SgFoodItem)
 function formatPortionLabel(servingDesc: string, multiplier: number): string {
   const desc = servingDesc.trim() || '1 serving';
   if (Math.abs(multiplier - 1) < 0.001) return desc;
+  const noun = /^1\s+([a-z]+)$/i.exec(desc)?.[1];
+  if (noun) {
+    const plural = multiplier > 1 ? `${noun}${/(s|x|sh|ch)$/i.test(noun) ? 'es' : 's'}` : noun;
+    return `${formatNumber(multiplier)} ${plural}`;
+  }
   if (/^1\s+/.test(desc)) {
-    return desc.replace(/^1\s+/, `${formatNumber(multiplier)} `);
+    return desc.replace(/^1\s+/, `${formatNumber(multiplier)} × `);
   }
   return `${formatNumber(multiplier)} × ${desc}`;
 }
@@ -1136,13 +1141,11 @@ export async function runLocalHeuristic(
     onEvent({ type: 'partial_meal', draft: partial });
   }
 
-  const reasoning = [
-    `Offline heuristic matched ${items.filter((item) => item.matchedFoodId).length}/${components.length} component(s) against the Singapore food database`,
-    chainInMeal ? `(chain detected: ${chainInMeal.name})` : '',
-    `. ${reasoningParts.join(' ')}`,
-  ]
-    .filter(Boolean)
-    .join(' ');
+  // Shown to the person under their meal, so plain words only.
+  const matched = items.filter((item) => item.matchedFoodId).length;
+  const reasoning = `Counted on your phone from the Singapore food database${chainInMeal ? ` and ${chainInMeal.name} figures` : ''}.${
+    matched === items.length ? '' : ' Some foods weren’t found, so check those.'
+  }`;
 
   const finalDraft = makeLocalDraft({
     title: buildTitle(input, items),

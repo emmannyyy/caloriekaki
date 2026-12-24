@@ -698,7 +698,11 @@ test('US-02: Petite female recomp respects the 1,200 kcal floor with safe protei
   const fallback = buildFallbackOnboardingPlan(plan.biometrics);
   expect(fallback.headline).toContain('1200 kcal');
   expect(fallback.sgMealSwaps.length).toBeGreaterThanOrEqual(3);
-  expect(fallback.dailyStrategy.join(' ')).toContain('1200');
+  expect(fallback.dailyStrategy.join(' ')).toContain('1,200');
+  // The words carry the numbers the plan screen shows, not a second sum.
+  const matched = buildFallbackOnboardingPlan(plan.biometrics, { caloriesKcal: 1430, proteinG: 91 });
+  expect(matched.whyThisTarget).toContain('1,430 kcal');
+  expect(matched.dailyStrategy[0]).toContain('91g protein');
 });
 
 /* -------------------------------------------------------------------------- */
@@ -804,7 +808,7 @@ test('US-04: Cai fan plate splits into 4 components grounded to HPB SG FoodID', 
   );
   expect(draft.totalCalories).toBeGreaterThan(400);
   expect(draft.uncertaintyPct).toBeLessThanOrEqual(10);
-  expect(draft.reasoning).toMatch(/4\/4 component/);
+  expect(draft.reasoning).toMatch(/Counted on your phone/);
 
   const repo = new InMemoryRepository();
   await repo.saveMeal(

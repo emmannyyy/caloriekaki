@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { shortDate } from '../../components/train/Charts';
 import { formatRunTime } from '../../services/ippt';
 import { formatDuration } from '../../services/workoutEngine';
 import { colors, radii, spacing, tabularNums } from '../../theme/tokens';
 import type { WorkoutSession } from '../../types';
+import { useHoldCelebrations } from '../journey';
 import { RouteCard } from './components/RouteCard';
 import { RouteDetailModal } from './components/RouteDetailModal';
 import { RouteMapModal } from './components/RouteMapModal';
@@ -68,11 +69,6 @@ const SURFACE_CHIPS: ReadonlyArray<{ key: RouteFilters['surface']; label: string
   { key: 'track', label: 'Track' },
 ];
 
-function getDefaultSgtDateKey(): string {
-  const sgt = new Date(Date.now() + 8 * 60 * 60 * 1000);
-  return sgt.toISOString().slice(0, 10);
-}
-
 /**
  * Self-contained entry component for Otterly Fit's Singapore running experience.
  * Drop into the Run tab of `TrainScreen` with no restructuring required.
@@ -80,12 +76,10 @@ function getDefaultSgtDateKey(): string {
 export function RunningHub({
   recentWorkouts = [],
   userWeightKg = 70,
-  dateKey,
   onSaveWorkout,
   onRunFinished,
   onRequestManualLog,
 }: RunningHubProps) {
-  const effectiveDateKey = dateKey ?? getDefaultSgtDateKey();
   const [mapOpen, setMapOpen] = useState(false);
   const [filters, setFilters] = useState<RouteFilters>(DEFAULT_FILTERS);
   const [moreFilters, setMoreFilters] = useState(false);
@@ -104,14 +98,17 @@ export function RunningHub({
   const [recordings, setRecordings] = useState<RecordedRun[]>([]);
   const [summaryRecording, setSummaryRecording] = useState<RecordedRun | null>(null);
   const [summarySession, setSummarySession] = useState<WorkoutSession | null>(null);
+  useHoldCelebrations(mapOpen || selectedRoute !== null || recorder !== null || summaryRecording !== null);
 
   useEffect(() => {
     void (async () => {
-      const [draft, savedRecs] = await Promise.all([loadActiveRunDraft(), listRunRecordings()]);
-      setActiveDraft(draft);
-      setRecordings(savedRecs);
+      setActiveDraft(await loadActiveRunDraft());
     })();
   }, []);
+  // Again whenever the log changes, so a deleted run goes from here too.
+  useEffect(() => {
+    void listRunRecordings().then(setRecordings);
+  }, [recentWorkouts]);
 
   // Already allowed: show how far the start is. Never prompts.
   useEffect(() => {
@@ -179,10 +176,18 @@ export function RunningHub({
     openRecorder(route, merged);
   };
 
-  const handleDiscardDraft = async () => {
-    await clearActiveRunDraft();
-    setActiveDraft(null);
-  };
+  const handleDiscardDraft = () =>
+    Alert.alert('Discard this run?', 'Its distance and route can’t be brought back.', [
+      { text: 'Keep', style: 'cancel' },
+      {
+        text: 'Discard',
+        style: 'destructive',
+        onPress: () => {
+          setActiveDraft(null);
+          void clearActiveRunDraft();
+        },
+      },
+    ]);
 
   const handleRunFinished = async (result: FinishedRunResult) => {
     const nextRecs = await listRunRecordings();
@@ -216,7 +221,7 @@ export function RunningHub({
               <Text style={styles.recoveryPrimaryText}>Resume</Text>
             </Pressable>
             <Pressable
-              onPress={() => void handleDiscardDraft()}
+              onPress={handleDiscardDraft}
               style={styles.recoverySecondary}
               accessibilityRole="button"
             >
@@ -234,6 +239,36 @@ export function RunningHub({
         <Text style={styles.startText}>Start a run</Text>
         <Text style={styles.startSub}>Go anywhere, or pick a route below</Text>
       </Pressable>
+
+      {/* Recent GPS runs saved on this phone. Above the routes: nobody scrolls past 29 of them. */}
+      {recordings.length > 0 ? (
+        <View style={styles.recentCard}>
+          <Text style={styles.recentTitle}>Recent recorded runs</Text>
+          {recordings.slice(0, 2).map((rec) => (
+            <Pressable
+              key={rec.id}
+              onPress={() => {
+                setSummarySession(null);
+                setSummaryRecording(rec);
+              }}
+              style={({ pressed }) => [styles.recentRow, pressed && styles.pressed]}
+              accessibilityRole="button"
+            >
+              <View style={styles.recentCopy}>
+                <Text style={styles.recentName} numberOfLines={1}>
+                  {rec.routeName || `${rec.distanceKm.toFixed(1)} km Run`}
+                </Text>
+                <Text style={styles.recentMeta}>
+                  {shortDate(rec.dateKey)} · {rec.distanceKm.toFixed(2)} km · {formatDuration(rec.movingSec)}
+                </Text>
+              </View>
+              <Text style={styles.recentPace}>
+                {rec.avgPaceSecPerKm > 0 ? `${formatRunTime(rec.avgPaceSecPerKm)}/km` : '—'}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
 
       {/* Filter strips */}
       <View style={styles.filtersBlock}>
@@ -380,36 +415,6 @@ export function RunningHub({
         </View>
       )}
 
-      {/* Recent GPS runs saved on this phone */}
-      {recordings.length > 0 ? (
-        <View style={styles.recentCard}>
-          <Text style={styles.recentTitle}>Recent recorded runs</Text>
-          {recordings.slice(0, 4).map((rec) => (
-            <Pressable
-              key={rec.id}
-              onPress={() => {
-                setSummarySession(null);
-                setSummaryRecording(rec);
-              }}
-              style={({ pressed }) => [styles.recentRow, pressed && styles.pressed]}
-              accessibilityRole="button"
-            >
-              <View style={styles.recentCopy}>
-                <Text style={styles.recentName} numberOfLines={1}>
-                  {rec.routeName || `${rec.distanceKm.toFixed(1)} km Run`}
-                </Text>
-                <Text style={styles.recentMeta}>
-                  {shortDate(rec.dateKey)} · {rec.distanceKm.toFixed(2)} km · {formatDuration(rec.movingSec)}
-                </Text>
-              </View>
-              <Text style={styles.recentPace}>
-                {rec.avgPaceSecPerKm > 0 ? `${formatRunTime(rec.avgPaceSecPerKm)}/km` : '—'}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
-
       {/* Modals */}
       <RouteMapModal
         // iOS shows one full-screen page at a time; this one comes back when the route page closes.
@@ -443,7 +448,6 @@ export function RunningHub({
         session={recorder}
         location={location}
         userWeightKg={userWeightKg}
-        dateKey={effectiveDateKey}
         onSaveWorkout={onSaveWorkout}
         onFinished={handleRunFinished}
         onClose={() => {

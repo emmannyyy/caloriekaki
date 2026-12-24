@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, KeyboardAvoidingView, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { formatShare, shareOf, wholeOf } from '../services/sharing';
+import { useHoldCelebrations } from '../features/journey/hold';
 import { colors, radii, spacing, tabularNums } from '../theme/tokens';
 import type { MealItem } from '../types';
 import { MinusIcon, PlusIcon, XIcon } from './AppIcons';
@@ -33,6 +34,7 @@ function Stepper({ label, value, onLess, onMore, children }: { label: string; va
 /** Splits a group meal: equally by people, by any percentage, or dish by dish. */
 export function ShareSheet({ visible, items, onClose, onApply }: ShareSheetProps) {
   const insets = useSafeAreaInsets();
+  useHoldCelebrations(visible);
   const [people, setPeople] = useState(2);
   const [overall, setOverall] = useState(0.5);
   const [shares, setShares] = useState<Record<string, number>>({});
@@ -138,7 +140,7 @@ export function ShareSheet({ visible, items, onClose, onApply }: ShareSheetProps
             style={({ pressed }) => [styles.done, pressed && styles.pressed]}
             accessibilityRole="button"
           >
-            <Text style={styles.doneText}>
+            <Text maxFontSizeMultiplier={1.5} style={styles.doneText}>
               Count {Math.round(mine).toLocaleString('en-SG')} of {Math.round(total).toLocaleString('en-SG')} kcal
             </Text>
           </Pressable>

@@ -1,3 +1,5 @@
+import type { JourneyState } from '../features/journey/state';
+
 export type FoodSource =
   | 'hpb_sg_foodid'
   | 'sg_chain'
@@ -193,6 +195,8 @@ export interface ExportBundle {
   habits: Habit[];
   habitLogs: HabitLog[];
   workouts: WorkoutLogStub[];
+  /** Kaki's outfit, reminder choice and what was already celebrated. */
+  journey?: JourneyState;
 }
 
 /* -------------------------------------------------------------------------- */

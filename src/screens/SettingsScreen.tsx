@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Linking,
   Modal,
   Platform,
@@ -16,6 +17,7 @@ import {
 } from 'react-native';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { TESTER_CODES_ENABLED, TesterCodeCard } from '../components/TesterCodeCard';
+import { readGoalNumber } from '../services/goalTarget';
 import { AiPlanCard } from '../components/AiPlanCard';
 import { HealthCard } from '../components/train/HealthCard';
 import { UpgradeSheet } from '../components/UpgradeSheet';
@@ -53,7 +55,8 @@ import {
   playTap,
   setSoundEnabled,
 } from '../services/feedback';
-import { scheduleMealReminders } from '../services/notifications';
+import { ReminderRow, useHoldCelebrations } from '../features/journey';
+import { askReminderPermission, getReminderPermission, scheduleMealReminders } from '../services/notifications';
 import {
   testGeminiApiKey,
   testOpenRouterApiKey,
@@ -65,7 +68,9 @@ import type {
   DailyGoals,
   MealReminderConfig,
   TrainingStyle,
+  UserBiometrics,
 } from '../types';
+import { computeTailoredPlan } from './OnboardingModal';
 
 export interface SettingsScreenProps {
   onRerunOnboarding?: () => void;
@@ -160,14 +165,28 @@ function ClockIcon({
 const HOSTED_CONVEX_MCP_URL = 'https://pleasant-schnauzer-634.convex.site/mcp';
 const OPENROUTER_CAP_OPTIONS = [50, 150, 300, 500] as const;
 
-const GOAL_PRESETS: Record<
-  DailyGoals['goalMode'],
-  { label: string; kcal: number; protein: number; carbs: number; fat: number }
-> = {
-  cut: { label: 'Lose Fat', kcal: 1750, protein: 145, carbs: 175, fat: 52 },
+type GoalPreset = { label: string; kcal: number; protein: number; carbs: number; fat: number };
+
+const GOAL_PRESETS: Record<DailyGoals['goalMode'], GoalPreset> = {
+  cut: { label: 'Lose fat', kcal: 1750, protein: 145, carbs: 175, fat: 52 },
   maintain: { label: 'Maintain', kcal: 2050, protein: 140, carbs: 225, fat: 65 },
-  bulk: { label: 'Gain Muscle', kcal: 2550, protein: 165, carbs: 310, fat: 72 },
+  bulk: { label: 'Gain muscle', kcal: 2550, protein: 165, carbs: 310, fat: 72 },
 };
+
+/** The goal in use keeps its own numbers; the others are worked out for this body when we know it. */
+function goalPreset(mode: DailyGoals['goalMode'], goals: DailyGoals, body: UserBiometrics | null): GoalPreset {
+  const { label } = GOAL_PRESETS[mode];
+  if (goals.goalMode === mode) {
+    return { label, kcal: Math.round(goals.caloriesKcal), protein: Math.round(goals.proteinG), carbs: Math.round(goals.carbsG), fat: Math.round(goals.fatG) };
+  }
+  if (!body) return GOAL_PRESETS[mode];
+  const plan = computeTailoredPlan({
+    ...body,
+    goalType: mode === 'cut' ? 'lose_fat' : mode === 'bulk' ? 'lean_bulk' : 'maintain',
+    paceKgPerWeek: mode === 'bulk' ? 0.25 : 0.5,
+  });
+  return { label, kcal: plan.caloriesKcal, protein: plan.proteinG, carbs: plan.carbsG, fat: plan.fatG };
+}
 
 const TRAINING_STYLE_LABELS: Record<TrainingStyle, string> = {
   gym: 'Gym',
@@ -181,7 +200,7 @@ const TRAINING_STYLE_LABELS: Record<TrainingStyle, string> = {
 
 const PLAN_BADGE_LABELS: Record<SubscriptionPlan, string> = {
   none: 'Free',
-  trial: '3-Day Trial',
+  trial: '3-day trial',
   pro_monthly: 'Pro',
   pro_annual: 'Pro',
   byok_dev: 'Developer Key',
@@ -406,6 +425,7 @@ export function SettingsScreen({
     saveDeveloperByok,
     openOnboardingModal,
     generateMcpToken,
+    turnOffConnector,
     exportDataJson,
     exportDataCsv,
     resetAllLocalData,
@@ -539,6 +559,7 @@ export function SettingsScreen({
   // Paid plans need App Store purchases, which are not wired up yet, so the
   // free trial is the only plan that can be started here.
   const [upgradeOpen, setUpgradeOpen] = useState(false);
+  useHoldCelebrations(upgradeOpen || planInfoModalOpen || privacyModalOpen);
 
   const handleActivatePlan = async () => {
     setSavingPlan(true);
@@ -570,14 +591,19 @@ export function SettingsScreen({
       const next: DailyGoals = {
         ...goals,
         goalMode,
-        caloriesKcal: Math.max(800, Number.parseInt(kcalInput, 10) || goals.caloriesKcal),
-        proteinG: Math.max(20, Number.parseInt(proteinInput, 10) || goals.proteinG),
-        carbsG: Math.max(20, Number.parseInt(carbsInput, 10) || goals.carbsG),
-        fatG: Math.max(15, Number.parseInt(fatInput, 10) || goals.fatG),
+        caloriesKcal: readGoalNumber(kcalInput, goals.caloriesKcal, 800, 10000),
+        proteinG: readGoalNumber(proteinInput, goals.proteinG, 20, 1000),
+        carbsG: readGoalNumber(carbsInput, goals.carbsG, 20, 1000),
+        fatG: readGoalNumber(fatInput, goals.fatG, 15, 1000),
       };
+      // Show what was really saved when a number was empty or out of range.
+      setKcalInput(String(Math.round(next.caloriesKcal)));
+      setProteinInput(String(Math.round(next.proteinG)));
+      setCarbsInput(String(Math.round(next.carbsG)));
+      setFatInput(String(Math.round(next.fatG)));
       await saveGoals(next, { syncReminders: true });
       playGoalComplete();
-      Alert.alert('Goals Updated', 'Your daily targets and meal reminders are saved.');
+      Alert.alert('Goals saved', `${Math.round(next.caloriesKcal).toLocaleString('en-SG')} kcal a day, ${Math.round(next.proteinG)}g protein. Meal reminders are saved too.`);
     } finally {
       setSavingGoals(false);
     }
@@ -590,6 +616,28 @@ export function SettingsScreen({
     };
     await saveGoals(next);
     void scheduleMealReminders(updatedReminders);
+  };
+
+  // A switch can be on while the phone blocks every reminder; say so instead of staying quiet.
+  const [notifications, setNotifications] = useState({ granted: true, canAsk: false });
+  const checkNotifications = useCallback(async () => setNotifications(await getReminderPermission()), []);
+  useEffect(() => {
+    void checkNotifications();
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') void checkNotifications();
+    });
+    return () => sub.remove();
+  }, [checkNotifications]);
+  const remindersBlocked =
+    !notifications.granted && REMINDER_MEAL_ORDER.some((meal) => goals.reminders[meal].enabled);
+  const allowNotifications = async () => {
+    playTap();
+    if (!notifications.canAsk) {
+      void Linking.openSettings();
+      return;
+    }
+    if (await askReminderPermission()) void scheduleMealReminders(goals.reminders);
+    await checkNotifications();
   };
 
   const handleToggleReminder = async (meal: ReminderMealKey, enabled: boolean) => {
@@ -661,8 +709,8 @@ export function SettingsScreen({
       } else {
         await exportDataCsv();
       }
-    } catch (err) {
-      Alert.alert('Export failed', err instanceof Error ? err.message : 'Could not export file.');
+    } catch {
+      Alert.alert('Couldn’t export your data', 'Please try again in a moment.');
     } finally {
       setExportBusy(null);
     }
@@ -675,14 +723,59 @@ export function SettingsScreen({
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Delete everything',
+          text: 'Continue',
           style: 'destructive',
           onPress: () => {
-            void (async () => {
+            playTap();
+            confirmResetData();
+          },
+        },
+      ],
+    );
+  };
+
+  // Three stacked buttons, so a second tap in the same spot doesn't land on delete.
+  const confirmResetData = () => {
+    Alert.alert('Last check', 'Once deleted, nobody can get it back, not even us. Want a copy of your meals first?', [
+      { text: 'Export my meals first', onPress: () => void handleExport('csv') },
+      {
+        text: 'Delete everything',
+        style: 'destructive',
+        onPress: () => {
+          void (async () => {
+            try {
               const done = await resetAllLocalData();
               playTap();
               if (done) Alert.alert('Deleted', 'All your Otterly Fit data is gone.');
               else Alert.alert('Nothing was deleted', 'We couldn’t reach our server. Check your connection and try again.');
+            } catch (error) {
+              Alert.alert('Not everything was deleted', error instanceof Error ? error.message : 'Please try again.');
+            }
+          })();
+        },
+      },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  };
+
+  const handleTurnOffConnector = () => {
+    Alert.alert(
+      'Turn off the connector?',
+      'Your token stops working and new meals stay on this phone. Meals already copied to our server stay there until you use Delete my data.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Turn off',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              const result = await turnOffConnector();
+              playTap();
+              if (result === 'failed') {
+                Alert.alert('Still on', 'We couldn’t reach our server to cancel the token. Check your internet and try again.');
+              } else if (result === 'unsupported') {
+                Alert.alert('Meals have stopped copying', 'We couldn’t cancel the old token yet, so remove it from your AI agent.');
+              }
             })();
           },
         },
@@ -817,7 +910,7 @@ export function SettingsScreen({
             </View>
             <View style={styles.cardHeadText}>
               <Text style={styles.cardTitle}>
-                {testerName ? 'Tester access' : isTrialActive ? '3-Day Free Trial Active' : 'Otterly Fit Pro'}
+                {testerName ? 'Tester access' : isTrialActive ? '3-day free trial' : 'Otterly Fit Pro'}
               </Text>
               <Text style={styles.cardSub}>
                 {testerName
@@ -869,7 +962,7 @@ export function SettingsScreen({
               {[
                 'Instant hawker & restaurant photo meal scans',
                 'Verified Singapore food & portion matching',
-                'Smart coaching plus Gym, HYROX, BFT & IPPT tracking',
+                'A coach who logs and plans with you',
               ].map((perk) => (
                 <View key={perk} style={styles.perkRow}>
                   <CheckIcon size={13} color={colors.protein} strokeWidth={2.6} />
@@ -943,9 +1036,9 @@ export function SettingsScreen({
               <LockBadgeIcon size={18} color="#FBD3C5" />
             </View>
             <View style={styles.vaultTextCol}>
-              <Text style={styles.vaultTitle}>Private Physique Vault</Text>
+              <Text style={styles.vaultTitle}>Private physique vault</Text>
               <Text style={styles.vaultSub}>
-                Protected by Face ID · Never leaves your phone
+                Locked with Face ID or your passcode
               </Text>
             </View>
             <ChevronRightIcon size={18} color="rgba(255,255,255,0.65)" />
@@ -959,7 +1052,7 @@ export function SettingsScreen({
               <TargetIcon size={17} color={colors.ink} />
             </View>
             <View style={styles.cardHeadText}>
-              <Text style={styles.cardTitle}>Your Personal Plan</Text>
+              <Text style={styles.cardTitle}>Your personal plan</Text>
               <Text style={styles.cardSub}>
                 {biometrics
                   ? `${Math.round(goals.caloriesKcal).toLocaleString('en-SG')} kcal daily target · Saved on your phone`
@@ -972,23 +1065,25 @@ export function SettingsScreen({
             <>
               <View style={styles.bioMetricsRow}>
                 <View style={styles.bioCell}>
-                  <Text style={styles.bioLabel}>RESTING BURN</Text>
-                  <Text style={styles.bioValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.bioLabel}>RESTING BURN</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.bioValue}>
                     {Math.round(biometrics.bmrKcal).toLocaleString('en-SG')}
                   </Text>
                 </View>
                 <View style={styles.bioPipe} />
                 <View style={styles.bioCell}>
-                  <Text style={styles.bioLabel}>DAILY BURN</Text>
-                  <Text style={styles.bioValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.bioLabel}>DAILY BURN</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.bioValue}>
                     {Math.round(biometrics.tdeeKcal).toLocaleString('en-SG')}
                   </Text>
                 </View>
                 <View style={styles.bioPipe} />
                 <View style={styles.bioCell}>
-                  <Text style={styles.bioLabel}>WEIGHT</Text>
-                  <Text style={styles.bioValue}>
-                    {biometrics.currentWeightKg}→{biometrics.targetWeightKg}
+                  <Text maxFontSizeMultiplier={1.15} style={styles.bioLabel}>WEIGHT</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.bioValue}>
+                    {biometrics.currentWeightKg === biometrics.targetWeightKg
+                      ? biometrics.currentWeightKg
+                      : `${biometrics.currentWeightKg}→${biometrics.targetWeightKg}`}
                     <Text style={styles.bioUnit}> kg</Text>
                   </Text>
                 </View>
@@ -1039,7 +1134,7 @@ export function SettingsScreen({
             style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedSubtle]}
           >
             <RefreshIcon size={14} color={colors.ink} />
-            <Text style={styles.secondaryBtnText}>Update My Plan</Text>
+            <Text style={styles.secondaryBtnText}>{biometrics ? 'Update my plan' : 'Build my plan'}</Text>
           </Pressable>
         </View>
 
@@ -1050,14 +1145,14 @@ export function SettingsScreen({
               <BellIcon size={17} color={colors.protein} />
             </View>
             <View style={styles.cardHeadText}>
-              <Text style={styles.cardTitle}>Goals &amp; Meal Reminders</Text>
+              <Text style={styles.cardTitle}>Goals &amp; meal reminders</Text>
               <Text style={styles.cardSub}>Daily targets, gentle nudges &amp; feedback</Text>
             </View>
           </View>
 
           <View style={styles.presetRow}>
             {(['cut', 'maintain', 'bulk'] as const).map((gm) => {
-              const p = GOAL_PRESETS[gm];
+              const p = goalPreset(gm, goals, biometrics);
               const active = goalMode === gm;
               return (
                 <Pressable
@@ -1072,10 +1167,10 @@ export function SettingsScreen({
                   }}
                   style={[styles.goalChip, active && styles.goalChipActive]}
                 >
-                  <Text style={[styles.goalChipLabel, active && styles.goalChipLabelActive]}>
+                  <Text maxFontSizeMultiplier={1.15} style={[styles.goalChipLabel, active && styles.goalChipLabelActive]}>
                     {p.label}
                   </Text>
-                  <Text style={styles.goalChipSub}>{p.kcal} kcal</Text>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.goalChipSub}>{p.kcal.toLocaleString('en-SG')} kcal</Text>
                 </Pressable>
               );
             })}
@@ -1130,7 +1225,7 @@ export function SettingsScreen({
             style={({ pressed }) => [styles.primaryBtn, pressed && styles.btnPressed]}
           >
             <CheckIcon size={15} color="#FFFFFF" />
-            <Text style={styles.primaryBtnText}>{savingGoals ? 'Saving…' : 'Save Goals'}</Text>
+            <Text style={styles.primaryBtnText}>{savingGoals ? 'Saving…' : 'Save goals'}</Text>
           </Pressable>
 
           <View style={styles.divider} />
@@ -1140,6 +1235,13 @@ export function SettingsScreen({
               <Text style={styles.fieldLabel}>DAILY MEAL REMINDERS</Text>
               <Text style={styles.remindersHint}>Tap a time to adjust</Text>
             </View>
+            {remindersBlocked ? (
+              <Pressable onPress={() => void allowNotifications()} hitSlop={8} accessibilityRole="button">
+                <Text style={styles.remindersBlocked}>
+                  Notifications are off, so these won’t arrive. <Text style={styles.remindersBlockedLink}>Turn on</Text>
+                </Text>
+              </Pressable>
+            ) : null}
 
             <View style={styles.remindersList}>
               {REMINDER_MEAL_ORDER.map((mealKey, idx) => {
@@ -1172,6 +1274,7 @@ export function SettingsScreen({
                               !cfg.enabled && styles.reminderTitleMuted,
                             ]}
                             numberOfLines={1}
+                            maxFontSizeMultiplier={1.35}
                           >
                             {meta.label}
                           </Text>
@@ -1234,6 +1337,7 @@ export function SettingsScreen({
                         </Pressable>
 
                         <Switch
+                          accessibilityLabel={`${mealTypeMeta[mealKey].label} reminder`}
                           value={cfg.enabled}
                           onValueChange={(v) => void handleToggleReminder(mealKey, v)}
                           trackColor={{ false: colors.borderStrong, true: colors.primary }}
@@ -1335,6 +1439,7 @@ export function SettingsScreen({
                 );
               })}
             </View>
+            <ReminderRow />
           </View>
 
           <View style={styles.divider} />
@@ -1345,11 +1450,12 @@ export function SettingsScreen({
                 <SoundIcon size={15} color={colors.ink} />
               </View>
               <View style={styles.flex}>
-                <Text style={styles.switchTitle}>Sound Effects &amp; Haptics</Text>
+                <Text style={styles.switchTitle}>Sounds &amp; vibration</Text>
                 <Text style={styles.switchSub}>Celebratory chimes &amp; gentle taps</Text>
               </View>
             </View>
             <Switch
+              accessibilityLabel="Sounds and vibration"
               value={soundEnabled}
               onValueChange={(v) => void handleToggleSound(v)}
               trackColor={{ false: colors.borderStrong, true: colors.primary }}
@@ -1365,13 +1471,14 @@ export function SettingsScreen({
                 <WalletIcon size={15} color={colors.ink} />
               </View>
               <View style={styles.flex}>
-                <Text style={styles.switchTitle}>Track Meal Expenses (S$)</Text>
+                <Text style={styles.switchTitle}>Track meal costs (S$)</Text>
                 <Text style={styles.switchSub}>
                   Optional — log what each meal costs alongside calories
                 </Text>
               </View>
             </View>
             <Switch
+              accessibilityLabel="Track meal costs"
               value={expenseTrackingEnabled}
               onValueChange={(v) => void handleToggleExpenseTracking(v)}
               trackColor={{ false: colors.borderStrong, true: colors.primary }}
@@ -1393,7 +1500,7 @@ export function SettingsScreen({
           </View>
 
           <Text style={styles.privacyBodyText}>
-            Your meals and workouts are saved on your phone, and private Physique Vault photos never leave your device. What you read in from Apple Health stays here too. Only the food photos and messages you send to Kaki AI leave your phone.
+            Your meals, workouts and photos are saved on this phone. Vault photos are never sent anywhere. Kaki AI only gets what you send it, plus what it needs to answer, like your saved notes and that day’s meals.
           </Text>
 
           <Pressable
@@ -1487,6 +1594,7 @@ export function SettingsScreen({
                     </Text>
                   </View>
                   <Switch
+                    accessibilityLabel="Developer mode"
                     value={devModeSwitch}
                     onValueChange={(v) => {
                       setDevModeSwitch(v);
@@ -1708,8 +1816,12 @@ export function SettingsScreen({
                     <Pressable
                       onPress={() => {
                         void (async () => {
-                          await generateMcpToken();
-                          playGoalComplete();
+                          try {
+                            await generateMcpToken();
+                            playGoalComplete();
+                          } catch (error) {
+                            Alert.alert('No token made', error instanceof Error ? error.message : 'Please try again.');
+                          }
                         })();
                       }}
                       style={styles.smallBtn}
@@ -1730,8 +1842,18 @@ export function SettingsScreen({
                         </Text>
                       </Pressable>
                     ) : null}
+                    {providerState.mcpToken ? (
+                      <Pressable onPress={handleTurnOffConnector} style={styles.smallBtn} accessibilityRole="button">
+                        <Text style={[styles.smallBtnText, { color: colors.danger }]}>Turn off</Text>
+                      </Pressable>
+                    ) : null}
                   </View>
                 </View>
+                <Text style={styles.devSubCaption}>
+                  {providerState.mcpToken
+                    ? 'On. Meals you log, edit or delete are copied to our server for your AI agent to read. A new token cancels the old one.'
+                    : 'Off. Generating a token copies the meals you log from then on to our server, so your AI agent can read them.'}
+                </Text>
 
                 <View style={styles.mcpTabs}>
                   {(['claude', 'cursor', 'hermes'] as const).map((client) => {
@@ -1779,7 +1901,7 @@ export function SettingsScreen({
                 <View style={styles.devSubHead}>
                   <DownloadIcon size={15} color={colors.ink} />
                   <View style={styles.flex}>
-                    <Text style={styles.devSubTitle}>Data Export &amp; Reset</Text>
+                    <Text style={styles.devSubTitle}>Data export</Text>
                     <Text style={styles.devSubCaption}>
                       Everything in your diary as a file
                     </Text>
@@ -1931,7 +2053,7 @@ export function SettingsScreen({
           <View style={styles.sheetContainer}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
-              <View>
+              <View style={styles.flex}>
                 <Text style={styles.sheetEyebrow}>THE SCIENCE</Text>
                 <Text style={styles.sheetTitle}>How your plan works</Text>
               </View>
@@ -1988,7 +2110,7 @@ export function SettingsScreen({
           <View style={styles.sheetContainer}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
-              <View>
+              <View style={styles.flex}>
                 <Text style={styles.sheetEyebrow}>PRIVACY &amp; TRUST</Text>
                 <Text style={styles.sheetTitle}>How we protect you</Text>
               </View>
@@ -2010,13 +2132,13 @@ export function SettingsScreen({
               <View style={styles.infoCard}>
                 <Text style={styles.infoCardTitle}>Stored safely on your phone</Text>
                 <Text style={styles.infoCardBody}>
-                  Your meals and workouts are saved on your phone, and private Physique Vault photos never leave your device. What you read in from Apple Health stays here too. Only the food photos and messages you send to Kaki AI leave your phone.
+                  Your meals and workouts are saved on your phone, and physique vault photos are never sent to us or to AI. What you read in from Apple Health stays here too. When you use Kaki AI, it gets the photos and messages you send, plus what it needs to answer, like your saved notes and that day’s meals and workouts. Your age, height, weight and goal are sent when it writes your plan. Your meals are copied to our server only if you turn on the AI connector.
                 </Text>
               </View>
               <View style={styles.infoCard}>
-                <Text style={styles.infoCardTitle}>Private Physique Vault stays locked</Text>
+                <Text style={styles.infoCardTitle}>Your physique vault stays locked</Text>
                 <Text style={styles.infoCardBody}>
-                  Progress photos are protected by Face ID and never leave your device, never sync to the cloud, and are never included in exports.
+                  Progress photos open only with Face ID, Touch ID or your passcode. They are never sent to our server or to AI, and never included in exports. Open the vault to see if they are left out of iPhone backups.
                 </Text>
               </View>
               <View style={styles.infoCard}>
@@ -2143,10 +2265,12 @@ const styles = StyleSheet.create({
   },
   allowanceHeader: {
     flexDirection: 'row',
+    gap: spacing.sm,
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   allowanceLabel: {
+    flexShrink: 1,
     fontSize: 12.5,
     fontWeight: '600',
     color: colors.ink,
@@ -2397,6 +2521,7 @@ const styles = StyleSheet.create({
     borderColor: colors.primary,
   },
   goalChipLabel: {
+    textAlign: 'center',
     fontSize: 13,
     fontWeight: '700',
     color: colors.ink,
@@ -2413,10 +2538,11 @@ const styles = StyleSheet.create({
   macroInputsGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: spacing.sm,
+    justifyContent: 'space-between',
+    rowGap: spacing.sm,
   },
   macroInputCell: {
-    width: '48%',
+    width: '48.5%',
     gap: 4,
   },
   divider: {
@@ -2443,11 +2569,14 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   remindersHeaderRow: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
+  remindersBlocked: { fontSize: 13, lineHeight: 18, color: colors.inkSecondary, paddingVertical: 4 },
+  remindersBlockedLink: { fontWeight: '700', color: colors.primaryDark },
   remindersHint: {
     fontSize: 11.5,
     color: colors.inkMuted,

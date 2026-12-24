@@ -35,9 +35,10 @@ export function LoggedToast({ title, detail, onUndo, onDone }: LoggedToastProps)
       style={[
         styles.toast,
         {
-          top: insets.top + spacing.sm,
+          // Above the tab bar: in reach of a thumb, and clear of the streak and Kaki.
+          bottom: Math.max(insets.bottom, 10) + 88,
           opacity: progress,
-          transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [-28, 0] }) }],
+          transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [28, 0] }) }],
         },
       ]}
     >

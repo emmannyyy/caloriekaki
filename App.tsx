@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Appearance,
   Linking,
   Modal,
   Pressable,
@@ -19,7 +20,9 @@ import {
   SettingsIcon,
   XIcon,
 } from './src/components/AppIcons';
+import { KakiMotion } from './src/components/kaki';
 import { LoggedToast } from './src/components/LoggedToast';
+import { JourneyProvider, openModals, useHoldCelebrations, useJourney } from './src/features/journey';
 import { AppProvider, useApp } from './src/context/AppContext';
 import { ScanQueueProvider, useScanQueue } from './src/context/ScanQueueContext';
 import type { ScanJob } from './src/services/scanQueue';
@@ -34,6 +37,11 @@ import { TrainScreen } from './src/screens/TrainScreen';
 import { playLogSuccess, playTap } from './src/services/feedback';
 import type { MealLog } from './src/types';
 import { colors, radii, shadows, spacing } from './src/theme/tokens';
+
+// The app is light only, so keyboards, alerts and maps should be too.
+Appearance.setColorScheme('light');
+
+const SCAN_MODES: ScanInitialMode[] = ['snap', 'type', 'barcode', 'search'];
 
 type TabKey = 'today' | 'train' | 'coach' | 'profile';
 
@@ -132,6 +140,8 @@ function MainShell() {
     loadSampleSgDay,
     todaySummary,
     selectedDateKey,
+    setSelectedDateKey,
+    todayDateKey,
     goals,
     biometrics,
     workoutsToday,
@@ -141,9 +151,14 @@ function MainShell() {
     saveWorkout,
     deleteMeal,
     deleteWorkout,
+    resetCount,
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<TabKey>('today');
+  const [scanOpen, setScanOpen] = useState(false);
+  const [collageOpen, setCollageOpen] = useState(false);
+  const [physiqueOpen, setPhysiqueOpen] = useState(false);
+  const covered = scanOpen || collageOpen || physiqueOpen;
   // Visited tabs stay mounted so a half-logged workout or a chat isn't lost.
   const visitedTabs = useRef(new Set<TabKey>()).current;
   visitedTabs.add(activeTab);
@@ -155,15 +170,14 @@ function MainShell() {
         accessibilityElementsHidden={activeTab !== key}
         importantForAccessibility={activeTab === key ? 'auto' : 'no-hide-descendants'}
       >
-        {screen}
+        <KakiMotion.Provider value={activeTab === key && !covered}>{screen}</KakiMotion.Provider>
       </View>
     ) : null;
-  const [scanOpen, setScanOpen] = useState(false);
   const [scanJob, setScanJob] = useState<ScanJob | null>(null);
   const { jobs: scanJobs } = useScanQueue();
   const [scanMode, setScanMode] = useState<ScanInitialMode>('snap');
-  const [collageOpen, setCollageOpen] = useState(false);
-  const [physiqueOpen, setPhysiqueOpen] = useState(false);
+  useHoldCelebrations(covered);
+  const { openJourney, closeJourney } = useJourney();
   const [justLogged, setJustLogged] = useState<MealLog | null>(null);
   const showLogged = useCallback((meal: MealLog) => {
     setActiveTab('today');
@@ -184,56 +198,69 @@ function MainShell() {
     setScanOpen(true);
   };
 
+  const handleUrlRef = useRef<(url: string | null | undefined) => Promise<void>>(async () => {});
+  handleUrlRef.current = async (rawUrl) => {
+    // The old name still opens the app from links saved before the rename.
+    const link = /^(?:otterlyfit|caloriekaki):\/\//;
+    if (!rawUrl || !link.test(rawUrl)) return;
+    const cleaned = rawUrl.replace(link, '');
+    const [routePart, queryPart = ''] = cleaned.split('?');
+    const route = routePart.replace(/\/+$/, '').toLowerCase();
+    const params = new URLSearchParams(queryPart);
+
+    // A web page can open these links, so they may only move between screens.
+    if (route !== 'onboarding' && !hasOnboarded) return;
+    // Someone editing a meal or recording a run keeps what they're doing. iOS can't show a
+    // second page over it, and trying used to leave the + button dead until a restart.
+    if (onboardingModalOpen || openModals() > (covered ? 1 : 0)) return;
+    if (__DEV__ && params.get('demo') === '1' && todaySummary.meals.length === 0) {
+      await loadSampleSgDay();
+    }
+    if (route !== 'journey') closeJourney();
+    // Another sheet has to finish closing before iOS will show the next one.
+    const present = (open: () => void) => setTimeout(open, 600);
+    if (route === 'today' || route === 'train' || route === 'coach' || route === 'profile') {
+      setScanOpen(false);
+      setCollageOpen(false);
+      setPhysiqueOpen(false);
+      setActiveTab(route);
+    } else if (route === 'journey') {
+      setScanOpen(false);
+      setCollageOpen(false);
+      setPhysiqueOpen(false);
+      present(openJourney);
+    } else if (route === 'physique') {
+      setScanOpen(false);
+      setCollageOpen(false);
+      present(() => setPhysiqueOpen(true));
+    } else if (route === 'settings') {
+      setScanOpen(false);
+      setCollageOpen(false);
+      setPhysiqueOpen(false);
+      setActiveTab('profile');
+    } else if (route === 'collage') {
+      setScanOpen(false);
+      setPhysiqueOpen(false);
+      present(() => setCollageOpen(true));
+    } else if (route === 'scan') {
+      const mode = SCAN_MODES.find((known) => known === params.get('mode')) ?? 'type';
+      setCollageOpen(false);
+      setPhysiqueOpen(false);
+      setScanJob(null);
+      setScanMode(mode);
+      present(() => setScanOpen(true));
+    }
+  };
+
+  // Once per launch: the link that opened the app must not run again after each meal.
   useEffect(() => {
-    const handleUrl = async (rawUrl: string | null | undefined) => {
-      // The old name still opens the app from links saved before the rename.
-      const link = /^(?:otterlyfit|caloriekaki):\/\//;
-      if (!rawUrl || !link.test(rawUrl)) return;
-      const cleaned = rawUrl.replace(link, '');
-      const [routePart, queryPart = ''] = cleaned.split('?');
-      const route = routePart.replace(/\/+$/, '').toLowerCase();
-      const params = new URLSearchParams(queryPart);
-
-      if (route !== 'onboarding') {
-        await completeOnboarding();
-      }
-      if (params.get('demo') === '1' && todaySummary.meals.length === 0) {
-        await loadSampleSgDay();
-      }
-      if (route === 'today' || route === 'train' || route === 'coach' || route === 'profile') {
-        setScanOpen(false);
-        setCollageOpen(false);
-        setPhysiqueOpen(false);
-        setActiveTab(route);
-      } else if (route === 'physique') {
-        setScanOpen(false);
-        setCollageOpen(false);
-        setPhysiqueOpen(true);
-      } else if (route === 'settings') {
-        setScanOpen(false);
-        setCollageOpen(false);
-        setPhysiqueOpen(false);
-        setActiveTab('profile');
-      } else if (route === 'collage') {
-        setScanOpen(false);
-        setPhysiqueOpen(false);
-        setCollageOpen(true);
-      } else if (route === 'scan') {
-        const mode = (params.get('mode') as ScanInitialMode) || 'type';
-        setCollageOpen(false);
-        setPhysiqueOpen(false);
-        setScanJob(null);
-        setScanMode(mode);
-        setScanOpen(true);
-      }
-    };
-
-    void Linking.getInitialURL().then(handleUrl);
+    if (isLoading) return;
+    void Linking.getInitialURL().then((url) => handleUrlRef.current(url));
     const sub = Linking.addEventListener('url', ({ url }) => {
-      void handleUrl(url);
+      void handleUrlRef.current(url);
     });
     return () => sub.remove();
-  }, [completeOnboarding, loadSampleSgDay, todaySummary.meals.length]);
+  }, [isLoading]);
 
   if (isLoading) {
     return (
@@ -248,7 +275,7 @@ function MainShell() {
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
       <StatusBar style="dark" />
-      <View style={styles.content}>
+      <View key={resetCount} style={styles.content}>
         {tabPane(
           'today',
           <TodayScreen
@@ -290,7 +317,11 @@ function MainShell() {
 
       <TabBar
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={(tab) => {
+          // Off the Today tab nobody can see which day is picked, so logging must mean today.
+          setSelectedDateKey(todayDateKey);
+          setActiveTab(tab);
+        }}
         onPressScan={() => openScan('snap')}
         toCheck={scanJobs.filter((job) => job.status === 'ready').length}
       />
@@ -300,6 +331,10 @@ function MainShell() {
         initialMode={scanMode}
         job={scanJob}
         onClose={() => setScanOpen(false)}
+        onCheckQueue={() => {
+          setActiveTab('today');
+          setScanOpen(false);
+        }}
         onSaved={showLogged}
       />
 
@@ -366,7 +401,9 @@ export default function App() {
     <SafeAreaProvider>
       <AppProvider>
         <ScanQueueProvider>
-          <MainShell />
+          <JourneyProvider>
+            <MainShell />
+          </JourneyProvider>
         </ScanQueueProvider>
       </AppProvider>
     </SafeAreaProvider>

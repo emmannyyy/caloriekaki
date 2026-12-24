@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../../context/AppContext';
+import { useHoldCelebrations } from '../../features/journey';
 import { playGoalComplete, playTap } from '../../services/feedback';
 import { colors, radii, spacing, tabularNums } from '../../theme/tokens';
 import { ChevronRightIcon, HeartIcon, XIcon } from '../AppIcons';
@@ -21,6 +22,7 @@ export function HealthCard({ compact = false }: { compact?: boolean }) {
   const { health } = useApp();
   const insets = useSafeAreaInsets();
   const [open, setOpen] = useState(false);
+  useHoldCelebrations(open);
   const [busy, setBusy] = useState(false);
   if (!health.available) return null;
 

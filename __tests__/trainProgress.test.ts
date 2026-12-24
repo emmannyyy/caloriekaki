@@ -44,6 +44,10 @@ describe('gym progress', () => {
     expect(lastPerformance(history, 'gym-barbell-bench-press')?.dateKey).toBe('2026-12-08');
     expect(lastPerformance(history, 'gym-deadlift')).toBeNull();
   });
+  it('goes by the day of the workout, not when it was typed in', () => {
+    const addedLate = { ...bench('4', '2026-12-02', [set(50, 8)]), loggedAt: '2026-12-20T10:00:00.000Z' };
+    expect(lastPerformance([addedLate, ...history], 'gym-barbell-bench-press')?.dateKey).toBe('2026-12-08');
+  });
   it('tracks estimated max and personal bests, not first attempts', () => {
     const [lift] = exerciseProgress(history);
     expect(lift.points.map((p) => p.value)).toEqual([76, 80]);

@@ -1,7 +1,7 @@
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from './_generated/server';
-import { v } from 'convex/values';
-
-declare const process: { env: Record<string, string | undefined> };
+import type { Doc, Id } from './_generated/dataModel';
+import { ConvexError, v } from 'convex/values';
+import { LIMITS, widerNetwork } from './limits';
 
 const DEFAULT_GOALS = {
   caloriesKcal: 2000,
@@ -25,8 +25,14 @@ const STARTER_HABITS = [
 ];
 
 export const TRIAL_DURATION_MS = 3 * 24 * 60 * 60 * 1000;
-export const TRIAL_SPEND_CAP_USD = 5.0;
+/** Whole trial, at real cost. */
+export const TRIAL_SPEND_CAP_USD = 1.0;
+/** Every 30 days, at real cost. */
 export const DEFAULT_PRO_SPEND_CAP_USD = 20.0;
+/** Test purchases cost nothing to make, so they get far less. */
+export const SANDBOX_SPEND_CAP_USD = 2.0;
+/** New phones one subscription can move to in 30 days. Going back to one of them is free. */
+export const MAX_NEW_PHONES = 3;
 export const ONBOARDING_PLAN_LIFETIME_LIMIT = 2;
 export const ONBOARDING_PLAN_SPEND_CAP_USD = 0.75;
 export const RATE_LIMIT_WINDOW_MS = 60_000;
@@ -39,24 +45,15 @@ export const DAILY_AI_LIMITS: Record<string, { byok_free: number; paid_pro: numb
   scan: { byok_free: 40, paid_pro: 120 },
   chat: { byok_free: 150, paid_pro: 400 },
 };
-/**
- * Stops everyone's AI for the day if the total runs away, for example when
- * someone scripts many fake devices. Counted in our own estimates, which are
- * well above real cost. Override with AI_DAILY_BUDGET_USD.
- */
-export const GLOBAL_DAILY_BUDGET_USD = 40;
-/** Split so people using AI at the same moment don't block each other. */
-const BUDGET_SHARDS = 8;
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** Tries one photo can have before it counts again: automatic retries and "something off?" fixes. */
-const TRIES_PER_PHOTO = 4;
+const ALLOWANCE_MS = 30 * DAY_MS;
 export const DEVICE_SESSION_WINDOW_MS = 60 * 60 * 1000;
 /** Per device. */
 export const DEVICE_SESSION_MAX_PER_DEVICE = 5;
 /** Per IP: offices, campuses and mobile carriers put many people behind one address. */
 export const DEVICE_SESSION_MAX_PER_IP = 40;
 
-function round6(value: number): number {
+export function round6(value: number): number {
   return Math.round(value * 1_000_000) / 1_000_000;
 }
 
@@ -65,53 +62,78 @@ export function getSgtDateKey(now = new Date()): string {
   return sgt.toISOString().slice(0, 10);
 }
 
-export const registerApiToken = internalMutation({
-  args: {
-    userKey: v.string(),
-    label: v.string(),
-    tokenHash: v.string(),
-    scopes: v.optional(v.array(v.string())),
-  },
+/** What a refused write tells the caller. http.ts turns it into a response. */
+function refuse(status: number, error: string): never {
+  throw new ConvexError({ status, error });
+}
+
+export async function profileOf(ctx: QueryCtx, userKey: string): Promise<Doc<'profiles'> | null> {
+  return await ctx.db.query('profiles').withIndex('by_user_key', (q) => q.eq('userKey', userKey)).first();
+}
+
+export async function createProfile(ctx: MutationCtx, userKey: string, now: number, deviceFingerprint?: string): Promise<Doc<'profiles'>> {
+  const id = await ctx.db.insert('profiles', {
+    userKey,
+    tier: 'byok_free',
+    dailyScanLimit: 10,
+    trialScansUsed: 0,
+    goalsJson: JSON.stringify(DEFAULT_GOALS),
+    createdAt: now,
+    trialStartedAt: now,
+    trialExpiresAt: now + TRIAL_DURATION_MS,
+    spendCapUsd: TRIAL_SPEND_CAP_USD,
+    onboardingPlansUsed: 0,
+    onboardingSpendUsd: 0,
+    ...(deviceFingerprint ? { deviceFingerprint } : {}),
+  });
+  for (const h of STARTER_HABITS) await ctx.db.insert('habits', { ...h, userKey, archived: false });
+  return (await ctx.db.get(id))!;
+}
+
+/* ---------------------------------- Tokens --------------------------------- */
+
+const SESSION_LABEL = 'Cloud device session';
+
+/**
+ * The phone's own token can do everything. A connector token, made for an AI
+ * agent, can only read and add to the diary. Tokens from before scopes existed
+ * are told apart by the label the server gave the phone's.
+ */
+export function tokenKind(token: { scopes: string[]; label: string }): 'session' | 'connector' {
+  if (token.scopes.includes('session')) return 'session';
+  if (token.scopes.includes('connector')) return 'connector';
+  return token.label === SESSION_LABEL ? 'session' : 'connector';
+}
+
+/** Adds a token, dropping the oldest once someone has too many. */
+async function addToken(ctx: MutationCtx, token: { userKey: string; label: string; tokenHash: string; scopes: string[]; createdAt: number }) {
+  const rows = await ctx.db.query('api_tokens').withIndex('by_user_key', (q) => q.eq('userKey', token.userKey)).order('asc').take(500);
+  const live = rows.filter((row) => !row.revokedAt);
+  const spare = live.length - (LIMITS.tokensPerPerson - 1);
+  const oldest = [...rows.filter((row) => row.revokedAt), ...live.slice(0, Math.max(0, spare))];
+  for (const row of oldest) await ctx.db.delete(row._id);
+  await ctx.db.insert('api_tokens', token);
+}
+
+async function dropConnectorTokens(ctx: MutationCtx, userKey: string): Promise<number> {
+  const rows = await ctx.db.query('api_tokens').withIndex('by_user_key', (q) => q.eq('userKey', userKey)).take(500);
+  const connectors = rows.filter((row) => tokenKind(row) === 'connector');
+  for (const row of connectors) await ctx.db.delete(row._id);
+  return connectors.length;
+}
+
+/** One connector token at a time: a new one replaces the last. */
+export const issueConnectorToken = internalMutation({
+  args: { userKey: v.string(), label: v.string(), tokenHash: v.string() },
   handler: async (ctx, args) => {
-    const existingProfile = await ctx.db
-      .query('profiles')
-      .withIndex('by_user_key', (q) => q.eq('userKey', args.userKey))
-      .first();
-
-    if (!existingProfile) {
-      const now = Date.now();
-      await ctx.db.insert('profiles', {
-        userKey: args.userKey,
-        tier: 'byok_free',
-        dailyScanLimit: 10,
-        trialScansUsed: 0,
-        goalsJson: JSON.stringify(DEFAULT_GOALS),
-        createdAt: now,
-        trialStartedAt: now,
-        trialExpiresAt: now + TRIAL_DURATION_MS,
-        spendCapUsd: TRIAL_SPEND_CAP_USD,
-        spendUsedUsd: 0,
-        onboardingPlansUsed: 0,
-        onboardingSpendUsd: 0,
-      });
-      for (const h of STARTER_HABITS) {
-        await ctx.db.insert('habits', {
-          ...h,
-          userKey: args.userKey,
-          archived: false,
-        });
-      }
-    }
-
-    await ctx.db.insert('api_tokens', {
-      userKey: args.userKey,
-      label: args.label,
-      tokenHash: args.tokenHash,
-      scopes: args.scopes ?? ['read', 'write', 'ai'],
-      createdAt: Date.now(),
-    });
-    return { ok: true };
+    await dropConnectorTokens(ctx, args.userKey);
+    await addToken(ctx, { ...args, scopes: ['connector'], createdAt: Date.now() });
   },
+});
+
+export const revokeConnectorTokens = internalMutation({
+  args: { userKey: v.string() },
+  handler: async (ctx, { userKey }) => ({ revoked: await dropConnectorTokens(ctx, userKey) }),
 });
 
 export const resolveApiToken = internalQuery({
@@ -124,8 +146,7 @@ export const resolveApiToken = internalQuery({
     if (!token || token.revokedAt) return null;
     return {
       userKey: token.userKey,
-      scopes: token.scopes,
-      label: token.label,
+      kind: tokenKind(token),
     };
   },
 });
@@ -169,78 +190,157 @@ export const saveGoals = internalMutation({
   },
 });
 
+/* ---------------------------------- Diary ---------------------------------- */
+
+/** Counts a write to the diary, and refuses it when someone writes too fast. */
+async function countWrite(ctx: MutationCtx, userKey: string, network: string, now: number): Promise<void> {
+  const profile = await profileOf(ctx, userKey);
+  const isFree = !profile || isFreeAccount(await accountOf(ctx, profile, now));
+  const wider = widerNetwork(network);
+  const limits: Array<[key: string, limit: number, windowMs?: number]> = [
+    [`write_min:${userKey}`, LIMITS.writesPerMinute, RATE_LIMIT_WINDOW_MS],
+    [`write_day:${userKey}`, isFree ? LIMITS.freeWritesPerDay : LIMITS.writesPerDay],
+    ...(isFree ? [[`write_net:${network}`, LIMITS.networkWritesPerDay] as [string, number]] : []),
+    ...(isFree && wider ? [[`write_net:${wider}`, 2 * LIMITS.networkWritesPerDay] as [string, number]] : []),
+  ];
+  for (const [key, limit, windowMs] of limits) {
+    if (!(await takeFromWindow(ctx, key, 1, limit, now, windowMs))) refuse(429, 'Too many changes. Please try again later.');
+  }
+}
+
+/** Keeps count of someone's rows, so the database can't be filled up. */
+async function countRows(ctx: MutationCtx, userKey: string, kind: 'meals' | 'habitLogs', change: 1 | -1, max: number): Promise<void> {
+  const profile = await profileOf(ctx, userKey);
+  if (!profile) return;
+  const rows = profile.rows ?? { meals: 0, habitLogs: 0 };
+  if (change > 0 && rows[kind] >= max) refuse(409, 'Your online diary is full.');
+  await ctx.db.patch(profile._id, { rows: { ...rows, [kind]: Math.max(0, rows[kind] + change) } });
+}
+
+const mealItem = v.object({
+  name: v.string(),
+  matchedFoodId: v.optional(v.string()),
+  portionLabel: v.optional(v.string()),
+  portionMultiplier: v.optional(v.number()),
+  grams: v.optional(v.number()),
+  calories: v.number(),
+  proteinG: v.number(),
+  carbsG: v.number(),
+  fatG: v.number(),
+  source: v.optional(v.string()),
+  sourceLabel: v.optional(v.string()),
+  uncertaintyPct: v.optional(v.number()),
+});
+
+function itemTotals(items: Array<{ calories: number; proteinG: number; carbsG: number; fatG: number; uncertaintyPct?: number }>) {
+  const sum = (pick: (item: (typeof items)[number]) => number) => items.reduce((total, item) => total + pick(item), 0);
+  return {
+    totalCalories: Math.round(sum((item) => item.calories)),
+    totalProteinG: Number(sum((item) => item.proteinG).toFixed(1)),
+    totalCarbsG: Number(sum((item) => item.carbsG).toFixed(1)),
+    totalFatG: Number(sum((item) => item.fatG).toFixed(1)),
+    uncertaintyPct: items.length ? Math.round(sum((item) => item.uncertaintyPct ?? 7) / items.length) : 8,
+    itemsJson: JSON.stringify(items),
+  };
+}
+
+const mealReply = (meal: Doc<'meals'>) => ({
+  id: meal.mealId,
+  ...(meal.clientId ? { clientId: meal.clientId } : {}),
+  dateKey: meal.dateKey,
+  loggedAt: meal.loggedAt,
+  title: meal.title,
+  mealType: meal.mealType,
+  totalCalories: meal.totalCalories,
+  totalProteinG: meal.totalProteinG,
+  totalCarbsG: meal.totalCarbsG,
+  totalFatG: meal.totalFatG,
+  uncertaintyPct: meal.uncertaintyPct,
+});
+
+const mealByClientId = (ctx: QueryCtx, userKey: string, clientId: string) =>
+  ctx.db.query('meals').withIndex('by_user_client', (q) => q.eq('userKey', userKey).eq('clientId', clientId)).first();
+
+async function checkRoomOnDate(ctx: QueryCtx, userKey: string, dateKey: string): Promise<void> {
+  const sameDate = await ctx.db
+    .query('meals')
+    .withIndex('by_user_date', (q) => q.eq('userKey', userKey).eq('dateKey', dateKey))
+    .take(LIMITS.mealsPerDate);
+  if (sameDate.length >= LIMITS.mealsPerDate) refuse(409, 'That day already has too many meals.');
+}
+
+/** Fields are checked by readMealFields in limits.ts first. */
 export const logMeal = internalMutation({
   args: {
     userKey: v.string(),
+    network: v.string(),
     title: v.string(),
     mealType: v.string(),
     dateKey: v.optional(v.string()),
     notes: v.optional(v.string()),
-    photoUrl: v.optional(v.string()),
-    aiProvider: v.optional(v.string()),
-    aiModel: v.optional(v.string()),
-    items: v.array(
-      v.object({
-        name: v.string(),
-        matchedFoodId: v.optional(v.string()),
-        portionLabel: v.optional(v.string()),
-        portionMultiplier: v.optional(v.number()),
-        grams: v.optional(v.number()),
-        calories: v.number(),
-        proteinG: v.number(),
-        carbsG: v.number(),
-        fatG: v.number(),
-        source: v.optional(v.string()),
-        sourceLabel: v.optional(v.string()),
-        uncertaintyPct: v.optional(v.number()),
-      }),
-    ),
+    /** The phone's own id for the meal. Sending the same one again adds nothing. */
+    clientId: v.optional(v.string()),
+    items: v.array(mealItem),
   },
   handler: async (ctx, args) => {
+    const now = Date.now();
+    await countWrite(ctx, args.userKey, args.network, now);
+    if (args.clientId) {
+      const existing = await mealByClientId(ctx, args.userKey, args.clientId);
+      if (existing) return mealReply(existing);
+    }
     const dateKey = args.dateKey ?? getSgtDateKey();
-    const loggedAt = new Date().toISOString();
-    const mealId = `meal_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-
-    const totalCalories = Math.round(args.items.reduce((s, i) => s + i.calories, 0));
-    const totalProteinG = Number(args.items.reduce((s, i) => s + i.proteinG, 0).toFixed(1));
-    const totalCarbsG = Number(args.items.reduce((s, i) => s + i.carbsG, 0).toFixed(1));
-    const totalFatG = Number(args.items.reduce((s, i) => s + i.fatG, 0).toFixed(1));
-    const uncertaintyPct = args.items.length
-      ? Math.round(args.items.reduce((s, i) => s + (i.uncertaintyPct ?? 7), 0) / args.items.length)
-      : 8;
-
-    await ctx.db.insert('meals', {
-      mealId,
+    await checkRoomOnDate(ctx, args.userKey, dateKey);
+    await countRows(ctx, args.userKey, 'meals', 1, LIMITS.mealsPerPerson);
+    const id = await ctx.db.insert('meals', {
+      mealId: `meal_${now}_${Math.random().toString(36).slice(2, 8)}`,
       userKey: args.userKey,
-      loggedAt,
+      ...(args.clientId ? { clientId: args.clientId } : {}),
+      loggedAt: new Date(now).toISOString(),
       dateKey,
       mealType: args.mealType,
       title: args.title,
-      photoUrl: args.photoUrl,
       notes: args.notes,
-      totalCalories,
-      totalProteinG,
-      totalCarbsG,
-      totalFatG,
-      uncertaintyPct,
-      aiProvider: args.aiProvider ?? 'mcp_agent',
-      aiModel: args.aiModel ?? 'external',
-      itemsJson: JSON.stringify(args.items),
-      createdAt: Date.now(),
+      ...itemTotals(args.items),
+      aiProvider: 'mcp_agent',
+      aiModel: 'external',
+      createdAt: now,
     });
+    return mealReply((await ctx.db.get(id))!);
+  },
+});
 
-    return {
-      id: mealId,
-      dateKey,
-      loggedAt,
-      title: args.title,
-      mealType: args.mealType,
-      totalCalories,
-      totalProteinG,
-      totalCarbsG,
-      totalFatG,
-      uncertaintyPct,
-    };
+/** Null when this person has no meal with that id. */
+export const updateMeal = internalMutation({
+  args: {
+    userKey: v.string(),
+    network: v.string(),
+    clientId: v.string(),
+    title: v.optional(v.string()),
+    mealType: v.optional(v.string()),
+    dateKey: v.optional(v.string()),
+    notes: v.optional(v.string()),
+    items: v.optional(v.array(mealItem)),
+  },
+  handler: async (ctx, { userKey, network, clientId, items, ...fields }) => {
+    await countWrite(ctx, userKey, network, Date.now());
+    const meal = await mealByClientId(ctx, userKey, clientId);
+    if (!meal) return null;
+    if (fields.dateKey && fields.dateKey !== meal.dateKey) await checkRoomOnDate(ctx, userKey, fields.dateKey);
+    await ctx.db.patch(meal._id, { ...fields, ...(items ? itemTotals(items) : {}) });
+    return mealReply((await ctx.db.get(meal._id))!);
+  },
+});
+
+export const deleteMeal = internalMutation({
+  args: { userKey: v.string(), network: v.string(), clientId: v.string() },
+  handler: async (ctx, { userKey, network, clientId }) => {
+    await countWrite(ctx, userKey, network, Date.now());
+    const meal = await mealByClientId(ctx, userKey, clientId);
+    if (!meal) return { deleted: false };
+    await ctx.db.delete(meal._id);
+    await countRows(ctx, userKey, 'meals', -1, LIMITS.mealsPerPerson);
+    return { deleted: true };
   },
 });
 
@@ -284,6 +384,7 @@ export const getDailySummary = internalQuery({
       meals: meals.map((m) => ({
         id: m.mealId,
         loggedAt: m.loggedAt,
+        ...(m.clientId ? { clientId: m.clientId } : {}),
         dateKey: m.dateKey,
         mealType: m.mealType,
         title: m.title,
@@ -301,11 +402,13 @@ export const getDailySummary = internalQuery({
 export const logHabit = internalMutation({
   args: {
     userKey: v.string(),
+    network: v.string(),
     habitNameOrId: v.string(),
     delta: v.optional(v.number()),
     dateKey: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    await countWrite(ctx, args.userKey, args.network, Date.now());
     const dateKey = args.dateKey ?? getSgtDateKey();
     const delta = args.delta ?? 1;
     const habits = await ctx.db
@@ -327,12 +430,18 @@ export const logHabit = internalMutation({
       )
       .first();
 
-    const nextCount = Math.max(0, (existing?.count ?? 0) + delta);
+    const nextCount = Math.min(1_000_000, Math.max(0, (existing?.count ?? 0) + delta));
     const updatedAt = new Date().toISOString();
 
     if (existing) {
       await ctx.db.patch(existing._id, { count: nextCount, updatedAt });
     } else {
+      const sameDate = await ctx.db
+        .query('habit_logs')
+        .withIndex('by_user_date', (q) => q.eq('userKey', args.userKey).eq('dateKey', dateKey))
+        .take(LIMITS.habitsPerDate);
+      if (sameDate.length >= LIMITS.habitsPerDate) refuse(409, 'That day already has too many habits.');
+      await countRows(ctx, args.userKey, 'habitLogs', 1, LIMITS.habitLogsPerPerson);
       await ctx.db.insert('habit_logs', {
         userKey: args.userKey,
         habitId,
@@ -370,6 +479,7 @@ export const exportUserData = internalQuery({
       meals: meals.map((m) => ({
         id: m.mealId,
         loggedAt: m.loggedAt,
+        ...(m.clientId ? { clientId: m.clientId } : {}),
         dateKey: m.dateKey,
         mealType: m.mealType,
         title: m.title,
@@ -450,131 +560,50 @@ export const createDeviceSession = internalMutation({
     userKey: v.string(),
     deviceFingerprint: v.string(),
     tokenHash: v.string(),
-    ip: v.string(),
+    /** From networkKey, or 'unknown'. */
+    network: v.string(),
   },
   handler: async (ctx, args) => {
     const now = Date.now();
-
-    // Hourly caps on new sessions per IP and per device (atomic via rate_limits).
-    // Skip the shared IP bucket when the caller could not resolve an IP, so
-    // devices behind an unknown-IP proxy can never exhaust one global bucket.
-    const rateLimits = [
-      ...(args.ip ? [{ key: `device_session_hour:${args.ip}`, max: DEVICE_SESSION_MAX_PER_IP }] : []),
-      {
-        key: `device_session_hour_device:${args.deviceFingerprint || args.userKey}`,
-        max: DEVICE_SESSION_MAX_PER_DEVICE,
-      },
+    // Phones on an unknown network aren't counted together, so they can't lock each other out.
+    const limits = [
+      ...(args.network === 'unknown' ? [] : [{ key: `device_session_hour:${args.network}`, max: DEVICE_SESSION_MAX_PER_IP }]),
+      { key: `device_session_hour_device:${args.deviceFingerprint}`, max: DEVICE_SESSION_MAX_PER_DEVICE },
     ];
-
-    // Check EVERY bucket before mutating ANY of them: a blocked device must not
-    // consume the shared Wi-Fi IP quota (or vice versa).
-    const existingLimits: Array<{
-      key: string;
-      existing: { _id: any; windowStartMs: number; count: number } | null;
-    }> = [];
-    for (const { key, max } of rateLimits) {
-      const existingRl = await ctx.db
-        .query('rate_limits')
-        .withIndex('by_key', (q) => q.eq('key', key))
-        .first();
-      if (
-        existingRl &&
-        now - existingRl.windowStartMs < DEVICE_SESSION_WINDOW_MS &&
-        existingRl.count >= max
-      ) {
+    // Check every limit before counting any: a blocked phone must not use up the Wi-Fi's share.
+    for (const { key, max } of limits) {
+      const row = await windowRow(ctx, key);
+      if (row && now - row.windowStartMs < DEVICE_SESSION_WINDOW_MS && row.count >= max) {
         return {
-          allowed: false,
+          allowed: false as const,
           reason: 'rate_limited',
-          status: 429,
-          retryAfterSeconds: Math.max(
-            1,
-            Math.ceil((existingRl.windowStartMs + DEVICE_SESSION_WINDOW_MS - now) / 1000),
-          ),
+          retryAfterSeconds: Math.max(1, Math.ceil((row.windowStartMs + DEVICE_SESSION_WINDOW_MS - now) / 1000)),
         };
       }
-      existingLimits.push({ key, existing: existingRl });
     }
+    for (const { key } of limits) await addToWindow(ctx, key, 1, now, undefined, DEVICE_SESSION_WINDOW_MS);
 
-    for (const { key, existing } of existingLimits) {
-      if (!existing || now - existing.windowStartMs >= DEVICE_SESSION_WINDOW_MS) {
-        if (existing) {
-          await ctx.db.patch(existing._id, { windowStartMs: now, count: 1 });
-        } else {
-          await ctx.db.insert('rate_limits', { key, windowStartMs: now, count: 1 });
-        }
-      } else {
-        await ctx.db.patch(existing._id, { count: existing.count + 1 });
-      }
-    }
-
-    let profile = await ctx.db
-      .query('profiles')
-      .withIndex('by_user_key', (q) => q.eq('userKey', args.userKey))
-      .first();
-
+    let profile = await profileOf(ctx, args.userKey);
     if (!profile) {
-      const profileId = await ctx.db.insert('profiles', {
-        userKey: args.userKey,
-        tier: 'byok_free',
-        dailyScanLimit: 10,
-        trialScansUsed: 0,
-        goalsJson: JSON.stringify(DEFAULT_GOALS),
-        createdAt: now,
-        trialStartedAt: now,
-        trialExpiresAt: now + TRIAL_DURATION_MS,
-        spendCapUsd: TRIAL_SPEND_CAP_USD,
-        spendUsedUsd: 0,
-        onboardingPlansUsed: 0,
-        onboardingSpendUsd: 0,
-        deviceFingerprint: args.deviceFingerprint,
+      profile = await createProfile(ctx, args.userKey, now, args.deviceFingerprint);
+    } else if (profile.trialExpiresAt === undefined || !profile.deviceFingerprint) {
+      await ctx.db.patch(profile._id, {
+        trialStartedAt: profile.trialStartedAt ?? now,
+        trialExpiresAt: profile.trialExpiresAt ?? now + TRIAL_DURATION_MS,
+        deviceFingerprint: profile.deviceFingerprint ?? args.deviceFingerprint,
       });
-      for (const h of STARTER_HABITS) {
-        await ctx.db.insert('habits', {
-          ...h,
-          userKey: args.userKey,
-          archived: false,
-        });
-      }
-      profile = (await ctx.db.get(profileId))!;
-    } else {
-      const patch: Record<string, unknown> = {};
-      if (typeof profile.trialStartedAt !== 'number') patch.trialStartedAt = now;
-      if (typeof profile.trialExpiresAt !== 'number') {
-        patch.trialExpiresAt = now + TRIAL_DURATION_MS;
-      }
-      if (typeof profile.spendCapUsd !== 'number') {
-        patch.spendCapUsd =
-          profile.tier === 'paid_pro' ? DEFAULT_PRO_SPEND_CAP_USD : TRIAL_SPEND_CAP_USD;
-      }
-      if (typeof profile.spendUsedUsd !== 'number') patch.spendUsedUsd = 0;
-      if (typeof profile.onboardingPlansUsed !== 'number') patch.onboardingPlansUsed = 0;
-      if (typeof profile.onboardingSpendUsd !== 'number') patch.onboardingSpendUsd = 0;
-      if (!profile.deviceFingerprint) patch.deviceFingerprint = args.deviceFingerprint;
-      if (Object.keys(patch).length > 0) {
-        await ctx.db.patch(profile._id, patch);
-        profile = (await ctx.db.get(profile._id))!;
-      }
+      profile = (await ctx.db.get(profile._id))!;
     }
 
-    await ctx.db.insert('api_tokens', {
-      userKey: args.userKey,
-      label: 'Cloud device session',
-      tokenHash: args.tokenHash,
-      scopes: ['read', 'write', 'ai'],
-      createdAt: now,
-    });
-
+    await addToken(ctx, { userKey: args.userKey, label: SESSION_LABEL, tokenHash: args.tokenHash, scopes: ['session'], createdAt: now });
+    const account = await accountOf(ctx, profile, now);
     return {
-      allowed: true,
+      allowed: true as const,
       userKey: args.userKey,
-      tier: tierOf(profile, now),
-      trialStartedAt: profile.trialStartedAt ?? now,
+      tier: account.tier,
       trialExpiresAt: profile.trialExpiresAt ?? now + TRIAL_DURATION_MS,
-      spendCapUsd:
-        profile.spendCapUsd ??
-        (profile.tier === 'paid_pro' ? DEFAULT_PRO_SPEND_CAP_USD : TRIAL_SPEND_CAP_USD),
-      spendUsedUsd: profile.spendUsedUsd ?? 0,
-      onboardingPlansUsed: profile.onboardingPlansUsed ?? 0,
+      spendCapUsd: account.capUsd,
+      spendUsedUsd: account.usedUsd,
     };
   },
 });
@@ -582,10 +611,7 @@ export const createDeviceSession = internalMutation({
 export const getUsage = internalQuery({
   args: { userKey: v.string() },
   handler: async (ctx, args) => {
-    const profile = await ctx.db
-      .query('profiles')
-      .withIndex('by_user_key', (q) => q.eq('userKey', args.userKey))
-      .first();
+    const profile = await profileOf(ctx, args.userKey);
     const now = Date.now();
     if (!profile) {
       return {
@@ -599,25 +625,19 @@ export const getUsage = internalQuery({
         photosLeftToday: DAILY_AI_LIMITS.photo.byok_free,
       };
     }
-    const tier = tierOf(profile, now);
+    const account = await accountOf(ctx, profile, now);
     const trialExpiresAt = profile.trialExpiresAt ?? 0;
-    const trialActive = tier === 'byok_free' && trialExpiresAt > now;
-    const spendCapUsd =
-      profile.spendCapUsd ??
-      (tier === 'paid_pro' ? DEFAULT_PRO_SPEND_CAP_USD : TRIAL_SPEND_CAP_USD);
-    const spendUsedUsd = profile.spendUsedUsd ?? 0;
-    const remainingUsd = round6(Math.max(0, spendCapUsd - spendUsedUsd));
-    const tester = tier === 'paid_pro' && profile.testerId ? await ctx.db.get(profile.testerId) : null;
+    const tester = account.tier === 'paid_pro' && profile.testerId ? await ctx.db.get(profile.testerId) : null;
     return {
       ...(tester?.active ? { testerName: tester.name } : {}),
-      tier,
-      trialActive,
+      tier: account.tier,
+      trialActive: account.kind === 'trial' && trialExpiresAt > now,
       trialExpiresAt,
-      spendCapUsd,
-      spendUsedUsd,
-      remainingUsd,
+      spendCapUsd: account.capUsd,
+      spendUsedUsd: account.usedUsd,
+      remainingUsd: round6(Math.max(0, account.capUsd - account.usedUsd)),
       onboardingPlansUsed: profile.onboardingPlansUsed ?? 0,
-      photosLeftToday: Math.max(0, DAILY_AI_LIMITS.photo[tier] - (await readWindow(ctx, `day:photo:${args.userKey}`, now))),
+      photosLeftToday: Math.max(0, DAILY_AI_LIMITS.photo[account.tier] - (await readWindow(ctx, `day:photo:${account.id}`, now))),
     };
   },
 });
@@ -630,6 +650,86 @@ export function tierOf(profile: { tier: Tier; proExpiresAt?: number } | null, no
   return profile.proExpiresAt === undefined || profile.proExpiresAt > now ? 'paid_pro' : 'byok_free';
 }
 
+/** Whose allowance a request uses. */
+export interface Account {
+  kind: 'trial' | 'pro' | 'sandbox' | 'tester';
+  tier: Tier;
+  /** Daily counts and spending belong to this: the subscription if there is one, else the phone. */
+  id: string;
+  capUsd: number;
+  usedUsd: number;
+  /** A new 30-day allowance begins with this request. */
+  startsNow: boolean;
+  profileId: Id<'profiles'>;
+  purchase?: Doc<'purchases'>;
+}
+
+/** Trials and test purchases, which cost nothing to make. */
+export const isFreeAccount = (account: Account): boolean => account.kind === 'trial' || account.kind === 'sandbox';
+
+/** Apple keeps access on for a while when a payment fails. A refund ends it either way. */
+const purchaseEndsAt = (row: Doc<'purchases'>): number => (row.revoked ? 0 : Math.max(row.expiresAt, row.graceEndsAt ?? 0));
+
+async function activePurchase(ctx: QueryCtx, userKey: string, now: number): Promise<Doc<'purchases'> | undefined> {
+  const rows = await ctx.db.query('purchases').withIndex('by_user', (q) => q.eq('userKey', userKey)).order('desc').take(50);
+  // A real purchase beats a test one.
+  return rows
+    .filter((row) => purchaseEndsAt(row) > now)
+    .sort((a, b) => Number(a.sandbox) - Number(b.sandbox) || purchaseEndsAt(b) - purchaseEndsAt(a))[0];
+}
+
+export async function accountOf(ctx: QueryCtx, profile: Doc<'profiles'>, now: number): Promise<Account> {
+  const base = { profileId: profile._id, startsNow: false };
+  if (tierOf(profile, now) === 'byok_free') {
+    return { ...base, kind: 'trial', tier: 'byok_free', id: profile.userKey, capUsd: TRIAL_SPEND_CAP_USD, usedUsd: profile.trialSpendUsd ?? 0 };
+  }
+  const purchase = await activePurchase(ctx, profile.userKey, now);
+  const holder = purchase ?? profile;
+  const startsNow = now - (holder.allowanceStartedAt ?? 0) >= ALLOWANCE_MS;
+  const paid = { ...base, tier: 'paid_pro' as const, startsNow, usedUsd: startsNow ? 0 : (holder.aiSpendUsd ?? 0) };
+  if (purchase) {
+    return {
+      ...paid,
+      kind: purchase.sandbox ? 'sandbox' : 'pro',
+      id: `tx:${purchase.originalTransactionId}`,
+      capUsd: purchase.sandbox ? SANDBOX_SPEND_CAP_USD : DEFAULT_PRO_SPEND_CAP_USD,
+      purchase,
+    };
+  }
+  // Without a purchase or a code, the owner made this account Pro by hand and may have set its cap.
+  return {
+    ...paid,
+    kind: profile.testerId ? 'tester' : 'pro',
+    id: profile.userKey,
+    capUsd: profile.testerId ? DEFAULT_PRO_SPEND_CAP_USD : (profile.spendCapUsd ?? DEFAULT_PRO_SPEND_CAP_USD),
+  };
+}
+
+/** Sets a profile's plan from what it holds now: a purchase, else a tester code, else nothing. */
+async function refreshPlan(ctx: MutationCtx, userKey: string, now: number): Promise<void> {
+  const profile = await profileOf(ctx, userKey);
+  if (!profile) return;
+  const testerEndsAt = profile.testerId ? (profile.testerExpiresAt ?? profile.proExpiresAt ?? 0) : 0;
+  const keepTester = profile.testerId && profile.testerExpiresAt === undefined ? { testerExpiresAt: testerEndsAt } : {};
+  const purchase = await activePurchase(ctx, userKey, now);
+  if (purchase) {
+    await ctx.db.patch(profile._id, { tier: 'paid_pro', proExpiresAt: purchaseEndsAt(purchase), ...keepTester });
+    return;
+  }
+  const tester = profile.testerId ? await ctx.db.get(profile.testerId) : null;
+  if (tester?.active && testerEndsAt > now) {
+    await ctx.db.patch(profile._id, { tier: 'paid_pro', proExpiresAt: testerEndsAt, ...keepTester });
+  } else if (profile.proExpiresAt !== undefined) {
+    await ctx.db.patch(profile._id, { tier: 'byok_free', proExpiresAt: 0 });
+  }
+}
+
+/** Slows down someone sending receipts over and over. */
+export const countClaim = internalMutation({
+  args: { userKey: v.string() },
+  handler: async (ctx, { userKey }) => await takeFromWindow(ctx, `claim_hour:${userKey}`, 1, LIMITS.claimsPerHour, Date.now(), 60 * 60 * 1000),
+});
+
 /** Records a purchase Apple has signed. Only `purchases.ts` calls this. */
 export const applyPurchase = internalMutation({
   args: {
@@ -641,272 +741,82 @@ export const applyPurchase = internalMutation({
     revoked: v.boolean(),
     sandbox: v.boolean(),
     signedAt: v.number(),
+    /** Only Apple's messages say this; receipts don't. */
+    graceEndsAt: v.optional(v.number()),
   },
-  handler: async (ctx, { userKey, ...purchase }) => {
+  handler: async (ctx, { userKey, graceEndsAt, ...purchase }): Promise<{ activeUntil: number; reason?: 'too_many_phones' }> => {
     const now = Date.now();
     const known = await ctx.db
       .query('purchases')
       .withIndex('by_transaction', (q) => q.eq('originalTransactionId', purchase.originalTransactionId))
       .first();
-    const owner = userKey ?? known?.userKey;
-    if (!owner) return { activeUntil: 0 };
 
-    // Messages can arrive out of order; the newest one Apple signed wins.
-    const current = known && known.signedAt > purchase.signedAt ? { ...purchase, expiresAt: known.expiresAt, revoked: known.revoked, signedAt: known.signedAt } : purchase;
-    if (known) await ctx.db.patch(known._id, { ...current, userKey: owner });
-    else await ctx.db.insert('purchases', { ...current, userKey: owner });
+    // Messages can arrive out of order; the newest one Apple signed wins. Kept even
+    // with no owner yet, so a receipt from before a refund can't be used later.
+    const isOld = known !== null && known.signedAt > purchase.signedAt;
+    const id = known?._id ?? (await ctx.db.insert('purchases', purchase));
+    const revoked = isOld ? known.revoked : purchase.revoked;
+    // The later grace period stays, whatever order things arrive in, until a refund.
+    const grace = revoked ? 0 : Math.max(known?.graceEndsAt ?? 0, graceEndsAt ?? 0);
+    await ctx.db.patch(id, { ...(isOld ? {} : purchase), graceEndsAt: grace || undefined });
+    const current = (await ctx.db.get(id))!;
+    const endsAt = purchaseEndsAt(current);
+    const activeUntil = endsAt > now ? endsAt : 0;
 
-    const profileOf = (key: string) => ctx.db.query('profiles').withIndex('by_user_key', (q) => q.eq('userKey', key)).first();
-    // One subscription covers one phone at a time, so it moves with a restore.
-    if (known && known.userKey !== owner) {
-      const before = await profileOf(known.userKey);
-      if (before) await ctx.db.patch(before._id, { tier: 'byok_free', proExpiresAt: 0, spendCapUsd: TRIAL_SPEND_CAP_USD });
-    }
-    const profile = await profileOf(owner);
-    const activeUntil = current.revoked ? 0 : current.expiresAt;
-    if (profile) {
-      const wasPro = tierOf(profile, now) === 'paid_pro';
-      if (activeUntil > now) {
-        await ctx.db.patch(profile._id, {
-          tier: 'paid_pro',
-          proExpiresAt: activeUntil,
-          ...(wasPro ? {} : { spendCapUsd: DEFAULT_PRO_SPEND_CAP_USD, spendUsedUsd: 0, allowanceStartedAt: now }),
-        });
-      } else if (profile.proExpiresAt !== undefined) {
-        await ctx.db.patch(profile._id, { tier: 'byok_free', proExpiresAt: 0, spendCapUsd: TRIAL_SPEND_CAP_USD });
+    const before = current.userKey;
+    if (activeUntil > 0 && userKey && userKey !== before) {
+      // One subscription covers one phone at a time, so it moves with a restore.
+      const moves = (current.moves ?? []).filter((move) => now - move.at < ALLOWANCE_MS);
+      const isNewPhone = Boolean(before) && !moves.some((move) => move.from === userKey || move.to === userKey);
+      if (isNewPhone && moves.length >= MAX_NEW_PHONES) {
+        await refreshPlan(ctx, before!, now);
+        return { activeUntil: 0, reason: 'too_many_phones' };
       }
+      await ctx.db.patch(id, { userKey, moves: isNewPhone ? [...moves, { from: before!, to: userKey, at: now }] : moves });
+      if (before) await refreshPlan(ctx, before, now);
+      await refreshPlan(ctx, userKey, now);
+    } else if (before) {
+      await refreshPlan(ctx, before, now);
     }
-    return { activeUntil };
+    return { activeUntil: userKey ? activeUntil : 0 };
   },
 });
 
-/** Adds to a 24-hour total, or returns false and adds nothing if it would pass the limit. */
-export async function takeFromWindow(ctx: MutationCtx, key: string, amount: number, limit: number, now: number): Promise<boolean> {
-  const row = await ctx.db.query('rate_limits').withIndex('by_key', (q) => q.eq('key', key)).first();
-  const fresh = !row || now - row.windowStartMs >= DAY_MS;
-  const total = round6((fresh ? 0 : row.count) + amount);
-  if (total > limit) return false;
-  if (row) await ctx.db.patch(row._id, fresh ? { windowStartMs: now, count: total } : { count: total });
-  else await ctx.db.insert('rate_limits', { key, windowStartMs: now, count: total });
+/* --------------------------------- Counters -------------------------------- */
+
+const windowRow = (ctx: QueryCtx, key: string) => ctx.db.query('rate_limits').withIndex('by_key', (q) => q.eq('key', key)).first();
+
+/** Adds to a total that starts over after `windowMs`, or returns false and adds nothing if it would pass the limit. */
+export async function takeFromWindow(ctx: MutationCtx, key: string, amount: number, limit: number, now: number, windowMs = DAY_MS): Promise<boolean> {
+  if (round6((await readWindow(ctx, key, now, windowMs)) + amount) > limit) return false;
+  await addToWindow(ctx, key, amount, now, undefined, windowMs);
   return true;
 }
 
-async function readWindow(ctx: QueryCtx, key: string, now: number): Promise<number> {
-  const row = await ctx.db.query('rate_limits').withIndex('by_key', (q) => q.eq('key', key)).first();
-  return row && now - row.windowStartMs < DAY_MS ? row.count : 0;
-}
-
-/** Gives a photo scan back when our AI failed to answer. */
-export const refundPhoto = internalMutation({
-  args: { userKey: v.string(), scanId: v.optional(v.string()) },
-  handler: async (ctx, { userKey, scanId }) => {
-    const now = Date.now();
-    if (scanId) {
-      const key = `try:${userKey}:${scanId}`;
-      const tries = await readWindow(ctx, key, now);
-      if (tries > 0) await takeFromWindow(ctx, key, -1, TRIES_PER_PHOTO, now);
-      // Earlier tries got an answer, so the scan itself was used.
-      if (tries > 1) return;
-    }
-    const key = `day:photo:${userKey}`;
-    if ((await readWindow(ctx, key, now)) > 0) await takeFromWindow(ctx, key, -1, Infinity, now);
-  },
-});
-
-async function takeGlobalBudget(ctx: MutationCtx, usd: number, now: number): Promise<boolean> {
-  const configured = Number(process.env.AI_DAILY_BUDGET_USD);
-  const budget = Number.isFinite(configured) && configured > 0 ? configured : GLOBAL_DAILY_BUDGET_USD;
-  const first = Math.floor(Math.random() * BUDGET_SHARDS);
-  // A full share tries one other before giving up.
-  for (const shard of [first, (first + 1) % BUDGET_SHARDS]) {
-    if (await takeFromWindow(ctx, `day:global:${shard}`, usd, budget / BUDGET_SHARDS, now)) return true;
+/**
+ * Adds without a limit, never going below zero. With `since`, it corrects
+ * something added then, and does nothing if the total has started over.
+ */
+export async function addToWindow(ctx: MutationCtx, key: string, amount: number, now: number, since?: number, windowMs = DAY_MS): Promise<void> {
+  const row = await windowRow(ctx, key);
+  if (since !== undefined) {
+    if (row && row.windowStartMs <= since) await ctx.db.patch(row._id, { count: round6(Math.max(0, row.count + amount)) });
+    return;
   }
-  console.error('Daily AI budget reached');
-  return false;
+  if (!row) await ctx.db.insert('rate_limits', { key, windowStartMs: now, count: round6(Math.max(0, amount)) });
+  else if (now - row.windowStartMs >= windowMs) await ctx.db.patch(row._id, { windowStartMs: now, count: round6(Math.max(0, amount)) });
+  else await ctx.db.patch(row._id, { count: round6(Math.max(0, row.count + amount)) });
 }
 
-export const consumeBudgetAndRateLimit = internalMutation({
-  args: {
-    userKey: v.string(),
-    endpoint: v.string(),
-    estimatedUsd: v.number(),
-    /** Ties retries and corrections to the photo they belong to. */
-    scanId: v.optional(v.string()),
-  },
-  handler: async (ctx, args) => {
-    const now = Date.now();
-    const endpoint = args.endpoint.trim().toLowerCase();
-    const estimatedUsd = Number.isFinite(args.estimatedUsd)
-      ? Math.max(0, args.estimatedUsd)
-      : 0;
+export async function readWindow(ctx: QueryCtx, key: string, now: number, windowMs = DAY_MS): Promise<number> {
+  const row = await windowRow(ctx, key);
+  return row && now - row.windowStartMs < windowMs ? row.count : 0;
+}
 
-    // 1. Per-minute burst rate limit: max 20 requests / 60s per userKey.
-    const rlKey = `minute:${args.userKey}`;
-    const existingRl = await ctx.db
-      .query('rate_limits')
-      .withIndex('by_key', (q) => q.eq('key', rlKey))
-      .first();
-
-    if (!existingRl || now - existingRl.windowStartMs >= RATE_LIMIT_WINDOW_MS) {
-      if (existingRl) {
-        await ctx.db.patch(existingRl._id, { windowStartMs: now, count: 1 });
-      } else {
-        await ctx.db.insert('rate_limits', { key: rlKey, windowStartMs: now, count: 1 });
-      }
-    } else if (existingRl.count >= RATE_LIMIT_MAX_REQUESTS) {
-      const profile = await ctx.db
-        .query('profiles')
-        .withIndex('by_user_key', (q) => q.eq('userKey', args.userKey))
-        .first();
-      const tier = tierOf(profile, now);
-      const spendCapUsd =
-        profile?.spendCapUsd ??
-        (tier === 'paid_pro' ? DEFAULT_PRO_SPEND_CAP_USD : TRIAL_SPEND_CAP_USD);
-      const spendUsedUsd = profile?.spendUsedUsd ?? 0;
-      return {
-        allowed: false,
-        reason: 'rate_limited',
-        status: 429,
-        retryAfterSeconds: Math.max(
-          1,
-          Math.ceil((existingRl.windowStartMs + RATE_LIMIT_WINDOW_MS - now) / 1000),
-        ),
-        tier,
-        spendCapUsd,
-        spendUsedUsd,
-        remainingUsd: round6(Math.max(0, spendCapUsd - spendUsedUsd)),
-        onboardingPlansUsed: profile?.onboardingPlansUsed ?? 0,
-        trialExpiresAt: profile?.trialExpiresAt ?? 0,
-      };
-    } else {
-      await ctx.db.patch(existingRl._id, { count: existingRl.count + 1 });
-    }
-
-    // 2. Load (or create) profile for budget enforcement.
-    let profile = await ctx.db
-      .query('profiles')
-      .withIndex('by_user_key', (q) => q.eq('userKey', args.userKey))
-      .first();
-    if (!profile) {
-      const profileId = await ctx.db.insert('profiles', {
-        userKey: args.userKey,
-        tier: 'byok_free',
-        dailyScanLimit: 10,
-        trialScansUsed: 0,
-        goalsJson: JSON.stringify(DEFAULT_GOALS),
-        createdAt: now,
-        trialStartedAt: now,
-        trialExpiresAt: now + TRIAL_DURATION_MS,
-        spendCapUsd: TRIAL_SPEND_CAP_USD,
-        spendUsedUsd: 0,
-        onboardingPlansUsed: 0,
-        onboardingSpendUsd: 0,
-      });
-      profile = (await ctx.db.get(profileId))!;
-    }
-
-    const tier = tierOf(profile, now);
-    if (tier === 'paid_pro' && now - (profile.allowanceStartedAt ?? 0) >= 30 * DAY_MS) {
-      await ctx.db.patch(profile._id, { spendUsedUsd: 0, allowanceStartedAt: now });
-      profile = { ...profile, spendUsedUsd: 0, allowanceStartedAt: now };
-    }
-    const spendCapUsd =
-      profile.spendCapUsd ??
-      (tier === 'paid_pro' ? DEFAULT_PRO_SPEND_CAP_USD : TRIAL_SPEND_CAP_USD);
-    const spendUsedUsd = profile.spendUsedUsd ?? 0;
-    const onboardingPlansUsed = profile.onboardingPlansUsed ?? 0;
-    const onboardingSpendUsd = profile.onboardingSpendUsd ?? 0;
-    const trialExpiresAt = profile.trialExpiresAt ?? 0;
-    const remainingUsd = round6(Math.max(0, spendCapUsd - spendUsedUsd));
-
-    const denied = (reason: string, extra: Record<string, unknown> = {}) => ({
-      allowed: false,
-      reason,
-      status: 429,
-      tier,
-      spendCapUsd,
-      spendUsedUsd,
-      remainingUsd,
-      onboardingPlansUsed,
-      trialExpiresAt,
-      ...extra,
-    });
-
-    // 3. Onboarding plan: active trial + global spend cap + max 2 calls lifetime,
-    //    budgeted up to $0.75.
-    if (endpoint === 'onboarding_plan') {
-      if (tier === 'byok_free' && !(trialExpiresAt > now)) {
-        return denied('trial_expired');
-      }
-      if (round6(spendUsedUsd + estimatedUsd) > spendCapUsd + 1e-9) {
-        return denied('spend_cap_reached');
-      }
-      if (
-        onboardingPlansUsed >= ONBOARDING_PLAN_LIFETIME_LIMIT ||
-        round6(onboardingSpendUsd + estimatedUsd) > ONBOARDING_PLAN_SPEND_CAP_USD + 1e-9
-      ) {
-        return denied('onboarding_limit_reached');
-      }
-      if (!(await takeGlobalBudget(ctx, estimatedUsd, now))) return denied('busy_today', { status: 503 });
-      const nextSpendUsed = round6(spendUsedUsd + estimatedUsd);
-      const nextOnboardingSpend = round6(onboardingSpendUsd + estimatedUsd);
-      const nextOnboardingPlansUsed = onboardingPlansUsed + 1;
-      await ctx.db.patch(profile._id, {
-        onboardingPlansUsed: nextOnboardingPlansUsed,
-        onboardingSpendUsd: nextOnboardingSpend,
-        spendUsedUsd: nextSpendUsed,
-      });
-      return {
-        allowed: true,
-        reason: 'ok',
-        status: 200,
-        tier,
-        spendCapUsd,
-        spendUsedUsd: nextSpendUsed,
-        remainingUsd: round6(Math.max(0, spendCapUsd - nextSpendUsed)),
-        onboardingPlansUsed: nextOnboardingPlansUsed,
-        trialExpiresAt,
-      };
-    }
-
-    // 4. Scan / chat: enforce active trial for byok_free + global spend cap.
-    if (tier === 'byok_free' && !(trialExpiresAt > now)) {
-      return denied('trial_expired');
-    }
-    if (round6(spendUsedUsd + estimatedUsd) > spendCapUsd + 1e-9) {
-      return denied('spend_cap_reached');
-    }
-    const daily = DAILY_AI_LIMITS[endpoint];
-    let isRetry = false;
-    if (daily) {
-      const window = `day:${endpoint}:${args.userKey}`;
-      const tries = args.scanId ? `try:${args.userKey}:${args.scanId}` : null;
-      const seen = tries ? await readWindow(ctx, tries, now) : 0;
-      const sameScan = seen > 0 && seen < TRIES_PER_PHOTO;
-      isRetry = sameScan;
-      if (!sameScan && !(await takeFromWindow(ctx, window, 1, daily[tier], now))) return denied('daily_limit');
-      if (tries) await takeFromWindow(ctx, tries, sameScan ? 1 : 1 - seen, TRIES_PER_PHOTO, now);
-    }
-    if (!(await takeGlobalBudget(ctx, estimatedUsd, now))) return denied('busy_today', { status: 503 });
-    const nextSpendUsed = round6(spendUsedUsd + estimatedUsd);
-    await ctx.db.patch(profile._id, { spendUsedUsd: nextSpendUsed });
-    const tester = profile.testerId ? await ctx.db.get(profile.testerId) : null;
-    if (tester) {
-      const counter = endpoint === 'photo' ? 'photos' : endpoint === 'scan' ? 'typedMeals' : 'coachRequests';
-      await ctx.db.patch(tester._id, { lastUsedAt: now, [counter]: tester[counter] + (isRetry ? 0 : 1) });
-    }
-    return {
-      allowed: true,
-      reason: 'ok',
-      status: 200,
-      tier,
-      spendCapUsd,
-      spendUsedUsd: nextSpendUsed,
-      remainingUsd: round6(Math.max(0, spendCapUsd - nextSpendUsed)),
-      onboardingPlansUsed,
-      trialExpiresAt,
-    };
-  },
+/** Counts a request outside AI. False when there have been too many this minute. */
+export const countRequest = internalMutation({
+  args: { key: v.string(), limit: v.number() },
+  handler: async (ctx, { key, limit }) => await takeFromWindow(ctx, `req_min:${key}`, 1, limit, Date.now(), RATE_LIMIT_WINDOW_MS),
 });
 
 /* --------------------------- Shared Coach memory --------------------------- */
@@ -914,11 +824,13 @@ export const consumeBudgetAndRateLimit = internalMutation({
 export const saveCoachMemory = internalMutation({
   args: {
     userKey: v.string(),
+    network: v.string(),
     memoryId: v.string(),
     category: v.string(),
     content: v.string(),
   },
   handler: async (ctx, args) => {
+    await countWrite(ctx, args.userKey, args.network, Date.now());
     const memories = await ctx.db
       .query('coach_memories')
       .withIndex('by_user', (q) => q.eq('userKey', args.userKey))
@@ -932,6 +844,7 @@ export const saveCoachMemory = internalMutation({
         updatedAt,
       });
     } else {
+      if (memories.length >= LIMITS.memoriesPerPerson) refuse(409, 'There are too many saved notes. Remove one first.');
       await ctx.db.insert('coach_memories', {
         userKey: args.userKey,
         memoryId: args.memoryId,
@@ -997,7 +910,7 @@ export const deleteUserData = internalMutation({
     const tokens = await ctx.db.query('api_tokens').withIndex('by_user_key', (q) => q.eq('userKey', userKey)).take(LIMIT);
     for (const token of tokens) await ctx.db.delete(token._id);
     const profile = await ctx.db.query('profiles').withIndex('by_user_key', (q) => q.eq('userKey', userKey)).first();
-    if (profile) await ctx.db.patch(profile._id, { goalsJson: JSON.stringify(DEFAULT_GOALS) });
+    if (profile) await ctx.db.patch(profile._id, { goalsJson: JSON.stringify(DEFAULT_GOALS), rows: { meals: 0, habitLogs: 0 } });
     return { done: tokens.length < LIMIT };
   },
 });

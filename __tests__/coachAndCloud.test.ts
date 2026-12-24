@@ -826,6 +826,18 @@ describe('sendCoachMessage tool loops across all execution modes', () => {
     expect(result.reply.toLowerCase()).toContain('kaki');
   });
 
+  it('says so when the cloud fails without a reason and the answer is an offline guess', async () => {
+    await setCloudSessionToken('ck_live_ok');
+    const result = await sendCoachMessage({
+      mode: 'cloud_proxy',
+      text: 'hello',
+      fetchImpl: jest.fn(async () => jsonResponse({ error: 'Bad gateway' }, 502)),
+      toolDeps: {},
+    });
+    expect(result.providerUsed).toBe('local_fallback');
+    expect(result.spendWarning).toContain('offline');
+  });
+
   it('gemini_byok retries 404 through the model chain, executes tools and understands audio', async () => {
     const logHabit = jest.fn(async (habit: string, delta?: number) => ({
       habitId: habit,
@@ -1445,7 +1457,7 @@ describe('cloudSession and onboarding plan', () => {
     expect(plan.headline).toContain('kcal');
     expect(plan.headline).toContain('protein');
     expect(plan.summary.length).toBeGreaterThan(40);
-    expect(plan.whyThisTarget).toContain('TDEE');
+    expect(plan.whyThisTarget).toContain('a day aims for about');
     expect(plan.dailyStrategy.length).toBeGreaterThanOrEqual(4);
     expect(plan.sgMealSwaps.length).toBeGreaterThanOrEqual(3);
     for (const swap of plan.sgMealSwaps) {
@@ -1709,7 +1721,7 @@ describe('convex callUpstreamLlm routing and key redaction', () => {
     expect(result.model).toBe('google/gemini-3.5-flash-lite');
   });
 
-  it('aborts a stalled OpenCode Go attempt after 25s and falls back to OpenRouter', async () => {
+  it('aborts a stalled OpenCode Go attempt after 18s and falls back to OpenRouter', async () => {
     process.env.OPENCODE_GO_API_KEY = 'ocg-secret';
     process.env.OPENROUTER_API_KEY = 'or-secret';
     jest.useFakeTimers();
@@ -1727,7 +1739,7 @@ describe('convex callUpstreamLlm routing and key redaction', () => {
         return Promise.resolve(jsonResponse(openAiCompletion('Fallback after timeout')));
       });
       const pending = withMockFetch(fetchMock as never, () => callUpstreamLlm(request()));
-      await jest.advanceTimersByTimeAsync(25_001);
+      await jest.advanceTimersByTimeAsync(18_001);
       const result = await pending;
       expect(result.provider).toBe('openrouter');
       expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -1783,6 +1795,7 @@ describe('convex callUpstreamLlm routing and key redaction', () => {
     );
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(result.model).toBe('openai/gpt-4o-mini');
+    result.finish?.();
     const payload = (await result.response.json()) as {
       choices: Array<{ message: { content: string } }>;
     };

@@ -19,6 +19,8 @@ export interface CaptureViewProps {
   /** Photos already queued in this session. */
   snapped?: string[];
   stillCounting?: number;
+  /** Something queued hit a limit or an error, so not everything is counted. */
+  notCounted?: boolean;
   onPhoto: (uri: string) => void;
   onBarcode: (code: string) => void;
   onPickLibrary: () => void;
@@ -27,6 +29,8 @@ export interface CaptureViewProps {
   onEnterBarcode: () => void;
   onInfo: () => void;
   onClose: () => void;
+  /** Finished snapping a batch. */
+  onDone: () => void;
 }
 
 /** Full-screen camera: one tap takes the photo and starts the scan. */
@@ -38,6 +42,7 @@ export function CaptureView({
   onKeepSnapping,
   snapped = [],
   stillCounting = 0,
+  notCounted = false,
   onPhoto,
   onBarcode,
   onPickLibrary,
@@ -46,6 +51,7 @@ export function CaptureView({
   onEnterBarcode,
   onInfo,
   onClose,
+  onDone,
 }: CaptureViewProps) {
   const insets = useSafeAreaInsets();
   const cameraRef = useRef<CameraView>(null);
@@ -184,7 +190,9 @@ export function CaptureView({
               : keepSnapping && snapped.length > 0
                 ? stillCounting > 0
                   ? `Counting ${stillCounting}. Snap the next meal or tap Done`
-                  : 'All counted. Tap Done to check them'
+                  : notCounted
+                    ? 'Photos saved, not all counted yet. Tap Done'
+                    : 'All counted. Tap Done to check them'
               : keepSnapping
                 ? 'One photo per meal. Results wait on Today'
               : scansLeft !== undefined
@@ -238,7 +246,7 @@ export function CaptureView({
 
           {snapped.length > 0 ? (
             <Pressable
-              onPress={onClose}
+              onPress={onDone}
               style={({ pressed }) => [styles.sideBtn, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel={`Done, ${snapped.length} ${snapped.length === 1 ? 'meal' : 'meals'} snapped`}

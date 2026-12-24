@@ -30,7 +30,11 @@ export interface ScanJob {
   problem?: ScanJobProblem;
 }
 
-export type NewScanJob = Pick<ScanJob, 'photoUris' | 'text' | 'dateKey' | 'mealType'> & { scanId?: string };
+export type NewScanJob = Pick<ScanJob, 'photoUris' | 'text' | 'dateKey' | 'mealType'> & {
+  scanId?: string;
+  /** When the scan began, if that was before now. */
+  createdAt?: string;
+};
 
 /** What to do after a failed try. */
 export interface ScanFailure {
@@ -94,7 +98,7 @@ export class ScanQueue {
       scanId: input.scanId ?? newScanId(now),
       photoUris: input.photoUris,
       text: input.text,
-      createdAt: new Date(now).toISOString(),
+      createdAt: input.createdAt ?? new Date(now).toISOString(),
       dateKey: input.dateKey,
       mealType: input.mealType,
       status: running ? 'working' : 'waiting',

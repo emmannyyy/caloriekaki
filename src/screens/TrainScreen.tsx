@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { rememberStart, workoutDay, type Started } from '../services/startDay';
 import {
   Alert,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -33,8 +35,10 @@ import { bodyFor, ExerciseMotion } from '../components/ExerciseMotion';
 import { HealthCard } from '../components/train/HealthCard';
 import { ProgressView } from '../components/train/ProgressView';
 import { RestTimer } from '../components/train/RestTimer';
+import { MyKaki, useHoldCelebrations, useJourney } from '../features/journey';
 import { SessionSheet } from '../components/train/SessionSheet';
 import { useApp } from '../context/AppContext';
+import { addDaysToDateKey } from '../db/repository';
 import { RunningHub } from '../features/running';
 import { ACTIVITIES } from '../data/activities';
 import {
@@ -73,6 +77,7 @@ import {
   describeSet,
   gymMinutes,
   lastPerformance,
+  newestFirst,
   suggestNext,
   targetReps,
   weeklyTotals,
@@ -210,7 +215,7 @@ const BFT_MEDALS: ReadonlyArray<'None' | NonNullable<BftSessionMetrics['medal']>
 ];
 
 const EQUIPMENT_OPTIONS: ReadonlyArray<{ key: 'all' | EquipmentType; label: string }> = [
-  { key: 'all', label: 'All Gear' },
+  { key: 'all', label: 'All gear' },
   { key: 'barbell', label: 'Barbell' },
   { key: 'dumbbell', label: 'Dumbbell' },
   { key: 'cable', label: 'Cable' },
@@ -520,6 +525,11 @@ function ExercisePickerModal({
   const [equipmentFilter, setEquipmentFilter] = useState<'all' | EquipmentType>('all');
   const [previewExercise, setPreviewExercise] = useState<ExerciseDefinition | null>(null);
 
+  // An old search would hide everything the next time this opens.
+  useEffect(() => {
+    if (!visible) setQuery('');
+  }, [visible]);
+
   const filtered = useMemo(() => {
     const base = searchExercises(query);
     return base.filter((ex) => {
@@ -564,13 +574,15 @@ function ExercisePickerModal({
                 <Text style={styles.pickerName} numberOfLines={1}>
                   {item.name}
                 </Text>
-                <View style={styles.pickerCatPill}>
-                  <Text style={styles.pickerCatText}>{item.category.toUpperCase()}</Text>
-                </View>
+                {item.category === 'gym' ? null : (
+                  <View style={styles.pickerCatPill}>
+                    <Text style={styles.pickerCatText}>{item.category.toUpperCase()}</Text>
+                  </View>
+                )}
               </View>
               <Text style={styles.pickerMeta} numberOfLines={1}>
                 {item.muscleGroup} · {item.equipment}
-                {item.defaultTarget ? ` · ${item.defaultTarget}` : ''}
+                {item.defaultTarget ? ` · ${item.defaultTarget.replace(/ x /gi, ' × ')}` : ''}
               </Text>
             </View>
           </Pressable>
@@ -580,7 +592,7 @@ function ExercisePickerModal({
               playTap();
               setPreviewExercise(item);
             }}
-            hitSlop={6}
+            hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel={`How to do ${item.name}`}
             style={({ pressed }) => [styles.pickerInfoBtn, pressed && styles.pressedSubtle]}
@@ -622,7 +634,7 @@ function ExercisePickerModal({
       >
         <View style={styles.modalHeader}>
           <View>
-            <Text style={styles.modalTitle}>Add Exercise</Text>
+            <Text style={styles.modalTitle}>Add an exercise</Text>
             <Text style={styles.modalSubtitle}>
               {filtered.length} of {EXERCISES.length} movements
             </Text>
@@ -630,6 +642,7 @@ function ExercisePickerModal({
           <Pressable
             onPress={handleClose}
             accessibilityLabel="Close exercise picker"
+            hitSlop={6}
             style={({ pressed }) => [styles.iconCloseBtn, pressed && { opacity: 0.7 }]}
           >
             <XIcon size={18} color={colors.ink} />
@@ -785,6 +798,7 @@ function StepperRow({
               playTap();
               onStep(-largeStep);
             }}
+            hitSlop={{ top: 8, bottom: 8, left: 5, right: 5 }}
             style={({ pressed }) => [styles.stepPill, pressed && styles.pressedSubtle]}
           >
             <Text style={styles.stepPillText}>-{largeStep}</Text>
@@ -795,6 +809,7 @@ function StepperRow({
             playTap();
             onStep(-smallStep);
           }}
+          hitSlop={{ top: 8, bottom: 8, left: 5, right: 5 }}
           style={({ pressed }) => [styles.stepCircle, pressed && styles.pressedSubtle]}
         >
           <MinusIcon size={15} color={colors.ink} strokeWidth={2.2} />
@@ -805,6 +820,7 @@ function StepperRow({
             playTap();
             onStep(smallStep);
           }}
+          hitSlop={{ top: 8, bottom: 8, left: 5, right: 5 }}
           style={({ pressed }) => [styles.stepCircle, pressed && styles.pressedSubtle]}
         >
           <PlusIcon size={15} color={colors.ink} strokeWidth={2.2} />
@@ -815,6 +831,7 @@ function StepperRow({
               playTap();
               onStep(largeStep);
             }}
+            hitSlop={{ top: 8, bottom: 8, left: 5, right: 5 }}
             style={({ pressed }) => [styles.stepPill, pressed && styles.pressedSubtle]}
           >
             <Text style={styles.stepPillText}>+{largeStep}</Text>
@@ -842,9 +859,10 @@ export function TrainScreen({
   onSaveWorkout = noopSave,
   onDeleteWorkout = noopDelete,
 }: TrainScreenProps) {
-  const { streakDays: appStreakDays, todayDateKey, biometrics } = useApp();
+  const { streakDays: appStreakDays, todayDateKey, setSelectedDateKey, biometrics } = useApp();
   const body = bodyFor(biometrics?.sex);
   const unifiedStreakDays = appStreakDays ?? strictStreakDays;
+  const { openJourney } = useJourney();
   const [view, setView] = useState<'log' | 'progress'>('log');
   const [pickedDiscipline, setDiscipline] = useState<TrainingStyle | null>(null);
   const [openSession, setOpenSession] = useState<WorkoutSession | null>(null);
@@ -871,9 +889,7 @@ export function TrainScreen({
     for (const s of recentWorkouts) {
       if (!map.has(s.id)) map.set(s.id, s);
     }
-    return Array.from(map.values()).sort((a, b) =>
-      b.loggedAt.localeCompare(a.loggedAt),
-    );
+    return Array.from(map.values()).sort(newestFirst);
   }, [workoutsToday, recentWorkouts]);
 
   const historicalBest1RmByExercise = useMemo(() => {
@@ -971,6 +987,7 @@ export function TrainScreen({
   const [clock, setClock] = useState(Date.now());
   const [gymExercises, setGymExercises] = useState<GymExerciseDraft[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
+  useHoldCelebrations(pickerOpen || guideExercise !== null || openSession !== null);
 
   const gymExistingIds = useMemo(
     () => new Set(gymExercises.map((e) => e.definition.id)),
@@ -1052,6 +1069,7 @@ export function TrainScreen({
     [allSessions],
   );
 
+  const pageRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const startGym = useCallback(
     (title: string, exerciseIds: string[]) => {
       playTap();
@@ -1059,6 +1077,8 @@ export function TrainScreen({
         clearGym();
         setDiscipline('gym');
         setView('log');
+        // It can be started from the list at the bottom, far from the workout itself.
+        pageRef.current?.scrollTo({ y: 0, animated: true });
         setGymTitle(title);
         setGymExercises(
           exerciseIds.flatMap((id) => {
@@ -1086,7 +1106,7 @@ export function TrainScreen({
       const title = session.title.trim();
       if (session.category !== 'gym' || session.exercises.length === 0) continue;
       if (own.some((item) => item.title.toLowerCase() === title.toLowerCase())) continue;
-      own.push({ label: title, title, exerciseIds: session.exercises.map((e) => e.exerciseId) });
+      own.push({ label: title.replace(/ day$/i, ''), title, exerciseIds: session.exercises.map((e) => e.exerciseId) });
       if (own.length === 3) break;
     }
     const basics = GYM_TEMPLATES.filter(
@@ -1138,10 +1158,19 @@ export function TrainScreen({
     );
   }, []);
 
-  const removeGymExercise = useCallback((exKey: string) => {
+  const removeGymExercise = (exKey: string) => {
     playTap();
-    setGymExercises((prev) => prev.filter((ex) => ex.key !== exKey));
-  }, []);
+    const exercise = gymExercises.find((ex) => ex.key === exKey);
+    const remove = () => setGymExercises((prev) => prev.filter((ex) => ex.key !== exKey));
+    if (!exercise?.sets.some((set) => set.completed)) {
+      remove();
+      return;
+    }
+    Alert.alert(`Remove ${exercise.definition.name}?`, 'The sets you’ve ticked will be lost.', [
+      { text: 'Keep', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: remove },
+    ]);
+  };
 
   const gymComputed = useMemo(() => {
     const logs: WorkoutExerciseLog[] = gymExercises.map((ex) => {
@@ -1181,12 +1210,14 @@ export function TrainScreen({
   const toggleSet = (exKey: string, set: GymSetDraft) => {
     playTap();
     updateGymSet(exKey, set.key, { completed: !set.completed });
+    // The rest timer would start out of sight behind it.
+    Keyboard.dismiss();
     if (!set.completed && restSec > 0) setRestEndsAt(Date.now() + restSec * 1000);
   };
 
   const handleLogGym = async () => {
     if (gymExercises.length === 0) {
-      Alert.alert('Add an exercise first', 'Tap + Add Exercise or pick a quick template.');
+      Alert.alert('Add an exercise first', 'Tap Add exercise, or pick a workout.');
       return;
     }
     if (gymComputed.completedSets === 0) {
@@ -1209,7 +1240,7 @@ export function TrainScreen({
     const session: WorkoutSession = {
       id: makeId('wo_gym'),
       loggedAt: new Date().toISOString(),
-      dateKey,
+      dateKey: workoutDay(gymStartedAt, dateKey, todayDateKey),
       category: 'gym',
       title,
       durationMin: gymDurationMin,
@@ -1332,7 +1363,9 @@ export function TrainScreen({
   const [hyroxDivision, setHyroxDivision] = useState<HyroxDivision>('men_open');
   const [hyroxRows, setHyroxRows] = useState<HyroxRowState[]>(() => buildInitialHyroxRows());
 
+  const hyroxStart = useRef<Started | null>(null);
   const toggleHyroxRow = (key: string) => {
+    hyroxStart.current = rememberStart(hyroxStart.current, dateKey);
     playTap();
     setHyroxRows((prev) =>
       prev.map((row) => (row.key === key ? { ...row, completed: !row.completed } : row)),
@@ -1382,12 +1415,19 @@ export function TrainScreen({
   }, [hyroxRows, hyroxDivision, safeWeightKg]);
 
   const handleLogHyrox = async () => {
+    if (!hyroxRows.some((row) => row.completed)) {
+      Alert.alert('Nothing ticked yet', 'Tick each run and station you finished, or tick them all now.', [
+        { text: 'Keep going', style: 'cancel' },
+        { text: 'Tick all', onPress: () => setAllHyroxCompleted(true) },
+      ]);
+      return;
+    }
     const divLabel = HYROX_DIVISION_WEIGHTS[hyroxDivision].label;
     const isFull = hyroxComputed.stationsDone >= 8;
     const session: WorkoutSession = {
       id: makeId('wo_hyrox'),
       loggedAt: new Date().toISOString(),
-      dateKey,
+      dateKey: workoutDay(hyroxStart.current?.at ?? null, dateKey, todayDateKey),
       category: 'hyrox',
       title: isFull ? `HYROX Full Sim · ${divLabel}` : `HYROX Training · ${divLabel}`,
       durationMin: hyroxComputed.durationMin,
@@ -1397,7 +1437,7 @@ export function TrainScreen({
       hyroxDivision,
       hyroxSplits: hyroxComputed.splits,
     };
-    await persistWorkout(session);
+    if (await persistWorkout(session)) hyroxStart.current = null;
   };
 
   /* ----------------------------- 4. BFT STATE ------------------------------ */
@@ -1508,6 +1548,7 @@ export function TrainScreen({
   const [timerStation, setTimerStation] = useState<'Push-Ups' | 'Sit-Ups'>('Push-Ups');
   const [timerSecLeft, setTimerSecLeft] = useState(60);
   const [timerRunning, setTimerRunning] = useState(false);
+  const ipptStart = useRef<Started | null>(null);
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -1559,7 +1600,7 @@ export function TrainScreen({
     const session: WorkoutSession = {
       id: makeId('wo_ippt'),
       loggedAt: new Date().toISOString(),
-      dateKey,
+      dateKey: workoutDay(ipptStart.current?.at ?? null, dateKey, todayDateKey),
       category: 'ippt',
       title: `IPPT Attempt · ${ipptResult.totalPts} pts`,
       durationMin: ipptDurationMin,
@@ -1568,7 +1609,7 @@ export function TrainScreen({
       exercises: [],
       ipptResult,
     };
-    await persistWorkout(session);
+    if (await persistWorkout(session)) ipptStart.current = null;
   };
 
   /* ----------------------------- 7. OTHER SPORTS --------------------------- */
@@ -1633,6 +1674,7 @@ export function TrainScreen({
   return (
     <View style={styles.screen}>
       <ScrollView
+        ref={pageRef}
         automaticallyAdjustKeyboardInsets
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
@@ -1640,17 +1682,21 @@ export function TrainScreen({
       >
         {/* 1. Top Header */}
         <View style={styles.header}>
-          <View>
+          <View style={styles.headerCopy}>
             <Text style={styles.title}>Train</Text>
             <Text style={styles.subtitle}>
-              {todayStats.count} {todayStats.count === 1 ? 'session' : 'sessions'} today ·{' '}
+              {todayStats.count} {todayStats.count === 1 ? 'session' : 'sessions'}{' '}
+              {dateKey === todayDateKey ? 'today' : 'that day'} ·{' '}
               {formatNumberCompact(todayStats.kcal)} kcal burned
             </Text>
           </View>
-          <View
+          <Pressable
+              onPress={openJourney}
+              hitSlop={10}
               style={[styles.streakPill, unifiedStreakDays > 0 && styles.streakPillActive]}
-              accessible
+              accessibilityRole="button"
               accessibilityLabel={`${unifiedStreakDays} day streak`}
+              accessibilityHint="Opens your journey"
             >
             <FlameIcon
               size={14}
@@ -1664,8 +1710,24 @@ export function TrainScreen({
             >
               {unifiedStreakDays}d streak
             </Text>
-          </View>
+          </Pressable>
         </View>
+
+        {dateKey !== todayDateKey ? (
+          <View style={styles.otherDay}>
+            <Text style={styles.otherDayText}>Logging to {formatSessionDateShort(dateKey, todayDateKey)}</Text>
+            <Pressable
+              onPress={() => {
+                playTap();
+                setSelectedDateKey(todayDateKey);
+              }}
+              hitSlop={12}
+              accessibilityRole="button"
+            >
+              <Text style={styles.weeklyEdit}>Use today</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         <View style={styles.viewSwitch} accessibilityRole="tablist">
           {(['log', 'progress'] as const).map((key) => (
@@ -1721,16 +1783,6 @@ export function TrainScreen({
         </>
         )}
 
-        {/* Toast feedback banner */}
-        {toast ? (
-          <View style={styles.toastBanner}>
-            <CheckCircleIcon size={16} color={colors.protein} strokeWidth={2.2} />
-            <Text style={styles.toastText} numberOfLines={1}>
-              {toast}
-            </Text>
-          </View>
-        ) : null}
-
         {view === 'progress' ? (
           <ProgressView sessions={allSessions} todayKey={todayDateKey} weeklyGoal={weeklyGoal} />
         ) : (
@@ -1772,24 +1824,24 @@ export function TrainScreen({
             <View style={styles.obsidianHero}>
               <View style={styles.heroStatsRow}>
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>TOTAL LIFTED</Text>
-                  <Text style={styles.heroStatValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>TOTAL LIFTED</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>
                     {formatNumberCompact(gymComputed.totalVolumeKg)}
                     <Text style={styles.heroStatUnit}> kg</Text>
                   </Text>
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>SETS</Text>
-                  <Text style={styles.heroStatValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>SETS</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>
                     {gymComputed.completedSets}
                     <Text style={styles.heroStatUnit}>/{gymComputed.totalSets}</Text>
                   </Text>
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>EST. KCAL</Text>
-                  <Text style={styles.heroStatValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>EST. KCAL</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>
                     {gymExercises.length === 0 ? 0 : gymComputed.caloriesBurned}
                   </Text>
                 </View>
@@ -1807,7 +1859,7 @@ export function TrainScreen({
                     onPress={() => setManualMin(Math.max(5, gymDurationMin - 5))}
                     accessibilityLabel="5 minutes less"
                     style={styles.heroStepBtn}
-                    hitSlop={6}
+                    hitSlop={{ top: 10, bottom: 10, left: 9, right: 9 }}
                   >
                     <MinusIcon size={12} color={colors.inkInverse} strokeWidth={2.5} />
                   </Pressable>
@@ -1816,7 +1868,7 @@ export function TrainScreen({
                     onPress={() => setManualMin(Math.min(240, gymDurationMin + 5))}
                     accessibilityLabel="5 minutes more"
                     style={styles.heroStepBtn}
-                    hitSlop={6}
+                    hitSlop={{ top: 10, bottom: 10, left: 9, right: 9 }}
                   >
                     <PlusIcon size={12} color={colors.inkInverse} strokeWidth={2.5} />
                   </Pressable>
@@ -1831,7 +1883,7 @@ export function TrainScreen({
                   playTap();
                   setPickerOpen(true);
                 }}
-                style={({ pressed }) => [styles.addExBtn, pressed && { opacity: 0.85 }]}
+                style={({ pressed }) => [styles.addExBtn, gymExercises.length === 0 && styles.addExBtnWide, pressed && { opacity: 0.85 }]}
               >
                 <PlusIcon size={15} color={colors.inkInverse} strokeWidth={2.4} />
                 <Text style={styles.addExBtnText}>Add exercise</Text>
@@ -1861,9 +1913,7 @@ export function TrainScreen({
 
             {gymExercises.length === 0 ? (
               <View style={styles.emptyCard}>
-                <View style={styles.emptyIconWrap}>
-                  <DumbbellIcon size={22} color={colors.inkSecondary} strokeWidth={1.8} />
-                </View>
+                <MyKaki size={112} pose="lift" animated rest={8} />
                 <Text style={styles.emptyTitle}>Build your session</Text>
                 <Text style={styles.emptyDesc}>
                   Pick a workout above or add exercises one by one. We’ll fill in what you lifted last time.
@@ -1906,7 +1956,7 @@ export function TrainScreen({
 
                       <View style={styles.exHeaderCopy}>
                         <View style={styles.exTitleRow}>
-                          <Text style={styles.exName} numberOfLines={1}>
+                          <Text style={styles.exName} numberOfLines={2}>
                             {ex.definition.name}
                           </Text>
                           {hasPr ? (
@@ -1930,19 +1980,21 @@ export function TrainScreen({
                               ex.definition.equipment,
                             )
                           }
-                          hitSlop={6}
+                          hitSlop={10}
                           accessibilityRole="button"
                           accessibilityLabel={`How to do ${ex.definition.name}`}
                           style={({ pressed }) => [styles.formGuidePill, pressed && styles.pressedSubtle]}
                         >
                           <InfoIcon size={11} color={colors.primaryDark} />
-                          <Text style={styles.formGuidePillText}>Form Guide</Text>
+                          <Text style={styles.formGuidePillText}>Form guide</Text>
                         </Pressable>
                       </View>
 
                       <Pressable
                         onPress={() => removeGymExercise(ex.key)}
-                        hitSlop={8}
+                        hitSlop={12}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove ${ex.definition.name}`}
                         style={styles.exRemoveBtn}
                       >
                         <TrashIcon size={15} color={colors.inkMuted} strokeWidth={1.8} />
@@ -1953,11 +2005,11 @@ export function TrainScreen({
 
                     {/* Set table header */}
                     <View style={styles.setHeaderRow}>
-                      <Text style={[styles.setColHead, styles.colSet]}>SET</Text>
-                      <Text style={[styles.setColHead, styles.colLast]}>LAST TIME</Text>
-                      {isWeighted ? <Text style={[styles.setColHead, styles.colInput]}>KG</Text> : null}
-                      <Text style={[styles.setColHead, styles.colInput]}>{isTimed ? 'SEC' : 'REPS'}</Text>
-                      <Text style={[styles.setColHead, styles.colDone]}>DONE</Text>
+                      <Text maxFontSizeMultiplier={1.15} style={[styles.setColHead, styles.colSet]}>SET</Text>
+                      <Text maxFontSizeMultiplier={1.15} style={[styles.setColHead, styles.colLast]}>LAST TIME</Text>
+                      {isWeighted ? <Text maxFontSizeMultiplier={1.15} style={[styles.setColHead, styles.colInput]}>KG</Text> : null}
+                      <Text maxFontSizeMultiplier={1.15} style={[styles.setColHead, styles.colInput]}>{isTimed ? 'SEC' : 'REPS'}</Text>
+                      <Text maxFontSizeMultiplier={1.15} style={[styles.setColHead, styles.colDone]}>DONE</Text>
                     </View>
 
                     {ex.sets.map((s, idx) => {
@@ -2019,7 +2071,7 @@ export function TrainScreen({
                           <View style={styles.colDone}>
                             <Pressable
                               onPress={() => toggleSet(ex.key, s)}
-                              hitSlop={8}
+                              hitSlop={{ top: 7, bottom: 7, left: 10, right: 12 }}
                               accessibilityRole="checkbox"
                               accessibilityLabel={`${ex.definition.name}, set ${idx + 1} done`}
                               accessibilityState={{ checked: s.completed }}
@@ -2040,19 +2092,20 @@ export function TrainScreen({
                     <View style={styles.exFooter}>
                       <Pressable
                         onPress={() => addGymSet(ex.key)}
+                        hitSlop={9}
                         style={({ pressed }) => [styles.addSetBtn, pressed && styles.pressedSubtle]}
                       >
                         <PlusIcon size={13} color={colors.inkSecondary} strokeWidth={2.3} />
-                        <Text style={styles.addSetText}>Add Set</Text>
+                        <Text style={styles.addSetText}>Add set</Text>
                       </Pressable>
                       {ex.sets.length > 1 ? (
                         <Pressable
                           onPress={() =>
                             removeGymSet(ex.key, ex.sets[ex.sets.length - 1].key)
                           }
-                          hitSlop={8}
+                          hitSlop={14}
                         >
-                          <Text style={styles.removeSetText}>Remove Last</Text>
+                          <Text style={styles.removeSetText}>Remove last</Text>
                         </Pressable>
                       ) : null}
                     </View>
@@ -2071,7 +2124,7 @@ export function TrainScreen({
               ]}
             >
               <Text style={styles.primaryCtaText}>
-                {saving ? 'Saving...' : 'Log Workout'}
+                {saving ? 'Saving...' : 'Log workout'}
               </Text>
               {gymExercises.length > 0 ? (
                 <View style={styles.ctaMetaPill}>
@@ -2187,7 +2240,6 @@ export function TrainScreen({
           <RunningHub
             recentWorkouts={allSessions}
             userWeightKg={safeWeightKg}
-            dateKey={todayDateKey}
             onSaveWorkout={saveLiveRun}
           />
         )}
@@ -2214,8 +2266,8 @@ export function TrainScreen({
             <View style={styles.obsidianHero}>
               <View style={styles.heroStatsRow}>
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>PACE</Text>
-                  <Text style={styles.heroStatValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>PACE</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>
                     {runComputed.paceSecPerKm > 0
                       ? formatRunTime(runComputed.paceSecPerKm)
                       : '—'}
@@ -2224,19 +2276,28 @@ export function TrainScreen({
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>DISTANCE</Text>
-                  <Text style={styles.heroStatValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>DISTANCE</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>
                     {runComputed.distanceKm.toFixed(runComputed.distanceKm % 1 === 0 ? 0 : 1)}
                     <Text style={styles.heroStatUnit}> km</Text>
                   </Text>
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>EST. KCAL</Text>
-                  <Text style={styles.heroStatValue}>{runComputed.caloriesBurned}</Text>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>EST. KCAL</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>{runComputed.caloriesBurned}</Text>
                 </View>
               </View>
             </View>
+
+            <StepperRow
+              label="Day"
+              valueText={formatSessionDateShort(dateKey, todayDateKey)}
+              onStep={(delta) => {
+                const next = addDaysToDateKey(dateKey, delta);
+                if (next <= todayDateKey) setSelectedDateKey(next);
+              }}
+            />
 
             {/* Distance & Time Inputs */}
             <View style={styles.card}>
@@ -2338,7 +2399,7 @@ export function TrainScreen({
                         'These estimates use your pace from today and gently adjust for fatigue over longer distances.',
                       );
                     }}
-                    hitSlop={8}
+                    hitSlop={15}
                     accessibilityRole="button"
                     accessibilityLabel="How estimated race times are calculated"
                   >
@@ -2390,7 +2451,7 @@ export function TrainScreen({
               onPress={() => void handleLogRun()}
               style={({ pressed }) => [styles.primaryCta, pressed && styles.primaryCtaPressed]}
             >
-              <Text style={styles.primaryCtaText}>{saving ? 'Saving...' : 'Log Run'}</Text>
+              <Text style={styles.primaryCtaText}>{saving ? 'Saving...' : 'Log run'}</Text>
               <View style={styles.ctaMetaPill}>
                 <Text style={styles.ctaMetaText}>{runComputed.caloriesBurned} kcal</Text>
               </View>
@@ -2424,39 +2485,39 @@ export function TrainScreen({
             <View style={styles.obsidianHero}>
               <View style={styles.heroStatsRow}>
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>TOTAL TIME</Text>
-                  <Text style={styles.heroStatValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>TOTAL TIME</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>
                     {formatDuration(hyroxComputed.totalSec)}
                   </Text>
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>STATIONS</Text>
-                  <Text style={styles.heroStatValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>STATIONS</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>
                     {hyroxComputed.stationsDone}
                     <Text style={styles.heroStatUnit}>/8</Text>
                   </Text>
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>RUNS</Text>
-                  <Text style={styles.heroStatValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>RUNS</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>
                     {hyroxComputed.runsDone}
                     <Text style={styles.heroStatUnit}>/8 km</Text>
                   </Text>
                 </View>
               </View>
               <View style={styles.heroSubRow}>
-                <Text style={styles.heroCaptionText}>
+                <Text style={[styles.heroCaptionText, styles.heroCaptionInRow]}>
                   {HYROX_DIVISION_WEIGHTS[hyroxDivision].label} ·{' '}
                   {hyroxComputed.caloriesBurned} est. kcal
                 </Text>
                 <View style={styles.heroMiniActions}>
-                  <Pressable onPress={() => setAllHyroxCompleted(true)} hitSlop={6}>
+                  <Pressable onPress={() => setAllHyroxCompleted(true)} hitSlop={{ top: 14, bottom: 14, left: 8, right: 5 }}>
                     <Text style={styles.heroActionLink}>Check all</Text>
                   </Pressable>
                   <Text style={styles.heroActionDot}>·</Text>
-                  <Pressable onPress={() => setAllHyroxCompleted(false)} hitSlop={6}>
+                  <Pressable onPress={() => setAllHyroxCompleted(false)} hitSlop={{ top: 14, bottom: 14, left: 5, right: 8 }}>
                     <Text style={styles.heroActionLinkMuted}>Reset</Text>
                   </Pressable>
                 </View>
@@ -2505,7 +2566,7 @@ export function TrainScreen({
                               row.kind === 'run' ? styles.hyroxRunTitle : styles.hyroxStationTitle,
                               row.completed && styles.hyroxTitleDone,
                             ]}
-                            numberOfLines={1}
+                            numberOfLines={2}
                           >
                             {row.kind === 'run'
                               ? `Run ${row.order} · 1 km`
@@ -2566,23 +2627,23 @@ export function TrainScreen({
             <View style={styles.obsidianHero}>
               <View style={styles.heroStatsRow}>
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>CLASS</Text>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>CLASS</Text>
                   <Text style={styles.heroStatValueSmall} numberOfLines={1}>
                     {bftClass}
                   </Text>
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>AVG HR</Text>
-                  <Text style={styles.heroStatValue}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>AVG HR</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>
                     {bftHrPct}
                     <Text style={styles.heroStatUnit}>%</Text>
                   </Text>
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>EST. KCAL</Text>
-                  <Text style={styles.heroStatValue}>{bftComputed.caloriesBurned}</Text>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>EST. KCAL</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>{bftComputed.caloriesBurned}</Text>
                 </View>
               </View>
               <Text style={styles.heroCaptionText}>{selectedBftDef.focus}</Text>
@@ -2613,6 +2674,8 @@ export function TrainScreen({
                       <Text
                         style={[styles.bftTileTitle, active && styles.bftTileTitleActive]}
                         numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.8}
                       >
                         {cls.classType}
                       </Text>
@@ -2679,7 +2742,7 @@ export function TrainScreen({
               onPress={() => void handleLogBft()}
               style={({ pressed }) => [styles.primaryCta, pressed && styles.primaryCtaPressed]}
             >
-              <Text style={styles.primaryCtaText}>{saving ? 'Saving...' : 'Log BFT Class'}</Text>
+              <Text style={styles.primaryCtaText}>{saving ? 'Saving...' : 'Log BFT class'}</Text>
               <View style={styles.ctaMetaPill}>
                 <Text style={styles.ctaMetaText}>{bftComputed.caloriesBurned} kcal</Text>
               </View>
@@ -2693,20 +2756,20 @@ export function TrainScreen({
             <View style={styles.obsidianHero}>
               <View style={styles.heroStatsRow}>
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>FORMAT</Text>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>FORMAT</Text>
                   <Text style={styles.heroStatValueSmall} numberOfLines={1}>
                     {revelClass}
                   </Text>
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>DURATION</Text>
-                  <Text style={styles.heroStatValue}>{revelDurationMin}m</Text>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>DURATION</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>{revelDurationMin}m</Text>
                 </View>
                 <View style={styles.heroDivider} />
                 <View style={styles.heroStatCell}>
-                  <Text style={styles.heroStatLabel}>EST. KCAL</Text>
-                  <Text style={styles.heroStatValue}>{revelComputed.caloriesBurned}</Text>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>EST. KCAL</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>{revelComputed.caloriesBurned}</Text>
                 </View>
               </View>
               <Text style={styles.heroCaptionText}>{selectedRevelDef.focus}</Text>
@@ -2803,7 +2866,7 @@ export function TrainScreen({
               onPress={() => void handleLogRevel()}
               style={({ pressed }) => [styles.primaryCta, pressed && styles.primaryCtaPressed]}
             >
-              <Text style={styles.primaryCtaText}>{saving ? 'Saving...' : 'Log Revel Class'}</Text>
+              <Text style={styles.primaryCtaText}>{saving ? 'Saving...' : 'Log Revel class'}</Text>
               <View style={styles.ctaMetaPill}>
                 <Text style={styles.ctaMetaText}>{revelComputed.caloriesBurned} kcal</Text>
               </View>
@@ -2818,7 +2881,7 @@ export function TrainScreen({
             <View style={styles.ipptScoreCard}>
               <View style={styles.ipptScoreTop}>
                 <View>
-                  <Text style={styles.heroStatLabel}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>
                     MINDEF GROUP {ipptAgeInfo.group} · AGES {ipptAgeInfo.label}
                   </Text>
                   <View style={styles.ipptPointsRow}>
@@ -2946,7 +3009,7 @@ export function TrainScreen({
             />
             <StepperRow
               label="2.4km Run"
-              subText={`${ipptResult.runPts} / 50 pts · ${ipptSplits.paceLabel}`}
+              subText={`${ipptResult.runPts} / 50 pts\n${ipptSplits.paceLabel.replace(" /", "/")}`}
               valueText={formatRunTime(ipptRunSec)}
               smallStep={5}
               largeStep={15}
@@ -2987,6 +3050,7 @@ export function TrainScreen({
                   <Pressable
                     onPress={() => {
                       playTap();
+                      ipptStart.current = rememberStart(ipptStart.current, dateKey);
                       if (timerSecLeft === 0) {
                         setTimerSecLeft(60);
                         setTimerRunning(true);
@@ -3007,6 +3071,7 @@ export function TrainScreen({
                       setTimerRunning(false);
                       setTimerSecLeft(60);
                     }}
+                    hitSlop={4}
                     style={styles.timerResetBtn}
                     accessibilityLabel="Reset 60 second timer"
                   >
@@ -3060,7 +3125,7 @@ export function TrainScreen({
               style={({ pressed }) => [styles.primaryCta, pressed && styles.primaryCtaPressed]}
             >
               <Text style={styles.primaryCtaText}>
-                {saving ? 'Saving...' : 'Log IPPT Attempt'}
+                {saving ? 'Saving...' : 'Log IPPT attempt'}
               </Text>
               <View style={styles.ctaMetaPill}>
                 <Text style={styles.ctaMetaText}>{ipptCalories} kcal</Text>
@@ -3072,14 +3137,14 @@ export function TrainScreen({
         {/* 4. Recent Sessions List */}
         <View style={styles.recentSection}>
           <View style={styles.recentHeader}>
-            <Text style={styles.recentTitle}>Recent Sessions</Text>
+            <Text style={styles.recentTitle}>Recent sessions</Text>
             <Text style={styles.recentCount}>{allSessions.length}</Text>
           </View>
 
           {allSessions.length === 0 ? (
             <View style={styles.recentEmpty}>
               <Text style={styles.recentEmptyText}>
-                No sessions logged yet. Start with any discipline above.
+                Your workouts will show up here.
               </Text>
             </View>
           ) : (
@@ -3098,7 +3163,7 @@ export function TrainScreen({
                       setOpenSession(session);
                     }}
                     accessibilityRole="button"
-                    accessibilityLabel={`${session.title}, ${session.durationMin} minutes. Open details.`}
+                    accessibilityLabel={`${session.title}, ${session.durationMin} ${session.durationMin === 1 ? 'minute' : 'minutes'}. Open details.`}
                     style={({ pressed }) => [styles.recentRow, idx > 0 && styles.recentRowBorder, pressed && styles.pressedSubtle]}
                   >
                     <View style={styles.recentRowLeft}>
@@ -3119,7 +3184,7 @@ export function TrainScreen({
                           </View>
                         ) : null}
                         <Text style={styles.recentDate}>
-                          {formatSessionDateShort(session.dateKey, dateKey)}
+                          {formatSessionDateShort(session.dateKey, todayDateKey)}
                         </Text>
                       </View>
                       <Text style={styles.recentName} numberOfLines={1}>
@@ -3142,6 +3207,16 @@ export function TrainScreen({
         </>
         )}
       </ScrollView>
+
+      {/* Floats, because the Log buttons sit far below the top of the page. */}
+      {toast ? (
+        <View style={styles.toastBanner} pointerEvents="none" accessibilityLiveRegion="polite">
+          <CheckCircleIcon size={16} color={colors.protein} strokeWidth={2.2} />
+          <Text style={styles.toastText} numberOfLines={2}>
+            {toast}
+          </Text>
+        </View>
+      ) : null}
 
       {restEndsAt !== null ? (
         <View style={styles.restWrap}>
@@ -3198,6 +3273,7 @@ const styles = StyleSheet.create({
   },
 
   /* Header & Rank */
+  headerCopy: { flex: 1 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3278,6 +3354,17 @@ const styles = StyleSheet.create({
 
   weeklyTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm },
   weeklyEdit: { fontSize: 13, fontWeight: '600', color: colors.primaryDark },
+  otherDay: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
+    borderRadius: radii.md,
+    backgroundColor: colors.warningSoft,
+  },
+  otherDayText: { flexShrink: 1, fontSize: 14, fontWeight: '600', color: colors.warning },
   viewSwitch: { flexDirection: 'row', padding: 4, borderRadius: radii.md, backgroundColor: colors.surfaceSubtle },
   viewTab: { flex: 1, minHeight: 40, borderRadius: radii.sm, alignItems: 'center', justifyContent: 'center' },
   viewTabActive: { backgroundColor: colors.surface, ...shadows.soft },
@@ -3294,6 +3381,10 @@ const styles = StyleSheet.create({
 
   /* Toast */
   toastBanner: {
+    position: 'absolute',
+    top: spacing.sm,
+    left: spacing.lg,
+    right: spacing.lg,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -3303,6 +3394,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.proteinSoft,
     borderWidth: 1,
     borderColor: colors.proteinBorder,
+    ...shadows.elevated,
   },
   toastText: {
     flex: 1,
@@ -3468,6 +3560,7 @@ const styles = StyleSheet.create({
     borderTopColor: 'rgba(255,255,255,0.10)',
     paddingTop: 9,
   },
+  heroCaptionInRow: { flexShrink: 1, borderTopWidth: 0, paddingTop: 0 },
   heroMiniActions: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3599,7 +3692,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.inkInverse,
   },
+  addExBtnWide: { flexBasis: '100%' },
   tplChip: {
+    flexGrow: 1,
+    alignItems: 'center',
     maxWidth: '100%',
     minHeight: 46,
     justifyContent: 'center',
@@ -3624,15 +3720,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xl,
     alignItems: 'center',
     gap: 6,
-  },
-  emptyIconWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: colors.surfaceSubtle,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 4,
   },
   emptyBox: {
     paddingVertical: 40,

@@ -36,7 +36,8 @@ export type SecureKey =
   | 'expense_tracking_enabled'
   | 'ai_plan_token_pass_key'
   | 'ai_plan_opencode_go_key'
-  | 'ai_plan_active';
+  | 'ai_plan_active'
+  | 'keychain_access_version';
 
 export type UserTier = 'byok_free' | 'paid_pro';
 
@@ -83,15 +84,49 @@ export const SECURE_KEYS: readonly SecureKey[] = [
   'ai_plan_token_pass_key',
   'ai_plan_opencode_go_key',
   'ai_plan_active',
+  'keychain_access_version',
+] as const;
+
+/** Keys and tokens that must never leave this phone, not even inside a backup. */
+export const THIS_PHONE_ONLY_KEYS: readonly SecureKey[] = [
+  'gemini_api_key',
+  'deepseek_api_key',
+  'openrouter_api_key',
+  'ai_plan_token_pass_key',
+  'ai_plan_opencode_go_key',
+  'supabase_anon_key',
+  'mcp_api_token',
+  'cloud_session_token',
 ] as const;
 
 const memoryFallback = new Map<string, string>();
 
 type SecureStoreModule = {
   getItemAsync: (key: string) => Promise<string | null>;
-  setItemAsync: (key: string, value: string) => Promise<void>;
+  setItemAsync: (key: string, value: string, options?: { keychainAccessible?: number }) => Promise<void>;
   deleteItemAsync: (key: string) => Promise<void>;
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY?: number;
+  AFTER_FIRST_UNLOCK?: number;
 };
+
+/**
+ * When iOS may read each item, and whether it moves to a new phone.
+ *
+ * The anonymous device id does move, through an encrypted backup or a phone
+ * transfer. It names this person's data on our server, so without it a new
+ * phone could neither reach nor delete that data, and would start over with a
+ * new trial. It is readable from the first unlock on, so work that runs while
+ * the phone is locked can't mistake "can't read it" for "none" and make another.
+ */
+function accessOptions(store: SecureStoreModule, key: SecureKey): { keychainAccessible?: number } {
+  const access =
+    key === 'cloud_device_id'
+      ? store.AFTER_FIRST_UNLOCK
+      : THIS_PHONE_ONLY_KEYS.includes(key)
+        ? store.WHEN_UNLOCKED_THIS_DEVICE_ONLY
+        : undefined;
+  return access === undefined ? {} : { keychainAccessible: access };
+}
 
 async function loadSecureStore(): Promise<SecureStoreModule | null> {
   try {
@@ -148,11 +183,40 @@ export async function getSecureItem(key: SecureKey): Promise<string | null> {
   return memoryFallback.get(key) ?? null;
 }
 
+/** Like `getSecureItem`, but throws when the Keychain is locked instead of returning null. */
+export async function getSecureItemOrThrow(key: SecureKey): Promise<string | null> {
+  const secureStore = await loadSecureStore();
+  const stored = secureStore ? await secureStore.getItemAsync(key) : null;
+  return stored ?? getSecureItem(key);
+}
+
+const KEYCHAIN_ACCESS_VERSION = '1';
+
+/**
+ * Gives values saved by older versions the access rules above, once. iOS updates
+ * an item in place, so a failed write leaves the old value as it was. Anything
+ * that fails is tried again the next time the app opens.
+ */
+export async function tightenStoredKeys(): Promise<void> {
+  const store = await loadSecureStore();
+  if (!store) return;
+  try {
+    if ((await store.getItemAsync('keychain_access_version')) === KEYCHAIN_ACCESS_VERSION) return;
+    for (const key of [...THIS_PHONE_ONLY_KEYS, 'cloud_device_id'] as const) {
+      const value = await store.getItemAsync(key);
+      if (value !== null) await store.setItemAsync(key, value, accessOptions(store, key));
+    }
+    await store.setItemAsync('keychain_access_version', KEYCHAIN_ACCESS_VERSION);
+  } catch {
+    // The old values are untouched.
+  }
+}
+
 export async function setSecureItem(key: SecureKey, value: string): Promise<void> {
   const secureStore = await loadSecureStore();
   if (secureStore) {
     try {
-      await secureStore.setItemAsync(key, value);
+      await secureStore.setItemAsync(key, value, accessOptions(secureStore, key));
       return;
     } catch {
       // Fall through to web / memory fallback.
@@ -217,6 +281,11 @@ export async function getPreferredProvider(): Promise<string | null> {
   return getSecureItem('preferred_provider');
 }
 
+/** Shows the welcome screens again on the next load. */
+export async function clearPreferredProvider(): Promise<void> {
+  await removeSecureItem('preferred_provider');
+}
+
 export async function setPreferredProvider(provider: string): Promise<void> {
   await setSecureItem('preferred_provider', provider);
 }
@@ -245,6 +314,10 @@ export async function getMcpApiToken(): Promise<string | null> {
 
 export async function setMcpApiToken(token: string): Promise<void> {
   await setSecureItem('mcp_api_token', token.trim());
+}
+
+export async function removeMcpApiToken(): Promise<void> {
+  await removeSecureItem('mcp_api_token');
 }
 
 export async function getUserTier(): Promise<UserTier> {
