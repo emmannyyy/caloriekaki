@@ -1,29 +1,27 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../../context/AppContext';
 import { useBodyStore } from '../../features/body/store';
 import { useHoldCelebrations } from '../../features/journey';
 import { playGoalComplete, playTap } from '../../services/feedback';
+import { openHealthSettings } from '../../services/health';
+import {
+  healthCardSubtitleCopy,
+  healthConnectHintCopy,
+  healthConnectSettingsNote,
+  healthDevices,
+  healthFoodPermissionDeniedCopy,
+  healthPlatformName,
+  openHealthAppLabel,
+} from '../../services/platformCopy';
+import { pageSheetTopInset } from '../../theme/platform';
 import { colors, radii, spacing, tabularNums } from '../../theme/tokens';
 import { ChevronRightIcon, HeartIcon, XIcon } from '../AppIcons';
 
-/** Where each brand's own app turns on its link to Apple Health. */
-const DEVICES = [
-  { name: 'Apple Watch', how: 'Works straight away.' },
-  {
-    name: 'Garmin',
-    how: 'In Garmin Connect, tap More, then Settings, and look for Apple Health under Connected Apps. Workouts, sleep, steps, heart rate, calories and weight come across. HRV, VO₂ max, stress and Body Battery stay in Garmin Connect. Open Garmin Connect to send new data over.',
-  },
-  { name: 'WHOOP', how: 'In the WHOOP app, look for Apple Health under integrations. Workouts, sleep and resting heart rate come across.' },
-  { name: 'Fitbit', how: 'In the Google Health app (it replaced Fitbit), connect Apple Health. It updates when you open that app.' },
-  { name: 'Oura, Polar, Amazfit and others', how: 'Turn on Apple Health in that brand’s app.' },
-  { name: 'PineTime (open source)', how: 'Turn on Apple Health in the InfiniLink app.' },
-];
-
 const asHours = (minutes: number) => `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 
-/** Opens Apple's sheet and says so plainly when it couldn't. */
+/** Opens the platform health permission sheet and says so plainly when it couldn't. */
 export function useConnectHealth(): { busy: boolean; connect: () => Promise<void> } {
   const { health } = useApp();
   const [busy, setBusy] = useState(false);
@@ -32,7 +30,7 @@ export function useConnectHealth(): { busy: boolean; connect: () => Promise<void
     const ok = await health.connect();
     setBusy(false);
     if (ok) playGoalComplete();
-    else Alert.alert('Couldn’t open Apple Health', 'Please try again. If it keeps happening, restart your phone.');
+    else Alert.alert(`Couldn’t open ${healthPlatformName()}`, 'Please try again. If it keeps happening, restart your phone.');
   };
   return { busy, connect };
 }
@@ -43,6 +41,7 @@ export function HealthCard({ compact = false }: { compact?: boolean }) {
   const [open, setOpen] = useState(false);
   if (!health.available) return null;
 
+  const platform = healthPlatformName();
   const { day } = health;
   // Once Body has been read, its night is the one to show, so the two never disagree.
   const asleepMin = history ? history.nights.find((night) => night.dateKey === todayDateKey)?.asleepMin ?? null : day?.asleepMin ?? null;
@@ -61,7 +60,7 @@ export function HealthCard({ compact = false }: { compact?: boolean }) {
           setOpen(true);
         }}
         accessibilityRole="button"
-        accessibilityLabel={health.connected ? 'Apple Health, connected' : 'Connect a watch or Apple Health'}
+        accessibilityLabel={health.connected ? `${platform}, connected` : `Connect a watch or ${platform}`}
         style={({ pressed }) => [styles.card, pressed && styles.pressed]}
       >
         {health.connected && stats.length > 0 ? (
@@ -77,11 +76,11 @@ export function HealthCard({ compact = false }: { compact?: boolean }) {
           <View style={styles.row}>
             <HeartIcon size={20} color={colors.primary} />
             <View style={styles.copy}>
-              <Text style={styles.title}>{health.connected ? 'Apple Health connected' : 'Connect your watch'}</Text>
+              <Text style={styles.title}>{health.connected ? `${platform} connected` : 'Connect your watch'}</Text>
               <Text style={styles.text}>
                 {health.connected
                   ? health.syncing ? 'Looking for new data…' : 'No data yet today. Tap for help.'
-                  : compact ? 'Apple Watch, Garmin, WHOOP, Fitbit and more' : 'Workouts, heart, sleep and steps from Apple Watch, Garmin, WHOOP, Fitbit and more.'}
+                  : healthCardSubtitleCopy(compact)}
               </Text>
             </View>
             <ChevronRightIcon size={18} color={colors.inkMuted} />
@@ -94,20 +93,21 @@ export function HealthCard({ compact = false }: { compact?: boolean }) {
   );
 }
 
-/** Meals and weight to Apple Health: its own switch and its own question. */
+/** Meals and weight to Apple Health / Health Connect: its own switch and its own question. */
 function FoodSwitch() {
   const { health } = useApp();
   const [busy, setBusy] = useState(false);
+  const platform = healthPlatformName();
   const stop = async (remove: boolean) => {
     setBusy(true);
     const done = await health.stopFood(remove);
     setBusy(false);
-    if (!done) Alert.alert('Couldn’t remove them yet', 'Apple Health didn’t answer. Please try again in a moment.');
+    if (!done) Alert.alert('Couldn’t remove them yet', `${platform} didn’t answer. Please try again in a moment.`);
   };
   const change = async (on: boolean) => {
     playTap();
     if (!on) {
-      Alert.alert('Stop adding to Apple Health?', 'You can keep the meals and weight Otterly Fit already added there, or remove them.', [
+      Alert.alert(`Stop adding to ${platform}?`, `You can keep the meals and weight Otterly Fit already added there, or remove them.`, [
         { text: 'Keep them', onPress: () => void stop(false) },
         { text: 'Remove them', style: 'destructive', onPress: () => void stop(true) },
         { text: 'Cancel', style: 'cancel' },
@@ -118,25 +118,25 @@ function FoodSwitch() {
     const ok = await health.startFood();
     setBusy(false);
     if (!ok) {
-      Alert.alert('Not allowed yet', 'In the Health app, tap your picture, then Apps, then Otterly Fit, and turn on what it may add. Then try this again.');
+      Alert.alert('Not allowed yet', healthFoodPermissionDeniedCopy());
     }
   };
   return (
     <View style={styles.block}>
       <View style={styles.switchRow}>
-        <Text style={[styles.heading, styles.copy]}>Add meals and weight to Apple Health</Text>
+        <Text style={[styles.heading, styles.copy]}>Add meals and weight to {platform}</Text>
         {busy ? <ActivityIndicator color={colors.primary} /> : (
           <Switch
             value={health.foodOn}
             onValueChange={(on) => void change(on)}
             trackColor={{ true: colors.primary, false: colors.borderStrong }}
-            accessibilityLabel="Add meals and weight to Apple Health"
+            accessibilityLabel={`Add meals and weight to ${platform}`}
           />
         )}
       </View>
       <Text style={styles.text}>
         {health.foodOn
-          ? 'On. Edit or delete a meal here and Apple Health follows.'
+          ? `On. Edit or delete a meal here and ${platform} follows.`
           : 'Starts from today: calories, protein, carbs and fat, plus fibre, sugar and sodium when we know them, and any weight you type in.'}
       </Text>
     </View>
@@ -149,18 +149,20 @@ export function HealthSheet({ open, onClose }: { open: boolean; onClose: () => v
   const insets = useSafeAreaInsets();
   useHoldCelebrations(open);
   const { busy, connect } = useConnectHealth();
+  const platform = healthPlatformName();
+  const devices = healthDevices();
   return (
       <Modal visible={open} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-        <View style={styles.sheet}>
+        <View style={[styles.sheet, { paddingTop: pageSheetTopInset(insets.top) }]}>
           <View style={styles.sheetHead}>
-            <Text style={styles.sheetTitle}>Watch and Apple Health</Text>
+            <Text style={styles.sheetTitle}>Watch and {platform}</Text>
             <Pressable onPress={onClose} hitSlop={10} style={styles.close} accessibilityRole="button" accessibilityLabel="Close">
               <XIcon size={18} color={colors.ink} />
             </Pressable>
           </View>
           <ScrollView contentContainerStyle={[styles.sheetBody, { paddingBottom: insets.bottom + spacing.xxl }]}>
             <Text style={styles.lead}>
-              Most watches and bands save to Apple Health. Connect it once and your workouts appear here by themselves.
+              Most watches and bands save to {platform}. Connect it once and your workouts appear here by themselves.
             </Text>
 
             {health.connected ? (
@@ -182,16 +184,16 @@ export function HealthSheet({ open, onClose }: { open: boolean; onClose: () => v
                 </Pressable>
                 {health.moreToShare ? (
                   <Pressable onPress={() => void connect()} disabled={busy} style={styles.link} accessibilityRole="button">
-                    <Text style={styles.linkText}>See more from Apple Health</Text>
+                    <Text style={styles.linkText}>See more from {platform}</Text>
                   </Pressable>
                 ) : null}
               </View>
             ) : (
               <View style={styles.block}>
                 <Pressable onPress={() => void connect()} disabled={busy} style={({ pressed }) => [styles.button, pressed && styles.pressed]} accessibilityRole="button">
-                  {busy ? <ActivityIndicator color={colors.inkInverse} /> : <Text style={styles.buttonText}>Connect Apple Health</Text>}
+                  {busy ? <ActivityIndicator color={colors.inkInverse} /> : <Text style={styles.buttonText}>Connect {platform}</Text>}
                 </Pressable>
-                <Text style={styles.text}>Tap “Turn On All” on the next page to see everything.</Text>
+                <Text style={styles.text}>{healthConnectHintCopy()}</Text>
               </View>
             )}
 
@@ -199,7 +201,7 @@ export function HealthSheet({ open, onClose }: { open: boolean; onClose: () => v
 
             <View style={styles.block}>
               <Text style={styles.heading}>Set up your device</Text>
-              {DEVICES.map((device) => (
+              {devices.map((device) => (
                 <View key={device.name} style={styles.device}>
                   <Text style={styles.deviceName}>{device.name}</Text>
                   <Text style={styles.text}>{device.how}</Text>
@@ -217,7 +219,7 @@ export function HealthSheet({ open, onClose }: { open: boolean; onClose: () => v
               </Text>
               <Text style={styles.text}>Watch calories are estimates too, so treat them as a guide.</Text>
               <Text style={styles.text}>
-                What we read from Apple Health stays on this phone. It isn’t sent to Kaki’s AI or to us. Workouts you log here are added to Apple Health, and so are meals and weight if you turn that on.
+                What we read from {platform} stays on this phone. It isn’t sent to Kaki’s AI or to us. Workouts you log here are added to {platform}, and so are meals and weight if you turn that on.
               </Text>
             </View>
 
@@ -225,14 +227,14 @@ export function HealthSheet({ open, onClose }: { open: boolean; onClose: () => v
               <View style={styles.block}>
                 <Text style={styles.heading}>Something missing?</Text>
                 <Text style={styles.text}>
-                  In the Health app, tap your picture, then Privacy, then Apps, then Otterly Fit, and turn on what you want to share.
+                  {healthConnectSettingsNote()}
                 </Text>
-                <Pressable onPress={() => void Linking.openURL('x-apple-health://')} style={styles.link} accessibilityRole="button">
-                  <Text style={styles.linkText}>Open the Health app</Text>
+                <Pressable onPress={() => void openHealthSettings()} style={styles.link} accessibilityRole="button">
+                  <Text style={styles.linkText}>{openHealthAppLabel()}</Text>
                 </Pressable>
                 <Pressable
                   onPress={() =>
-                    Alert.alert('Disconnect Apple Health?', 'Workouts already here stay in your log. Anything Otterly Fit added to Apple Health stays there too.', [
+                    Alert.alert(`Disconnect ${platform}?`, `Workouts already here stay in your log. Anything Otterly Fit added to ${platform} stays there too.`, [
                       { text: 'Cancel', style: 'cancel' },
                       { text: 'Disconnect', style: 'destructive', onPress: () => void health.disconnect() },
                     ])

@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   BanIcon,
   OtterMark,
@@ -49,6 +50,7 @@ import type { ScanJob } from '../services/scanQueue';
 import { suggestWhatFits } from '../services/dayCoach';
 import { getSgtClock } from '../db/repository';
 import type { FrequentMealSuggestion } from '../services/frequentMeals';
+import { pageSheetTopInset } from '../theme/platform';
 import {
   colors,
   radii,
@@ -305,6 +307,7 @@ export function TodayScreen({
   onOpenCoach,
   onLogged,
 }: TodayScreenProps) {
+  const insets = useSafeAreaInsets();
   const {
     todayDateKey,
     selectedDateKey,
@@ -1526,7 +1529,7 @@ export function TodayScreen({
         onRequestClose={() => setEditingMeal(null)}
       >
         {editingMeal && (
-          <View style={styles.modalContainer}>
+          <View style={[styles.modalContainer, { paddingTop: pageSheetTopInset(insets.top) }]}>
             <View style={styles.modalHeader}>
               <Pressable
                 onPress={() => {

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
+import { healthPlatformName } from '../../../services/platformCopy';
 import { formatDuration } from '../../../services/workoutEngine';
 import { colors, radii, spacing, tabularNums } from '../../../theme/tokens';
 import { ZONES, zoneSeconds } from '../engine/heart';
@@ -28,7 +29,7 @@ export function HeartRateCard({ heart, startMs, pauses }: { heart: RunHeart; sta
         </>
       ) : (
         <Text style={styles.note}>
-          No average or zones: some watches, like Garmin, share only a run’s high and low with Apple Health.
+          No average or zones: some watches, like Garmin, share only a run’s high and low with {healthPlatformName()}.
         </Text>
       )}
     </View>

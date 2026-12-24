@@ -1,4 +1,5 @@
-/** Reads body measures from Apple Health, already added up per day so a year stays small. */
+/** Reads body measures from Apple Health or Health Connect, already added up per day so a year stays small. */
+import { Platform } from 'react-native';
 import { addDaysToDateKey, getSgtDateKey } from '../../db/repository';
 import type { SourceDay } from './history';
 import type { MetricId } from './metrics';
@@ -131,9 +132,21 @@ const health: BodyReader = {
   },
 };
 
-let current: BodyReader = health;
-export const bodyReader = (): BodyReader => current;
+const lazyAndroidBodyReader: BodyReader = {
+  async daily(id, fromDay, now) {
+    return (await import('../../services/healthAndroid')).androidBodyReader.daily(id, fromDay, now);
+  },
+  async sleep(from, to) {
+    return (await import('../../services/healthAndroid')).androidBodyReader.sleep(from, to);
+  },
+  async heartRate(from, to) {
+    return (await import('../../services/healthAndroid')).androidBodyReader.heartRate(from, to);
+  },
+};
+
+let override: BodyReader | null = null;
+export const bodyReader = (): BodyReader => override ?? (Platform.OS === 'android' ? lazyAndroidBodyReader : health);
 /** For tests and the simulator's sample data. Nothing in the app itself calls this. */
 export function setBodyReader(reader: BodyReader | null): void {
-  current = reader ?? health;
+  override = reader;
 }

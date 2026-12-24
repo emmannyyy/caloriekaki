@@ -71,6 +71,7 @@ import {
   computeWorkoutXp,
   estimateWorkoutCalories,
 } from '../services/workoutEngine';
+import { pageSheetTopInset } from '../theme/platform';
 import {
   colors,
   radii,
@@ -436,6 +437,7 @@ function MemorySheetModal({
   onDeleteFact: (id: string) => Promise<void>;
   onClearHistory: () => Promise<void>;
 }) {
+  const insets = useSafeAreaInsets();
   const [category, setCategory] = useState<CoachMemoryCategory>('preference');
   const [factText, setFactText] = useState('');
   const [saving, setSaving] = useState(false);
@@ -480,7 +482,7 @@ function MemorySheetModal({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
-        style={styles.sheetRoot}
+        style={[styles.sheetRoot, { paddingTop: pageSheetTopInset(insets.top) }]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <View style={styles.sheetHeader}>
@@ -1481,12 +1483,22 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         return;
       }
 
-      const preset = runtime?.RecordingPresets?.LOW_QUALITY ?? {
-        extension: '.m4a',
-        sampleRate: 22050,
-        numberOfChannels: 1,
-        bitRate: 48000,
-      };
+      // expo-audio's LOW_QUALITY preset records .3gp/amr_nb on Android, which wouldn't match audio/mp4.
+      const preset =
+        Platform.OS === 'android'
+          ? {
+              extension: '.m4a',
+              sampleRate: 44100,
+              numberOfChannels: 1,
+              bitRate: 64000,
+              android: { outputFormat: 'mpeg4', audioEncoder: 'aac' },
+            }
+          : (runtime?.RecordingPresets?.LOW_QUALITY ?? {
+              extension: '.m4a',
+              sampleRate: 22050,
+              numberOfChannels: 1,
+              bitRate: 48000,
+            });
       if (setAudioMode) {
         await inTime(setAudioMode({ allowsRecording: true, playsInSilentMode: true }));
       }

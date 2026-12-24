@@ -5,6 +5,8 @@ import { XIcon } from '../../components/AppIcons';
 import { shortDate } from '../../components/train/Charts';
 import { addDaysToDateKey } from '../../db/repository';
 import { playTap } from '../../services/feedback';
+import { healthPlatformName } from '../../services/platformCopy';
+import { pageSheetTopInset } from '../../theme/platform';
 import { colors, radii, spacing, tabularNums } from '../../theme/tokens';
 import { useHoldCelebrations } from '../journey';
 import { byWeek, MIN_USUAL_DAYS, usualRange, type UsualRange } from './baseline';
@@ -107,7 +109,7 @@ function Page({ metric, history, today, onClose }: { metric: Metric; history: Bo
   const usual = usualLine(metric, series, range, today);
 
   return (
-    <View style={styles.sheet}>
+    <View style={[styles.sheet, { paddingTop: pageSheetTopInset(insets.top) }]}>
       <View style={styles.head}>
         <Text style={styles.title} accessibilityRole="header">{metric.name}</Text>
         <Pressable onPress={onClose} hitSlop={10} style={styles.close} accessibilityRole="button" accessibilityLabel="Close">
@@ -168,7 +170,7 @@ function Page({ metric, history, today, onClose }: { metric: Metric; history: Bo
         <View style={styles.block}>
           <Text style={styles.heading}>Where it comes from</Text>
           <Text style={styles.text}>
-            {series.source === 'Otterly Fit' ? 'What you typed in here.' : `${series.source}, through Apple Health.`} Last reading {shortDate(series.days[series.days.length - 1].dateKey)}.
+            {series.source === 'Otterly Fit' ? 'What you typed in here.' : `${series.source}, through ${healthPlatformName()}.`} Last reading {shortDate(series.days[series.days.length - 1].dateKey)}.
           </Text>
           {usual ? <Text style={styles.text}>{usual}</Text> : null}
           {metric.compare === 'trend' ? <Text style={styles.text}>{compareLine(metric)}</Text> : null}

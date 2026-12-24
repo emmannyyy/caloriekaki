@@ -3,6 +3,7 @@
  * number has a fixed sync name, so writing it twice, or again after a reinstall,
  * replaces it instead of adding another.
  */
+import { Platform } from 'react-native';
 import { addDaysToDateKey, getSgtDateKey } from '../db/repository';
 import type { MealLog } from '../types';
 import type { WeightLogEntry } from './adaptiveTdee';
@@ -32,6 +33,10 @@ export interface FoodStore {
   remove(key: FoodKey, syncId?: string): Promise<void>;
   /** Weights other apps and scales saved between two times. */
   otherWeights(from: Date, to: Date): Promise<number[]>;
+  /** Optional whole-meal upsert used on Android Health Connect (one NutritionRecord per meal). */
+  saveMeal?: (entry: HealthEntry, version: number) => Promise<void>;
+  /** Optional whole-meal delete used on Android Health Connect. */
+  removeMeal?: (entryId: string) => Promise<void>;
 }
 
 export interface Ledger {
@@ -91,7 +96,10 @@ export class FoodWriter {
   private last: Promise<unknown> = Promise.resolve();
 
   constructor(
-    private readonly openStore: () => Promise<FoodStore> = async () => healthFoodStore(await load()),
+    private readonly openStore: () => Promise<FoodStore> = async () =>
+      Platform.OS === 'android'
+        ? (await import('./healthAndroid')).androidFoodStore()
+        : healthFoodStore(await load()),
     private readonly file: LedgerStore = fileLedger,
   ) {}
 
@@ -146,7 +154,11 @@ export class FoodWriter {
       if (plan.write.length + plan.remove.length === 0 && ledger.dirtyFrom === null) return;
       try {
         for (const id of plan.remove) {
-          for (const key of keysFor(id)) if (allowed.has(key)) await store.remove(key, syncId(id, key));
+          if (!id.startsWith('weight:') && store.removeMeal) {
+            await store.removeMeal(id);
+          } else {
+            for (const key of keysFor(id)) if (allowed.has(key)) await store.remove(key, syncId(id, key));
+          }
           delete ledger.written[id];
         }
         // Noted before the first number goes, so a meal cut off halfway and then deleted is still found and removed.
@@ -168,6 +180,12 @@ export class FoodWriter {
   private async writeEntry(store: FoodStore, ledger: Ledger, entry: HealthEntry, allowed: ReadonlySet<FoodKey>, writtenBefore: boolean): Promise<void> {
     const { version } = ledger.written[entry.id];
     const at = new Date(entry.at);
+    // Android Health Connect stores one NutritionRecord per meal rather than one sample per nutrient.
+    if (!entry.id.startsWith('weight:') && store.saveMeal) {
+      await store.saveMeal(entry, version);
+      ledger.written[entry.id] = { dateKey: entry.dateKey, print: printOf(entry, allowed), version };
+      return;
+    }
     // The same weight from a scale is already there.
     const twin = entry.values.weight !== undefined && allowed.has('weight') && (await this.scaleHas(store, entry));
     for (const key of keysFor(entry.id)) {

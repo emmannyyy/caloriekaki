@@ -99,6 +99,7 @@ const signed = (purchases: readonly Purchase[]) =>
 
 /** Opens Apple's payment sheet, then waits for our server to confirm. */
 export async function buyPro(id: string, token: string): Promise<BuyResult> {
+  if (Platform.OS !== 'ios') return 'failed';
   let iap: Awaited<ReturnType<typeof store>>;
   try {
     iap = await store();
@@ -137,5 +138,6 @@ export async function syncPro(token: string, askApple = false): Promise<{ pro: b
 }
 
 export async function manageSubscription(): Promise<void> {
+  if (Platform.OS !== 'ios') return;
   await (await store()).deepLinkToSubscriptions({});
 }

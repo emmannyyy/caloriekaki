@@ -1,6 +1,9 @@
 {
-  "platforms": ["apple"],
+  "platforms": ["apple", "android"],
   "apple": {
     "modules": ["VaultGuardModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.vaultguard.VaultGuardModule"]
   }
 }

@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, Linking, Modal, Pressable, ScrollView, StyleS
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../context/AppContext';
 import { playGoalComplete, playTap } from '../services/feedback';
+import { pageSheetTopInset } from '../theme/platform';
 import { colors, radii, spacing, tabularNums } from '../theme/tokens';
 import { CheckIcon, XIcon } from './AppIcons';
 import { MyKaki, useHoldCelebrations } from '../features/journey';
@@ -50,8 +51,14 @@ export function UpgradeSheet({ visible, onClose, onBought }: { visible: boolean;
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <View style={styles.sheet}>
-        <Pressable onPress={onClose} hitSlop={10} style={styles.close} accessibilityRole="button" accessibilityLabel="Close">
+      <View style={[styles.sheet, { paddingTop: pageSheetTopInset(insets.top) }]}>
+        <Pressable
+          onPress={onClose}
+          hitSlop={10}
+          style={[styles.close, { top: pageSheetTopInset(insets.top) + spacing.lg }]}
+          accessibilityRole="button"
+          accessibilityLabel="Close"
+        >
           <XIcon size={18} color={colors.ink} />
         </Pressable>
         <ScrollView contentContainerStyle={[styles.body, { paddingBottom: insets.bottom + spacing.xl }]}>

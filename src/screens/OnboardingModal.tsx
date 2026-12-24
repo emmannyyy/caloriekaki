@@ -16,7 +16,7 @@ import {
   View,
 } from 'react-native';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   BellIcon,
   CheckIcon,
@@ -45,6 +45,7 @@ import {
 } from '../services/feedback';
 import { defaultTargetWeight, targetProblem } from '../services/goalTarget';
 import { scheduleMealReminders } from '../services/notifications';
+import { vaultOnboardingCopy } from '../services/platformCopy';
 import { colors, mealTypeMeta, radii, shadows, spacing, tabularNums } from '../theme/tokens';
 import type {
   ActivityLevel,
@@ -535,6 +536,7 @@ export function computeTailoredPlan(params: {
 }
 
 export function OnboardingModal({ visible }: OnboardingModalProps) {
+  const insets = useSafeAreaInsets();
   const {
     goals,
     biometrics,
@@ -1060,7 +1062,20 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
     ACTIVITY_OPTIONS.find((a) => a.id === activityLevel) ?? ACTIVITY_OPTIONS[1];
 
   return (
-    <Modal visible={visible} animationType="fade" presentationStyle="fullScreen">
+    <Modal
+      visible={visible}
+      animationType="fade"
+      presentationStyle="fullScreen"
+      onRequestClose={() => {
+        if (showScienceModal) {
+          setShowScienceModal(false);
+        } else if (step > 0) {
+          goBack();
+        } else if (hasOnboarded) {
+          void handleSkipOnboarding();
+        }
+      }}
+    >
       <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
         <KeyboardAvoidingView
           style={styles.flex}
@@ -1178,7 +1193,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                         Private progress vault that stays on your phone
                       </Text>
                       <Text style={styles.valueSub}>
-                        Behind Face ID, never uploaded
+                        {vaultOnboardingCopy()}
                       </Text>
                     </View>
                   </View>
@@ -2281,7 +2296,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
               style={StyleSheet.absoluteFill}
               onPress={() => setShowScienceModal(false)}
             />
-            <View style={styles.sheetContainer}>
+            <View style={[styles.sheetContainer, { paddingBottom: Math.max(spacing.xl, insets.bottom + spacing.md) }]}>
               <View style={styles.sheetHandle} />
               <View style={styles.sheetHeader}>
                 <View style={styles.flex}>

@@ -5,6 +5,7 @@ import { HealthCard, HealthSheet, useConnectHealth } from '../../components/trai
 import { useApp } from '../../context/AppContext';
 import { addDaysToDateKey } from '../../db/repository';
 import { playTap } from '../../services/feedback';
+import { healthPlatformName, phoneLabel } from '../../services/platformCopy';
 import { colors, radii, spacing, tabularNums } from '../../theme/tokens';
 import type { WorkoutSession } from '../../types';
 import { MyKaki } from '../journey';
@@ -195,7 +196,7 @@ export function BodyView({ sessions }: { sessions: readonly WorkoutSession[] }) 
     <View style={styles.stack} onLayout={(event) => setNarrow(event.nativeEvent.layout.width < 330)}>
       {!health.connected && health.available ? (
         <>
-          <Text style={styles.intro}>See how your heart, sleep and weight are doing against your own usual. Connect your watch, band or iPhone to start.</Text>
+          <Text style={styles.intro}>See how your heart, sleep and weight are doing against your own usual. Connect your watch, band or {phoneLabel()} to start.</Text>
           <HealthCard />
         </>
       ) : null}
@@ -203,7 +204,7 @@ export function BodyView({ sessions }: { sessions: readonly WorkoutSession[] }) 
       {waiting && !fromHealth ? (
         <View style={[styles.card, styles.reading]}>
           <ActivityIndicator color={colors.primary} />
-          <Text style={styles.text}>Reading Apple Health…</Text>
+          <Text style={styles.text}>Reading {healthPlatformName()}…</Text>
         </View>
       ) : null}
 
@@ -212,7 +213,7 @@ export function BodyView({ sessions }: { sessions: readonly WorkoutSession[] }) 
           <MyKaki size={110} pose="wave" animated rest={8} />
           <Text maxFontSizeMultiplier={1.7} style={styles.headline}>Nothing to show yet</Text>
           <Text style={[styles.text, styles.centred]}>
-            Apple Health hasn’t given us any heart, sleep or movement data. Check that your watch or band saves to Apple Health, and which readings are shared with Otterly Fit.
+            {healthPlatformName()} hasn’t given us any heart, sleep or movement data. Check that your watch or band saves to {healthPlatformName()}, and which readings are shared with Otterly Fit.
           </Text>
           <Pressable onPress={() => setSettings(true)} style={styles.more} accessibilityRole="button">
             <Text style={styles.moreText}>Set up a device</Text>
@@ -225,7 +226,7 @@ export function BodyView({ sessions }: { sessions: readonly WorkoutSession[] }) 
       {health.connected && health.moreToShare ? (
         <Pressable onPress={() => void connect()} disabled={busy} accessibilityRole="button" style={({ pressed }) => [styles.offer, pressed && styles.pressed]}>
           <View style={styles.rowCopy}>
-            <Text style={styles.rowName}>See more from Apple Health</Text>
+            <Text style={styles.rowName}>See more from {healthPlatformName()}</Text>
             <Text style={styles.small}>Heart rate variability, cardio fitness, sleep details, body fat and more. You pick what to share, and it stays on this phone.</Text>
           </View>
           {busy ? <ActivityIndicator color={colors.primary} /> : <ChevronRightIcon size={18} color={colors.inkMuted} />}
@@ -237,7 +238,7 @@ export function BodyView({ sessions }: { sessions: readonly WorkoutSession[] }) 
       {groups.map((rows) => <GroupCard key={rows.group} rows={rows} today={today} big={big} narrow={narrow} onOpen={setOpen} />)}
 
       {fromHealth && now.state === 'none' ? (
-        <Text style={styles.foot}>Heart rate and sleep need a watch, band or ring that saves to Apple Health.</Text>
+        <Text style={styles.foot}>Heart rate and sleep need a watch, band or ring that saves to {healthPlatformName()}.</Text>
       ) : null}
 
       {health.connected ? (
@@ -251,7 +252,7 @@ export function BodyView({ sessions }: { sessions: readonly WorkoutSession[] }) 
             style={[styles.more, styles.centre]}
             accessibilityRole="button"
           >
-            <Text style={styles.moreText}>Apple Health settings</Text>
+            <Text style={styles.moreText}>{healthPlatformName()} settings</Text>
           </Pressable>
         </View>
       ) : null}

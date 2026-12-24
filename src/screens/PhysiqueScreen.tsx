@@ -5,7 +5,9 @@ import {
   AppState,
   type AppStateStatus,
   Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -43,7 +45,14 @@ import {
   type BeforeAfterPair,
   type PhysiqueMonthSummary,
 } from '../services/physiqueVault';
+import {
+  biometricShortCopy,
+  keystoreName,
+  phoneLabel,
+  vaultHeroSubtitleCopy,
+} from '../services/platformCopy';
 import { setVaultPrivacyCover } from '../services/vaultProtection';
+import { pageSheetTopInset } from '../theme/platform';
 import { useHoldCelebrations, whileOpen } from '../features/journey/hold';
 import { colors, radii, shadows, spacing, tabularNums } from '../theme/tokens';
 import type { PhysiqueAngle, PhysiqueEntry } from '../types';
@@ -521,6 +530,9 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
   }, [lockVault]);
 
   useEffect(() => {
+    if (Platform.OS === 'android') {
+      void setVaultPrivacyCover(true);
+    }
     void protectPhysiqueVault().then(setOutOfBackups);
   }, []);
 
@@ -623,7 +635,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
       if (result.method === 'unavailable') {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
         setAuthUnavailableMsg(
-          result.error ?? 'Face ID, Touch ID, or passcode is not available on this device.',
+          result.error ?? `${biometricShortCopy()} is not available on this device.`,
         );
         return;
       }
@@ -840,7 +852,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
               'Last check',
               entries.length > 0
                 ? `Permanently delete ${entries.length} check-in${entries.length === 1 ? '' : 's'}? This cannot be undone.`
-                : 'Erase the private vault directory and reset its Keychain index?',
+                : `Erase the private vault directory and reset its ${keystoreName()} index?`,
               [
                 { text: 'Cancel', style: 'cancel' },
                 {
@@ -916,7 +928,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
 
             <Text style={styles.lockTitle}>Physique Vault</Text>
             <Text style={styles.lockSubtitle}>
-              Your face or passcode keeps these photos private.
+              {vaultHeroSubtitleCopy()}
             </Text>
 
             <View style={styles.privacyCard}>
@@ -931,8 +943,8 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
                 Your progress photos stay inside this app on this phone. They’re never uploaded,
                 never shown to AI, and left out when you export your data.{' '}
                 {outOfBackups
-                  ? 'They are also left out of iPhone backups, so they won’t move to a new phone.'
-                  : 'A backup of this iPhone may include them.'}
+                  ? `They are also left out of ${phoneLabel()} backups, so they won’t move to a new phone.`
+                  : `A backup of this ${phoneLabel()} may include them.`}
               </Text>
 
               <View style={styles.privacySpecs}>
@@ -1007,7 +1019,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
             )}
 
             <Text style={styles.lockFooterHint}>
-              Works with Face ID, Touch ID or your passcode.
+              Works with {biometricShortCopy()}.
             </Text>
           </View>
         </ScrollView>
@@ -1361,7 +1373,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
             </Text>
             <Text style={styles.emptySubtitle}>
               {entries.length === 0
-                ? 'Capture your first monthly check-in. Photos stay strictly on this iPhone.'
+                ? `Capture your first monthly check-in. Photos stay strictly on this ${phoneLabel()}.`
                 : 'Switch angles, tap "All angles", or add a new check-in for this view.'}
             </Text>
           </View>
@@ -1459,7 +1471,10 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
         presentationStyle="pageSheet"
         onRequestClose={closeCheckIn}
       >
-        <View style={styles.modalRoot}>
+        <KeyboardAvoidingView
+          style={[styles.modalRoot, { paddingTop: pageSheetTopInset(insets.top) }]}
+          behavior={Platform.OS === 'android' ? 'padding' : undefined}
+        >
           <View style={styles.modalHeader}>
             <View>
               <Text style={styles.modalTitle}>New Check-In</Text>
@@ -1643,7 +1658,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
             </Pressable>
           </ScrollView>
           {covered ? <PrivacyCover /> : null}
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* ------------------------------------------------------------------ */}

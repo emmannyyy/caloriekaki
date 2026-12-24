@@ -5,6 +5,7 @@ import { SessionRunSummary, useSessionRecording } from '../../features/running/c
 import { formatRunTime } from '../../services/ippt';
 import { describeSet } from '../../services/trainProgress';
 import { formatDuration } from '../../services/workoutEngine';
+import { pageSheetTopInset } from '../../theme/platform';
 import { colors, radii, spacing, tabularNums } from '../../theme/tokens';
 import type { WorkoutSession } from '../../types';
 import { XIcon } from '../AppIcons';
@@ -41,7 +42,7 @@ export function SessionSheet({
 
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <View style={styles.sheet}>
+      <View style={[styles.sheet, { paddingTop: pageSheetTopInset(insets.top) }]}>
         <View style={styles.head}>
           <View style={styles.headCopy}>
             <Text style={styles.title} numberOfLines={2}>{session.title}</Text>

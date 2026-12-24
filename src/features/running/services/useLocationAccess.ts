@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, AppState } from 'react-native';
+import { Alert, AppState, Platform } from 'react-native';
 import {
   getLocationPermissionState,
   openAppSettings,
@@ -62,8 +62,12 @@ export function useLocationAccess(): LocationAccessControl {
     Alert.alert(
       'Location is off',
       now === 'off'
-        ? 'Turn on Location Services in Settings, under Privacy & Security, then come back.'
-        : 'In Settings, tap Location and choose While Using the App. Then come back.',
+        ? Platform.OS === 'android'
+          ? 'Turn on Location in Settings, then come back.'
+          : 'Turn on Location Services in Settings, under Privacy & Security, then come back.'
+        : Platform.OS === 'android'
+          ? 'In Settings, open Permissions, tap Location and choose Allow only while using the app. Then come back.'
+          : 'In Settings, tap Location and choose While Using the App. Then come back.',
       [
         { text: 'Not now', style: 'cancel' },
         { text: 'Open Settings', onPress: () => void openAppSettings() },

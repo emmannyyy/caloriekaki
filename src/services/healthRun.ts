@@ -3,6 +3,7 @@
  * run recorded here, and reads what a watch measured during it. Nothing read
  * from Health leaves the phone.
  */
+import { Platform } from 'react-native';
 import type { WorkoutActivityType } from '@kingstinct/react-native-healthkit';
 import {
   chooseMaxHr,
@@ -36,6 +37,12 @@ export function stageRunTrack(sessionId: string, track: RunTrack): void {
 
 /** True while a run recorded here still has its real times and route to write. */
 export const hasRunTrack = (sessionId: string): boolean => staged.has(sessionId);
+
+export const getStagedRunTrack = (sessionId: string): RunTrack | null => staged.get(sessionId) ?? null;
+
+export const clearStagedRunTrack = (sessionId: string): void => {
+  staged.delete(sessionId);
+};
 
 export interface DistancePiece {
   startMs: number;
@@ -150,6 +157,10 @@ export async function saveRunToHealth(hk: HealthKit, session: WorkoutSession): P
 
 /** Removes a workout we wrote together with its route, distance and calories, which Health keeps otherwise. */
 export async function removeWorkoutFromHealth(uuid: string): Promise<void> {
+  if (Platform.OS === 'android') {
+    await (await import('./healthAndroid')).removeWorkoutAndroid(uuid);
+    return;
+  }
   try {
     const hk = await load();
     const [workout] = await hk.queryWorkoutSamples({ filter: { uuid }, limit: 1 });
@@ -216,6 +227,9 @@ async function readHeart(hk: HealthKit, startMs: number, endMs: number): Promise
  * something. Garmin shares only a workout's high and low, whose average is not one.
  */
 export async function isHeartRateDense(startDate: Date, endDate: Date): Promise<boolean> {
+  if (Platform.OS === 'android') {
+    return (await import('./healthAndroid')).isHeartRateDenseAndroid(startDate, endDate);
+  }
   const hk = await load();
   const minutes = await optional(() =>
     hk.queryStatisticsCollectionForQuantity(HEART, ['discreteAverage'], startDate, { minute: 1 }, { unit: 'count/min', filter: { date: { startDate, endDate } } }),
@@ -306,6 +320,9 @@ async function readWatchWorkout(hk: HealthKit, startMs: number, endMs: number): 
  * Only the run's own minutes are read, plus three past workouts for the zones.
  */
 export async function readRunBody(run: RecordedRun, age: number | null, nowMs = Date.now()): Promise<Partial<RecordedRun>> {
+  if (Platform.OS === 'android') {
+    return (await import('./healthAndroid')).readRunBodyAndroid(run, age, nowMs);
+  }
   const hk = await load();
   const startMs = Date.parse(run.startedAt);
   const endMs = Date.parse(run.endedAt);

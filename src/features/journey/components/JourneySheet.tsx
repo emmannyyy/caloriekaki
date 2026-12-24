@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronLeftIcon, ChevronRightIcon, XIcon } from '../../../components/AppIcons';
 import { MilestoneBadge, Kaki } from '../../../components/kaki';
 import { playTap } from '../../../services/feedback';
+import { pageSheetTopInset } from '../../../theme/platform';
 import { colors, radii, shadows, spacing, tabularNums } from '../../../theme/tokens';
 import {
   DAYS_PER_PASS,
@@ -279,7 +280,7 @@ export function JourneySheet({ visible, journey, onClose }: { visible: boolean; 
   }, [visible]);
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <View style={styles.sheet}>
+      <View style={[styles.sheet, { paddingTop: pageSheetTopInset(insets.top) }]}>
         <View style={styles.top}>
           <Text maxFontSizeMultiplier={1.4} style={styles.title} accessibilityRole="header">Your journey</Text>
           <Pressable onPress={onClose} style={({ pressed }) => [styles.close, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel="Close">

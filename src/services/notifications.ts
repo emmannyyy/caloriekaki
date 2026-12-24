@@ -248,6 +248,8 @@ export async function rescheduleMealReminders(
 /* ------------------------------- rest timer ------------------------------- */
 
 const REST_ALERT_ID = 'rest-timer';
+export const REST_TIMER_CHANNEL_ID = 'rest-timer';
+export const SCANS_READY_CHANNEL_ID = 'scans-ready';
 
 /** Rings when rest ends with the app in the background. Never asks for permission mid-workout. */
 export async function scheduleRestAlert(endsAt: number): Promise<void> {
@@ -256,10 +258,19 @@ export async function scheduleRestAlert(endsAt: number): Promise<void> {
   if (!Notifications || seconds < 1) return;
   try {
     if (!(await Notifications.getPermissionsAsync()).granted) return;
+    try {
+      await Notifications.setNotificationChannelAsync(REST_TIMER_CHANNEL_ID, {
+        name: 'Rest timer',
+        importance: Notifications.AndroidImportance.HIGH,
+        sound: 'default',
+      });
+    } catch {
+      // Android only.
+    }
     await Notifications.scheduleNotificationAsync({
       identifier: REST_ALERT_ID,
       content: { title: 'Rest’s up', body: 'Time for your next set.', sound: 'default', data: { kind: 'rest_timer' } },
-      trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds },
+      trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds, channelId: REST_TIMER_CHANNEL_ID },
     });
   } catch {
     // The in-app timer still works.
@@ -280,13 +291,21 @@ export async function notifyScansReady(count: number): Promise<void> {
   if (!Notifications) return;
   try {
     if (!(await Notifications.getPermissionsAsync()).granted) return;
+    try {
+      await Notifications.setNotificationChannelAsync(SCANS_READY_CHANNEL_ID, {
+        name: 'Meal scans ready',
+        importance: Notifications.AndroidImportance.DEFAULT,
+      });
+    } catch {
+      // Android only.
+    }
     await Notifications.scheduleNotificationAsync({
       content: {
         title: count === 1 ? 'Your meal is counted' : `${count} meals are counted`,
         body: 'Have a quick look and add them to your day.',
         data: { kind: 'scans_ready' },
       },
-      trigger: null,
+      trigger: { channelId: SCANS_READY_CHANNEL_ID },
     });
   } catch {
     // The results are waiting on Today either way.

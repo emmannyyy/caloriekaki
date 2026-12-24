@@ -135,6 +135,19 @@ export async function startLiveRunLocation(
   unsubscribeTaskListener = subscribeLiveSamples(onPoints);
 
   const Location = await loadLocation();
+  if (Platform.OS === 'android') {
+    // Android 13+ hides the foreground run notification unless POST_NOTIFICATIONS is granted.
+    // Request non-blockingly; run recording still continues even if declined.
+    try {
+      const Notifications = await import('expo-notifications');
+      const perm = await Notifications.getPermissionsAsync();
+      if (!perm.granted && perm.canAskAgain) {
+        await Notifications.requestPermissionsAsync();
+      }
+    } catch {
+      // Non-fatal: GPS tracking proceeds either way.
+    }
+  }
   try {
     const started = await Location.hasStartedLocationUpdatesAsync(RUN_TRACKING_TASK);
     if (!started) {
@@ -148,6 +161,8 @@ export async function startLiveRunLocation(
         foregroundService: {
           notificationTitle: 'Recording your run',
           notificationBody: 'Tracking distance and pace on your phone.',
+          notificationColor: '#E05224',
+          killServiceOnDestroy: false,
         },
       });
     }
@@ -218,6 +233,14 @@ export async function openDirectionsInAppleMaps(
   try {
     await Linking.openURL(url);
   } catch {
-    // Ignore if Maps cannot be opened.
+    if (Platform.OS === 'android') {
+      try {
+        await Linking.openURL(
+          `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=walking`,
+        );
+      } catch {
+        // Ignore if neither geo: nor browser can open.
+      }
+    }
   }
 }

@@ -20,7 +20,9 @@
  * fallback so the module never crashes on import.
  */
 
+import { Platform } from 'react-native';
 import type { PhysiqueAngle, PhysiqueEntry } from '../types';
+import { noPasscodeMessage } from './platformCopy';
 import { protectVaultPath } from './vaultProtection';
 
 /* -------------------------------------------------------------------------- */
@@ -367,17 +369,18 @@ async function writeIndex({ entries, unreadable }: Pick<VaultIndex, 'entries' | 
 /* Public API                                                                 */
 /* -------------------------------------------------------------------------- */
 
-const NO_PASSCODE: VaultAuthResult = {
-  authenticated: false,
-  method: 'unavailable',
-  noPasscode: true,
-  error:
-    'This iPhone has no passcode, so the vault can’t be locked and stays closed. Set one in the Settings app under Face ID & Passcode (or Touch ID & Passcode), then come back.',
-};
+function makeNoPasscode(): VaultAuthResult {
+  return {
+    authenticated: false,
+    method: 'unavailable',
+    noPasscode: true,
+    error: noPasscodeMessage(),
+  };
+}
 
 /**
- * Gates vault access behind Face ID / Touch ID, falling back to the device
- * passcode. Never throws.
+ * Gates vault access behind biometrics (Face ID / Touch ID / fingerprint), falling
+ * back to the device passcode / screen lock. Never throws.
  */
 export async function authenticateVault(): Promise<VaultAuthResult> {
   const auth = await loadLocalAuth();
@@ -390,7 +393,7 @@ export async function authenticateVault(): Promise<VaultAuthResult> {
   }
   try {
     const level = await auth.getEnrolledLevelAsync();
-    if (level === 0) return NO_PASSCODE;
+    if (level === 0) return makeNoPasscode();
     const method = level === 1 ? 'passcode' : 'biometric';
     const result = await auth.authenticateAsync({
       promptMessage: 'Unlock your private Physique Vault',
@@ -398,7 +401,9 @@ export async function authenticateVault(): Promise<VaultAuthResult> {
       disableDeviceFallback: false,
     });
     if (result.success) return { authenticated: true, method };
-    if (result.error === 'passcode_not_set') return NO_PASSCODE;
+    if (result.error === 'passcode_not_set' || (Platform.OS === 'android' && result.error === 'not_enrolled')) {
+      return makeNoPasscode();
+    }
     return { authenticated: false, method, error: result.error ?? 'Authentication failed.' };
   } catch (error) {
     return {
