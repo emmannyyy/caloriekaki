@@ -331,6 +331,10 @@ function MainShell() {
         initialMode={scanMode}
         job={scanJob}
         onClose={() => setScanOpen(false)}
+        onCheckQueue={() => {
+          setActiveTab('today');
+          setScanOpen(false);
+        }}
         onSaved={showLogged}
       />
 

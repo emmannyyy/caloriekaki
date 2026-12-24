@@ -29,6 +29,8 @@ export interface CaptureViewProps {
   onEnterBarcode: () => void;
   onInfo: () => void;
   onClose: () => void;
+  /** Finished snapping a batch. */
+  onDone: () => void;
 }
 
 /** Full-screen camera: one tap takes the photo and starts the scan. */
@@ -49,6 +51,7 @@ export function CaptureView({
   onEnterBarcode,
   onInfo,
   onClose,
+  onDone,
 }: CaptureViewProps) {
   const insets = useSafeAreaInsets();
   const cameraRef = useRef<CameraView>(null);
@@ -243,7 +246,7 @@ export function CaptureView({
 
           {snapped.length > 0 ? (
             <Pressable
-              onPress={onClose}
+              onPress={onDone}
               style={({ pressed }) => [styles.sideBtn, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel={`Done, ${snapped.length} ${snapped.length === 1 ? 'meal' : 'meals'} snapped`}

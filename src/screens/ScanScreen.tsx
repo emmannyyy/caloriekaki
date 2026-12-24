@@ -72,6 +72,8 @@ export interface ScanScreenProps {
   visible: boolean;
   initialMode: ScanInitialMode;
   onClose: () => void;
+  /** Leaves for Today, where snapped meals wait to be checked. */
+  onCheckQueue?: () => void;
   onSaved?: (meal: MealLog) => void;
   /** A background scan to check, instead of starting a new one. */
   job?: ScanJob | null;
@@ -250,7 +252,7 @@ function rescaleFromBase(base: MealItem, nextMult: number, nextGrams?: number): 
   };
 }
 
-export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null }: ScanScreenProps) {
+export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSaved, job = null }: ScanScreenProps) {
   const {
     toolDeps,
     selectedDateKey,
@@ -1035,6 +1037,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
             onEnterBarcode={() => setManualBarcode(true)}
             onInfo={() => setInfoOpen(true)}
             onClose={addingPhoto ? () => setAddingPhoto(false) : onClose}
+            onDone={onCheckQueue ?? onClose}
           />
         </>
       ) : (
@@ -1198,7 +1201,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
                       ]}
                       accessibilityRole="button"
                     >
-                      <Text style={styles.errorRetryBtnText}>Try Again</Text>
+                      <Text style={styles.errorRetryBtnText}>Try again</Text>
                     </Pressable>
                     <Pressable
                       onPress={() => {
@@ -1469,7 +1472,7 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
                         style={({ pressed }) => [styles.lookupBtn, pressed && styles.primaryBtnPressed]}
                       >
                         <Text style={styles.lookupBtnText}>
-                          {barcodeBusy ? '…' : 'Lookup'}
+                          {barcodeBusy ? '…' : 'Look up'}
                         </Text>
                       </Pressable>
                     </View>
