@@ -205,9 +205,55 @@ export function readChangesLimit(value: string | null | undefined): number {
   return Math.min(LIMITS.mealChangesMaxLimit, Math.max(1, Math.floor(parsed)));
 }
 
-export function readClientId(value: unknown): string {
-  if (typeof value !== 'string' || !/^[\w.:-]{1,128}$/.test(value)) throw new RequestError(400, 'Invalid clientId');
+export function readClientId(value: unknown, label = 'clientId'): string {
+  if (typeof value !== 'string' || !/^[\w.:-]{1,128}$/.test(value)) throw new RequestError(400, `Invalid ${label}`);
   return value;
+}
+
+export interface GoalsFields {
+  caloriesKcal: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  waterMl?: number;
+  goalMode?: 'cut' | 'maintain' | 'bulk';
+  updatedAt?: number;
+}
+
+export function readGoalsFields(raw: unknown): GoalsFields {
+  if (!isRecord(raw)) throw new RequestError(400, 'Goals are required');
+  const caloriesKcal = Math.round(readAmount(raw.caloriesKcal, 'caloriesKcal', 15_000));
+  if (caloriesKcal < 500) throw new RequestError(400, 'caloriesKcal must be a number from 500 to 15000');
+  const proteinG = Math.round(readAmount(raw.proteinG, 'proteinG', 1000) * 10) / 10;
+  const carbsG = Math.round(readAmount(raw.carbsG, 'carbsG', 2000) * 10) / 10;
+  const fatG = Math.round(readAmount(raw.fatG, 'fatG', 1000) * 10) / 10;
+  const waterMl =
+    raw.waterMl === undefined || raw.waterMl === null
+      ? undefined
+      : Math.round(readAmount(raw.waterMl, 'waterMl', 20_000));
+  let goalMode: 'cut' | 'maintain' | 'bulk' | undefined;
+  if (raw.goalMode !== undefined && raw.goalMode !== null) {
+    if (raw.goalMode !== 'cut' && raw.goalMode !== 'maintain' && raw.goalMode !== 'bulk') {
+      throw new RequestError(400, 'goalMode must be cut, maintain or bulk');
+    }
+    goalMode = raw.goalMode;
+  }
+  let updatedAt: number | undefined;
+  if (raw.updatedAt !== undefined && raw.updatedAt !== null) {
+    if (typeof raw.updatedAt !== 'number' || !Number.isFinite(raw.updatedAt) || raw.updatedAt <= 0) {
+      throw new RequestError(400, 'updatedAt must be a positive timestamp');
+    }
+    updatedAt = Math.floor(raw.updatedAt);
+  }
+  return {
+    caloriesKcal,
+    proteinG,
+    carbsG,
+    fatG,
+    ...(waterMl !== undefined ? { waterMl } : {}),
+    ...(goalMode !== undefined ? { goalMode } : {}),
+    ...(updatedAt !== undefined ? { updatedAt } : {}),
+  };
 }
 
 export function readHabitDelta(value: unknown): number {

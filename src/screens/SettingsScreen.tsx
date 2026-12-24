@@ -19,6 +19,7 @@ import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { TESTER_CODES_ENABLED, TesterCodeCard } from '../components/TesterCodeCard';
 import { readGoalNumber } from '../services/goalTarget';
+import { formatWeightKg, resolveCurrentEnergy } from '../services/energy';
 import { AiPlanCard } from '../components/AiPlanCard';
 import { HealthCard } from '../components/train/HealthCard';
 import { UpgradeSheet } from '../components/UpgradeSheet';
@@ -416,6 +417,7 @@ export function SettingsScreen({
     providerState,
     goals,
     biometrics,
+    adaptiveTdee,
     streakDays,
     subscriptionPlan,
     pro,
@@ -444,6 +446,10 @@ export function SettingsScreen({
   // Plain-English info modals
   const [planInfoModalOpen, setPlanInfoModalOpen] = useState(false);
   const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
+  const currentEnergy = useMemo(
+    () => resolveCurrentEnergy(biometrics, adaptiveTdee.latestWeightKg),
+    [biometrics, adaptiveTdee.latestWeightKg],
+  );
 
   // Subscription & live cloud trial status
   const [savingPlan, setSavingPlan] = useState(false);
@@ -1072,29 +1078,29 @@ export function SettingsScreen({
             </View>
           </View>
 
-          {biometrics ? (
+          {biometrics && currentEnergy ? (
             <>
               <View style={styles.bioMetricsRow}>
                 <View style={styles.bioCell}>
                   <Text maxFontSizeMultiplier={1.15} style={styles.bioLabel}>RESTING BURN</Text>
                   <Text maxFontSizeMultiplier={1.4} style={styles.bioValue}>
-                    {Math.round(biometrics.bmrKcal).toLocaleString('en-SG')}
+                    {currentEnergy.bmrKcal.toLocaleString('en-SG')}
                   </Text>
                 </View>
                 <View style={styles.bioPipe} />
                 <View style={styles.bioCell}>
                   <Text maxFontSizeMultiplier={1.15} style={styles.bioLabel}>DAILY BURN</Text>
                   <Text maxFontSizeMultiplier={1.4} style={styles.bioValue}>
-                    {Math.round(biometrics.tdeeKcal).toLocaleString('en-SG')}
+                    {currentEnergy.tdeeKcal.toLocaleString('en-SG')}
                   </Text>
                 </View>
                 <View style={styles.bioPipe} />
                 <View style={styles.bioCell}>
                   <Text maxFontSizeMultiplier={1.15} style={styles.bioLabel}>WEIGHT</Text>
                   <Text maxFontSizeMultiplier={1.4} style={styles.bioValue}>
-                    {biometrics.currentWeightKg === biometrics.targetWeightKg
-                      ? biometrics.currentWeightKg
-                      : `${biometrics.currentWeightKg}→${biometrics.targetWeightKg}`}
+                    {currentEnergy.weightKg === biometrics.targetWeightKg
+                      ? formatWeightKg(currentEnergy.weightKg)
+                      : `${formatWeightKg(currentEnergy.weightKg)}→${formatWeightKg(biometrics.targetWeightKg)}`}
                     <Text style={styles.bioUnit}> kg</Text>
                   </Text>
                 </View>
@@ -1832,7 +1838,7 @@ export function SettingsScreen({
                     >
                       <CopyIcon size={13} color={colors.primaryDark} />
                       <Text style={[styles.smallBtnText, { color: colors.primaryDark }]}>
-                        Copy address
+                        Copy or send address
                       </Text>
                     </Pressable>
                   </View>
@@ -1871,7 +1877,7 @@ export function SettingsScreen({
                       >
                         <CopyIcon size={13} color={colors.primaryDark} />
                         <Text style={[styles.smallBtnText, { color: colors.primaryDark }]}>
-                          Copy key
+                          Copy or send key
                         </Text>
                       </Pressable>
                     ) : null}
@@ -1884,8 +1890,8 @@ export function SettingsScreen({
                 </View>
                 <Text style={styles.devSubCaption}>
                   {providerState.mcpToken
-                    ? 'On. Meals you log, edit or delete are copied to our server while this is on, and meals your AI logs show up on this phone. Making a new key cancels the old one.'
-                    : 'Off. Turning this on copies the meals you log to our server while it is on, so your AI can read and add meals.'}
+                    ? 'On. Your daily goals and the meals you log, edit or delete are copied to our server while this is on. Meals your AI logs, changes or deletes show up here. Making a new key cancels the old one.'
+                    : 'Off. Turning this on copies your daily goals and the meals you log to our server while it is on, so your AI can read, add, change and delete meals.'}
                 </Text>
 
                 <View style={styles.mcpTabs}>
@@ -1912,7 +1918,7 @@ export function SettingsScreen({
 
                 {mcpClient === 'claude' ? (
                   <View style={styles.claudeSteps}>
-                    <Text style={styles.devSubCaption}>1. Turn on the connector above and copy the key.</Text>
+                    <Text style={styles.devSubCaption}>1. Turn on the connector above, then copy the key or send it to your computer.</Text>
                     <Text style={styles.devSubCaption}>2. On claude.ai, open Customize &gt; Connectors (or Settings &gt; Connectors) and pick Add custom connector.</Text>
                     <Text style={styles.devSubCaption}>3. Paste the address above.</Text>
                     <Text style={styles.devSubCaption}>4. Choose API key, pick &quot;Authorization: Bearer&quot;, and paste the key.</Text>

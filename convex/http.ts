@@ -21,7 +21,7 @@ import {
   type Provider,
 } from './aiRequest';
 import { COACH_TOOL_DEFINITIONS } from '../src/ai/coachTools';
-import { isRecord, LIMITS, networkKey, readChangeCursor, readChangesLimit, readClientId, readDateKey, readHabitDelta, readJson, readMealFields, RequestError } from './limits';
+import { isRecord, LIMITS, networkKey, readChangeCursor, readChangesLimit, readClientId, readDateKey, readGoalsFields, readHabitDelta, readJson, readMealFields, RequestError } from './limits';
 
 export { MAX_MEDIA_PARTS } from './aiRequest';
 
@@ -31,7 +31,7 @@ const http = httpRouter();
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, Mcp-Session-Id, MCP-Protocol-Version',
 };
 
@@ -1070,10 +1070,30 @@ function mealsToCsv(
   return [header, ...rows].join('\n');
 }
 
+const MEAL_ITEMS_SCHEMA = {
+  type: 'array',
+  minItems: 1,
+  items: {
+    type: 'object',
+    properties: {
+      name: { type: 'string' },
+      calories: { type: 'number', description: 'Kilocalories for the portion eaten' },
+      proteinG: { type: 'number', description: 'Protein in grams (protein_g also accepted)' },
+      carbsG: { type: 'number', description: 'Carbs in grams (carbs_g also accepted)' },
+      fatG: { type: 'number', description: 'Fat in grams (fat_g also accepted)' },
+      grams: { type: 'number', description: 'Optional weight in grams' },
+      portionLabel: { type: 'string', description: 'Optional serving description e.g. "1 plate"' },
+      source: { type: 'string' },
+    },
+    required: ['name', 'calories', 'proteinG', 'carbsG', 'fatG'],
+  },
+};
+
 const MCP_TOOLS = [
   {
     name: 'search_sg_food',
     description: 'Search verified Singapore HPB SG FoodID, local chain restaurant, and packaged drink nutrition entries (per serving). Call this first for Singapore dishes before log_meal.',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: 'object',
       properties: {
@@ -1086,7 +1106,8 @@ const MCP_TOOLS = [
   },
   {
     name: 'log_meal',
-    description: 'Log a meal with itemized calories and macros to the user\'s Otterly Fit diary. Appears on their phone when the connector is on. Date defaults to today in Singapore time (UTC+8).',
+    description: 'Log a new meal with itemized calories and macros to the user\'s Otterly Fit diary. Returns the meal id. To change a meal that is already logged, call update_meal with its id instead of logging it again. Appears on their phone when the connector is on. Date defaults to today in Singapore time (UTC+8).',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     inputSchema: {
       type: 'object',
       properties: {
@@ -1094,31 +1115,44 @@ const MCP_TOOLS = [
         meal_type: { type: 'string', enum: ['breakfast', 'lunch', 'dinner', 'snack'] },
         date_key: { type: 'string', description: 'Optional YYYY-MM-DD in Singapore time (UTC+8). Defaults to today SGT.' },
         notes: { type: 'string' },
-        items: {
-          type: 'array',
-          minItems: 1,
-          items: {
-            type: 'object',
-            properties: {
-              name: { type: 'string' },
-              calories: { type: 'number', description: 'Kilocalories for the portion eaten' },
-              proteinG: { type: 'number', description: 'Protein in grams (protein_g also accepted)' },
-              carbsG: { type: 'number', description: 'Carbs in grams (carbs_g also accepted)' },
-              fatG: { type: 'number', description: 'Fat in grams (fat_g also accepted)' },
-              grams: { type: 'number', description: 'Optional weight in grams' },
-              portionLabel: { type: 'string', description: 'Optional serving description e.g. "1 plate"' },
-              source: { type: 'string' },
-            },
-            required: ['name', 'calories', 'proteinG', 'carbsG', 'fatG'],
-          },
-        },
+        items: MEAL_ITEMS_SCHEMA,
       },
       required: ['title', 'meal_type', 'items'],
     },
   },
   {
+    name: 'update_meal',
+    description: 'Update an existing meal in the user\'s diary by meal_id. Use this to change or swap a logged meal instead of calling log_meal again. Supply only the fields to replace; replacing items recalculates the totals. Changes reach their phone when the connector is on.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        meal_id: { type: 'string', description: 'Meal id returned by log_meal or get_daily_summary (clientId is also accepted).' },
+        title: { type: 'string', description: 'Replacement meal title' },
+        meal_type: { type: 'string', enum: ['breakfast', 'lunch', 'dinner', 'snack'] },
+        date_key: { type: 'string', description: 'Replacement YYYY-MM-DD in Singapore time (UTC+8)' },
+        notes: { type: 'string', description: 'Replacement notes (pass empty string to clear)' },
+        items: MEAL_ITEMS_SCHEMA,
+      },
+      required: ['meal_id'],
+    },
+  },
+  {
+    name: 'delete_meal',
+    description: 'Delete a meal from the user\'s diary by meal_id. Only call this when the user asks to delete or remove a meal. To fix or swap a meal, call update_meal instead. The delete reaches their phone when the connector is on.',
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        meal_id: { type: 'string', description: 'Meal id returned by log_meal or get_daily_summary (clientId is also accepted).' },
+      },
+      required: ['meal_id'],
+    },
+  },
+  {
     name: 'get_daily_summary',
-    description: 'Get total calories, macros, remaining budget, goals, and logged meals for a date in Singapore time (UTC+8).',
+    description: 'Get total calories, macros, remaining food budget (when goals are synced), goals, exercise status, and logged meals with their ids for a date in Singapore time (UTC+8). Check goalsKnown before quoting targets, and check exerciseIncluded before treating remainingCalories as exact.',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: 'object',
       properties: {
@@ -1129,6 +1163,7 @@ const MCP_TOOLS = [
   {
     name: 'log_habit',
     description: 'Add delta (default 1) to a daily habit (e.g. "water", "protein", "kosong", "meals") for a date in Singapore time (UTC+8).',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     inputSchema: {
       type: 'object',
       properties: {
@@ -1141,12 +1176,14 @@ const MCP_TOOLS = [
   },
   {
     name: 'get_goals',
-    description: 'Fetch daily calorie, macro, water, and meal-reminder targets.',
+    description: 'Fetch the user\'s synced daily calorie, macro, and water targets. Returns goalsKnown: false if the phone has not synced real goals yet; do not assume a default target.',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'export_data',
     description: 'Export the user meal & habit history as portable JSON or CSV.',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: 'object',
       properties: {
@@ -1158,6 +1195,7 @@ const MCP_TOOLS = [
     name: 'save_memory',
     description:
       'Save a persistent Coach memory fact about the user (preference, allergy, schedule, goal, note). Shared with the in-app Coach.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     inputSchema: {
       type: 'object',
       properties: {
@@ -1174,11 +1212,13 @@ const MCP_TOOLS = [
   {
     name: 'list_memories',
     description: 'List all persistent Coach memory facts saved for the user.',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'forget_memory',
     description: 'Delete a persistent Coach memory fact by id or matching content.',
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     inputSchema: {
       type: 'object',
       properties: {
@@ -1207,6 +1247,7 @@ for (const path of [
   '/auth/device-session',
   '/auth/usage',
   '/api/foods',
+  '/api/goals',
   '/api/summary',
   '/api/meals',
   '/api/meals/changes',
@@ -1367,6 +1408,30 @@ function foodSearch(query: unknown, chain: unknown, limit: unknown) {
 }
 
 http.route({
+  path: '/api/goals',
+  method: 'GET',
+  handler: withToken('phone', async (ctx, _request, { userKey }) =>
+    jsonResponse(await ctx.runQuery(internal.core.getGoals, { userKey })),
+  ),
+});
+
+http.route({
+  path: '/api/goals',
+  method: 'PUT',
+  handler: withToken('phone', async (ctx, request, { userKey }) => {
+    const { updatedAt, ...goals } = readGoalsFields(await readJson(request, SMALL_BODY));
+    return jsonResponse(
+      await mutate(ctx, internal.core.saveGoals, {
+        userKey,
+        network: await networkOf(ctx, request),
+        goalsJson: JSON.stringify(goals),
+        ...(updatedAt !== undefined ? { updatedAt } : {}),
+      }),
+    );
+  }),
+});
+
+http.route({
   path: '/api/summary',
   method: 'GET',
   handler: withToken('diary', async (ctx, request, { userKey }) => {
@@ -1522,7 +1587,7 @@ http.route({
           serverInfo: { name: 'caloriekaki-mcp', version: '3.0.0' },
           capabilities: { tools: {} },
           instructions:
-            'Use search_sg_food first for Singapore dishes. Dates use YYYY-MM-DD in Singapore time (UTC+8). Meals logged with log_meal appear on the user\'s phone when the connector is on.',
+            'Use search_sg_food first for Singapore dishes. Dates use YYYY-MM-DD in Singapore time (UTC+8). To change an existing meal, call update_meal with its meal_id instead of logging it again. Only call delete_meal when the user asks to remove a meal. Check goalsKnown before quoting targets, and check exerciseIncluded before treating remainingCalories as exact.',
         },
       });
     }
@@ -1563,7 +1628,50 @@ http.route({
             const logged = await mutate(ctx, internal.core.logMeal, meal);
             payload = {
               ...logged,
-              message: `Logged "${logged.title}" (${logged.mealType}) to ${logged.dateKey} (SGT): ${logged.totalCalories} kcal, ${logged.totalProteinG}g protein, ${logged.totalCarbsG}g carbs, ${logged.totalFatG}g fat.`,
+              message: `Logged "${logged.title}" (${logged.mealType}) [id: ${logged.id}] to ${logged.dateKey} (SGT): ${logged.totalCalories} kcal, ${logged.totalProteinG}g protein, ${logged.totalCarbsG}g carbs, ${logged.totalFatG}g fat.`,
+            };
+            break;
+          }
+          case 'update_meal': {
+            const mealId = readClientId(args.meal_id ?? args.mealId ?? args.id, 'meal_id');
+            const changes = readMealFields(args);
+            if (changes.items !== undefined && changes.items.length === 0) {
+              throw new RequestError(400, 'update_meal items must have at least one item with name, calories, proteinG, carbsG and fatG.');
+            }
+            if (Object.keys(changes).length === 0) {
+              throw new RequestError(400, 'Provide at least one field to update (title, meal_type, date_key, notes or items).');
+            }
+            const actor = auth.kind === 'session' ? 'phone' : 'agent';
+            const updated = await mutate(ctx, internal.core.updateMeal, {
+              userKey: auth.userKey,
+              network: await networkOf(ctx, request),
+              clientId: mealId,
+              editedBy: actor,
+              ...changes,
+            });
+            if (!updated) throw new RequestError(404, 'No meal found with that meal_id in your diary.');
+            payload = {
+              ...updated,
+              message: `Updated "${updated.title}" (${updated.mealType}) [id: ${updated.id}] on ${updated.dateKey} (SGT): ${updated.totalCalories} kcal, ${updated.totalProteinG}g protein, ${updated.totalCarbsG}g carbs, ${updated.totalFatG}g fat.`,
+            };
+            break;
+          }
+          case 'delete_meal': {
+            const mealId = readClientId(args.meal_id ?? args.mealId ?? args.id, 'meal_id');
+            const actor = auth.kind === 'session' ? 'phone' : 'agent';
+            const result = await mutate(ctx, internal.core.deleteMeal, {
+              userKey: auth.userKey,
+              network: await networkOf(ctx, request),
+              clientId: mealId,
+              deletedBy: actor,
+            });
+            payload = {
+              ok: true,
+              id: mealId,
+              deleted: result.deleted,
+              message: result.deleted
+                ? `Deleted meal [id: ${mealId}] from your diary.`
+                : `No active meal found with id "${mealId}" in your diary.`,
             };
             break;
           }

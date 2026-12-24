@@ -3,18 +3,23 @@ import {
   AGENT_MEAL_MODEL,
   createConnectorToken,
   fetchMealChanges,
+  fetchServerGoals,
+  GoalsSync,
   MealPuller,
   MealSync,
   parseMealChangesResponse,
   parseRemoteMeal,
   revokeConnectorTokens,
+  sendGoals,
   sendMealChange,
+  type GoalsSyncState,
   type MealChange,
   type MealChangesPage,
   type MealPullState,
+  type ServerGoalsState,
 } from '../src/services/connector';
 import { clearAllSecureKeys, getCloudSessionToken, setCloudSessionToken, setCloudUserKey } from '../src/services/secureKeys';
-import type { MealLog } from '../src/types';
+import type { DailyGoals, MealLog } from '../src/types';
 
 const meal = (id: string, title = 'Laksa') =>
   ({ id, title, mealType: 'lunch', dateKey: '2026-12-24', items: [{ name: title, calories: 600.4, proteinG: 20, carbsG: 70, fatG: 25 }] }) as unknown as MealLog;
@@ -589,5 +594,237 @@ describe('meal puller', () => {
     // reset() clears cursor and tombstones.
     await h.puller.reset();
     expect(h.getSaved()).toEqual({ cursor: '', deletedIds: [], editedAt: {}, ackAt: {} });
+  });
+
+  it('handles agent edits/deletes of phone meals, keeps photos, handles both-sides deletes, and accepts build 24 tombstones', async () => {
+    const phoneMeal: MealLog = {
+      ...meal('p1', 'Chicken rice'),
+      photoUri: 'file:///p1.jpg',
+      photoUris: ['file:///p1.jpg', 'file:///p1b.jpg'],
+      costSgd: 5.5,
+      aiProvider: 'local_heuristic',
+      aiModel: 'sg-food-db',
+      loggedAt: '2026-12-24T04:00:00Z',
+      uncertaintyPct: 10,
+      totalCalories: 600,
+      totalProteinG: 30,
+      totalCarbsG: 65,
+      totalFatG: 18,
+    };
+    const bothDeleted: MealLog = { ...phoneMeal, id: 'p2', title: 'Toast' };
+    const h = setup({ initialMeals: [phoneMeal, bothDeleted] });
+    await h.puller.start();
+    h.puller.recordAck('p1', 1000);
+
+    // Agent edits phone-logged meal p1 -> applied, photos and cost preserved.
+    h.pages[''] = {
+      changes: [remote('srv_p1', { clientId: 'p1', origin: 'phone', lastEditedBy: 'agent', title: 'Steamed chicken rice', calories: 520, updatedAt: 2000 })],
+      nextCursor: 's:1',
+      hasMore: false,
+    };
+    expect(await h.puller.pull()).toBe(1);
+    expect(h.local.get('p1')?.title).toBe('Steamed chicken rice');
+    expect(h.local.get('p1')?.totalCalories).toBe(520);
+    expect(h.local.get('p1')?.photoUri).toBe('file:///p1.jpg');
+    expect(h.local.get('p1')?.photoUris).toEqual(['file:///p1.jpg', 'file:///p1b.jpg']);
+    expect(h.local.get('p1')?.costSgd).toBe(5.5);
+
+    // Both sides delete p2 -> skipped cleanly with no error or double-delete.
+    h.local.delete('p2');
+    h.puller.recordDelete('p2');
+    const build24PhoneTombstone = parseRemoteMeal({
+      id: 'srv_p2',
+      clientId: 'p2',
+      origin: 'phone',
+      lastEditedBy: 'agent',
+      updatedAt: 3000,
+      deleted: true,
+    })!;
+    expect(build24PhoneTombstone).toEqual({
+      localId: 'p2',
+      serverId: 'srv_p2',
+      origin: 'phone',
+      lastEditedBy: 'agent',
+      updatedAt: 3000,
+      deleted: true,
+    });
+    h.pages['s:1'] = { changes: [build24PhoneTombstone], nextCursor: 's:2', hasMore: false };
+    expect(await h.puller.pull()).toBe(0);
+    expect(h.getSaved().cursor).toBe('s:2');
+    expect(h.events.filter((e) => e === 'delete:p2')).toEqual([]);
+
+    // Phone edits p1 at 4000; agent delete at 3500 loses (phone wins, not tombstoned).
+    h.setClock(4000);
+    h.puller.recordEdit('p1');
+    h.pages['s:2'] = {
+      changes: [parseRemoteMeal({ id: 'srv_p1', clientId: 'p1', origin: 'phone', lastEditedBy: 'agent', updatedAt: 3500, deleted: true })!],
+      nextCursor: 's:3',
+      hasMore: false,
+    };
+    expect(await h.puller.pull()).toBe(0);
+    expect(h.local.has('p1')).toBe(true);
+    expect(h.getSaved().deletedIds).not.toContain('p1');
+
+    // Agent deletes p1 at 5000 (newer than phone edit at 4000) -> removed and tombstoned.
+    h.pages['s:3'] = {
+      changes: [parseRemoteMeal({ id: 'srv_p1', clientId: 'p1', origin: 'phone', lastEditedBy: 'agent', updatedAt: 5000, deleted: true })!],
+      nextCursor: 's:4',
+      hasMore: false,
+    };
+    expect(await h.puller.pull()).toBe(1);
+    expect(h.local.has('p1')).toBe(false);
+    expect(h.getSaved().deletedIds).toContain('p1');
+
+    // Tombstone for an unknown agent meal records it so a stale replay won't resurrect it.
+    h.pages['s:4'] = {
+      changes: [parseRemoteMeal({ id: 'agent_gone', origin: 'agent', lastEditedBy: 'agent', updatedAt: 6000, deleted: true })!],
+      nextCursor: 's:5',
+      hasMore: false,
+    };
+    expect(await h.puller.pull()).toBe(0);
+    expect(h.getSaved().deletedIds).toContain('agent_gone');
+  });
+});
+
+describe('goals sync', () => {
+  const makeGoals = (overrides: Partial<DailyGoals> = {}): DailyGoals => ({
+    caloriesKcal: 1850,
+    proteinG: 140,
+    carbsG: 190,
+    fatG: 58,
+    waterMl: 2500,
+    goalMode: 'cut',
+    reminders: {
+      breakfast: { enabled: true, hour: 8, minute: 30 },
+      lunch: { enabled: true, hour: 12, minute: 30 },
+      dinner: { enabled: true, hour: 19, minute: 0 },
+    },
+    ...overrides,
+  });
+
+  function setup(serverState: ServerGoalsState | null = { goalsKnown: false, goals: null, updatedAt: 0 }) {
+    let clock = 10_000;
+    let online = true;
+    let saved: GoalsSyncState = { syncedKey: '', localUpdatedAt: 0, serverUpdatedAt: 0 };
+    let remote = serverState;
+    const sent: Array<{ goals: DailyGoals; updatedAt: number }> = [];
+    let fetches = 0;
+
+    const sync = new GoalsSync({
+      fetch: async () => {
+        fetches += 1;
+        return online ? remote : null;
+      },
+      send: async (goals, updatedAt) => {
+        if (!online) return null;
+        sent.push({ goals, updatedAt });
+        remote = {
+          goalsKnown: true,
+          goals: {
+            caloriesKcal: goals.caloriesKcal,
+            proteinG: goals.proteinG,
+            carbsG: goals.carbsG,
+            fatG: goals.fatG,
+            waterMl: goals.waterMl,
+            goalMode: goals.goalMode,
+          },
+          updatedAt,
+        };
+        return { updatedAt };
+      },
+      loadState: async () => JSON.parse(JSON.stringify(saved)),
+      saveState: async (next) => {
+        saved = JSON.parse(JSON.stringify(next));
+      },
+      now: () => clock,
+    });
+
+    return {
+      sync,
+      sent,
+      getFetches: () => fetches,
+      getSaved: () => saved,
+      setOnline: (v: boolean) => {
+        online = v;
+      },
+      setRemote: (v: ServerGoalsState | null) => {
+        remote = v;
+      },
+      setClock: (v: number) => {
+        clock = v;
+      },
+    };
+  }
+
+  it('uses /api/goals with session auth and handles errors', async () => {
+    const { asked, fetchImpl } = server(
+      [200, { goalsKnown: false, goals: null, updatedAt: null }],
+      [200, { ok: true, updated: true, updatedAt: 12345 }],
+      404,
+      500,
+    );
+    expect(await fetchServerGoals({ fetchImpl })).toEqual({ goalsKnown: false, goals: null, updatedAt: 0 });
+    expect(await sendGoals(makeGoals(), 12345, { fetchImpl })).toEqual({ updatedAt: 12345 });
+    expect(asked[0]).toMatchObject({ method: 'GET', path: '/api/goals', token: 'session' });
+    expect(asked[1]).toMatchObject({ method: 'PUT', path: '/api/goals', token: 'session' });
+    expect(asked[1].body).toEqual({
+      caloriesKcal: 1850,
+      proteinG: 140,
+      carbsG: 190,
+      fatG: 58,
+      waterMl: 2500,
+      goalMode: 'cut',
+      updatedAt: 12345,
+    });
+    expect(await sendGoals(makeGoals(), 12346, { fetchImpl })).toEqual({ updatedAt: 0, unsupported: true });
+    expect(await sendGoals(makeGoals(), 12347, { fetchImpl })).toBeNull();
+  });
+
+  it('does nothing while off, pushes on enable and goal changes, skips reminder-only saves, and syncs older server copies', async () => {
+    const h = setup();
+    const g1 = makeGoals();
+
+    // Off -> nothing sent.
+    await h.sync.push(g1, { force: true });
+    await h.sync.sync(g1);
+    expect(h.sent).toHaveLength(0);
+    expect(h.getFetches()).toBe(0);
+
+    // Turned on -> force pushes immediately.
+    await h.sync.start();
+    await h.sync.push(g1, { force: true });
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].goals.caloriesKcal).toBe(1850);
+
+    // Reminder-only edit with same targets -> skipped.
+    await h.sync.push(makeGoals({ reminders: { ...g1.reminders, breakfast: { enabled: false, hour: 9, minute: 0 } } }));
+    expect(h.sent).toHaveLength(1);
+
+    // App open when server already matches -> no PUT.
+    await h.sync.sync(g1);
+    expect(h.getFetches()).toBe(1);
+    expect(h.sent).toHaveLength(1);
+
+    // Offline goal change fails cleanly; next open pushes it.
+    const g2 = makeGoals({ caloriesKcal: 1700, proteinG: 150 });
+    h.setOnline(false);
+    h.setClock(20_000);
+    await h.sync.push(g2);
+    expect(h.sent).toHaveLength(1);
+    h.setOnline(true);
+    await h.sync.sync(g2);
+    expect(h.sent).toHaveLength(2);
+    expect(h.sent[1].goals.caloriesKcal).toBe(1700);
+
+    // Server copy missing or older -> sync pushes current goals.
+    h.setRemote({ goalsKnown: false, goals: null, updatedAt: 0 });
+    await h.sync.sync(g2);
+    expect(h.sent).toHaveLength(3);
+
+    // Turning off stops syncing and clears state.
+    await h.sync.stop();
+    expect(h.getSaved()).toEqual({ syncedKey: '', localUpdatedAt: 0, serverUpdatedAt: 0 });
+    await h.sync.push(makeGoals({ caloriesKcal: 2100 }));
+    expect(h.sent).toHaveLength(3);
   });
 });

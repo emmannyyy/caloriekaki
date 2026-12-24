@@ -4,7 +4,7 @@
  * deletes follow, and meals the agent logs are pulled back onto this phone.
  * Nothing here may hold up or fail logging on the phone.
  */
-import type { FoodSource, MealItem, MealLog, MealType } from '../types';
+import type { DailyGoals, FoodSource, MealItem, MealLog, MealType } from '../types';
 import { authedRequest, type CloudRequestOptions } from './cloudSession';
 import { getCloudSessionToken, getCloudUserKey } from './secureKeys';
 
@@ -210,8 +210,10 @@ export class MealSync {
 
 const FILE = 'pending-meal-sync.json';
 const PULL_STATE_FILE = 'connector-sync.json';
+const GOALS_STATE_FILE = 'connector-goals.json';
 let writing: Promise<unknown> = Promise.resolve();
 let writingPull: Promise<unknown> = Promise.resolve();
+let writingGoals: Promise<unknown> = Promise.resolve();
 
 async function storageFile(name: string) {
   const fs = await import('expo-file-system/legacy');
@@ -593,7 +595,10 @@ export class MealPuller {
           if (existing && localEditedAt < entry.updatedAt) {
             await this.deps.deleteMeal(localId);
             delete this.state.editedAt[localId];
+            this.deletedSet.add(localId);
             pageApplied += 1;
+          } else if (!existing && entry.origin === 'agent') {
+            this.deletedSet.add(localId);
           }
           continue;
         }
@@ -694,3 +699,320 @@ export function saveMealPullState(state: MealPullState): Promise<void> {
 export function bindMealPuller(puller: MealPuller): void {
   mealPullerRef.current = puller;
 }
+
+/* ------------------------------- Goals sync ------------------------------- */
+
+export interface SyncedGoalsPayload {
+  caloriesKcal: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  waterMl?: number;
+  goalMode?: DailyGoals['goalMode'];
+}
+
+export interface ServerGoalsState {
+  goalsKnown: boolean;
+  goals: SyncedGoalsPayload | null;
+  updatedAt: number;
+}
+
+export interface GoalsSyncState {
+  syncedKey: string;
+  localUpdatedAt: number;
+  serverUpdatedAt: number;
+}
+
+const emptyGoalsSyncState = (): GoalsSyncState => ({ syncedKey: '', localUpdatedAt: 0, serverUpdatedAt: 0 });
+
+const VALID_GOAL_MODES: readonly DailyGoals['goalMode'][] = ['cut', 'maintain', 'bulk'];
+
+export function goalsPayload(goals: DailyGoals): SyncedGoalsPayload {
+  return {
+    caloriesKcal: Math.round(goals.caloriesKcal),
+    proteinG: round1(goals.proteinG),
+    carbsG: round1(goals.carbsG),
+    fatG: round1(goals.fatG),
+    waterMl: Math.round(goals.waterMl),
+    goalMode: goals.goalMode,
+  };
+}
+
+export function goalsKey(goals: Pick<SyncedGoalsPayload, 'caloriesKcal' | 'proteinG' | 'carbsG' | 'fatG' | 'waterMl' | 'goalMode'>): string {
+  return JSON.stringify([
+    Math.round(goals.caloriesKcal),
+    round1(goals.proteinG),
+    round1(goals.carbsG),
+    round1(goals.fatG),
+    goals.waterMl === undefined ? null : Math.round(goals.waterMl),
+    goals.goalMode ?? 'maintain',
+  ]);
+}
+
+function parseServerGoals(raw: unknown): ServerGoalsState | null {
+  if (!isRecord(raw)) return null;
+  if (raw.goalsKnown !== true) {
+    return { goalsKnown: false, goals: null, updatedAt: 0 };
+  }
+  const g = raw.goals;
+  if (
+    !isRecord(g) ||
+    typeof g.caloriesKcal !== 'number' ||
+    !Number.isFinite(g.caloriesKcal) ||
+    typeof g.proteinG !== 'number' ||
+    !Number.isFinite(g.proteinG) ||
+    typeof g.carbsG !== 'number' ||
+    !Number.isFinite(g.carbsG) ||
+    typeof g.fatG !== 'number' ||
+    !Number.isFinite(g.fatG)
+  ) {
+    return null;
+  }
+  const updatedAt = typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) && raw.updatedAt > 0 ? raw.updatedAt : 0;
+  const waterMl = typeof g.waterMl === 'number' && Number.isFinite(g.waterMl) ? Math.round(g.waterMl) : undefined;
+  const goalMode =
+    typeof g.goalMode === 'string' && (VALID_GOAL_MODES as readonly string[]).includes(g.goalMode)
+      ? (g.goalMode as DailyGoals['goalMode'])
+      : undefined;
+  return {
+    goalsKnown: true,
+    goals: {
+      caloriesKcal: Math.round(g.caloriesKcal),
+      proteinG: round1(g.proteinG),
+      carbsG: round1(g.carbsG),
+      fatG: round1(g.fatG),
+      ...(waterMl !== undefined ? { waterMl } : {}),
+      ...(goalMode !== undefined ? { goalMode } : {}),
+    },
+    updatedAt,
+  };
+}
+
+export async function fetchServerGoals(options?: CloudRequestOptions): Promise<ServerGoalsState | null> {
+  const response = await authedRequest('/api/goals', { method: 'GET' }, options);
+  if (!response?.ok) return null;
+  const raw: unknown = await response.json().catch(() => null);
+  return parseServerGoals(raw);
+}
+
+/** Returns the server's saved updatedAt on success, or null to retry later. */
+export async function sendGoals(
+  goals: DailyGoals,
+  updatedAt: number,
+  options?: CloudRequestOptions,
+): Promise<{ updatedAt: number; unsupported?: boolean } | null> {
+  const response = await authedRequest(
+    '/api/goals',
+    { method: 'PUT', body: { ...goalsPayload(goals), updatedAt } },
+    options,
+  );
+  if (!response) return null;
+  if (response.status === 404) return { updatedAt: 0, unsupported: true };
+  if (!response.ok) return null;
+  const data = (await response.json().catch(() => null)) as { updatedAt?: unknown } | null;
+  const savedAt =
+    typeof data?.updatedAt === 'number' && Number.isFinite(data.updatedAt) && data.updatedAt > 0
+      ? data.updatedAt
+      : updatedAt;
+  return { updatedAt: savedAt };
+}
+
+function normalizeGoalsSyncState(raw: unknown): GoalsSyncState {
+  if (!isRecord(raw)) return emptyGoalsSyncState();
+  return {
+    syncedKey: typeof raw.syncedKey === 'string' ? raw.syncedKey : '',
+    localUpdatedAt: typeof raw.localUpdatedAt === 'number' && Number.isFinite(raw.localUpdatedAt) && raw.localUpdatedAt > 0 ? raw.localUpdatedAt : 0,
+    serverUpdatedAt: typeof raw.serverUpdatedAt === 'number' && Number.isFinite(raw.serverUpdatedAt) && raw.serverUpdatedAt > 0 ? raw.serverUpdatedAt : 0,
+  };
+}
+
+export interface GoalsSyncDeps {
+  fetch: () => Promise<ServerGoalsState | null>;
+  send: (goals: DailyGoals, updatedAt: number) => Promise<{ updatedAt: number; unsupported?: boolean } | null>;
+  loadState: () => Promise<GoalsSyncState>;
+  saveState: (state: GoalsSyncState) => Promise<void>;
+  now?: () => number;
+}
+
+/** Keeps the person's daily goals copied to the server while the connector is on. */
+export class GoalsSync {
+  private on = false;
+  private paused = false;
+  private loaded = false;
+  private state: GoalsSyncState = emptyGoalsSyncState();
+  private pendingGoals: DailyGoals | null = null;
+  private pendingForce = false;
+  private loading: Promise<void> | null = null;
+  private sending: Promise<void> | null = null;
+  private round = 0;
+
+  constructor(private readonly deps: GoalsSyncDeps) {}
+
+  private now(): number {
+    return this.deps.now ? this.deps.now() : Date.now();
+  }
+
+  private async ensureLoaded(): Promise<void> {
+    if (this.loaded) return;
+    if (!this.loading) {
+      const { round } = this;
+      this.loading = this.deps
+        .loadState()
+        .catch(() => emptyGoalsSyncState())
+        .then((saved) => {
+          if (round !== this.round) return;
+          this.state = {
+            syncedKey: this.state.localUpdatedAt > saved.localUpdatedAt ? this.state.syncedKey : saved.syncedKey,
+            localUpdatedAt: Math.max(saved.localUpdatedAt, this.state.localUpdatedAt),
+            serverUpdatedAt: Math.max(saved.serverUpdatedAt, this.state.serverUpdatedAt),
+          };
+          this.loaded = true;
+        })
+        .finally(() => {
+          this.loading = null;
+        });
+    }
+    await this.loading;
+  }
+
+  private persist(): Promise<void> {
+    if (!this.loaded) return Promise.resolve();
+    return this.deps.saveState(this.state).catch(() => undefined);
+  }
+
+  async start(): Promise<void> {
+    this.on = true;
+    await this.ensureLoaded();
+    if (this.pendingGoals && !this.paused) void this.flushPending();
+  }
+
+  async pause(): Promise<void> {
+    this.paused = true;
+    await this.sending;
+  }
+
+  resume(): void {
+    this.paused = false;
+    if (this.pendingGoals) void this.flushPending();
+  }
+
+  async stop(): Promise<void> {
+    this.on = false;
+    this.paused = false;
+    this.loaded = false;
+    this.round += 1;
+    this.pendingGoals = null;
+    this.pendingForce = false;
+    this.state = emptyGoalsSyncState();
+    await this.sending;
+    await this.deps.saveState(emptyGoalsSyncState()).catch(() => undefined);
+  }
+
+  push(goals: DailyGoals, options?: { force?: boolean }): Promise<void> {
+    if (!this.on) return Promise.resolve();
+    const force = options?.force === true;
+    const key = goalsKey(goals);
+    if (!force && this.loaded && key === this.state.syncedKey && this.state.serverUpdatedAt > 0 && !this.pendingGoals) {
+      return Promise.resolve();
+    }
+    this.pendingGoals = goals;
+    this.pendingForce = this.pendingForce || force;
+    this.state.localUpdatedAt = Math.max(this.now(), this.state.localUpdatedAt + 1, this.state.serverUpdatedAt + 1);
+    void this.persist();
+    return this.flushPending();
+  }
+
+  private flushPending(): Promise<void> {
+    if (!this.on || this.paused || this.sending) return this.sending ?? Promise.resolve();
+    const { round } = this;
+    this.sending = (async () => {
+      await this.ensureLoaded();
+      while (this.on && !this.paused && round === this.round && this.pendingGoals) {
+        const goals = this.pendingGoals;
+        const force = this.pendingForce;
+        this.pendingGoals = null;
+        this.pendingForce = false;
+        const key = goalsKey(goals);
+        if (!force && key === this.state.syncedKey && this.state.serverUpdatedAt > 0) continue;
+        const sentAt = this.state.localUpdatedAt || this.now();
+        const result = await this.deps.send(goals, sentAt).catch(() => null);
+        if (!this.on || round !== this.round) return;
+        if (!result) {
+          // Keep the newest pending goals for the next open/foreground retry.
+          if (!this.pendingGoals) {
+            this.pendingGoals = goals;
+            this.pendingForce = force;
+          }
+          await this.persist();
+          return;
+        }
+        if (result.unsupported) return;
+        this.state.syncedKey = key;
+        this.state.serverUpdatedAt = Math.max(this.state.serverUpdatedAt, result.updatedAt);
+        await this.persist();
+      }
+    })().finally(() => {
+      this.sending = null;
+    });
+    return this.sending;
+  }
+
+  /** Sends current goals when the server has none yet, is older, or holds different targets. */
+  async sync(goals: DailyGoals): Promise<void> {
+    if (!this.on || this.paused) return;
+    await this.ensureLoaded();
+    const { round } = this;
+    if (!this.on || this.paused || round !== this.round) return;
+    if (this.pendingGoals) {
+      await this.flushPending();
+      return;
+    }
+    const server = await this.deps.fetch().catch(() => null);
+    if (!server || !this.on || this.paused || round !== this.round) return;
+    const key = goalsKey(goals);
+    const serverMatches =
+      server.goalsKnown &&
+      server.goals !== null &&
+      server.updatedAt >= this.state.localUpdatedAt &&
+      goalsKey(server.goals) === key;
+    if (serverMatches) {
+      if (this.state.syncedKey !== key || this.state.serverUpdatedAt !== server.updatedAt) {
+        this.state.syncedKey = key;
+        this.state.serverUpdatedAt = Math.max(this.state.serverUpdatedAt, server.updatedAt);
+        await this.persist();
+      }
+      return;
+    }
+    this.state.localUpdatedAt = Math.max(this.state.localUpdatedAt, server.updatedAt + 1, this.now());
+    this.pendingGoals = goals;
+    this.pendingForce = true;
+    await this.persist();
+    await this.flushPending();
+  }
+}
+
+export async function loadGoalsSyncState(): Promise<GoalsSyncState> {
+  const { fs, uri } = await storageFile(GOALS_STATE_FILE);
+  if (!(await fs.getInfoAsync(uri)).exists) return emptyGoalsSyncState();
+  const saved: unknown = JSON.parse(await fs.readAsStringAsync(uri));
+  return normalizeGoalsSyncState(saved);
+}
+
+export function saveGoalsSyncState(state: GoalsSyncState): Promise<void> {
+  const empty = !state.syncedKey && state.localUpdatedAt === 0 && state.serverUpdatedAt === 0;
+  const contents = JSON.stringify(state);
+  const next = writingGoals.then(async () => {
+    const { fs, uri } = await storageFile(GOALS_STATE_FILE);
+    if (empty) await fs.deleteAsync(uri, { idempotent: true });
+    else await fs.writeAsStringAsync(uri, contents);
+  });
+  writingGoals = next.catch(() => undefined);
+  return next;
+}
+
+export const goalsSync = new GoalsSync({
+  fetch: () => fetchServerGoals(),
+  send: (goals, updatedAt) => sendGoals(goals, updatedAt),
+  loadState: loadGoalsSyncState,
+  saveState: saveGoalsSyncState,
+});
