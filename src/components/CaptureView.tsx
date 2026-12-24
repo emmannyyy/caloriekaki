@@ -5,7 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radii, spacing } from '../theme/tokens';
-import { CameraIcon, GalleryIcon, SearchIcon, TypeIcon, XIcon } from './AppIcons';
+import { CameraIcon, DumbbellIcon, GalleryIcon, SearchIcon, TypeIcon, XIcon } from './AppIcons';
 
 export interface CaptureViewProps {
   /** True when adding another dish to a meal that is already being reviewed. */
@@ -32,6 +32,8 @@ export interface CaptureViewProps {
   onClose: () => void;
   /** Finished snapping a batch. */
   onDone: () => void;
+  /** Switches to logging exercise instead of food. */
+  onExercise?: () => void;
 }
 
 /** Full-screen camera: one tap takes the photo and starts the scan. */
@@ -53,6 +55,7 @@ export function CaptureView({
   onInfo,
   onClose,
   onDone,
+  onExercise,
 }: CaptureViewProps) {
   const insets = useSafeAreaInsets();
   const cameraRef = useRef<CameraView>(null);
@@ -284,15 +287,31 @@ export function CaptureView({
           )}
         </View>
 
-        <Pressable
-          onPress={onSearch}
-          style={({ pressed }) => [styles.searchBar, pressed && styles.pressed]}
-          accessibilityRole="button"
-          accessibilityLabel="Search Singapore food"
-        >
-          <SearchIcon size={16} color="rgba(255,255,255,0.8)" />
-          <Text maxFontSizeMultiplier={1.3} style={styles.searchText}>Search 2,900+ local and Asian foods</Text>
-        </Pressable>
+        <View style={styles.bottomActions}>
+          <Pressable
+            onPress={onSearch}
+            style={({ pressed }) => [styles.searchBar, styles.searchBarFlex, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Search Singapore food"
+          >
+            <SearchIcon size={16} color="rgba(255,255,255,0.8)" />
+            <Text maxFontSizeMultiplier={1.25} style={styles.searchText} numberOfLines={1}>
+              {onExercise && !adding ? 'Search local foods' : 'Search 2,900+ local and Asian foods'}
+            </Text>
+          </Pressable>
+
+          {onExercise && !adding ? (
+            <Pressable
+              onPress={onExercise}
+              style={({ pressed }) => [styles.exercisePill, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Log exercise instead"
+            >
+              <DumbbellIcon size={16} color="#FFFFFF" strokeWidth={2} />
+              <Text maxFontSizeMultiplier={1.25} style={styles.exercisePillText}>Exercise</Text>
+            </Pressable>
+          ) : null}
+        </View>
       </View>
     </View>
   );
@@ -404,15 +423,39 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  bottomActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
   searchBar: {
-    height: 46,
+    minHeight: 46,
     borderRadius: 23,
     backgroundColor: 'rgba(255,255,255,0.14)',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: spacing.md,
     gap: spacing.sm,
   },
-  searchText: { color: 'rgba(255,255,255,0.88)', fontSize: 14, fontWeight: '600' },
+  searchBarFlex: {
+    flex: 1,
+    minWidth: 0,
+  },
+  searchText: { flexShrink: 1, color: 'rgba(255,255,255,0.88)', fontSize: 14, fontWeight: '600' },
+  exercisePill: {
+    minHeight: 46,
+    borderRadius: 23,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    gap: 6,
+    flexShrink: 0,
+  },
+  exercisePillText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
   pressed: { opacity: 0.65 },
 });

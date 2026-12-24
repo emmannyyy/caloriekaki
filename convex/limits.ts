@@ -29,6 +29,8 @@ export const LIMITS = {
   memoriesPerPerson: 200,
   mealsPerPerson: 8000,
   mealsPerDate: 100,
+  mealChangesDefaultLimit: 50,
+  mealChangesMaxLimit: 100,
   habitLogsPerPerson: 8000,
   habitsPerDate: 50,
   tokensPerPerson: 10,
@@ -126,17 +128,18 @@ function readItem(raw: unknown): MealItemInput {
     typeof raw[key] === 'string' && raw[key] ? { [key]: (raw[key] as string).slice(0, max) } : {};
   const amount = (key: string, max: number) =>
     raw[key] === undefined || raw[key] === null ? {} : { [key]: readAmount(raw[key], key, max) };
+  const portionLabel = raw.portionLabel ?? raw.portion_label;
   return {
     name: raw.name.trim().slice(0, LIMITS.itemName),
-    calories: readAmount(raw.calories, 'calories', 20_000),
-    proteinG: readAmount(raw.proteinG, 'proteinG', 5000),
-    carbsG: readAmount(raw.carbsG, 'carbsG', 5000),
-    fatG: readAmount(raw.fatG, 'fatG', 5000),
+    calories: readAmount(raw.calories ?? raw.kcal, 'calories', 20_000),
+    proteinG: readAmount(raw.proteinG ?? raw.protein_g, 'proteinG', 5000),
+    carbsG: readAmount(raw.carbsG ?? raw.carbs_g, 'carbsG', 5000),
+    fatG: readAmount(raw.fatG ?? raw.fat_g, 'fatG', 5000),
     ...amount('grams', 50_000),
     ...amount('portionMultiplier', 1000),
     ...amount('uncertaintyPct', 1000),
     ...text('matchedFoodId', 100),
-    ...text('portionLabel', LIMITS.itemLabel),
+    ...(typeof portionLabel === 'string' && portionLabel ? { portionLabel: portionLabel.slice(0, LIMITS.itemLabel) } : {}),
     ...text('source', 100),
     ...text('sourceLabel', LIMITS.itemLabel),
   };
@@ -164,19 +167,42 @@ export interface MealFields {
 /** The meal fields present in a request. Long text is shortened; wrong numbers are refused. */
 export function readMealFields(raw: unknown): MealFields {
   if (!isRecord(raw)) throw new RequestError(400, 'A meal is required');
-  const mealType = raw.meal_type ?? raw.mealType;
-  if (mealType !== undefined && !['breakfast', 'lunch', 'dinner', 'snack'].includes(String(mealType))) {
+  const rawMealType = raw.meal_type ?? raw.mealType;
+  const mealType = rawMealType === undefined ? undefined : String(rawMealType).trim().toLowerCase();
+  if (mealType !== undefined && !['breakfast', 'lunch', 'dinner', 'snack'].includes(mealType)) {
     throw new RequestError(400, 'meal_type must be breakfast, lunch, dinner or snack');
   }
   if (raw.items !== undefined && !Array.isArray(raw.items)) throw new RequestError(400, 'items must be a list');
-  const dateKey = readDateKey(raw.date_key ?? raw.dateKey);
+  const dateKey = readDateKey(raw.date_key ?? raw.dateKey ?? raw.date);
   return {
     ...(typeof raw.title === 'string' && raw.title.trim() ? { title: raw.title.trim().slice(0, LIMITS.title) } : {}),
-    ...(mealType !== undefined ? { mealType: String(mealType) } : {}),
+    ...(mealType !== undefined ? { mealType } : {}),
     ...(dateKey ? { dateKey } : {}),
     ...(typeof raw.notes === 'string' ? { notes: raw.notes.slice(0, LIMITS.notes) } : {}),
     ...(Array.isArray(raw.items) ? { items: readItems(raw.items) } : {}),
   };
+}
+
+export type ChangeCursor =
+  | { kind: 'start' }
+  | { kind: 'legacy'; createdAt: number; mealId: string }
+  | { kind: 'seq'; seq: number };
+
+export function readChangeCursor(value: string | null | undefined): ChangeCursor {
+  const text = (value ?? '').trim();
+  if (!text || text === '0') return { kind: 'start' };
+  const seqMatch = /^s:(\d{1,16})$/.exec(text);
+  if (seqMatch) return { kind: 'seq', seq: Number(seqMatch[1]) };
+  const legacyMatch = /^l:(\d{1,16}):([\w.:-]{1,128})$/.exec(text);
+  if (legacyMatch) return { kind: 'legacy', createdAt: Number(legacyMatch[1]), mealId: legacyMatch[2] };
+  throw new RequestError(400, 'Invalid cursor');
+}
+
+export function readChangesLimit(value: string | null | undefined): number {
+  if (value === null || value === undefined || !value.trim()) return LIMITS.mealChangesDefaultLimit;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return LIMITS.mealChangesDefaultLimit;
+  return Math.min(LIMITS.mealChangesMaxLimit, Math.max(1, Math.floor(parsed)));
 }
 
 export function readClientId(value: unknown): string {

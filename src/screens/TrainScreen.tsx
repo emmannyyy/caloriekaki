@@ -86,6 +86,7 @@ import {
   weeklyTotals,
 } from '../services/trainProgress';
 import { loadTrainStore, updateTrainStore, type GymDraft } from '../services/trainStore';
+import { trainNav, useTrainNavRequest } from '../services/trainNavigation';
 import { pageSheetTopInset } from '../theme/platform';
 import { colors, radii, shadows, spacing, tabularNums } from '../theme/tokens';
 import type {
@@ -990,6 +991,9 @@ export function TrainScreen({
     [persistWorkout],
   );
   const [runView, setRunView] = useState<'routes' | 'manual'>('routes');
+  const [autoStartRun, setAutoStartRun] = useState<{ seq: number; resume?: boolean } | null>(null);
+  const navRequest = useTrainNavRequest();
+  const seenNavSeqRef = useRef(0);
 
   /* ----------------------------- 1. GYM STATE ------------------------------ */
 
@@ -1013,7 +1017,7 @@ export function TrainScreen({
       setWeeklyGoal(goal);
       setRestSec(rest);
       if (draft && draft.exercises.length > 0) {
-        setDiscipline('gym');
+        setDiscipline((prev) => prev ?? 'gym');
         setGymTitle(draft.title);
         setGymStartedAt(draft.startedAt);
         setManualMin(draft.manualMin);
@@ -1110,6 +1114,26 @@ export function TrainScreen({
     },
     [allSessions, clearGym, gymExercises],
   );
+
+  // Handles one-shot navigation requests sent from Today, the + menu or ScanScreen.
+  useEffect(() => {
+    if (!navRequest || navRequest.seq === seenNavSeqRef.current) return;
+    seenNavSeqRef.current = navRequest.seq;
+    trainNav.clear();
+    setView('log');
+    if (navRequest.kind === 'start_run') {
+      setDiscipline('running');
+      setRunView('routes');
+      setAutoStartRun({ seq: navRequest.seq, resume: navRequest.resume });
+    } else if (navRequest.kind === 'past_run') {
+      setDiscipline('running');
+      setRunView('manual');
+    } else if (navRequest.kind === 'gym') {
+      setDiscipline('gym');
+    } else if (navRequest.kind === 'repeat_gym') {
+      startGym(navRequest.title, navRequest.exerciseIds);
+    }
+  }, [navRequest, startGym]);
 
   /** Workouts to start in one tap: their own first, then the basics. */
   const quickStarts = useMemo(() => {
@@ -2251,6 +2275,8 @@ export function TrainScreen({
             recentWorkouts={allSessions}
             userWeightKg={safeWeightKg}
             onSaveWorkout={saveLiveRun}
+            onRequestManualLog={() => setRunView('manual')}
+            autoStartRequest={autoStartRun}
           />
         )}
         {discipline === 'running' && runView === 'manual' && (

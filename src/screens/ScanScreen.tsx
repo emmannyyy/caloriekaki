@@ -77,6 +77,8 @@ export interface ScanScreenProps {
   /** Leaves for Today, where snapped meals wait to be checked. */
   onCheckQueue?: () => void;
   onSaved?: (meal: MealLog) => void;
+  /** Opens the exercise sheet after closing the scanner. */
+  onOpenExercise?: () => void;
   /** A background scan to check, instead of starting a new one. */
   job?: ScanJob | null;
 }
@@ -254,7 +256,7 @@ function rescaleFromBase(base: MealItem, nextMult: number, nextGrams?: number): 
   };
 }
 
-export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSaved, job = null }: ScanScreenProps) {
+export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSaved, onOpenExercise, job = null }: ScanScreenProps) {
   const {
     toolDeps,
     selectedDateKey,
@@ -1054,6 +1056,14 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
             onInfo={() => setInfoOpen(true)}
             onClose={addingPhoto ? () => setAddingPhoto(false) : onClose}
             onDone={onCheckQueue ?? onClose}
+            onExercise={
+              onOpenExercise
+                ? () => {
+                    playTap();
+                    onOpenExercise();
+                  }
+                : undefined
+            }
           />
         </>
       ) : (
@@ -1116,6 +1126,8 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
                       setPhotoUris([]);
                       setAnalysisError(null);
                     }}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
                     style={[styles.segmentBtn, active && styles.segmentBtnActive]}
                   >
                     <Text maxFontSizeMultiplier={1.2} style={[styles.segmentLabel, active && styles.segmentLabelActive]}>
@@ -1124,6 +1136,21 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
                   </Pressable>
                 );
               })}
+              {onOpenExercise ? (
+                <Pressable
+                  onPress={() => {
+                    playTap();
+                    onOpenExercise();
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Log exercise instead"
+                  style={styles.segmentBtn}
+                >
+                  <Text maxFontSizeMultiplier={1.2} style={styles.segmentLabel}>
+                    Exercise
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
           )}
 
@@ -1865,6 +1892,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
+    minHeight: 44,
     paddingVertical: 8,
     borderRadius: radii.md,
   },

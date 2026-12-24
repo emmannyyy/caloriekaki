@@ -8,9 +8,9 @@ import { ShareSheet } from './ShareSheet';
 import { CameraIcon, CheckIcon, MinusIcon, PlusIcon, SearchIcon, SendIcon, TrashIcon } from './AppIcons';
 
 const SHARES = [
-  { value: 1, label: 'All of it', spoken: 'all of it' },
-  { value: 0.5, label: 'Half', spoken: 'half' },
-  { value: 1 / 3, label: '⅓', spoken: 'a third' },
+  { value: 1, label: 'All of it', short: 'All', spoken: 'all of it' },
+  { value: 0.5, label: 'Half', short: 'Half', spoken: 'half' },
+  { value: 1 / 3, label: '⅓', short: '⅓', spoken: 'a third' },
 ];
 const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 
@@ -67,6 +67,7 @@ function ItemRow({
   onGrams,
   onScale,
   onSwap,
+  onShare,
   onRemove,
 }: {
   item: MealItem;
@@ -74,6 +75,8 @@ function ItemRow({
   onGrams: (grams: number) => void;
   onScale: (factor: number) => void;
   onSwap?: (name: string) => void;
+  /** Left out when there's one dish, as the choice for the whole meal already covers it. */
+  onShare?: (share: number) => void;
   onRemove: () => void;
 }) {
   const [text, setText] = useState(String(Math.round(item.grams)));
@@ -145,6 +148,27 @@ function ItemRow({
         </View>
         ) : null}
       </View>
+
+      {onShare ? (
+        <View style={styles.dishShares}>
+          {SHARES.map((option) => {
+            const active = Math.abs(shareOf(item) - option.value) < 0.005;
+            return (
+              <Pressable
+                key={option.label}
+                onPress={() => onShare(option.value)}
+                hitSlop={{ top: 6, bottom: 6 }}
+                style={({ pressed }) => [styles.dishShare, active && styles.dishShareActive, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={`I ate ${option.spoken === 'all of it' ? 'all' : option.spoken} of the ${item.name}`}
+              >
+                <Text maxFontSizeMultiplier={1.5} style={[styles.dishShareText, active && styles.dishShareTextActive]}>{option.short}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
 
       {onSwap && item.alternatives && item.alternatives.length > 0 ? (
         <View style={styles.altRow}>
@@ -339,6 +363,11 @@ export function MealReview(props: MealReviewProps) {
               onGrams={(grams) => props.onGrams(item.id, grams)}
               onScale={(factor) => props.onScale(item.id, factor)}
               onSwap={onSwap ? (name) => onSwap(item.id, name) : undefined}
+              onShare={
+                onShares && foods.length > 1
+                  ? (next) => onShares(Object.fromEntries(foods.map((food) => [food.id, food.id === item.id ? next : shareOf(food)])))
+                  : undefined
+              }
               onRemove={() => props.onRemove(item.id)}
             />
           </View>
@@ -457,6 +486,11 @@ const styles = StyleSheet.create({
   remove: { height: 21, justifyContent: 'center' },
   addItem: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 52, borderTopWidth: 1, borderTopColor: colors.divider },
   addItemText: { fontSize: 15, fontWeight: '600', color: colors.primaryDark },
+  dishShares: { flexDirection: 'row', alignSelf: 'flex-start', backgroundColor: colors.surfaceSubtle, borderRadius: radii.pill, padding: 3 },
+  dishShare: { minHeight: 32, minWidth: 52, paddingHorizontal: 14, borderRadius: radii.pill, alignItems: 'center', justifyContent: 'center' },
+  dishShareActive: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.primaryBorder },
+  dishShareText: { fontSize: 14, fontWeight: '600', color: colors.inkSecondary },
+  dishShareTextActive: { color: colors.primaryDark, fontWeight: '700' },
   shareRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
   shareLabel: { fontSize: 15, fontWeight: '600', color: colors.ink, marginRight: 2 },
   tweaks: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },

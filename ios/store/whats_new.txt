@@ -1,21 +1,19 @@
-Otterly Fit 1.0 (23)
-Your body, your runs, and Apple Health.
+Otterly Fit 1.0 (24)
+Exercise is now as easy to log as food.
 
 New in this build
-Body (Train > Body)
-- Resting heart rate, sleep, HRV, cardio fitness, weight and more over time, compared with your own usual. Tap a row for charts.
-- This week: a few plain facts from your food, training and sleep.
-- Already connected? Tap "See more from Apple Health", then "Turn On All".
-- Garmin: link Apple Health inside Garmin Connect. Works with WHOOP, Oura, Fitbit and others too.
-- You can choose to add your meals and weight to Apple Health.
-- Health readings stay on your phone. They are not sent to Kaki's AI or to us.
-Runs
-- Heart rate, zones and heart rate per km if you wore a watch.
-- Better calories and climb, personal bests, and a share picture that hides where you start.
-- Runs save to Apple Health with their route.
+- Today: Add food and Add exercise sit side by side under the ring. Start a run, open a gym workout, or log badminton in two taps. Food and workouts share one list, on past days too.
+- "Same as last time" logs your last activity again.
+- Shared meal? Pick All, Half or a third for each dish. Thanks to the tester who asked!
+- Kaki no longer sends blank replies when you use your own key.
+- Profile > Developer options: use your own Claude or OpenAI key, or log meals from the Claude app. Meals you tell Claude about show up here.
 Please try
-- Connect your watch and check Body. Do the numbers match your watch?
-- Go for a run and share the picture.
+- Log a workout from Today. Was anything hard to find?
+
+New in build 23
+- Body (Train > Body): resting heart rate, sleep, HRV, weight and more over time, compared with your own usual. Already connected? Tap "See more from Apple Health", then "Turn On All". For Garmin, link Apple Health inside Garmin Connect.
+- Health readings stay on your phone.
+- Runs: heart rate and zones from a watch, better calories and climb, personal bests, and a share picture that hides where you start.
 
 New in build 22: 75 bottled, canned and packet drinks use their own label
 
@@ -63,6 +61,3 @@ Running (Train > Run), all free
 - See whether the heat, rain and haze suit a run right now.
 - Near me sorts routes by distance. Recording keeps going with the screen locked.
 Plans
-- The 3-day free trial has 3 photo scans a day. After that, AI needs Pro. Searching, barcodes, logging by hand, workouts and running stay free.
-Fixed
-- A workout left open no longer keeps adding calories.
