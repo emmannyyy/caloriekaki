@@ -1,7 +1,6 @@
 import {
   computeWorkoutXp,
-  estimateWorkoutCalories,
-  type WorkoutIntensity,
+  estimateRunCalories,
 } from '../../../services/workoutEngine';
 import type { RunMetrics, WorkoutSession } from '../../../types';
 import type {
@@ -12,12 +11,17 @@ import type {
   RecordedRun,
   RunKmSplit,
   RunningRoute,
+  RunPause,
+  RunTrack,
 } from '../types';
-import { createFilterState, filterGpsSample, type FilterState } from './gpsFilter';
+import { climbFromPoints } from './climb';
+import { createFilterState, filterGpsSample, GPS_MAX_ACCURACY_M, type FilterState } from './gpsFilter';
+import { bestsFromPoints } from './personalBests';
 import {
   decodePolyline,
   distanceToPolylineMeters,
   encodePolyline,
+  haversineMeters,
   simplifyPolyline,
 } from './polyline';
 
@@ -27,8 +31,14 @@ export const OFF_ROUTE_CLEAR_M = 40;
 const MIN_PACE_DISTANCE_M = 50;
 const CURRENT_PACE_WINDOW_MS = 18_000;
 const CURRENT_PACE_MIN_DIST_M = 40;
-const MIN_PARTIAL_SPLIT_M = 100;
-const ELEV_DEADBAND_M = 3.0;
+const MIN_RUN_FOR_SPLITS_M = 100;
+const MIN_PARTIAL_SPLIT_M = 10;
+/** Moving further than this while paused means the runner went somewhere, which isn't running. */
+const PAUSE_MOVE_M = 30;
+/** Calories are worked out over stretches this long, so walk breaks count as walking. */
+const ENERGY_STRETCH_M = 200;
+/** No clock ticks for this long means the app was closed. */
+const APP_CLOSED_MS = 30_000;
 
 export interface RunTrackerState {
   id: string;
@@ -50,9 +60,6 @@ export interface RunTrackerState {
   distanceM: number;
   elapsedMs: number;
   movingMs: number;
-  elevationGainM: number;
-  lastElevationRefM: number | null;
-  hasReliableAltitude: boolean;
   points: AcceptedGpsPoint[];
   filterState: FilterState;
   offRouteStreak: number;
@@ -60,6 +67,12 @@ export interface RunTrackerState {
   offRouteMeters: number | null;
   /** Running clock marks for computing exact km splits even when paused mid-km. */
   splitMarks: Array<{ distanceM: number; movingSec: number }>;
+  // Optional because a run left unfinished by an older version doesn't have them.
+  pauses?: RunPause[];
+  /** When the current pause began, manual or automatic. */
+  pausedSinceMs?: number | null;
+  /** Just resumed: ground covered while paused must not count as running. */
+  afterPause?: boolean;
 }
 
 export interface CreateRunOptions {
@@ -93,17 +106,29 @@ export function createRunState(options: CreateRunOptions): RunTrackerState {
     distanceM: 0,
     elapsedMs: 0,
     movingMs: 0,
-    elevationGainM: 0,
-    lastElevationRefM: null,
-    hasReliableAltitude: false,
     points: [],
     filterState: createFilterState(),
     offRouteStreak: 0,
     isOffRoute: false,
     offRouteMeters: null,
     splitMarks: [{ distanceM: 0, movingSec: 0 }],
+    pauses: [],
+    pausedSinceMs: null,
   };
 }
+
+const beginPause = (state: RunTrackerState, atMs: number): Pick<RunTrackerState, 'pausedSinceMs'> => ({
+  pausedSinceMs: state.pausedSinceMs ?? atMs,
+});
+
+const endPause = (state: RunTrackerState, atMs: number): Pick<RunTrackerState, 'pausedSinceMs' | 'pauses'> => {
+  const since = state.pausedSinceMs ?? null;
+  const pauses = state.pauses ?? [];
+  return {
+    pausedSinceMs: null,
+    pauses: since !== null && atMs > since ? [...pauses, { startMs: since, endMs: atMs }] : pauses,
+  };
+};
 
 function advanceClock(state: RunTrackerState, nowMs: number): RunTrackerState {
   if (nowMs <= state.lastTickMs) return state;
@@ -128,6 +153,7 @@ function advanceClock(state: RunTrackerState, nowMs: number): RunTrackerState {
       elapsedMs,
       movingMs: Math.max(0, movingMs - idleTail),
       autoPaused: true,
+      ...beginPause(state, state.lastMotionMs),
       filterState: {
         ...state.filterState,
         isStationary: true,
@@ -153,6 +179,7 @@ export function pauseRun(state: RunTrackerState, nowMs: number): RunTrackerState
   const advanced = advanceClock(state, nowMs);
   return {
     ...advanced,
+    ...beginPause(advanced, nowMs),
     manualPaused: true,
   };
 }
@@ -161,6 +188,8 @@ export function resumeRun(state: RunTrackerState, nowMs: number): RunTrackerStat
   const advanced = advanceClock(state, nowMs);
   return {
     ...advanced,
+    ...endPause(advanced, nowMs),
+    afterPause: true,
     manualPaused: false,
     autoPaused: false,
     lastMotionMs: nowMs,
@@ -172,6 +201,12 @@ export function resumeRun(state: RunTrackerState, nowMs: number): RunTrackerStat
   };
 }
 
+/** Picks a run up again after the app was closed. The time away counts as a pause. */
+export function continueAfterClosing(state: RunTrackerState, nowMs: number): RunTrackerState {
+  if (state.manualPaused || nowMs - state.lastTickMs < APP_CLOSED_MS) return state;
+  return resumeRun(pauseRun(state, state.lastTickMs), nowMs);
+}
+
 export function setAutoPauseEnabled(
   state: RunTrackerState,
   enabled: boolean,
@@ -179,6 +214,7 @@ export function setAutoPauseEnabled(
   return {
     ...state,
     autoPauseEnabled: enabled,
+    ...(state.autoPaused && !enabled && !state.manualPaused ? endPause(state, state.lastTickMs) : {}),
     autoPaused: enabled ? state.autoPaused : false,
   };
 }
@@ -234,6 +270,26 @@ export function ingestGpsBatch(
     }
 
     const prevPoint = state.points.length > 0 ? state.points[state.points.length - 1] : null;
+    if (state.afterPause && prevPoint && (raw.accuracyM ?? 10) <= GPS_MAX_ACCURACY_M) {
+      const movedM = haversineMeters(prevPoint, raw);
+      state = { ...state, afterPause: false };
+      if (movedM > PAUSE_MOVE_M) {
+        // Took the bus, or picked the run up again elsewhere: carry on from here.
+        state = {
+          ...advanceClock(state, sampleTime),
+          lastIngestedRawTimestampMs: watermark,
+          lastMotionMs: sampleTime,
+          points: [...state.points, { ...raw, cumulativeDistanceM: prevPoint.cumulativeDistanceM }],
+          filterState: {
+            ...createFilterState(),
+            anchor: { lat: raw.lat, lng: raw.lng },
+            anchorTimestampMs: raw.timestampMs,
+            lastRawAcceptedTimestampMs: raw.timestampMs,
+          },
+        };
+        continue;
+      }
+    }
     const decision = filterGpsSample(prevPoint, raw, state.filterState);
 
     if (!decision.accepted || !decision.point) {
@@ -264,31 +320,6 @@ export function ingestGpsBatch(
 
     const nextDistanceM = state.distanceM + decision.distanceDeltaM;
     const nextPoints = [...state.points, decision.point];
-
-    // Elevation gain (only when vertical accuracy <= 15 m).
-    let elevationGainM = state.elevationGainM;
-    let lastElevationRefM = state.lastElevationRefM;
-    let hasReliableAltitude = state.hasReliableAltitude;
-    const alt = raw.altitudeM;
-    const vAcc = raw.verticalAccuracyM;
-    if (
-      alt != null &&
-      Number.isFinite(alt) &&
-      (vAcc == null || (Number.isFinite(vAcc) && vAcc <= 15))
-    ) {
-      hasReliableAltitude = true;
-      if (lastElevationRefM === null) {
-        lastElevationRefM = alt;
-      } else {
-        const diff = alt - lastElevationRefM;
-        if (diff >= ELEV_DEADBAND_M) {
-          elevationGainM += diff;
-          lastElevationRefM = alt;
-        } else if (diff <= -ELEV_DEADBAND_M) {
-          lastElevationRefM = alt;
-        }
-      }
-    }
 
     // Off-route check (only when a library route is loaded).
     let offRouteStreak = state.offRouteStreak;
@@ -324,9 +355,7 @@ export function ingestGpsBatch(
       distanceM: nextDistanceM,
       autoPaused: decision.moving ? false : state.autoPaused,
       lastMotionMs: decision.moving ? sampleTime : state.lastMotionMs,
-      elevationGainM,
-      lastElevationRefM,
-      hasReliableAltitude,
+      ...(decision.moving && wasAutoPaused ? endPause(state, sampleTime - Math.min(rawDtMs, 5_000)) : {}),
       points: nextPoints,
       filterState: decision.nextState,
       offRouteStreak,
@@ -339,14 +368,14 @@ export function ingestGpsBatch(
   return state;
 }
 
-/** Computes exact interpolated 1 km splits plus a trailing partial split (>= 100 m). */
+/** Computes exact interpolated 1 km splits plus whatever part kilometre is left at the end. */
 export function computeSplits(
   splitMarks: readonly { distanceM: number; movingSec: number }[],
 ): RunKmSplit[] {
   if (splitMarks.length < 2) return [];
   const totalDist = splitMarks[splitMarks.length - 1].distanceM;
   const totalTime = splitMarks[splitMarks.length - 1].movingSec;
-  if (totalDist < MIN_PARTIAL_SPLIT_M || totalTime <= 0) return [];
+  if (totalDist < MIN_RUN_FOR_SPLITS_M || totalTime <= 0) return [];
 
   const timeAtDistance = (targetM: number): number => {
     for (let i = 1; i < splitMarks.length; i += 1) {
@@ -417,34 +446,74 @@ export function getCurrentPaceSecPerKm(state: RunTrackerState): number | null {
   return Math.round(pace);
 }
 
-export function getEstimatedElevationGainM(state: RunTrackerState): number {
-  if (state.hasReliableAltitude && state.elevationGainM > 0) {
-    return Math.round(state.elevationGainM);
-  }
+/** Smoothed phone altitude first, else the share of the library route's climb that was run. */
+export function estimateClimb(state: RunTrackerState): { gainM: number; basis: RecordedRun['climbBasis'] } {
+  const measured = climbFromPoints(state.points);
+  if (measured !== null) return { gainM: Math.round(measured), basis: 'phone' };
   if (state.routeElevationGainM && state.routeDistanceKm && state.routeDistanceKm > 0) {
-    const share = Math.min(1, (state.distanceM / 1000) / state.routeDistanceKm);
-    return Math.round(state.routeElevationGainM * share);
+    const share = Math.min(1, state.distanceM / 1000 / state.routeDistanceKm);
+    return { gainM: Math.round(state.routeElevationGainM * share), basis: 'route' };
   }
-  return 0;
+  return { gainM: 0, basis: undefined };
+}
+
+/** Net calories, stretch by stretch, so a run with walk breaks isn't counted as running throughout. */
+function runCalories(marks: RunTrackerState['splitMarks'], weightKg: number, climbM: number): number {
+  const last = marks[marks.length - 1];
+  // Big enough that rounding each stretch to a whole calorie doesn't matter.
+  const scale = 1000;
+  let total = 0;
+  let from = marks[0];
+  for (const mark of marks) {
+    if (mark.distanceM - from.distanceM < ENERGY_STRETCH_M && mark !== last) continue;
+    const metres = mark.distanceM - from.distanceM;
+    if (metres > 0) {
+      total += estimateRunCalories({
+        distanceKm: metres / 1000,
+        movingSec: Math.max(1, mark.movingSec - from.movingSec),
+        weightKg: weightKg * scale,
+        climbM: (climbM * metres) / last.distanceM,
+      });
+    }
+    from = mark;
+  }
+  return Math.round(total / scale);
+}
+
+/** Adds the clock time of each split, from the GPS points. */
+function withClockTimes(splits: RunKmSplit[], points: readonly AcceptedGpsPoint[], startMs: number, endMs: number): RunKmSplit[] {
+  let from = startMs;
+  let at = 0;
+  let covered = 0;
+  return splits.map((split, index) => {
+    covered += split.distanceM;
+    while (at < points.length && points[at].cumulativeDistanceM < covered) at += 1;
+    const to = index === splits.length - 1 && split.partial ? endMs : (points[at]?.timestampMs ?? endMs);
+    const timed = { ...split, startedAtMs: from, endedAtMs: to };
+    from = to;
+    return timed;
+  });
 }
 
 export function finalizeRun(
   state: RunTrackerState,
   options: { userWeightKg: number; dateKey: string; endedAtMs?: number },
 ): FinishedRunResult {
-  const endedAtMs = options.endedAtMs ?? state.lastTickMs;
+  // Paused and never resumed: the run ended when they stopped, not when they tapped Finish.
+  const stoppedAtMs = state.pausedSinceMs ?? options.endedAtMs ?? state.lastTickMs;
+  const endedAtMs = Math.max(state.startedAtMs, stoppedAtMs);
   const movingSec = Math.max(1, Math.round(state.movingMs / 1000));
-  const elapsedSec = Math.max(movingSec, Math.round(state.elapsedMs / 1000));
+  const elapsedSec = Math.max(
+    movingSec,
+    Math.round(Math.min(state.elapsedMs, endedAtMs - state.startedAtMs) / 1000),
+  );
   const distanceKm = Math.round((state.distanceM / 1000) * 100) / 100;
   const durationMin = Math.max(1, Math.round(movingSec / 60));
   const avgPaceSecPerKm = distanceKm > 0 ? Math.round(movingSec / distanceKm) : 0;
 
-  let intensity: WorkoutIntensity = 'moderate';
-  if (avgPaceSecPerKm > 0 && avgPaceSecPerKm <= 285) intensity = 'high';
-  else if (avgPaceSecPerKm >= 420) intensity = 'low';
-
   const safeWeightKg = options.userWeightKg > 0 ? options.userWeightKg : 70;
-  const caloriesBurned = estimateWorkoutCalories('running', durationMin, safeWeightKg, intensity);
+  const climb = estimateClimb(state);
+  const caloriesBurned = runCalories(state.splitMarks, safeWeightKg, climb.gainM);
 
   let runType: RunMetrics['runType'] = 'easy';
   if (distanceKm >= 20 && distanceKm <= 22.5) runType = 'half_marathon';
@@ -470,7 +539,7 @@ export function finalizeRun(
   const title = state.routeName
     ? state.routeName
     : distanceKm >= 0.1
-      ? `${distanceKm.toFixed(1)} km Run`
+      ? `${distanceKm} km Run`
       : 'Outdoor Run';
 
   const session: WorkoutSession = {
@@ -488,7 +557,13 @@ export function finalizeRun(
 
   const rawCoords: LatLng[] = state.points.map((p) => ({ lat: p.lat, lng: p.lng }));
   const simplified = simplifyPolyline(rawCoords, 4);
-  const splits = computeSplits(state.splitMarks);
+  const splits = withClockTimes(computeSplits(state.splitMarks), state.points, state.startedAtMs, endedAtMs);
+  const track: RunTrack = {
+    startMs: state.startedAtMs,
+    endMs: endedAtMs,
+    pauses: state.pauses ?? [],
+    points: state.points,
+  };
 
   const recording: RecordedRun = {
     id: `rec_${state.id}`,
@@ -502,10 +577,13 @@ export function finalizeRun(
     movingSec,
     elapsedSec,
     avgPaceSecPerKm,
-    elevationGainM: getEstimatedElevationGainM(state),
+    elevationGainM: climb.gainM,
+    ...(climb.basis ? { climbBasis: climb.basis } : {}),
     encodedPath: encodePolyline(simplified),
     splits,
+    pauses: track.pauses,
+    bests: bestsFromPoints(state.points),
   };
 
-  return { session, recording };
+  return { session, recording, track };
 }

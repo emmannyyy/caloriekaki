@@ -20,12 +20,17 @@ export interface TrainStore {
   /** Rest between sets in seconds; 0 turns the timer off. */
   restSec: number;
   draft: GymDraft | null;
+  /** Random, made on this phone. Moves the hidden spot on shared run pictures. */
+  shareSecret?: string;
   health: {
     connected: boolean;
     lastSync: number | null;
     /** Imported workouts deleted here, so they stay deleted. */
     ignored: string[];
+    /** In memory only. */
     day: HealthDay | null;
+    /** The day meals and typed weights started going to Apple Health. Null when that's off. */
+    foodSince: string | null;
   };
 }
 
@@ -33,7 +38,7 @@ export const DEFAULT_TRAIN_STORE: TrainStore = {
   weeklyGoal: 4,
   restSec: 90,
   draft: null,
-  health: { connected: false, lastSync: null, ignored: [], day: null },
+  health: { connected: false, lastSync: null, ignored: [], day: null, foodSince: null },
 };
 
 const FILE = 'train.json';
@@ -65,7 +70,9 @@ export async function updateTrainStore(change: (store: TrainStore) => Partial<Tr
   writing = writing.then(async () => {
     try {
       const fs = await import('expo-file-system/legacy');
-      await fs.writeAsStringAsync(`${fs.documentDirectory}${FILE}`, JSON.stringify(cache ?? DEFAULT_TRAIN_STORE));
+      // This file is backed up, and today's numbers came from Apple Health. They're read again within a second of opening.
+      const store = cache ?? DEFAULT_TRAIN_STORE;
+      await fs.writeAsStringAsync(`${fs.documentDirectory}${FILE}`, JSON.stringify({ ...store, health: { ...store.health, day: null } }));
     } catch {
       // Kept in memory for this session.
     }
@@ -74,6 +81,13 @@ export async function updateTrainStore(change: (store: TrainStore) => Partial<Tr
   return next;
 }
 
+/** The same for every run, so many shared pictures can't be averaged to find a front door. */
+export async function shareSecret(): Promise<string> {
+  const random = () => Math.random().toString(36).slice(2);
+  const store = await updateTrainStore((s) => ({ shareSecret: s.shareSecret ?? random() + random() }));
+  return store.shareSecret!;
+}
+
 export async function clearTrainStore(): Promise<void> {
-  await updateTrainStore(() => DEFAULT_TRAIN_STORE);
+  await updateTrainStore(() => ({ ...DEFAULT_TRAIN_STORE, shareSecret: undefined }));
 }

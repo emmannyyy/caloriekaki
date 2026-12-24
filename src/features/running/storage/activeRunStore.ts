@@ -117,7 +117,8 @@ export async function saveActiveRunDraft(draft: ActiveRunDraft): Promise<void> {
     clearBgThrottle();
   }
   const nextDraft = draft;
-  writing = writing.then(async () => {
+  // One failed write must not block every later one.
+  writing = writing.catch(() => {}).then(async () => {
     const fs = await getFs();
     if (!fs.documentDirectory) {
       memoryDraft = nextDraft;
@@ -197,7 +198,7 @@ export async function clearActiveRunDraft(): Promise<void> {
   clearBgThrottle();
   lastBgWriteMs = 0;
   memoryDraft = null;
-  writing = writing.then(async () => {
+  writing = writing.catch(() => {}).then(async () => {
     try {
       const fs = await getFs();
       if (!fs.documentDirectory) return;

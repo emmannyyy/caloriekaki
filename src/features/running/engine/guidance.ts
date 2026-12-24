@@ -138,3 +138,48 @@ export function routeKindText(kind: RunningRoute['kind']): string {
   if (kind === 'out_and_back') return 'Out and back to the start';
   return 'Loop, ends where it starts';
 }
+
+/**
+ * Labels for the ends of a run. On a loop they sit on top of each other, so
+ * one label says both. How close is too close depends on how far out the map is.
+ */
+export function runEndLabels(
+  path: readonly LatLng[],
+): Array<{ id: string; text: string; coord: LatLng; tone: 'start' | 'finish' }> {
+  if (path.length === 0) return [];
+  const start = path[0];
+  const finish = path[path.length - 1];
+  if (path.length === 1) return [{ id: 'start', text: 'START', coord: start, tone: 'start' }];
+  const lats = path.map((p) => p.lat);
+  const lngs = path.map((p) => p.lng);
+  const across = haversineMeters(
+    { lat: Math.min(...lats), lng: Math.min(...lngs) },
+    { lat: Math.max(...lats), lng: Math.max(...lngs) },
+  );
+  if (haversineMeters(start, finish) <= Math.max(40, across * 0.2)) {
+    return [{ id: 'start-finish', text: 'START / FINISH', coord: finish, tone: 'start' }];
+  }
+  return [
+    { id: 'finish', text: 'FINISH', coord: finish, tone: 'finish' },
+    { id: 'start', text: 'START', coord: start, tone: 'start' },
+  ];
+}
+
+const BUTTONS_PT = 74;
+const EDGE_PT = 46;
+/** Half of the native "START / FINISH" label. The short ones already fit. */
+const WIDE_LABEL_HALF_PT = 60;
+
+/** Room to leave left and right of a route so a wide label at its edge isn't cut off or under the map buttons. */
+export function labelSides(points: readonly LatLng[], labels: ReadonlyArray<{ text: string; coord: LatLng }>): { left: number; right: number } {
+  const wide = labels.filter((label) => label.text.length > 8);
+  if (wide.length === 0 || points.length < 2) return { left: EDGE_PT, right: BUTTONS_PT };
+  const lngs = points.map((point) => point.lng);
+  const west = Math.min(...lngs);
+  const across = Math.max(1e-9, Math.max(...lngs) - west);
+  const at = wide.map((label) => (label.coord.lng - west) / across);
+  return {
+    left: Math.min(...at) < 0.2 ? WIDE_LABEL_HALF_PT + 8 : EDGE_PT,
+    right: Math.max(...at) > 0.7 ? BUTTONS_PT + WIDE_LABEL_HALF_PT - 12 : BUTTONS_PT,
+  };
+}

@@ -14,6 +14,7 @@ import type {
 } from '../types';
 import { computeJourney } from '../features/journey/engine';
 import { parseJourneyState, type JourneyState } from '../features/journey/state';
+import { workoutForExport } from './exportWorkouts';
 import {
   DEFAULT_GOALS,
   DEFAULT_HABITS,
@@ -875,7 +876,7 @@ export class ExpoSqliteRepository implements StorageAdapter {
       meals: mealRows.map(rowToMeal),
       habits: habitRows.map(rowToHabit),
       habitLogs: habitLogRows.map(rowToHabitLog),
-      workouts: workoutRows.map(rowToWorkout),
+      workouts: workoutRows.map(rowToWorkout).flatMap(workoutForExport),
       ...(journey ? { journey } : {}),
     };
   }

@@ -1,10 +1,23 @@
-Otterly Fit 1.0 (22)
-Drinks now match the label.
+Otterly Fit 1.0 (23)
+Your body, your runs, and Apple Health.
 
 New in this build
-- 75 bottled, canned and packet drinks sold in Singapore now use their own label. A 500 ml Coke Less Sugar is 95 kcal, not 155. Thanks to the tester who spotted it!
-- Say the size and it counts right: can, bottle, 1.5 L or half.
-- Please try: scan a drink and check it against the label.
+Body (Train > Body)
+- Resting heart rate, sleep, HRV, cardio fitness, weight and more over time, compared with your own usual. Tap a row for charts.
+- This week: a few plain facts from your food, training and sleep.
+- Already connected? Tap "See more from Apple Health", then "Turn On All".
+- Garmin: link Apple Health inside Garmin Connect. Works with WHOOP, Oura, Fitbit and others too.
+- You can choose to add your meals and weight to Apple Health.
+- Health readings stay on your phone. They are not sent to Kaki's AI or to us.
+Runs
+- Heart rate, zones and heart rate per km if you wore a watch.
+- Better calories and climb, personal bests, and a share picture that hides where you start.
+- Runs save to Apple Health with their route.
+Please try
+- Connect your watch and check Body. Do the numbers match your watch?
+- Go for a run and share the picture.
+
+New in build 22: 75 bottled, canned and packet drinks use their own label
 
 New in build 21: delete a scan you don't want
 - Every scan waiting under "to check" has a bin button. Tap it and the scan is gone. Undo stays for a few seconds.

@@ -12,7 +12,7 @@ import Svg, { Circle as SvgCircle, Polyline as SvgPolyline } from 'react-native-
 import type { ImageRef } from 'expo-image';
 import { colors, radii, spacing } from '../../../theme/tokens';
 import { ARROW_PINS, ROUTE_PINS } from '../data/routePins';
-import { splitAtHairpins } from '../engine/guidance';
+import { labelSides, splitAtHairpins } from '../engine/guidance';
 import { cameraForCoordinates } from '../engine/polyline';
 import type { LatLng, MapStyleMode, RoutePoi } from '../types';
 import { FitRouteIcon, LayersIcon, LocateIcon } from './RunIcons';
@@ -247,10 +247,11 @@ export const RunningMap = forwardRef<RunningMapHandle, RunningMapProps>(function
     return [focusCoords.length, first.lat, first.lng, last.lat, last.lng].map((n) => n.toFixed(4)).join(':');
   }, [focusCoords]);
 
+  // The right side holds the buttons; START and FINISH labels need room beside the line.
+  const sides = labelSides(fitPoints, labels);
   const viewport = useMemo(
-    // The right side holds the buttons; START and FINISH labels need room on the left.
-    () => size && { ...size, padding: { top: topCover + 34, right: 74, bottom: 34, left: 46 } },
-    [size, topCover],
+    () => size && { ...size, padding: { top: topCover + 34, right: sides.right, bottom: 34, left: sides.left } },
+    [size, topCover, sides.left, sides.right],
   );
   const fitRoute = useCallback(() => {
     if (viewport) moveCamera(cameraForCoordinates(fitPoints, viewport));

@@ -39,7 +39,10 @@
    - Shareable **Daily Photo Collage** (`react-native-view-shot`) in Warm Cream & Obsidian Dark themes.
    - Built-in **Habit Tracker** (water, protein target, no sugary drinks, custom habits + streaks) and a v1.1-ready `workouts` schema stub.
 4. **Data Portability:**
-   - 1-tap full **JSON** (`ExportBundle` v1.0.0) and RFC-4180 **CSV** export, plus Apple HealthKit nutrition payload builder.
+   - 1-tap full **JSON** (`ExportBundle` v1.0.0) and RFC-4180 **CSV** export.
+6. **Apple Health (optional, stays on the phone):**
+   - A **Body** view: heart, sleep, body and movement against the person's own last 28 days, from Apple Watch, Garmin, WHOOP, Oura or just an iPhone. No scores.
+   - Workouts go to Apple Health. Meals and typed weight go too, if switched on. See [docs/HEALTH.md](docs/HEALTH.md).
 
 ---
 

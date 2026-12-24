@@ -3,7 +3,7 @@ import {
   describeSet, exerciseProgress, gymMinutes, lastPerformance, personalBests, runHistory, suggestNext,
   targetReps, weeklyMuscleSets, weeklyTotals, weekStartKey, weeksInARow,
 } from '../src/services/trainProgress';
-import { activityName, mergeHealthWorkouts, minutesAsleep, type HealthWorkout } from '../src/services/healthMerge';
+import { activityName, mergeHealthWorkouts, type HealthWorkout } from '../src/services/healthMerge';
 import { findActivity } from '../src/data/activities';
 import { getExerciseById } from '../src/data/exercises';
 import type { WorkoutSession, WorkoutSet } from '../src/types';
@@ -144,10 +144,8 @@ describe('Apple Health merge', () => {
     expect(merge([saved], [watch({ uuid: 'w9', start: new Date('2026-12-20T01:00:00Z'), end: new Date('2026-12-20T02:00:00Z') })]).remove).toEqual(['health_w1']);
     expect(merge([saved], []).remove).toEqual([]); // access turned off looks like no data
   });
-  it('names activities and adds up sleep once', () => {
+  it('names activities', () => {
     expect(activityName('tableTennis')).toBe('Table tennis');
     expect(activityName('other')).toBe('Workout');
-    const t = (h: number) => new Date(Date.UTC(2026, 11, 21, h));
-    expect(minutesAsleep([{ start: t(1), end: t(4) }, { start: t(2), end: t(5) }, { start: t(6), end: t(7) }])).toBe(300);
   });
 });

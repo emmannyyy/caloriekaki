@@ -1,5 +1,5 @@
 import { finalizeRun, pauseRun, type RunTrackerState } from './runTracker';
-import type { FinishedRunResult, RecordedRun } from '../types';
+import type { FinishedRunResult, RecordedRun, RunTrack } from '../types';
 import type { WorkoutSession } from '../../../types';
 import { getSgtDateKey } from '../../../db/repository';
 
@@ -9,6 +9,8 @@ export interface FinishRunFlowDeps {
   endedAtMs: number;
   stopLocation: () => Promise<void>;
   flushDraft: (pausedState: RunTrackerState) => Promise<void>;
+  /** Hands the route and pauses to Apple Health's writer, which runs when the workout is saved. */
+  stageTrack?: (sessionId: string, track: RunTrack) => void;
   saveWorkout: (session: WorkoutSession) => Promise<void>;
   saveRecording: (recording: RecordedRun) => Promise<void>;
   clearDraft: () => Promise<void>;
@@ -42,6 +44,7 @@ export async function executeFinishRun(deps: FinishRunFlowDeps): Promise<FinishR
     endedAtMs: deps.endedAtMs,
   });
 
+  deps.stageTrack?.(result.session.id, result.track);
   await deps.saveWorkout(result.session);
   await deps.saveRecording(result.recording);
   await deps.clearDraft();

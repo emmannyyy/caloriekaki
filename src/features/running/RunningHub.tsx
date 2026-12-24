@@ -10,13 +10,15 @@ import { RouteCard } from './components/RouteCard';
 import { RouteDetailModal } from './components/RouteDetailModal';
 import { RouteMapModal } from './components/RouteMapModal';
 import { RunRecorderModal, type RecorderSession } from './components/RunRecorderModal';
-import { RunSummaryModal } from './components/RunSummaryModal';
+import { bestValue } from './components/RunBestsCard';
+import { RunSummaryModal, runTitle } from './components/RunSummaryModal';
 import {
   filterAndSortRoutes,
   getRouteById,
   ROUTES,
 } from './data/routes';
-import { reconcilePendingSamples, type RunTrackerState } from './engine/runTracker';
+import { BEST_NAMES, bestTimes, type BestKind } from './engine/personalBests';
+import { continueAfterClosing, reconcilePendingSamples, type RunTrackerState } from './engine/runTracker';
 import {
   getOneShotLocation,
 } from './services/locationService';
@@ -127,6 +129,16 @@ export function RunningHub({
     [filters, userCoord],
   );
 
+  const bests = useMemo(() => {
+    const longest = Math.max(0, ...recordings.map((r) => r.distanceKm));
+    const times = bestTimes(recordings);
+    // One run is its own best at everything. Two or more is something to beat.
+    if (recordings.length < 2) return [];
+    return (['k1', 'k3', 'k5'] as const)
+      .flatMap((kind): Array<[BestKind, number]> => (times[kind] ? [[kind, times[kind]]] : []))
+      .concat([['longest', longest]]);
+  }, [recordings]);
+
   const activeFilterCount =
     (filters.distance !== 'all' ? 1 : 0) +
     (filters.area !== 'all' ? 1 : 0) +
@@ -171,9 +183,10 @@ export function RunningHub({
       activeDraft.pendingSamples.length > 0
         ? reconcilePendingSamples(activeDraft.state, activeDraft.pendingSamples)
         : activeDraft.state;
+    const resumed = continueAfterClosing(merged, Date.now());
     const route = merged.routeId ? getRouteById(merged.routeId) ?? null : null;
     setActiveDraft(null);
-    openRecorder(route, merged);
+    openRecorder(route, resumed);
   };
 
   const handleDiscardDraft = () =>
@@ -256,10 +269,10 @@ export function RunningHub({
             >
               <View style={styles.recentCopy}>
                 <Text style={styles.recentName} numberOfLines={1}>
-                  {rec.routeName || `${rec.distanceKm.toFixed(1)} km Run`}
+                  {runTitle(rec)}
                 </Text>
                 <Text style={styles.recentMeta}>
-                  {shortDate(rec.dateKey)} · {rec.distanceKm.toFixed(2)} km · {formatDuration(rec.movingSec)}
+                  {shortDate(rec.dateKey)}{rec.routeName ? ` · ${rec.distanceKm.toFixed(2)} km` : ''} · {formatDuration(rec.movingSec)}
                 </Text>
               </View>
               <Text style={styles.recentPace}>
@@ -267,6 +280,16 @@ export function RunningHub({
               </Text>
             </Pressable>
           ))}
+          {bests.length > 0 ? (
+            <View style={styles.bests}>
+              {bests.map(([kind, value]) => (
+                <View key={kind} style={styles.best} accessible>
+                  <Text style={styles.recentMeta}>{BEST_NAMES[kind]}</Text>
+                  <Text style={styles.bestValue}>{bestValue(kind, value)}</Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
         </View>
       ) : null}
 
@@ -463,6 +486,7 @@ export function RunningHub({
         recentWorkouts={recentWorkouts}
         recordings={recordings}
         onLocateMe={locateMe}
+        onUpdated={() => void listRunRecordings().then(setRecordings)}
         onClose={() => {
           setSummaryRecording(null);
           setSummarySession(null);
@@ -583,6 +607,17 @@ const styles = StyleSheet.create({
   recentCopy: { flex: 1, gap: 1 },
   recentName: { fontSize: 14.5, fontWeight: '600', color: colors.ink },
   recentMeta: { fontSize: 12.5, color: colors.inkSecondary, ...tabularNums },
+  bests: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: spacing.xl,
+    rowGap: spacing.sm,
+    paddingTop: spacing.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.divider,
+  },
+  best: { gap: 1 },
+  bestValue: { fontSize: 16, fontWeight: '700', color: colors.ink, ...tabularNums },
   recentPace: { fontSize: 14, fontWeight: '700', color: colors.primaryDark, ...tabularNums },
   pressed: { opacity: 0.78 },
 });
