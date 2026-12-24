@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import { AiEngineError, analyzeMealStream, type AnalyzerConfig } from '../ai/analyzer';
 import { DEFAULT_CONVEX_SITE_URL } from '../services/cloudSession';
@@ -21,6 +21,13 @@ interface ScanQueueValue {
   retryScan: (id: string) => void;
   /** Takes a job off the list. Keep the photo when the meal was logged with it. */
   removeScan: (id: string, options?: { keepPhotos?: boolean }) => void;
+  /** Takes a job off the list, with a few seconds to change your mind. */
+  discardScan: (id: string) => void;
+  /** The job just discarded, while it can still come back. */
+  discarded: ScanJob | null;
+  undoDiscard: () => void;
+  /** The chance to undo is over, so its photos go too. */
+  finishDiscard: () => void;
   startTrialAndScan: () => Promise<void>;
   /** Works out which AI to use, making a session for photos if needed. */
   resolveScanConfig: (hasPhotos: boolean, trialAccepted?: boolean) => Promise<AnalyzerConfig>;
@@ -135,6 +142,33 @@ export function ScanQueueProvider({ children }: { children: React.ReactNode }) {
     if (job && !keepPhotos) for (const uri of job.photoUris) void deleteMealPhoto(uri);
   }, []);
 
+  const discardedRef = useRef<{ job: ScanJob; index: number } | null>(null);
+  const [discarded, setDiscarded] = useState<ScanJob | null>(null);
+
+  const finishDiscard = useCallback(() => {
+    const last = discardedRef.current;
+    discardedRef.current = null;
+    setDiscarded(null);
+    if (last) for (const uri of last.job.photoUris) void deleteMealPhoto(uri);
+  }, []);
+
+  const discardScan = useCallback((id: string) => {
+    const index = scanQueue.getJobs().findIndex((entry) => entry.id === id);
+    if (index < 0) return;
+    const job = scanQueue.getJobs()[index];
+    finishDiscard();
+    discardedRef.current = { job, index };
+    setDiscarded(job);
+    scanQueue.remove(id);
+  }, [finishDiscard]);
+
+  const undoDiscard = useCallback(() => {
+    const last = discardedRef.current;
+    discardedRef.current = null;
+    setDiscarded(null);
+    if (last) scanQueue.putBack(last.job, last.index);
+  }, []);
+
   const value = useMemo<ScanQueueValue>(
     () => ({
       jobs,
@@ -146,6 +180,10 @@ export function ScanQueueProvider({ children }: { children: React.ReactNode }) {
       queueScan,
       retryScan: (id) => scanQueue.retry(id),
       removeScan,
+      discardScan,
+      discarded,
+      undoDiscard,
+      finishDiscard,
       startTrialAndScan: async () => {
         await saveSubscriptionPlan('trial');
         // Next tick, once the queue has been given the new plan.
@@ -155,7 +193,7 @@ export function ScanQueueProvider({ children }: { children: React.ReactNode }) {
       },
       resolveScanConfig,
     }),
-    [jobs, keepSnapping, queueScan, removeScan, resolveScanConfig, saveSubscriptionPlan],
+    [jobs, keepSnapping, queueScan, removeScan, discardScan, discarded, undoDiscard, finishDiscard, resolveScanConfig, saveSubscriptionPlan],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

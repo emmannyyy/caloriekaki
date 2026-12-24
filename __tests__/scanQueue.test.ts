@@ -88,6 +88,30 @@ describe('background scan queue', () => {
     expect(t.queue.getJobs()).toEqual([]);
   });
 
+  test('undoing a delete puts the meal back in its place', async () => {
+    const t = setup();
+    const [a, b, c] = ['1', '2', '3'].map((uri) => t.queue.add(input(uri)));
+    t.calls[1].ok(draft('second'));
+    await flush();
+    const deleted = t.queue.getJobs()[1];
+    t.queue.remove(b.id);
+    t.queue.putBack(deleted, 1);
+    t.queue.putBack(deleted, 1);
+    expect(t.queue.getJobs().map((job) => job.id)).toEqual([a.id, b.id, c.id]);
+    expect(t.queue.getJobs()[1]).toMatchObject({ status: 'ready', draft: { title: 'second' } });
+    expect(t.saved()).toEqual(t.queue.getJobs());
+  });
+
+  test('a meal deleted while being counted starts again when put back', () => {
+    const t = setup();
+    const job = t.queue.add(input('1'));
+    const deleted = t.queue.getJobs()[0];
+    t.queue.remove(job.id);
+    t.queue.putBack(deleted, 0);
+    expect(t.status()).toEqual(['working']);
+    expect(t.calls[1].job.scanId).toBe(job.scanId);
+  });
+
   test('jobs that need a decision wait for one', async () => {
     const t = setup((error) => explainQueuedScan(error, { hasPhotos: true, paid: false, tries: 1 }));
     t.queue.add(input('1'));

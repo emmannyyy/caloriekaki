@@ -27,6 +27,7 @@ import {
   PlusIcon,
   SearchIcon,
   SparklesIcon,
+  TrashIcon,
   XIcon,
 } from '../components/AppIcons';
 import { AccuracyInfo } from '../components/AccuracyInfo';
@@ -268,7 +269,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
     subscriptionPlan,
     frequentMeals,
   } = useApp();
-  const { jobs, keepSnapping, setKeepSnapping, queueScan, removeScan, resolveScanConfig } = useScanQueue();
+  const { jobs, keepSnapping, setKeepSnapping, queueScan, removeScan, discardScan, resolveScanConfig } = useScanQueue();
   /** Photos queued since the camera opened. */
   const [snapped, setSnapped] = useState<string[]>([]);
   /** The scan on screen, so it can be handed to the background queue. */
@@ -1002,9 +1003,14 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
     setMode('search');
     setAddingToReview(true);
   };
-  const showCapture =
-    addingPhoto ||
-    (!busy && !finalDraft && !analysisError && !needsTrial && (mode === 'snap' || (mode === 'barcode' && !manualBarcode)));
+  // Closing clears the meal while the sheet slides away. That must not start the camera.
+  const capturingRef = useRef(false);
+  if (visible) {
+    capturingRef.current =
+      addingPhoto ||
+      (!busy && !finalDraft && !analysisError && !needsTrial && (mode === 'snap' || (mode === 'barcode' && !manualBarcode)));
+  }
+  const showCapture = capturingRef.current;
 
   const modeTabs: Array<{ id: ScanInitialMode; label: string }> = [
     { id: 'snap', label: 'Photo' },
@@ -1745,11 +1751,26 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
 
           {/* Sticky Footer CTA when reviewing draft */}
           {showReview && finalDraft && !keyboardOpen && (
-            <View style={styles.stickyFooter}>
+            <View style={[styles.stickyFooter, job && styles.footerRow]}>
+              {job ? (
+                <Pressable
+                  onPress={() => {
+                    discardScan(job.id);
+                    onClose();
+                  }}
+                  disabled={isSaving}
+                  style={({ pressed }) => [styles.deleteBtn, pressed && styles.primaryBtnPressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete this meal"
+                >
+                  <TrashIcon size={18} color={colors.danger} />
+                  <Text maxFontSizeMultiplier={1.3} style={styles.deleteBtnText}>Delete</Text>
+                </Pressable>
+              ) : null}
               <Pressable
                 onPress={() => void handleSaveDraftToLog()}
                 disabled={isSaving}
-                style={({ pressed }) => [styles.saveBtn, pressed && styles.primaryBtnPressed]}
+                style={({ pressed }) => [styles.saveBtn, job && styles.flex, pressed && styles.primaryBtnPressed]}
               >
                 <CheckIcon size={18} color={colors.inkInverse} />
                 <Text style={styles.saveBtnText}>
@@ -2347,6 +2368,18 @@ const styles = StyleSheet.create({
     borderTopColor: colors.border,
     backgroundColor: colors.surface,
   },
+  footerRow: { flexDirection: 'row', alignItems: 'stretch', gap: spacing.md },
+  deleteBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  deleteBtnText: { fontSize: 15, fontWeight: '700', color: colors.danger },
   saveBtn: {
     flexDirection: 'row',
     alignItems: 'center',
