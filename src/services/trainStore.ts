@@ -26,6 +26,8 @@ export interface TrainStore {
     /** Imported workouts deleted here, so they stay deleted. */
     ignored: string[];
     day: HealthDay | null;
+    /** The day meals and typed weights started going to Apple Health. Null when that's off. */
+    foodSince: string | null;
   };
 }
 
@@ -33,7 +35,7 @@ export const DEFAULT_TRAIN_STORE: TrainStore = {
   weeklyGoal: 4,
   restSec: 90,
   draft: null,
-  health: { connected: false, lastSync: null, ignored: [], day: null },
+  health: { connected: false, lastSync: null, ignored: [], day: null, foodSince: null },
 };
 
 const FILE = 'train.json';

@@ -10,6 +10,8 @@ export interface WeightLogEntry {
   dateKey: string; // YYYY-MM-DD (SGT)
   weightKg: number;
   loggedAt: string; // ISO 8601
+  /** Came from Apple Health, so it is never written back there. Missing when typed in here. */
+  source?: 'health';
 }
 
 export interface AdaptiveTdeeEstimate {
@@ -283,11 +285,11 @@ export async function listWeightLogs(): Promise<WeightLogEntry[]> {
 }
 
 /** Insert or replace the weigh-in for `dateKey` (default: today in SGT). */
-export async function upsertWeightLog(weightKg: number, dateKey: string = sgtTodayKey()): Promise<WeightLogEntry[]> {
+export async function upsertWeightLog(weightKg: number, dateKey: string = sgtTodayKey(), source?: 'health'): Promise<WeightLogEntry[]> {
   if (!Number.isFinite(weightKg) || weightKg < 20 || weightKg > 400) throw new Error('Weight must be between 20 and 400 kg.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) throw new Error('dateKey must be YYYY-MM-DD.');
   const logs = (await listWeightLogs()).filter((log) => log.dateKey !== dateKey);
-  logs.push({ dateKey, weightKg: Math.round(weightKg * 10) / 10, loggedAt: new Date().toISOString() });
+  logs.push({ dateKey, weightKg: Math.round(weightKg * 10) / 10, loggedAt: new Date().toISOString(), ...(source ? { source } : {}) });
   const next = sortedUniqueByDate(logs);
   await writeChunked(STORE_KEY, JSON.stringify(next));
   return next;

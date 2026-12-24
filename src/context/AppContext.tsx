@@ -981,6 +981,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [syncOpenRouterAnalyzerFields],
   );
 
+  const importWeight = useCallback(async (weightKg: number, dateKey: string) => {
+    setWeightLogs(await upsertWeightLog(weightKg, dateKey, 'health'));
+  }, []);
+  // The in-memory stand-in is empty, which would look like every meal was deleted.
+  const getMeals = useCallback(() => {
+    const repo = ensureRepo();
+    return repo instanceof InMemoryRepository ? null : (from: string, to: string) => repo.getMealsRange(from, to);
+  }, [ensureRepo]);
+
+  const health = useHealth({
+    getRepo: ensureWorkoutRepo,
+    weightKg: biometrics?.currentWeightKg ?? 70,
+    getMeals,
+    importWeight,
+    onWorkoutsChanged: refreshWorkouts,
+  });
+  const { workoutSaved, workoutDeleted, foodChanged, disconnect: disconnectHealth } = health;
+
+  const logWeight = useCallback(async (weightKg: number, dateKey?: string) => {
+    const targetDate = dateKey ?? activeDateRef.current;
+    setWeightLogs(await upsertWeightLog(weightKg, targetDate));
+    void foodChanged(`weight:${targetDate}`, targetDate);
+  }, [foodChanged]);
+
   const saveMeal = useCallback(
     async (meal: MealLog) => {
       const photoUri = await keepMealPhoto(meal.photoUri, meal.id);
@@ -991,26 +1015,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       // Meals leave the phone only while the AI agent connector is on.
       mealSync.push({ op: 'add', id: meal.id, meal });
+      void foodChanged(`meal:${meal.id}`, meal.dateKey);
     },
-    [ensureRepo, refreshData],
+    [ensureRepo, foodChanged, refreshData],
   );
 
   const updateMeal = useCallback(
     async (meal: MealLog) => {
       await ensureRepo().updateMeal(meal);
       mealSync.push({ op: 'edit', id: meal.id, meal });
+      void foodChanged(`meal:${meal.id}`, meal.dateKey);
       await refreshData(activeDateRef.current);
     },
-    [ensureRepo, refreshData],
+    [ensureRepo, foodChanged, refreshData],
   );
 
   const deleteMeal = useCallback(
     async (id: string) => {
       await ensureRepo().deleteMeal(id);
       mealSync.push({ op: 'delete', id });
+      void foodChanged(`meal:${id}`);
       await refreshData(activeDateRef.current);
     },
-    [ensureRepo, refreshData],
+    [ensureRepo, foodChanged, refreshData],
   );
 
   const loadSampleSgDay = useCallback(
@@ -1035,9 +1062,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } catch {
         // Ignore if user deleted starter habits
       }
+      void foodChanged('sample', targetDate);
       await refreshData(targetDate);
     },
-    [ensureRepo, refreshData],
+    [ensureRepo, foodChanged, refreshData],
   );
 
   const saveGoals = useCallback(
@@ -1051,20 +1079,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     [ensureRepo, refreshData],
   );
-
-  const logWeight = useCallback(async (weightKg: number, dateKey?: string) => {
-    const targetDate = dateKey ?? activeDateRef.current;
-    const next = await upsertWeightLog(weightKg, targetDate);
-    setWeightLogs(next);
-  }, []);
-
-  const health = useHealth({
-    getRepo: ensureWorkoutRepo,
-    weightKg: biometrics?.currentWeightKg ?? 70,
-    logWeight,
-    onWorkoutsChanged: refreshWorkouts,
-  });
-  const { workoutSaved, workoutDeleted, disconnect: disconnectHealth } = health;
 
   const saveWorkout = useCallback(
     async (session: WorkoutSession) => {
@@ -1302,6 +1316,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return false;
     }
     await mealSync.stop();
+    // Before the meals go, or emptying the log would look like deleting each one from Apple Health.
+    await disconnectHealth();
     let vaultProblem: unknown;
     try {
       await wipePhysiqueVault();
@@ -1327,7 +1343,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // Ignore if workouts table isn't initialized yet
       }
     }
-    await disconnectHealth();
     await clearTrainStore();
     await clearLocalRunningData();
     await clearAllSecureKeys();

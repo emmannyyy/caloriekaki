@@ -168,14 +168,3 @@ export function mergeHealthWorkouts(input: {
       : input.existing.filter((s) => s.health?.imported && !current.has(s.health.uuid)).map((s) => s.id);
   return { save, remove };
 }
-
-/** Minutes asleep, counting time only once when two devices tracked the night. */
-export function minutesAsleep(samples: ReadonlyArray<{ start: Date; end: Date }>): number {
-  let total = 0;
-  let reached = 0;
-  for (const { start, end } of [...samples].sort((a, b) => +a.start - +b.start)) {
-    total += Math.max(0, +end - Math.max(+start, reached));
-    reached = Math.max(reached, +end);
-  }
-  return Math.round(total / 60000);
-}

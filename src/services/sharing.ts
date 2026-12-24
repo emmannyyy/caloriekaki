@@ -39,9 +39,14 @@ export function withShare(item: MealItem, share: number): MealItem {
   return { ...rest, ...scale(whole, next), whole, share: next };
 }
 
-/** Keeps the whole dish in step after this person's own portion was resized. */
+/** Keeps the whole dish, fibre and sodium in step after this person's own portion was resized. */
 export function rescaleWhole(item: MealItem, factor: number): MealItem {
-  return item.whole ? { ...item, whole: scale(item.whole, factor) } : item;
+  return {
+    ...item,
+    ...(item.fiberG !== undefined ? { fiberG: round1(item.fiberG * factor) } : {}),
+    ...(item.sodiumMg !== undefined ? { sodiumMg: Math.round(item.sodiumMg * factor) } : {}),
+    ...(item.whole ? { whole: scale(item.whole, factor) } : {}),
+  };
 }
 
 /** The one share used for every item, or null when dishes were split differently. */

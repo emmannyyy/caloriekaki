@@ -719,7 +719,7 @@ export function SettingsScreen({
   const handleResetData = () => {
     Alert.alert(
       'Delete all your data?',
-      'Your meals, workouts, habits, physique photos and keys are deleted from this phone, along with anything saved on our server. This can’t be undone. Workouts already in Apple Health stay there.',
+      'Your meals, workouts, habits, physique photos and keys are deleted from this phone, along with anything saved on our server. This can’t be undone. Anything already in Apple Health stays there.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
