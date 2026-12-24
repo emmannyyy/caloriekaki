@@ -31,9 +31,12 @@ import {
 } from '../components/AppIcons';
 import { JourneyStrip, KakiSays, MyKaki, StreakPill, TodaysThree, useHoldCelebrations } from '../features/journey';
 import { BodyNote } from '../features/body';
-import { MacroRings, MealCard } from '../components';
+import { MacroRings, MealCard, WorkoutRowCard } from '../components';
+import { SessionSheet } from '../components/train/SessionSheet';
 import { useApp, round1 } from '../context/AppContext';
 import { addDaysToDateKey } from '../db/repository';
+import { buildDayEntries } from '../services/dayLog';
+import { trainNav } from '../services/trainNavigation';
 import {
   playGoalComplete,
   playLogSuccess,
@@ -57,13 +60,14 @@ import {
   tabularNums,
 } from '../theme/tokens';
 import { inferSgtMealType } from '../ai/prompts';
-import type { Habit, SgFoodItem, MealItem, MealLog } from '../types';
+import type { Habit, SgFoodItem, MealItem, MealLog, WorkoutSession } from '../types';
 
 export type ScanInitialMode = 'snap' | 'type' | 'barcode' | 'search';
 
 export interface TodayScreenProps {
   onOpenScan: (mode: ScanInitialMode) => void;
   onReviewScan: (job: ScanJob) => void;
+  onOpenExercise?: () => void;
   onOpenCollage?: () => void;
   onOpenTrain?: () => void;
   onOpenPhysique?: () => void;
@@ -299,6 +303,7 @@ function buildHabitDisplayRow(
 export function TodayScreen({
   onOpenScan,
   onReviewScan,
+  onOpenExercise,
   onOpenCollage,
   onOpenTrain,
   onOpenPhysique,
@@ -332,6 +337,7 @@ export function TodayScreen({
     saveMeal,
     updateMeal,
     deleteMeal,
+    deleteWorkout,
     pro,
     providerConfig,
   } = useApp();
@@ -385,7 +391,8 @@ export function TodayScreen({
   const [reloggingKey, setReloggingKey] = useState<string | null>(null);
   const [repeatingMeal, setRepeatingMeal] = useState(false);
   const [smartTargetInfoOpen, setSmartTargetInfoOpen] = useState(false);
-  useHoldCelebrations(upgradeOpen || smartTargetInfoOpen || editingMeal !== null);
+  const [openSession, setOpenSession] = useState<WorkoutSession | null>(null);
+  useHoldCelebrations(upgradeOpen || smartTargetInfoOpen || editingMeal !== null || openSession !== null);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -429,6 +436,11 @@ export function TodayScreen({
   const totalTrainingMin = useMemo(
     () => Math.round(workoutsToday.reduce((sum, w) => sum + Math.max(0, w.durationMin || 0), 0)),
     [workoutsToday],
+  );
+
+  const dayEntries = useMemo(
+    () => buildDayEntries(todaySummary.meals, workoutsToday),
+    [todaySummary.meals, workoutsToday],
   );
 
   const habitLogMap = useMemo(() => {
@@ -700,6 +712,73 @@ export function TodayScreen({
     ]);
   };
 
+  const handleOpenWorkout = (workout: WorkoutSession) => {
+    playTap();
+    setOpenSession(workout);
+  };
+
+  const handleConfirmDeleteWorkout = (workout: WorkoutSession) => {
+    Alert.alert('Delete workout?', `Remove "${workout.title}" from your log?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => {
+          playTap();
+          setOpenSession(null);
+          void deleteWorkout(workout.id);
+        },
+      },
+    ]);
+  };
+
+  const handleRepeatWorkout = (workout: WorkoutSession) => {
+    setOpenSession(null);
+    // Let the sheet finish closing before opening Train (which may show a confirm alert).
+    setTimeout(() => {
+      trainNav.request({
+        kind: 'repeat_gym',
+        title: workout.title,
+        exerciseIds: workout.exercises.map((e) => e.exerciseId),
+      });
+      onOpenTrain?.();
+    }, 400);
+  };
+
+  const logActionRow = (
+    <View style={styles.logActionsRow}>
+      <Pressable
+        onPress={() => {
+          playTap();
+          onOpenScan('snap');
+        }}
+        style={({ pressed }) => [styles.addFoodBtn, pressed && styles.logFirstPrimaryBtnPressed]}
+        accessibilityRole="button"
+        accessibilityLabel="Add food"
+      >
+        <CameraIcon size={18} color={colors.inkInverse} strokeWidth={2.1} />
+        <Text maxFontSizeMultiplier={1.4} style={styles.logActionBtnText} numberOfLines={2}>
+          Add food
+        </Text>
+      </Pressable>
+
+      <Pressable
+        onPress={() => {
+          playTap();
+          (onOpenExercise ?? onOpenTrain)?.();
+        }}
+        style={({ pressed }) => [styles.addExerciseBtn, pressed && styles.addExerciseBtnPressed]}
+        accessibilityRole="button"
+        accessibilityLabel="Add exercise"
+      >
+        <DumbbellIcon size={18} color={colors.inkInverse} strokeWidth={2.1} />
+        <Text maxFontSizeMultiplier={1.4} style={styles.logActionBtnText} numberOfLines={2}>
+          Add exercise
+        </Text>
+      </Pressable>
+    </View>
+  );
+
   return (
     <View style={styles.screen}>
       <ScrollView
@@ -837,7 +916,7 @@ export function TodayScreen({
 
         {isToday ? <BodyNote onOpen={() => onOpenTrain?.()} /> : null}
 
-        <TodaysThree onLogMeal={() => onOpenScan('snap')} onMove={() => onOpenTrain?.()} />
+        <TodaysThree onLogMeal={() => onOpenScan('snap')} onMove={() => (onOpenExercise ?? onOpenTrain)?.()} />
 
         {/* Sleek Net Energy Strip (only shown when workouts burned calories to avoid duplicating Eaten) */}
         {caloriesBurned > 0 ? (
@@ -892,7 +971,7 @@ export function TodayScreen({
 
           <View style={styles.sectionHeader}>
             <Text maxFontSizeMultiplier={1.5} style={styles.sectionTitle}>
-              {isToday ? "Today’s meals" : `Meals · ${dateLabel}`}
+              {isToday ? "Today’s log" : `Log · ${dateLabel}`}
             </Text>
             {onOpenCollage && todaySummary.meals.some((meal) => meal.photoUri) ? (
               <Pressable onPress={onOpenCollage} hitSlop={10} accessibilityRole="button">
@@ -901,20 +980,13 @@ export function TodayScreen({
             ) : null}
           </View>
 
-          {todaySummary.meals.length === 0 ? (
+          {dayEntries.length === 0 ? (
             <View style={styles.emptyCard}>
               {isToday ? <MyKaki size={104} pose="eat" animated rest={8} /> : null}
-              <Pressable
-                onPress={() => {
-                  playTap();
-                  onOpenScan('snap');
-                }}
-                style={({ pressed }) => [styles.logFirstPrimaryBtn, pressed && styles.logFirstPrimaryBtnPressed]}
-                accessibilityRole="button"
-              >
-                <CameraIcon size={18} color={colors.inkInverse} strokeWidth={2.1} />
-                <Text maxFontSizeMultiplier={1.6} style={styles.logFirstPrimaryBtnText}>Snap a meal</Text>
-              </Pressable>
+              <Text maxFontSizeMultiplier={1.5} style={styles.emptyLogTitle}>
+                {isToday ? 'Nothing logged yet' : `Nothing logged for ${dateLabel}`}
+              </Text>
+              {logActionRow}
               <Pressable
                 onPress={() => {
                   playTap();
@@ -924,27 +996,36 @@ export function TodayScreen({
                 style={styles.typeInstead}
                 accessibilityRole="button"
               >
-                <Text maxFontSizeMultiplier={1.6} style={styles.typeInsteadText}>Type it instead</Text>
+                <Text maxFontSizeMultiplier={1.6} style={styles.typeInsteadText}>Type a meal instead</Text>
               </Pressable>
             </View>
           ) : (
             <View style={styles.mealsList}>
-              {todaySummary.meals.map((meal) => (
-                <MealCard
-                  key={meal.id}
-                  meal={meal}
-                  showCost={expenseTrackingEnabled}
-                  onPress={(m) => {
-                    playTap();
-                    setEditingMeal(JSON.parse(JSON.stringify(m)) as MealLog);
-                    setEditingCostInput(
-                      typeof m.costSgd === 'number' && Number.isFinite(m.costSgd) && m.costSgd > 0
-                        ? m.costSgd.toFixed(2)
-                        : '',
-                    );
-                  }}
-                />
-              ))}
+              {logActionRow}
+              {dayEntries.map((entry) =>
+                entry.kind === 'meal' ? (
+                  <MealCard
+                    key={entry.key}
+                    meal={entry.meal}
+                    showCost={expenseTrackingEnabled}
+                    onPress={(m) => {
+                      playTap();
+                      setEditingMeal(JSON.parse(JSON.stringify(m)) as MealLog);
+                      setEditingCostInput(
+                        typeof m.costSgd === 'number' && Number.isFinite(m.costSgd) && m.costSgd > 0
+                          ? m.costSgd.toFixed(2)
+                          : '',
+                      );
+                    }}
+                  />
+                ) : (
+                  <WorkoutRowCard
+                    key={entry.key}
+                    workout={entry.workout}
+                    onPress={handleOpenWorkout}
+                  />
+                ),
+              )}
             </View>
           )}
         </View>
@@ -1198,7 +1279,7 @@ export function TodayScreen({
           </View>
         )}
 
-        {/* Today's Training Summary Card */}
+        {/* Compact link to Train's Progress, Routes and Body views */}
         <Pressable
           onPress={() => {
             playTap();
@@ -1206,7 +1287,7 @@ export function TodayScreen({
           }}
           style={({ pressed }) => [styles.trainingCard, pressed && styles.pressedCard]}
           accessibilityRole="button"
-          accessibilityLabel="Open training log"
+          accessibilityLabel="Open training progress and routes"
         >
           <View
             style={[
@@ -1221,15 +1302,15 @@ export function TodayScreen({
             />
           </View>
           <View style={styles.trainingBody}>
-            <Text maxFontSizeMultiplier={1.7} style={styles.trainingTitle}>
-              {workoutsToday.length > 0
-                ? `${workoutsToday.length} ${workoutsToday.length === 1 ? 'Workout' : 'Workouts'} Logged`
-                : isToday ? 'Today’s training' : 'Training'}
+            <Text maxFontSizeMultiplier={1.6} style={styles.trainingTitle}>
+              Training progress
             </Text>
-            <Text maxFontSizeMultiplier={1.7} style={styles.trainingSub} numberOfLines={2}>
+            <Text maxFontSizeMultiplier={1.6} style={styles.trainingSub} numberOfLines={2}>
               {workoutsToday.length > 0
                 ? `${totalTrainingMin} min · ${caloriesBurned} kcal burned${stepsText}`
-                : stepsText ? stepsText.slice(3) : 'Log a gym session, run or any sport'}
+                : stepsText
+                  ? stepsText.slice(3)
+                  : 'Plans, routes, weekly stats and body'}
             </Text>
           </View>
           <ChevronRightIcon size={17} color={colors.inkMuted} />
@@ -1657,6 +1738,14 @@ export function TodayScreen({
           </View>
         )}
       </Modal>
+
+      <SessionSheet
+        session={openSession}
+        openRunDirectly
+        onClose={() => setOpenSession(null)}
+        onRepeat={handleRepeatWorkout}
+        onDelete={handleConfirmDeleteWorkout}
+      />
     </View>
   );
 }
@@ -2350,7 +2439,59 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
   },
 
-  /* Meals & Empty State */
+  /* Meals, Workouts & Empty State */
+  logActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    alignSelf: 'stretch',
+    gap: spacing.sm,
+  },
+  addFoodBtn: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    backgroundColor: colors.primary,
+    borderRadius: radii.md,
+    paddingVertical: 12,
+    paddingHorizontal: spacing.md,
+    ...shadows.button,
+  },
+  addExerciseBtn: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    backgroundColor: colors.ink,
+    borderRadius: radii.md,
+    paddingVertical: 12,
+    paddingHorizontal: spacing.md,
+    ...shadows.soft,
+  },
+  addExerciseBtnPressed: {
+    opacity: 0.85,
+    transform: [{ scale: 0.985 }],
+  },
+  logActionBtnText: {
+    flexShrink: 1,
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: colors.inkInverse,
+    textAlign: 'center',
+  },
+  emptyLogTitle: {
+    fontSize: 15.5,
+    fontWeight: '700',
+    color: colors.ink,
+    textAlign: 'center',
+    marginBottom: spacing.xs,
+  },
   mealsList: {
     gap: spacing.sm,
   },
