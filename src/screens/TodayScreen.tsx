@@ -338,6 +338,7 @@ export function TodayScreen({
 
   /** Logs finished scans as they are, at the time they were snapped. */
   const addingScans = useRef(new Set<string>()).current;
+  const scanAddedAt = useRef(0);
   const addScans = async (jobs: ScanJob[]) => {
     let last: MealLog | null = null;
     for (const job of jobs) {
@@ -351,6 +352,7 @@ export function TodayScreen({
         addingScans.delete(job.id);
         throw error;
       }
+      scanAddedAt.current = Date.now();
       removeScan(job.id, { keepPhotos: true });
     }
     if (last && jobs.length === 1) onLogged?.(last);
@@ -815,7 +817,13 @@ export function TodayScreen({
           }}
         />
 
-        <KakiSays day={dayState} onPress={() => onOpenCoach?.()} />
+        <KakiSays
+          day={dayState}
+          onPress={() => {
+            // The bubble slides up under a finger double-tapping Add; that tap wasn't for Kaki.
+            if (Date.now() - scanAddedAt.current > 800) onOpenCoach?.();
+          }}
+        />
 
         <TodaysThree onLogMeal={() => onOpenScan('snap')} onMove={() => onOpenTrain?.()} />
 

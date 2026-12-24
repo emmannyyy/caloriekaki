@@ -412,7 +412,7 @@ function ThinkingDots() {
 }
 
 /* -------------------------------------------------------------------------- */
-/*  What Kaki Remembers Sheet                                                 */
+/*  What Kaki remembers Sheet                                                 */
 /* -------------------------------------------------------------------------- */
 
 function MemorySheetModal({
@@ -460,7 +460,7 @@ function MemorySheetModal({
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Clear Chat',
+          text: 'Clear chat',
           style: 'destructive',
           onPress: () => {
             void onClearHistory();
@@ -483,7 +483,7 @@ function MemorySheetModal({
       >
         <View style={styles.sheetHeader}>
           <View style={styles.sheetHeaderText}>
-            <Text style={styles.sheetTitle}>What Kaki Remembers</Text>
+            <Text style={styles.sheetTitle}>What Kaki remembers</Text>
             <Text style={styles.sheetSubtitle}>
               Allergies, training days, and usual hawker orders Kaki keeps in mind.
             </Text>
@@ -654,7 +654,7 @@ function MemorySheetModal({
                 !hasMessages && { color: colors.inkMuted },
               ]}
             >
-              Clear Chat History
+              Clear chat history
             </Text>
           </Pressable>
         </ScrollView>
@@ -776,7 +776,8 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
     const showSub = Keyboard.addListener(showEvent, () => {
       setKeyboardOpen(true);
-      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
+      // Again once the keyboard has settled: the first can run before the list has shrunk.
+      for (const wait of [80, 400]) setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), wait);
     });
     const hideSub = Keyboard.addListener(hideEvent, () => {
       setKeyboardOpen(false);
@@ -1460,20 +1461,25 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       return;
     }
 
+    setVoiceHint('Starting the microphone…');
+    // iOS can hang in any of these steps without an error, which left the button dead and silent.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const inTime = <T,>(work: Promise<T> | T, limit = 5000): Promise<T> =>
+      Promise.race([
+        Promise.resolve(work),
+        new Promise<never>((_, reject) => {
+          clearTimeout(timer);
+          timer = setTimeout(() => reject(new Error('Microphone did not start')), limit);
+        }),
+      ]);
     try {
-      const perm = await requestPerm();
+      // Long enough to read and answer the permission question.
+      const perm = await inTime(requestPerm(), 30_000);
       if (!perm?.granted) {
         setVoiceHint(
           'Allow microphone access in Settings to talk to Kaki, or use keyboard dictation instead.',
         );
         return;
-      }
-
-      if (setAudioMode) {
-        await setAudioMode({
-          allowsRecording: true,
-          playsInSilentMode: true,
-        });
       }
 
       const preset = runtime?.RecordingPresets?.LOW_QUALITY ?? {
@@ -1482,20 +1488,12 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         numberOfChannels: 1,
         bitRate: 48000,
       };
+      if (setAudioMode) {
+        await inTime(setAudioMode({ allowsRecording: true, playsInSilentMode: true }));
+      }
       const recorder = new RecorderCtor(preset);
       if (typeof recorder.prepareToRecordAsync === 'function') {
-        // iOS can hang here without an error, which left the button dead and silent.
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        try {
-          await Promise.race([
-            recorder.prepareToRecordAsync(preset),
-            new Promise<never>((_, reject) => {
-              timer = setTimeout(() => reject(new Error('Microphone did not start')), 5000);
-            }),
-          ]);
-        } finally {
-          clearTimeout(timer);
-        }
+        await inTime(recorder.prepareToRecordAsync(preset));
       }
       if (typeof recorder.record !== 'function') {
         throw new Error('Recorder unavailable');
@@ -1503,6 +1501,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       recorder.record();
       recorderRef.current = recorder;
       setIsRecording(true);
+      setVoiceHint(null);
     } catch {
       recorderRef.current = null;
       setIsRecording(false);
@@ -1511,6 +1510,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       );
       void resetAudioMode(runtime);
     } finally {
+      clearTimeout(timer);
       startingRef.current = false;
     }
   }, [handleSend, inputText, isRecording, isSending, resetAudioMode]);
