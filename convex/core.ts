@@ -256,10 +256,38 @@ const mealReply = (meal: Doc<'meals'>) => ({
   totalCarbsG: meal.totalCarbsG,
   totalFatG: meal.totalFatG,
   uncertaintyPct: meal.uncertaintyPct,
+  updatedAt: meal.updatedAt ?? meal.createdAt,
+  origin: meal.origin ?? (meal.clientId ? 'phone' : 'agent'),
+  ...(meal.lastEditedBy ? { lastEditedBy: meal.lastEditedBy } : {}),
 });
 
 const mealByClientId = (ctx: QueryCtx, userKey: string, clientId: string) =>
   ctx.db.query('meals').withIndex('by_user_client', (q) => q.eq('userKey', userKey).eq('clientId', clientId)).first();
+
+/** Matches the phone's clientId first, then an agent meal's server mealId for the same user. */
+async function findUserMeal(ctx: QueryCtx, userKey: string, id: string): Promise<Doc<'meals'> | null> {
+  const byClient = await mealByClientId(ctx, userKey, id);
+  if (byClient) return byClient;
+  const byServer = await ctx.db.query('meals').withIndex('by_meal_id', (q) => q.eq('mealId', id)).first();
+  return byServer && byServer.userKey === userKey ? byServer : null;
+}
+
+async function nextMealSeq(ctx: MutationCtx, userKey: string): Promise<number> {
+  const profile = await profileOf(ctx, userKey);
+  if (!profile) return 1;
+  const next = (profile.mealSeq ?? 0) + 1;
+  await ctx.db.patch(profile._id, { mealSeq: next });
+  return next;
+}
+
+function safeParseItems(itemsJson: string): unknown[] {
+  try {
+    const parsed: unknown = JSON.parse(itemsJson || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
 
 async function checkRoomOnDate(ctx: QueryCtx, userKey: string, dateKey: string): Promise<void> {
   const sameDate = await ctx.db
@@ -280,6 +308,7 @@ export const logMeal = internalMutation({
     notes: v.optional(v.string()),
     /** The phone's own id for the meal. Sending the same one again adds nothing. */
     clientId: v.optional(v.string()),
+    origin: v.optional(v.union(v.literal('phone'), v.literal('agent'))),
     items: v.array(mealItem),
   },
   handler: async (ctx, args) => {
@@ -292,6 +321,8 @@ export const logMeal = internalMutation({
     const dateKey = args.dateKey ?? getSgtDateKey();
     await checkRoomOnDate(ctx, args.userKey, dateKey);
     await countRows(ctx, args.userKey, 'meals', 1, LIMITS.mealsPerPerson);
+    const changeSeq = await nextMealSeq(ctx, args.userKey);
+    const origin = args.origin ?? (args.clientId ? 'phone' : 'agent');
     const id = await ctx.db.insert('meals', {
       mealId: `meal_${now}_${Math.random().toString(36).slice(2, 8)}`,
       userKey: args.userKey,
@@ -305,6 +336,10 @@ export const logMeal = internalMutation({
       aiProvider: 'mcp_agent',
       aiModel: 'external',
       createdAt: now,
+      updatedAt: now,
+      changeSeq,
+      origin,
+      lastEditedBy: origin,
     });
     return mealReply((await ctx.db.get(id))!);
   },
@@ -323,11 +358,19 @@ export const updateMeal = internalMutation({
     items: v.optional(v.array(mealItem)),
   },
   handler: async (ctx, { userKey, network, clientId, items, ...fields }) => {
-    await countWrite(ctx, userKey, network, Date.now());
-    const meal = await mealByClientId(ctx, userKey, clientId);
+    const now = Date.now();
+    await countWrite(ctx, userKey, network, now);
+    const meal = await findUserMeal(ctx, userKey, clientId);
     if (!meal) return null;
     if (fields.dateKey && fields.dateKey !== meal.dateKey) await checkRoomOnDate(ctx, userKey, fields.dateKey);
-    await ctx.db.patch(meal._id, { ...fields, ...(items ? itemTotals(items) : {}) });
+    const changeSeq = await nextMealSeq(ctx, userKey);
+    await ctx.db.patch(meal._id, {
+      ...fields,
+      ...(items ? itemTotals(items) : {}),
+      updatedAt: now,
+      changeSeq,
+      lastEditedBy: 'phone',
+    });
     return mealReply((await ctx.db.get(meal._id))!);
   },
 });
@@ -336,11 +379,89 @@ export const deleteMeal = internalMutation({
   args: { userKey: v.string(), network: v.string(), clientId: v.string() },
   handler: async (ctx, { userKey, network, clientId }) => {
     await countWrite(ctx, userKey, network, Date.now());
-    const meal = await mealByClientId(ctx, userKey, clientId);
+    const meal = await findUserMeal(ctx, userKey, clientId);
     if (!meal) return { deleted: false };
     await ctx.db.delete(meal._id);
     await countRows(ctx, userKey, 'meals', -1, LIMITS.mealsPerPerson);
     return { deleted: true };
+  },
+});
+
+export const listMealChanges = internalQuery({
+  args: {
+    userKey: v.string(),
+    cursorKind: v.union(v.literal('start'), v.literal('legacy'), v.literal('seq')),
+    cursorSeq: v.optional(v.number()),
+    cursorCreatedAt: v.optional(v.number()),
+    cursorMealId: v.optional(v.string()),
+    limit: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const limit = Math.min(LIMITS.mealChangesMaxLimit, Math.max(1, Math.floor(args.limit)));
+    const page: Doc<'meals'>[] = [];
+    let hasMore = false;
+    let nextCursor = 's:0';
+
+    if (args.cursorKind === 'start' || args.cursorKind === 'legacy') {
+      const afterCreatedAt = args.cursorKind === 'legacy' ? (args.cursorCreatedAt ?? 0) : 0;
+      const afterMealId = args.cursorKind === 'legacy' ? (args.cursorMealId ?? '') : '';
+      const rawLegacy = await ctx.db
+        .query('meals')
+        .withIndex('by_user_seq', (q) =>
+          q.eq('userKey', args.userKey).eq('changeSeq', undefined).gte('createdAt', afterCreatedAt),
+        )
+        .order('asc')
+        .take(limit + 25);
+      const legacy = rawLegacy
+        .sort((a, b) => a.createdAt - b.createdAt || a.mealId.localeCompare(b.mealId))
+        .filter((row) => args.cursorKind !== 'legacy' || row.createdAt > afterCreatedAt || row.mealId > afterMealId);
+
+      if (legacy.length > limit) {
+        page.push(...legacy.slice(0, limit));
+        const last = page[page.length - 1];
+        hasMore = true;
+        nextCursor = `l:${last.createdAt}:${last.mealId}`;
+      } else {
+        page.push(...legacy);
+        const remaining = limit - page.length;
+        const seqRows = await ctx.db
+          .query('meals')
+          .withIndex('by_user_seq', (q) => q.eq('userKey', args.userKey).gte('changeSeq', 1))
+          .order('asc')
+          .take(remaining + 1);
+        if (seqRows.length > remaining) {
+          page.push(...seqRows.slice(0, remaining));
+          hasMore = true;
+          const lastSeq = page[page.length - 1]?.changeSeq;
+          nextCursor = lastSeq !== undefined ? `s:${lastSeq}` : 's:0';
+        } else {
+          page.push(...seqRows);
+          const lastSeq = seqRows[seqRows.length - 1]?.changeSeq;
+          nextCursor = lastSeq !== undefined ? `s:${lastSeq}` : 's:0';
+        }
+      }
+    } else {
+      const sinceSeq = Math.max(0, Math.floor(args.cursorSeq ?? 0));
+      const seqRows = await ctx.db
+        .query('meals')
+        .withIndex('by_user_seq', (q) => q.eq('userKey', args.userKey).gte('changeSeq', sinceSeq + 1))
+        .order('asc')
+        .take(limit + 1);
+      hasMore = seqRows.length > limit;
+      page.push(...seqRows.slice(0, limit));
+      const lastSeq = page[page.length - 1]?.changeSeq;
+      nextCursor = lastSeq !== undefined ? `s:${lastSeq}` : `s:${sinceSeq}`;
+    }
+
+    return {
+      meals: page.map((meal) => ({
+        ...mealReply(meal),
+        ...(meal.notes !== undefined ? { notes: meal.notes } : {}),
+        items: safeParseItems(meal.itemsJson),
+      })),
+      nextCursor,
+      hasMore,
+    };
   },
 });
 

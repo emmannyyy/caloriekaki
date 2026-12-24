@@ -101,7 +101,16 @@ import {
 } from '../services/secureKeys';
 import { computeJourney, type Journey } from '../features/journey/engine';
 import { protectPhysiqueVault, wipePhysiqueVault } from '../services/physiqueVault';
-import { createConnectorToken, mealSync, revokeConnectorTokens } from '../services/connector';
+import {
+  bindMealPuller,
+  createConnectorToken,
+  fetchMealChanges,
+  loadMealPullState,
+  MealPuller,
+  mealSync,
+  revokeConnectorTokens,
+  saveMealPullState,
+} from '../services/connector';
 import { keepHealthLinks } from '../services/healthSync';
 import { clearTrainStore } from '../services/trainStore';
 import { clearAiTraces } from '../services/aiTrace';
@@ -213,6 +222,8 @@ export interface AppContextValue {
   quickRelogMeal: (mealOrSuggestion: FrequentMealSuggestion | MealLog, dateKey?: string) => Promise<MealLog>;
   /* Existing actions */
   refreshData: (dateKey?: string) => Promise<void>;
+  /** Fetches meals added by the AI agent while the connector is on. */
+  syncConnectorMeals: () => Promise<number>;
   saveMeal: (meal: MealLog) => Promise<void>;
   updateMeal: (meal: MealLog) => Promise<void>;
   deleteMeal: (id: string) => Promise<void>;
@@ -759,6 +770,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const refreshDataRef = useRef(refreshData);
   refreshDataRef.current = refreshData;
 
+  const mealPullerRef = useRef<MealPuller | null>(null);
+  if (!mealPullerRef.current) {
+    mealPullerRef.current = new MealPuller({
+      fetchPage: (since) => fetchMealChanges(since),
+      flushOutbox: () => mealSync.flush(),
+      hasPending: (id) => mealSync.hasPending(id),
+      getMeal: async (id) => {
+        const repo = ensureRepo();
+        return repo.getMealById ? await repo.getMealById(id) : null;
+      },
+      saveMeal: (meal) => ensureRepo().saveMeal(meal),
+      deleteMeal: (id) => ensureRepo().deleteMeal(id),
+      loadState: loadMealPullState,
+      saveState: saveMealPullState,
+      onApplied: () => refreshDataRef.current(activeDateRef.current),
+    });
+    bindMealPuller(mealPullerRef.current);
+  }
+  const mealPuller = mealPullerRef.current;
+
+  const syncConnectorMeals = useCallback(async () => mealPuller.pull(), [mealPuller]);
+
   // Initial load: SQLite + Keychain secure settings + v2.0 biometric & BYOK state
   useEffect(() => {
     let cancelled = false;
@@ -809,7 +842,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const fake = savedMcpToken === storedCloudSessionToken || !(await getCloudUserKey());
         const mcpToken = fake ? null : savedMcpToken;
         if (savedMcpToken && !mcpToken) await removeMcpApiToken();
-        if (mcpToken) void mealSync.start();
+        if (mcpToken) {
+          void mealSync
+            .start()
+            .then(() => mealPuller.start())
+            .then(() => mealPuller.pull());
+        }
 
         if (!cancelled) {
           const resolvedMode: AiProviderMode = isAiProviderMode(storedPreferred)
@@ -1027,21 +1065,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const updateMeal = useCallback(
     async (meal: MealLog) => {
       await ensureRepo().updateMeal(meal);
+      mealPuller.recordEdit(meal.id);
       mealSync.push({ op: 'edit', id: meal.id, meal });
       void foodChanged(`meal:${meal.id}`, meal.dateKey);
       await refreshData(activeDateRef.current);
     },
-    [ensureRepo, foodChanged, refreshData],
+    [ensureRepo, foodChanged, mealPuller, refreshData],
   );
 
   const deleteMeal = useCallback(
     async (id: string) => {
       await ensureRepo().deleteMeal(id);
+      mealPuller.recordDelete(id);
       mealSync.push({ op: 'delete', id });
       void foodChanged(`meal:${id}`);
       await refreshData(activeDateRef.current);
     },
-    [ensureRepo, foodChanged, refreshData],
+    [ensureRepo, foodChanged, mealPuller, refreshData],
   );
 
   const loadSampleSgDay = useCallback(
@@ -1244,22 +1284,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [providerState.supabaseAnonKey, providerState.supabaseUrl],
   );
 
-  // Send what was logged offline when the app comes back.
+  // Send what was logged offline and pull meals added by the AI agent when the app comes back.
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void mealSync.flush();
+      if (state === 'active') {
+        void mealSync.flush();
+        void mealPuller.pull();
+      }
     });
     return () => sub.remove();
-  }, []);
+  }, [mealPuller]);
 
   const generateMcpToken = useCallback(async () => {
     const token = await createConnectorToken();
     await setMcpApiToken(token);
     setProviderState((prev) => ({ ...prev, mcpToken: token }));
     setCloudSessionTokenState((await getCloudSessionToken()) ?? '');
-    void mealSync.start();
+    void mealSync
+      .start()
+      .then(() => mealPuller.start())
+      .then(() => mealPuller.pull());
     return token;
-  }, []);
+  }, [mealPuller]);
 
   const turnOffConnector = useCallback(async () => {
     await mealSync.pause();
@@ -1269,10 +1315,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return result;
     }
     await mealSync.stop();
+    await mealPuller.stop();
     await removeMcpApiToken();
     setProviderState((prev) => ({ ...prev, mcpToken: '' }));
     return result;
-  }, []);
+  }, [mealPuller]);
 
   const recordProScanUsed = useCallback(async () => {
     const next = providerState.trialScansUsed + 1;
@@ -1319,6 +1366,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return false;
     }
     await mealSync.stop();
+    await mealPuller.reset();
     // Before the meals go, or emptying the log would look like deleting each one from Apple Health.
     await disconnectHealth();
     let vaultProblem: unknown;
@@ -1631,6 +1679,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       aiPlans,
       setAiPlans,
       refreshData,
+      syncConnectorMeals,
       saveMeal,
       updateMeal,
       deleteMeal,
@@ -1706,6 +1755,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       aiPlans,
       setAiPlans,
       refreshData,
+      syncConnectorMeals,
       saveMeal,
       updateMeal,
       deleteMeal,

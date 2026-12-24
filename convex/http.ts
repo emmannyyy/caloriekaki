@@ -21,7 +21,7 @@ import {
   type Provider,
 } from './aiRequest';
 import { COACH_TOOL_DEFINITIONS } from '../src/ai/coachTools';
-import { isRecord, LIMITS, networkKey, readClientId, readDateKey, readHabitDelta, readJson, readMealFields, RequestError } from './limits';
+import { isRecord, LIMITS, networkKey, readChangeCursor, readChangesLimit, readClientId, readDateKey, readHabitDelta, readJson, readMealFields, RequestError } from './limits';
 
 export { MAX_MEDIA_PARTS } from './aiRequest';
 
@@ -32,7 +32,7 @@ const http = httpRouter();
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, Mcp-Session-Id',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, Mcp-Session-Id, MCP-Protocol-Version',
 };
 
 function jsonResponse(body: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
@@ -1073,38 +1073,40 @@ function mealsToCsv(
 const MCP_TOOLS = [
   {
     name: 'search_sg_food',
-    description: 'Search 2,857 verified Singapore HPB SG FoodID, local chain restaurant and packaged drink nutrition entries.',
+    description: 'Search verified Singapore HPB SG FoodID, local chain restaurant, and packaged drink nutrition entries (per serving). Call this first for Singapore dishes before log_meal.',
     inputSchema: {
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Food query e.g. "chicken rice", "kopi o kosong", "mcspicy"' },
         chain: { type: 'string', description: 'Optional SG chain filter e.g. "McDonald\'s", "Ya Kun"' },
-        limit: { type: 'number', description: 'Max results (default 8)' },
+        limit: { type: 'number', description: 'Max results (default 8, max 50)' },
       },
       required: ['query'],
     },
   },
   {
     name: 'log_meal',
-    description: 'Log a meal with itemized Singapore calorie & macro breakdown to the user profile.',
+    description: 'Log a meal with itemized calories and macros to the user\'s Otterly Fit diary. Appears on their phone when the connector is on. Date defaults to today in Singapore time (UTC+8).',
     inputSchema: {
       type: 'object',
       properties: {
-        title: { type: 'string' },
+        title: { type: 'string', description: 'Short meal title, e.g. "Roasted chicken rice"' },
         meal_type: { type: 'string', enum: ['breakfast', 'lunch', 'dinner', 'snack'] },
-        date_key: { type: 'string', description: 'Optional YYYY-MM-DD (SGT)' },
+        date_key: { type: 'string', description: 'Optional YYYY-MM-DD in Singapore time (UTC+8). Defaults to today SGT.' },
         notes: { type: 'string' },
         items: {
           type: 'array',
+          minItems: 1,
           items: {
             type: 'object',
             properties: {
               name: { type: 'string' },
-              calories: { type: 'number' },
-              proteinG: { type: 'number' },
-              carbsG: { type: 'number' },
-              fatG: { type: 'number' },
-              grams: { type: 'number' },
+              calories: { type: 'number', description: 'Kilocalories for the portion eaten' },
+              proteinG: { type: 'number', description: 'Protein in grams (protein_g also accepted)' },
+              carbsG: { type: 'number', description: 'Carbs in grams (carbs_g also accepted)' },
+              fatG: { type: 'number', description: 'Fat in grams (fat_g also accepted)' },
+              grams: { type: 'number', description: 'Optional weight in grams' },
+              portionLabel: { type: 'string', description: 'Optional serving description e.g. "1 plate"' },
               source: { type: 'string' },
             },
             required: ['name', 'calories', 'proteinG', 'carbsG', 'fatG'],
@@ -1116,7 +1118,7 @@ const MCP_TOOLS = [
   },
   {
     name: 'get_daily_summary',
-    description: 'Get total calories, macros, remaining budget, and logged meals for a date (SGT).',
+    description: 'Get total calories, macros, remaining budget, goals, and logged meals for a date in Singapore time (UTC+8).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1126,13 +1128,13 @@ const MCP_TOOLS = [
   },
   {
     name: 'log_habit',
-    description: 'Increment or update a daily habit (e.g. "water", "protein", "kosong", "meals").',
+    description: 'Add delta (default 1) to a daily habit (e.g. "water", "protein", "kosong", "meals") for a date in Singapore time (UTC+8).',
     inputSchema: {
       type: 'object',
       properties: {
         habit: { type: 'string' },
         delta: { type: 'number', description: 'Amount to add (default 1)' },
-        date_key: { type: 'string' },
+        date_key: { type: 'string', description: 'Optional YYYY-MM-DD (defaults to today SGT)' },
       },
       required: ['habit'],
     },
@@ -1207,6 +1209,7 @@ for (const path of [
   '/api/foods',
   '/api/summary',
   '/api/meals',
+  '/api/meals/changes',
   '/api/habits/log',
   '/api/export',
   '/api/tokens',
@@ -1372,18 +1375,52 @@ http.route({
   }),
 });
 
-function newMeal(userKey: string, network: string, body: unknown, clientId?: unknown) {
+function newMeal(
+  userKey: string,
+  network: string,
+  body: unknown,
+  origin: 'phone' | 'agent',
+  clientId?: unknown,
+) {
   const { title = 'Meal', mealType = 'lunch', items = [], ...rest } = readMealFields(body);
-  return { userKey, network, title, mealType, items, ...rest, ...(clientId === undefined || clientId === null ? {} : { clientId: readClientId(clientId) }) };
+  return {
+    userKey,
+    network,
+    title,
+    mealType,
+    items,
+    origin,
+    ...rest,
+    ...(clientId === undefined || clientId === null ? {} : { clientId: readClientId(clientId) }),
+  };
 }
 
 http.route({
   path: '/api/meals',
   method: 'POST',
-  handler: withToken('diary', async (ctx, request, { userKey }) => {
+  handler: withToken('diary', async (ctx, request, { userKey, kind }) => {
     const body = await readJson(request, DIARY_BODY);
-    const meal = newMeal(userKey, await networkOf(ctx, request), body, isRecord(body) ? body.clientId : undefined);
+    const origin = kind === 'session' ? 'phone' : 'agent';
+    const meal = newMeal(userKey, await networkOf(ctx, request), body, origin, isRecord(body) ? body.clientId : undefined);
     return jsonResponse(await mutate(ctx, internal.core.logMeal, meal), 201);
+  }),
+});
+
+http.route({
+  path: '/api/meals/changes',
+  method: 'GET',
+  handler: withToken('phone', async (ctx, request, { userKey }) => {
+    const params = new URL(request.url).searchParams;
+    const cursor = readChangeCursor(params.get('since'));
+    const limit = readChangesLimit(params.get('limit'));
+    const result = await ctx.runQuery(internal.core.listMealChanges, {
+      userKey,
+      cursorKind: cursor.kind,
+      ...(cursor.kind === 'seq' ? { cursorSeq: cursor.seq } : {}),
+      ...(cursor.kind === 'legacy' ? { cursorCreatedAt: cursor.createdAt, cursorMealId: cursor.mealId } : {}),
+      limit,
+    });
+    return jsonResponse(result);
   }),
 });
 
@@ -1448,33 +1485,54 @@ http.route({
   }),
 });
 
+const SUPPORTED_MCP_PROTOCOLS = ['2025-03-26', '2024-11-05'] as const;
+
+http.route({
+  path: '/mcp',
+  method: 'GET',
+  handler: httpAction(async () => new Response(null, { status: 405, headers: { ...CORS_HEADERS, Allow: 'POST, OPTIONS' } })),
+});
+
 // Hosted Streamable HTTP MCP (JSON-RPC 2.0)
 http.route({
   path: '/mcp',
   method: 'POST',
   handler: withToken('diary', async (ctx, request, auth) => {
-    const rpc = (await readJson(request, DIARY_BODY).catch((error) => {
+    let rpc: any;
+    try {
+      rpc = await readJson(request, DIARY_BODY);
+    } catch (error) {
       if (error instanceof RequestError && error.status === 413) throw error;
-      return null;
-    })) as any;
-    if (!rpc || rpc.jsonrpc !== '2.0') {
+      return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error: invalid JSON' } }, 400);
+    }
+    if (!isRecord(rpc) || rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string') {
       return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid JSON-RPC 2.0 request' } }, 400);
     }
 
     if (rpc.method === 'initialize') {
+      const requested = isRecord(rpc.params) && typeof rpc.params.protocolVersion === 'string' ? rpc.params.protocolVersion : '';
+      const protocolVersion = (SUPPORTED_MCP_PROTOCOLS as readonly string[]).includes(requested)
+        ? requested
+        : SUPPORTED_MCP_PROTOCOLS[0];
       return jsonResponse({
         jsonrpc: '2.0',
         id: rpc.id,
         result: {
-          protocolVersion: '2025-03-26',
+          protocolVersion,
           serverInfo: { name: 'caloriekaki-mcp', version: '3.0.0' },
           capabilities: { tools: {} },
+          instructions:
+            'Use search_sg_food first for Singapore dishes. Dates use YYYY-MM-DD in Singapore time (UTC+8). Meals logged with log_meal appear on the user\'s phone when the connector is on.',
         },
       });
     }
 
-    if (rpc.method === 'notifications/initialized') {
+    if (rpc.method.startsWith('notifications/')) {
       return new Response(null, { status: 202, headers: CORS_HEADERS });
+    }
+
+    if (rpc.method === 'ping') {
+      return jsonResponse({ jsonrpc: '2.0', id: rpc.id, result: {} });
     }
 
     if (rpc.method === 'tools/list') {
@@ -1486,25 +1544,40 @@ http.route({
     }
 
     if (rpc.method === 'tools/call') {
-      const name = rpc.params?.name as string;
-      const args = (isRecord(rpc.params?.arguments) ? rpc.params.arguments : {}) as Record<string, any>;
+      const name = isRecord(rpc.params) && typeof rpc.params.name === 'string' ? rpc.params.name : '';
+      const args = (isRecord(rpc.params) && isRecord(rpc.params.arguments) ? rpc.params.arguments : {}) as Record<string, any>;
       try {
         let payload: unknown;
         switch (toolsFor(auth).some((tool) => tool.name === name) ? name : undefined) {
-          case 'search_sg_food':
-            payload = await ctx.runQuery(internal.foods.searchFoods, foodSearch(args.query, args.chain, args.limit ?? 8));
+          case 'search_sg_food': {
+            const query = typeof args.query === 'string' ? args.query.trim() : '';
+            if (!query) throw new RequestError(400, 'query is required, e.g. "chicken rice".');
+            payload = await ctx.runQuery(internal.foods.searchFoods, foodSearch(query, args.chain, args.limit ?? 8));
             break;
-          case 'log_meal':
-            payload = await mutate(ctx, internal.core.logMeal, newMeal(auth.userKey, await networkOf(ctx, request), args));
+          }
+          case 'log_meal': {
+            const meal = newMeal(auth.userKey, await networkOf(ctx, request), args, 'agent');
+            if (meal.items.length === 0) {
+              throw new RequestError(400, 'log_meal needs at least one item with name, calories, proteinG, carbsG and fatG.');
+            }
+            const logged = await mutate(ctx, internal.core.logMeal, meal);
+            payload = {
+              ...logged,
+              message: `Logged "${logged.title}" (${logged.mealType}) to ${logged.dateKey} (SGT): ${logged.totalCalories} kcal, ${logged.totalProteinG}g protein, ${logged.totalCarbsG}g carbs, ${logged.totalFatG}g fat.`,
+            };
             break;
+          }
           case 'get_daily_summary':
             payload = await ctx.runQuery(internal.core.getDailySummary, {
               userKey: auth.userKey,
-              dateKey: readDateKey(args.date_key),
+              dateKey: readDateKey(args.date_key ?? args.dateKey ?? args.date),
             });
             break;
           case 'log_habit':
-            payload = await mutate(ctx, internal.core.logHabit, { ...habitChange(auth.userKey, args.habit, args.delta, args.date_key), network: await networkOf(ctx, request) });
+            payload = await mutate(ctx, internal.core.logHabit, {
+              ...habitChange(auth.userKey, args.habit ?? args.habitId ?? args.habit_name_or_id, args.delta, args.date_key ?? args.dateKey ?? args.date),
+              network: await networkOf(ctx, request),
+            });
             break;
           case 'get_goals':
             payload = await ctx.runQuery(internal.core.getGoals, { userKey: auth.userKey });
@@ -1580,7 +1653,10 @@ http.route({
         return jsonResponse({
           jsonrpc: '2.0',
           id: rpc.id,
-          error: { code: -32000, message: toolProblem(err) },
+          result: {
+            isError: true,
+            content: [{ type: 'text', text: toolProblem(err) }],
+          },
         });
       }
     }

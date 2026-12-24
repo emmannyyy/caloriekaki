@@ -27,6 +27,8 @@ export default defineSchema({
     aiSpendUsd: v.optional(v.number()),
     /** How many rows this person has added. */
     rows: v.optional(v.object({ meals: v.number(), habitLogs: v.number() })),
+    /** Counter for incremental meal change cursors. */
+    mealSeq: v.optional(v.number()),
   }).index('by_user_key', ['userKey']),
 
   testers: defineTable({
@@ -119,11 +121,20 @@ export default defineSchema({
     aiModel: v.string(),
     itemsJson: v.string(),
     createdAt: v.number(),
+    /** Last time this meal row changed on the server (ms). */
+    updatedAt: v.optional(v.number()),
+    /** Monotonic per-user sequence number for incremental sync. */
+    changeSeq: v.optional(v.number()),
+    /** Whether the phone or an AI agent added this meal. */
+    origin: v.optional(v.union(v.literal('phone'), v.literal('agent'))),
+    /** Who made the most recent edit. */
+    lastEditedBy: v.optional(v.union(v.literal('phone'), v.literal('agent'))),
   })
     .index('by_meal_id', ['mealId'])
     .index('by_user_date', ['userKey', 'dateKey'])
     .index('by_user_client', ['userKey', 'clientId'])
-    .index('by_user', ['userKey']),
+    .index('by_user', ['userKey'])
+    .index('by_user_seq', ['userKey', 'changeSeq', 'createdAt']),
 
   habits: defineTable({
     habitId: v.string(),

@@ -9,6 +9,7 @@ import { CheckIcon, ChevronRightIcon } from './AppIcons';
 interface PlanDetails {
   find: string;
   billing?: string;
+  connectorNote?: string;
   linkLabel?: string;
   linkUrl?: string;
   shares: string;
@@ -32,6 +33,7 @@ const DETAILS: Record<AiPlanId, PlanDetails> = {
   claude: {
     find: 'Sign in to the Claude Platform, open API keys, and create a key.',
     billing: "Uses an API key, billed by Anthropic. A Claude Pro subscription doesn't include this.",
+    connectorNote: 'Have Claude Pro or Max? Use the connector below instead.',
     linkLabel: 'Get a Claude API key',
     linkUrl: 'https://platform.claude.com/keys/api-keys',
     shares:
@@ -153,6 +155,7 @@ export function AiPlanCard() {
             {expanded && !connected ? (
               <View style={styles.body}>
                 {DETAILS[id].billing ? <Text style={styles.billing}>{DETAILS[id].billing}</Text> : null}
+                {DETAILS[id].connectorNote ? <Text style={styles.text}>{DETAILS[id].connectorNote}</Text> : null}
                 <Text style={styles.text}>{DETAILS[id].find}</Text>
                 {DETAILS[id].linkUrl && DETAILS[id].linkLabel ? (
                   <Pressable

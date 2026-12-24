@@ -1,5 +1,18 @@
 /// <reference types="jest" />
-import { createConnectorToken, MealSync, revokeConnectorTokens, sendMealChange, type MealChange } from '../src/services/connector';
+import {
+  AGENT_MEAL_MODEL,
+  createConnectorToken,
+  fetchMealChanges,
+  MealPuller,
+  MealSync,
+  parseMealChangesResponse,
+  parseRemoteMeal,
+  revokeConnectorTokens,
+  sendMealChange,
+  type MealChange,
+  type MealChangesPage,
+  type MealPullState,
+} from '../src/services/connector';
 import { clearAllSecureKeys, getCloudSessionToken, setCloudSessionToken, setCloudUserKey } from '../src/services/secureKeys';
 import type { MealLog } from '../src/types';
 
@@ -197,5 +210,384 @@ describe('meal sync', () => {
     sync.push({ op: 'delete', id: 'b' });
     await sync.flush();
     expect(state.sent).toEqual([]);
+  });
+
+  it('reports server updatedAt through onAck for adds and edits', async () => {
+    const acked: Array<[string, number]> = [];
+    const { fetchImpl } = server([201, { id: 's1', updatedAt: 1700000001000 }], [200, { id: 's1', updatedAt: 1700000002000 }], [200, { ok: true, deleted: true }]);
+    const onAck = (id: string, at: number) => acked.push([id, at]);
+    await sendMealChange({ op: 'add', id: 'a1', meal: meal('a1') }, { fetchImpl, onAck });
+    await sendMealChange({ op: 'edit', id: 'a1', meal: meal('a1', 'Updated') }, { fetchImpl, onAck });
+    await sendMealChange({ op: 'delete', id: 'a1' }, { fetchImpl, onAck });
+    expect(acked).toEqual([
+      ['a1', 1700000001000],
+      ['a1', 1700000002000],
+    ]);
+  });
+});
+
+describe('validating untrusted server meals', () => {
+  const NOW = Date.parse('2026-12-24T04:00:00Z');
+
+  it('clamps numbers, truncates long text, drops invalid items and ignores photo/cost', () => {
+    const parsed = parseRemoteMeal(
+      {
+        id: 'meal_1',
+        origin: 'agent',
+        dateKey: '2026-12-24',
+        loggedAt: 'not-a-date',
+        mealType: 'MIDNIGHT',
+        title: 'x'.repeat(500),
+        notes: 'n'.repeat(5000),
+        photoUri: 'file:///evil',
+        costSgd: 99,
+        updatedAt: 9e18,
+        items: [
+          { name: '', calories: 100 },
+          ...Array.from({ length: 45 }, (_, i) => ({
+            name: `item-${i}-${'a'.repeat(300)}`,
+            calories: i === 0 ? -50 : i === 1 ? 999999 : 100,
+            proteinG: i === 0 ? Number.NaN : 10,
+            carbsG: 9000,
+            fatG: -2,
+            grams: 999999,
+            portionLabel: 'p'.repeat(300),
+            source: 'weird_source',
+            confidence: 5,
+            uncertaintyPct: 500,
+          })),
+        ],
+      },
+      NOW,
+    );
+    expect(parsed).not.toBeNull();
+    const m = parsed!.meal!;
+    expect(m.title).toHaveLength(200);
+    expect(m.notes).toHaveLength(2000);
+    expect(m.mealType).toBe('lunch');
+    expect(m.loggedAt).toBe('2026-12-24T12:00:00+08:00');
+    expect(m.photoUri).toBeUndefined();
+    expect(m.costSgd).toBeUndefined();
+    expect(m.aiModel).toBe(AGENT_MEAL_MODEL);
+    expect(parsed!.updatedAt).toBe(NOW + 86_400_000);
+    expect(m.items).toHaveLength(39);
+    expect(m.items[0].name).toHaveLength(200);
+    expect(m.items[0].portionLabel).toHaveLength(200);
+    expect(m.items[0].calories).toBe(0); // empty-name item dropped; -50 clamped to 0
+    expect(m.items[0].proteinG).toBe(0); // NaN clamped to 0
+    expect(m.items[0].carbsG).toBe(5000); // 9000 clamped to 5000
+    expect(m.items[0].fatG).toBe(0); // -2 clamped to 0
+    expect(m.items[0].grams).toBe(50_000);
+    expect(m.items[1].calories).toBe(20_000); // 999999 clamped to 20000
+    expect(m.items[0].source).toBe('ai_estimate');
+    expect(m.items[0].confidence).toBe(1);
+    expect(m.items[0].uncertaintyPct).toBe(100);
+    expect(m.totalCalories).toBe(m.items.reduce((sum, item) => sum + item.calories, 0));
+  });
+
+  it('rejects bad ids, bad dates and non-objects', () => {
+    expect(parseRemoteMeal(null, NOW)).toBeNull();
+    expect(parseRemoteMeal({ id: '../bad', dateKey: '2026-12-24' }, NOW)).toBeNull();
+    expect(parseRemoteMeal({ id: 'm1', dateKey: '2026-02-31' }, NOW)).toBeNull();
+    expect(parseRemoteMeal({ id: 'm1', dateKey: 'today' }, NOW)).toBeNull();
+    expect(parseRemoteMeal({ id: 'm1', dateKey: '1999-01-01' }, NOW)).toBeNull();
+    expect(parseRemoteMeal({ id: 'm1', dateKey: '2999-01-01' }, NOW)).toBeNull();
+  });
+
+  it('guards against invalid or stalled cursors', () => {
+    expect(parseMealChangesResponse('nope', 's:1', NOW)).toBeNull();
+    expect(parseMealChangesResponse({ meals: [], nextCursor: 'bad cursor', hasMore: true }, 's:1', NOW)).toEqual({
+      changes: [],
+      nextCursor: 's:1',
+      hasMore: false,
+    });
+    expect(parseMealChangesResponse({ meals: [], nextCursor: 's:5', hasMore: true }, 's:5', NOW)).toEqual({
+      changes: [],
+      nextCursor: 's:5',
+      hasMore: false,
+    });
+  });
+
+  it('fetches changes with phone session token and cursor', async () => {
+    const { asked, fetchImpl } = server(
+      [
+        200,
+        {
+          meals: [{ id: 'meal_a', origin: 'agent', dateKey: '2026-12-24', title: 'Chicken rice', mealType: 'lunch', items: [{ name: 'Chicken rice', calories: 600, proteinG: 30, carbsG: 70, fatG: 20 }], updatedAt: 1000 }],
+          nextCursor: 's:1',
+          hasMore: false,
+        },
+      ],
+      0,
+    );
+    const page = await fetchMealChanges('s:0', { fetchImpl });
+    expect(asked[0]).toMatchObject({ method: 'GET', path: '/api/meals/changes', token: 'session' });
+    expect(page?.nextCursor).toBe('s:1');
+    expect(page?.changes[0].meal?.aiModel).toBe(AGENT_MEAL_MODEL);
+    expect(await fetchMealChanges('s:1', { fetchImpl })).toBeNull();
+  });
+});
+
+describe('meal puller', () => {
+  const remote = (
+    id: string,
+    overrides: Partial<{
+      clientId: string;
+      origin: 'phone' | 'agent';
+      lastEditedBy: 'phone' | 'agent';
+      title: string;
+      calories: number;
+      updatedAt: number;
+      deleted: boolean;
+    }> = {},
+  ) =>
+    parseRemoteMeal({
+      id,
+      ...(overrides.clientId ? { clientId: overrides.clientId } : {}),
+      origin: overrides.origin ?? (overrides.clientId ? 'phone' : 'agent'),
+      ...(overrides.lastEditedBy ? { lastEditedBy: overrides.lastEditedBy } : {}),
+      dateKey: '2026-12-24',
+      loggedAt: '2026-12-24T04:00:00Z',
+      mealType: 'lunch',
+      title: overrides.title ?? 'Chicken rice',
+      items: [{ name: overrides.title ?? 'Chicken rice', calories: overrides.calories ?? 600, proteinG: 30, carbsG: 65, fatG: 18 }],
+      updatedAt: overrides.updatedAt ?? 1000,
+      deleted: overrides.deleted === true,
+    })!;
+
+  function setup(options: { initialMeals?: MealLog[]; saved?: MealPullState; pages?: Record<string, MealChangesPage | null> } = {}) {
+    let clock = 5000;
+    const local = new Map<string, MealLog>((options.initialMeals ?? []).map((m) => [m.id, { ...m }]));
+    let savedState: MealPullState = options.saved
+      ? JSON.parse(JSON.stringify(options.saved))
+      : { cursor: '', deletedIds: [], editedAt: {}, ackAt: {} };
+    const pending = new Set<string>();
+    const pages: Record<string, MealChangesPage | null> = { ...(options.pages ?? {}) };
+    const events: string[] = [];
+    const fetchCalls: string[] = [];
+    let appliedCount = 0;
+
+    const puller = new MealPuller({
+      fetchPage: async (since) => {
+        fetchCalls.push(since);
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        return pages[since] ?? null;
+      },
+      flushOutbox: async () => {
+        events.push('flush');
+      },
+      hasPending: (id) => pending.has(id),
+      getMeal: async (id) => local.get(id) ?? null,
+      saveMeal: async (m) => {
+        events.push(`save:${m.id}:${m.title}`);
+        local.set(m.id, { ...m });
+      },
+      deleteMeal: async (id) => {
+        events.push(`delete:${id}`);
+        local.delete(id);
+      },
+      loadState: async () => JSON.parse(JSON.stringify(savedState)),
+      saveState: async (next) => {
+        savedState = JSON.parse(JSON.stringify(next));
+      },
+      onApplied: () => {
+        appliedCount += 1;
+      },
+      now: () => clock,
+    });
+
+    return {
+      puller,
+      local,
+      pending,
+      pages,
+      events,
+      fetchCalls,
+      getSaved: () => savedState,
+      getAppliedCount: () => appliedCount,
+      setClock: (v: number) => {
+        clock = v;
+      },
+    };
+  }
+
+  it('does nothing while the connector is off', async () => {
+    const h = setup({ pages: { '': { changes: [remote('agent_1')], nextCursor: 's:1', hasMore: false } } });
+    expect(await h.puller.pull()).toBe(0);
+    expect(h.fetchCalls).toEqual([]);
+    expect(h.local.size).toBe(0);
+  });
+
+  it('saves an agent meal once even if fetched twice, and skips phone-origin echoes', async () => {
+    const phoneMeal: MealLog = {
+      ...meal('p1', 'My laksa'),
+      photoUri: 'file:///laksa.jpg',
+      costSgd: 6.5,
+      aiProvider: 'local_heuristic',
+      aiModel: 'sg-food-db',
+      loggedAt: '2026-12-24T04:00:00Z',
+      uncertaintyPct: 10,
+      totalCalories: 600,
+      totalProteinG: 20,
+      totalCarbsG: 70,
+      totalFatG: 25,
+    };
+    const h = setup({
+      initialMeals: [phoneMeal],
+      pages: {
+        '': { changes: [remote('srv_p1', { clientId: 'p1', origin: 'phone', title: 'Server copy', updatedAt: 2000 }), remote('agent_1', { title: 'Chicken rice', updatedAt: 2000 })], nextCursor: 's:2', hasMore: false },
+        's:2': { changes: [remote('agent_1', { title: 'Chicken rice', updatedAt: 2000 })], nextCursor: 's:2', hasMore: false },
+      },
+    });
+    await h.puller.start();
+    expect(await h.puller.pull()).toBe(1);
+    expect(h.events[0]).toBe('flush'); // always flushes outbox before pulling
+    expect(h.local.get('p1')?.title).toBe('My laksa');
+    expect(h.local.get('p1')?.photoUri).toBe('file:///laksa.jpg');
+    expect(h.local.get('agent_1')?.aiModel).toBe(AGENT_MEAL_MODEL);
+    expect(h.getAppliedCount()).toBe(1);
+
+    // Second fetch returns the exact same agent meal: skipped.
+    expect(await h.puller.pull()).toBe(0);
+    expect(h.local.size).toBe(2);
+    expect(h.getAppliedCount()).toBe(1);
+  });
+
+  it('never resurrects a meal deleted on the phone', async () => {
+    const h = setup({
+      pages: {
+        '': { changes: [remote('agent_1', { updatedAt: 1000 })], nextCursor: 's:1', hasMore: false },
+      },
+    });
+    await h.puller.start();
+    expect(await h.puller.pull()).toBe(1);
+
+    // Phone deletes agent_1; even if a stale/retried page still returns it, it must not come back.
+    h.local.delete('agent_1');
+    h.puller.recordDelete('agent_1');
+    h.pages['s:1'] = { changes: [remote('agent_1', { updatedAt: 9000 })], nextCursor: 's:2', hasMore: false };
+    expect(await h.puller.pull()).toBe(0);
+    expect(h.local.has('agent_1')).toBe(false);
+    expect(h.getSaved().deletedIds).toContain('agent_1');
+
+    // Turning off and back on still remembers the tombstone.
+    await h.puller.stop();
+    await h.puller.start();
+    h.pages['s:2'] = { changes: [remote('agent_1', { updatedAt: 10000 })], nextCursor: 's:3', hasMore: false };
+    expect(await h.puller.pull()).toBe(0);
+    expect(h.local.has('agent_1')).toBe(false);
+  });
+
+  it('brings back only the agent's meals, never one deleted on the phone while the connector was off', async () => {
+    const h = setup({
+      pages: {
+        '': {
+          changes: [
+            remote('srv_p1', { clientId: 'p1', origin: 'phone', title: 'Kaya toast', updatedAt: 1000 }),
+            remote('agent_1', { origin: 'agent', title: 'Chicken rice', updatedAt: 1100 }),
+          ],
+          nextCursor: 's:2',
+          hasMore: false,
+        },
+      },
+    });
+    await h.puller.start();
+    expect(await h.puller.pull()).toBe(1);
+    expect(h.local.has('p1')).toBe(false);
+    expect(h.local.get('agent_1')?.aiModel).toBe(AGENT_MEAL_MODEL);
+  });
+
+  it('handles offline and retry halfway without duplicating page 1', async () => {
+    const h = setup({
+      pages: {
+        '': { changes: [remote('agent_1', { updatedAt: 1000 })], nextCursor: 's:1', hasMore: true },
+        's:1': null, // network drops on page 2
+      },
+    });
+    await h.puller.start();
+    expect(await h.puller.pull()).toBe(1);
+    expect(h.getSaved().cursor).toBe('s:1');
+    expect(h.local.has('agent_1')).toBe(true);
+
+    // Offline next try changes nothing.
+    h.pages['s:1'] = null;
+    expect(await h.puller.pull()).toBe(0);
+    expect(h.getSaved().cursor).toBe('s:1');
+
+    // Network returns; resumes at s:1.
+    h.pages['s:1'] = { changes: [remote('agent_2', { updatedAt: 2000 })], nextCursor: 's:2', hasMore: false };
+    expect(await h.puller.pull()).toBe(1);
+    expect(h.getSaved().cursor).toBe('s:2');
+    expect(Array.from(h.local.keys()).sort()).toEqual(['agent_1', 'agent_2']);
+  });
+
+  it('runs two quick opens as a single pull', async () => {
+    const h = setup({
+      pages: {
+        '': { changes: [remote('agent_1', { updatedAt: 1000 })], nextCursor: 's:1', hasMore: false },
+      },
+    });
+    await h.puller.start();
+    const [a, b] = await Promise.all([h.puller.pull(), h.puller.pull()]);
+    expect(a).toBe(1);
+    expect(b).toBe(1);
+    expect(h.fetchCalls).toEqual(['']);
+  });
+
+  it('applies newer agent edits and deletes unless the phone changed the meal since or has a pending change', async () => {
+    const h = setup({
+      pages: {
+        '': { changes: [remote('agent_1', { title: 'V1', updatedAt: 1000 }), remote('agent_2', { title: 'A2', updatedAt: 1000 })], nextCursor: 's:2', hasMore: false },
+      },
+    });
+    await h.puller.start();
+    await h.puller.pull();
+
+    // Add local photo/cost to agent_1 to verify agent edit keeps them.
+    h.local.set('agent_1', { ...h.local.get('agent_1')!, photoUri: 'file:///a1.jpg', costSgd: 5 });
+
+    // Newer agent edit applies and preserves photo/cost.
+    h.pages['s:2'] = { changes: [remote('agent_1', { title: 'V2', updatedAt: 2000, lastEditedBy: 'agent' })], nextCursor: 's:3', hasMore: false };
+    expect(await h.puller.pull()).toBe(1);
+    expect(h.local.get('agent_1')?.title).toBe('V2');
+    expect(h.local.get('agent_1')?.photoUri).toBe('file:///a1.jpg');
+    expect(h.local.get('agent_1')?.costSgd).toBe(5);
+
+    // Phone edits agent_1 at 3000; older server edit (2500) must be skipped, and acked echo (3050) must be skipped.
+    h.setClock(3000);
+    h.puller.recordEdit('agent_1');
+    h.puller.recordAck('agent_1', 3050);
+    h.local.set('agent_1', { ...h.local.get('agent_1')!, title: 'Phone edit' });
+    h.pages['s:3'] = {
+      changes: [
+        remote('agent_1', { title: 'Stale agent edit', updatedAt: 2500, lastEditedBy: 'agent' }),
+        remote('agent_1', { title: 'Echo of phone edit', updatedAt: 3050, lastEditedBy: 'phone' }),
+      ],
+      nextCursor: 's:4',
+      hasMore: false,
+    };
+    expect(await h.puller.pull()).toBe(0);
+    expect(h.local.get('agent_1')?.title).toBe('Phone edit');
+
+    // Pending outbox change blocks agent delete.
+    h.pending.add('agent_2');
+    h.pages['s:4'] = { changes: [remote('agent_2', { deleted: true, updatedAt: 4000 })], nextCursor: 's:5', hasMore: false };
+    expect(await h.puller.pull()).toBe(0);
+    expect(h.local.has('agent_2')).toBe(true);
+
+    // Once outbox is clear, newer agent delete removes it.
+    h.pending.delete('agent_2');
+    h.pages['s:5'] = { changes: [remote('agent_2', { deleted: true, updatedAt: 5000 })], nextCursor: 's:6', hasMore: false };
+    expect(await h.puller.pull()).toBe(1);
+    expect(h.local.has('agent_2')).toBe(false);
+
+    // Older agent delete after a phone edit is ignored.
+    h.pages['s:6'] = { changes: [remote('agent_1', { deleted: true, updatedAt: 2999 })], nextCursor: 's:7', hasMore: false };
+    expect(await h.puller.pull()).toBe(0);
+    expect(h.local.has('agent_1')).toBe(true);
+
+    // reset() clears cursor and tombstones.
+    await h.puller.reset();
+    expect(h.getSaved()).toEqual({ cursor: '', deletedIds: [], editedAt: {}, ackAt: {} });
   });
 });

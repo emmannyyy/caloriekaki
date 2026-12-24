@@ -328,6 +328,7 @@ export function TodayScreen({
     frequentMeals,
     quickRelogMeal,
     refreshData,
+    syncConnectorMeals,
     toggleHabit,
     saveMeal,
     updateMeal,
@@ -489,6 +490,7 @@ export function TodayScreen({
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
+      await syncConnectorMeals();
       await refreshData(selectedDateKey);
     } finally {
       setRefreshing(false);
@@ -1557,7 +1559,10 @@ export function TodayScreen({
               showsVerticalScrollIndicator={false}
             >
               <MealReview
-                draft={{ ...editingMeal, reasoning: undefined }}
+                draft={{
+                  ...editingMeal,
+                  reasoning: editingMeal.aiModel === 'mcp_agent' ? 'Added by your AI agent' : undefined,
+                }}
                 photoUris={editingMeal.photoUris ?? (editingMeal.photoUri ? [editingMeal.photoUri] : [])}
                 isTweak={() => false}
                 onTitle={(title) => setEditingMeal((prev) => (prev ? { ...prev, title } : null))}
