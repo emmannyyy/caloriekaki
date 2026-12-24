@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Linking,
   Modal,
   Platform,
@@ -55,7 +56,7 @@ import {
   setSoundEnabled,
 } from '../services/feedback';
 import { ReminderRow, useHoldCelebrations } from '../features/journey';
-import { scheduleMealReminders } from '../services/notifications';
+import { askReminderPermission, getReminderPermission, scheduleMealReminders } from '../services/notifications';
 import {
   testGeminiApiKey,
   testOpenRouterApiKey,
@@ -615,6 +616,28 @@ export function SettingsScreen({
     };
     await saveGoals(next);
     void scheduleMealReminders(updatedReminders);
+  };
+
+  // A switch can be on while the phone blocks every reminder; say so instead of staying quiet.
+  const [notifications, setNotifications] = useState({ granted: true, canAsk: false });
+  const checkNotifications = useCallback(async () => setNotifications(await getReminderPermission()), []);
+  useEffect(() => {
+    void checkNotifications();
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') void checkNotifications();
+    });
+    return () => sub.remove();
+  }, [checkNotifications]);
+  const remindersBlocked =
+    !notifications.granted && REMINDER_MEAL_ORDER.some((meal) => goals.reminders[meal].enabled);
+  const allowNotifications = async () => {
+    playTap();
+    if (!notifications.canAsk) {
+      void Linking.openSettings();
+      return;
+    }
+    if (await askReminderPermission()) void scheduleMealReminders(goals.reminders);
+    await checkNotifications();
   };
 
   const handleToggleReminder = async (meal: ReminderMealKey, enabled: boolean) => {
@@ -1210,6 +1233,13 @@ export function SettingsScreen({
               <Text style={styles.fieldLabel}>DAILY MEAL REMINDERS</Text>
               <Text style={styles.remindersHint}>Tap a time to adjust</Text>
             </View>
+            {remindersBlocked ? (
+              <Pressable onPress={() => void allowNotifications()} hitSlop={8} accessibilityRole="button">
+                <Text style={styles.remindersBlocked}>
+                  Notifications are off, so these won’t arrive. <Text style={styles.remindersBlockedLink}>Turn on</Text>
+                </Text>
+              </Pressable>
+            ) : null}
 
             <View style={styles.remindersList}>
               {REMINDER_MEAL_ORDER.map((mealKey, idx) => {
@@ -2543,6 +2573,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
+  remindersBlocked: { fontSize: 13, lineHeight: 18, color: colors.inkSecondary, paddingVertical: 4 },
+  remindersBlockedLink: { fontWeight: '700', color: colors.primaryDark },
   remindersHint: {
     fontSize: 11.5,
     color: colors.inkMuted,
