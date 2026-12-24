@@ -73,7 +73,7 @@ const ANALYSIS_STEPS = [
 
 const MIN_ANALYSIS_MS = 2000;
 /** The targets are computed on-device, so never hold them back for the written advice. */
-const MAX_PLAN_WAIT_MS = 5000;
+const MAX_PLAN_WAIT_MS = 10000;
 
 const SEX_OPTIONS: Array<{ id: BiologicalSex; label: string; hint: string }> = [
   { id: 'male', label: 'Male', hint: 'Tailors your daily energy baseline' },
