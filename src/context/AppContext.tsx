@@ -70,6 +70,7 @@ import {
   getOpenRouterByokAnalyzerFields,
   getOpenRouterMonthlyScanCap,
   getOpenRouterQuotaStatus,
+  clearPreferredProvider,
   getPreferredProvider,
   getSubscriptionPlan,
   getSupabaseConfig,
@@ -765,6 +766,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // Before anything is read or saved, so it can't put an old value back.
         await tightenStoredKeys();
         void protectPhysiqueVault();
+        // iOS keeps the keychain when an app is deleted. A reinstall has no logs or
+        // goals left, so it gets the welcome screens again, filled in with what we kept.
+        if (await ensureRepo().isNew?.().catch(() => false)) await clearPreferredProvider();
         const [
           storedPreferred,
           geminiKey,
@@ -868,7 +872,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [syncOpenRouterAnalyzerFields]);
+  }, [ensureRepo, syncOpenRouterAnalyzerFields]);
 
   // Refresh when date changes (after initial load)
   useEffect(() => {

@@ -281,6 +281,11 @@ export async function getPreferredProvider(): Promise<string | null> {
   return getSecureItem('preferred_provider');
 }
 
+/** Shows the welcome screens again on the next load. */
+export async function clearPreferredProvider(): Promise<void> {
+  await removeSecureItem('preferred_provider');
+}
+
 export async function setPreferredProvider(provider: string): Promise<void> {
   await setSecureItem('preferred_provider', provider);
 }

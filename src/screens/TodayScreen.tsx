@@ -864,7 +864,7 @@ export function TodayScreen({
               </Text>
               <View style={styles.spendDivider} />
               <Text maxFontSizeMultiplier={1.5} style={styles.spendLabel}>
-                This Month · <Text maxFontSizeMultiplier={1.5} style={styles.spendAmount}>S${monthSpendSgd.toFixed(2)}</Text>
+                This month · <Text maxFontSizeMultiplier={1.5} style={styles.spendAmount}>S${monthSpendSgd.toFixed(2)}</Text>
               </Text>
             </View>
           )}
@@ -1126,7 +1126,7 @@ export function TodayScreen({
                             <Text maxFontSizeMultiplier={1.3} style={styles.habitToggleTextDone}>Done</Text>
                           </>
                         ) : (
-                          <Text maxFontSizeMultiplier={1.3} style={styles.habitToggleText}>Mark Done</Text>
+                          <Text maxFontSizeMultiplier={1.3} style={styles.habitToggleText}>Mark done</Text>
                         )}
                       </View>
                     ) : null}
@@ -1354,7 +1354,7 @@ export function TodayScreen({
                   <View
                     style={[
                       styles.tdeeProgressFill,
-                      { width: `${Math.max(4, Math.round(weightProgressRatio * 100))}%` },
+                      { width: `${Math.round(weightProgressRatio * 100)}%` },
                     ]}
                   />
                 </View>
