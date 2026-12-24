@@ -51,7 +51,7 @@ const rounded = (value: number, decimals: number) =>
 export function usualRange(
   days: readonly DayValue[],
   today: string,
-  metric: Pick<Metric, 'floor' | 'log' | 'decimals' | 'rangeDecimals'>,
+  metric: Pick<Metric, 'floor' | 'log' | 'decimals' | 'rangeDecimals'> & { unit?: string },
   endsDaysAgo = 1,
 ): UsualRange | null {
   const values = between(days, today, endsDaysAgo, endsDaysAgo + USUAL_DAYS - 1).map((day) => day.value);
@@ -66,7 +66,8 @@ export function usualRange(
   const edge = (times: number, floor: number, side: 1 | -1) => {
     const bySpread = back(to(mid) + side * times * spread);
     const byFloor = mid + side * floor;
-    return rounded(side === 1 ? Math.max(bySpread, byFloor) : Math.max(0, Math.min(bySpread, byFloor)), decimals);
+    const top = metric.unit === '%' ? 100 : Infinity;
+    return rounded(side === 1 ? Math.min(top, Math.max(bySpread, byFloor)) : Math.max(0, Math.min(bySpread, byFloor)), decimals);
   };
   return {
     low: edge(1.5, metric.floor, -1),

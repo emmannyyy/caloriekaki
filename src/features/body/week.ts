@@ -60,7 +60,7 @@ function weightLine({ weights, food, goals, today }: WeekInput): string | null {
   const direction = Math.abs(rate) < 0.1 ? 'Your weight is holding steady' : `Your weight is going ${rate < 0 ? 'down' : 'up'} about ${Math.abs(rate).toFixed(1)} kg a week`;
   if (eaten.length < 10) return `${direction}, over ${count(recent.length, 'weigh-in')} in the last 4 weeks.`;
   const kcal = Math.round(mean(eaten.map((day) => day.calories)) / 10) * 10;
-  return `${direction}. On the days you logged fully, you ate about ${kcal.toLocaleString('en-SG')} kcal.`;
+  return `${direction}. On days with most of your food logged, you ate about ${kcal.toLocaleString('en-SG')} kcal.`;
 }
 
 function sleepLine({ history, today }: WeekInput): string | null {
@@ -95,7 +95,7 @@ function trainingLine({ sessions, today }: WeekInput): string | null {
   const did = week.length === 0 ? 'You had no workouts' : `You trained ${week.length === 1 ? 'once' : week.length === 2 ? 'twice' : `${week.length} times`}, ${asHours(minutes)} in total`;
   // Someone who started two weeks ago has no four-week average yet.
   const started = sessions.reduce((first, session) => (session.dateKey < first ? session.dateKey : first), today);
-  if (before.length < 4 || started > addDaysToDateKey(today, -29)) return `${did}.`;
+  if (before.length < 4 || started > addDaysToDateKey(today, -35)) return `${did}.`;
   const usual = Math.round((before.length / 4) * 2) / 2;
   return `${did}. The four weeks before averaged ${usual} a week.`;
 }

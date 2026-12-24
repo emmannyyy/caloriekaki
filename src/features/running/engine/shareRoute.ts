@@ -1,8 +1,13 @@
 import type { LatLng } from '../types';
 import { haversineMeters } from './polyline';
 
-/** Runs usually start at home, so this much around both ends is left out of shared pictures. */
-export const HIDE_RADIUS_M = 200;
+/** Runs usually start at home, so a circle this wide around both ends is left out of shared pictures. */
+export const HIDE_RADIUS_M = 300;
+/**
+ * The cut edges give a circle away, and its centre with it. So the circle is
+ * moved this far off the true spot, which still leaves 200 m hidden every way.
+ */
+const SHIFT_M = { least: 40, most: 100 };
 const STEP_M = 10;
 /** Below this there is no shape left worth drawing. */
 const MIN_SHOWN_M = 400;
@@ -21,11 +26,37 @@ function densify(path: readonly LatLng[]): LatLng[] {
   return out;
 }
 
+/** Two numbers from 0 to 1 that always come out the same for the same text. */
+function pairFrom(text: string): [number, number] {
+  const hash = (seed: number) => {
+    let h = seed;
+    for (let i = 0; i < text.length; i += 1) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+    h = Math.imul(h ^ (h >>> 15), 2246822507);
+    return ((h ^ (h >>> 13)) >>> 0) / 4294967296;
+  };
+  return [hash(2166136261), hash(40389)];
+}
+
+/**
+ * Where the hidden circles are centred: both ends moved the same way, so a loop
+ * from one door gives one circle, not two to compare. Fixed for a run, so sharing
+ * it again shows the same picture. `secret` must be something nobody can read off
+ * the picture; the run's own GPS trace is.
+ */
+export function hiddenCentres(path: readonly LatLng[], secret: string): LatLng[] {
+  const [turn, reach] = pairFrom(secret);
+  const metres = SHIFT_M.least + reach * (SHIFT_M.most - SHIFT_M.least);
+  return [path[0], path[path.length - 1]].map(({ lat, lng }) => ({
+    lat: lat + (metres * Math.sin(turn * 2 * Math.PI)) / 111_320,
+    lng: lng + (metres * Math.cos(turn * 2 * Math.PI)) / (111_320 * Math.cos((lat * Math.PI) / 180)),
+  }));
+}
+
 /** The parts of a route to draw. Hidden means every pass near either end, not only the first and last. */
-export function shareSegments(path: readonly LatLng[], hideEnds: boolean): LatLng[][] {
+export function shareSegments(path: readonly LatLng[], hideEnds: boolean, secret: string): LatLng[][] {
   if (path.length < 2) return [];
   if (!hideEnds) return [[...path]];
-  const ends = [path[0], path[path.length - 1]];
+  const ends = hiddenCentres(path, secret);
   const segments: LatLng[][] = [];
   let current: LatLng[] = [];
   for (const point of densify(path)) {

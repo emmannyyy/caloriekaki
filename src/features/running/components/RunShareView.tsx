@@ -74,7 +74,7 @@ export function RunShareView({ run, path, best, onBack }: { run: RecordedRun; pa
             <View style={styles.copy}>
               <Text style={styles.name}>Hide start and finish</Text>
               <Text style={styles.text}>
-                {hideEnds ? 'Leaves out 200 m around both, so the picture doesn’t lead to your door.' : 'The whole route shows, including where you started.'}
+                {hideEnds ? 'Leaves out about 300 m around both, so the picture doesn’t lead to your door.' : 'The whole route shows, including where you started.'}
               </Text>
             </View>
             <Switch value={hideEnds} onValueChange={setHideEnds} trackColor={{ true: colors.success }} accessibilityLabel="Hide start and finish" />

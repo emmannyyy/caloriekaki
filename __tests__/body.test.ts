@@ -1,10 +1,10 @@
 import { describe, expect, it } from '@jest/globals';
 import { addDaysToDateKey } from '../src/db/repository';
 import { byWeek, placeIn, trendChange, usualRange, weekAverage, type DayValue } from '../src/features/body/baseline';
-import { pickSource, withLoggedWeights, type BodyHistory, type SourceDay } from '../src/features/body/history';
+import { oneDeviceSleep, pickSource, withLoggedWeights, type BodyHistory, type SourceDay } from '../src/features/body/history';
 import { asHours, metricById, METRICS, withUnit } from '../src/features/body/metrics';
 import { dayOfBucket, sgtTime } from '../src/features/body/reader';
-import { lowestAsleep, nightsFrom, SLEEP_VALUE, type SleepSample } from '../src/features/body/sleep';
+import { lowestAsleep, nightsFrom, nightsPerDevice, SLEEP_VALUE, type SleepSample } from '../src/features/body/sleep';
 import { groupRows, rowFor } from '../src/features/body/summary';
 import { bodyToday, todayNote } from '../src/features/body/today';
 import { weekLines, type WeekInput } from '../src/features/body/week';
@@ -39,6 +39,11 @@ describe('usual range', () => {
     const range = usualRange(run(28, Array.from({ length: 28 }, (_, i) => [30, 40, 50, 65, 85][i % 5])), TODAY, hrv)!;
     expect(range.high - range.mid).toBeGreaterThan(range.mid - range.low);
     expect(range.low).toBeGreaterThan(0);
+  });
+  it('never goes past 100%', () => {
+    const range = usualRange(steady(98, 2), TODAY, metricById('oxygen'))!;
+    expect(range.high).toBe(100);
+    expect(range.farHigh).toBe(100);
   });
   it('compares the number people see, not the hidden decimals', () => {
     const range = usualRange(steady(55), TODAY, rhr)!;
@@ -151,6 +156,19 @@ describe('one device at a time', () => {
     // Never worn to bed: daytime is all there is.
     expect(pickSource(rows.filter((row) => !row.night), TODAY)!.days.every((day) => day.value === 20)).toBe(true);
   });
+  it('keeps sleep to one device too, and leaves out a night it only half saw', () => {
+    const night = (n: number, hours: number, id: string) => {
+      const start = new Date(`${ago(n)}T00:00:00+08:00`);
+      return { start, end: new Date(+start + hours * 3_600_000), value: SLEEP_VALUE.asleep, sourceId: id, source: id };
+    };
+    const watch = Array.from({ length: 28 }, (_, i) => night(i, i === 3 ? 2 : 7, 'watch'));
+    const ring = Array.from({ length: 20 }, (_, i) => night(i, 7.75, 'ring'));
+    const { nights, series: sleepDays } = oneDeviceSleep(nightsPerDevice([...ring, ...watch]), TODAY);
+    expect(new Set(nights.map((n) => n.source))).toEqual(new Set(['watch']));
+    expect(sleepDays?.days.every((d) => d.value === 420)).toBe(true);
+    expect(nights.map((n) => n.dateKey)).not.toContain(ago(3));
+    expect(nights).toHaveLength(27);
+  });
   it('drops zeros and nonsense', () => {
     expect(pickSource(from('w', [{ dateKey: TODAY, value: 0 }, { dateKey: ago(1), value: NaN }]), TODAY)).toBeNull();
   });
@@ -246,7 +264,7 @@ describe('this week', () => {
   });
   it('puts weight beside food without saying one caused the other', () => {
     const weights = Array.from({ length: 10 }, (_, i) => ({ dateKey: ago(27 - i * 3), value: 72 - i * 0.18 }));
-    expect(lines({ weights, food: food(20, 0), goals: { caloriesKcal: 1900, proteinG: 0 } })).toEqual(['Your weight is going down about 0.4 kg a week. On the days you logged fully, you ate about 1,900 kcal.']);
+    expect(lines({ weights, food: food(20, 0), goals: { caloriesKcal: 1900, proteinG: 0 } })).toEqual(['Your weight is going down about 0.4 kg a week. On days with most of your food logged, you ate about 1,900 kcal.']);
     expect(lines({ weights: weights.map((day) => ({ ...day, value: 70 })) })).toEqual(['Your weight is holding steady, over 10 weigh-ins in the last 4 weeks.']);
   });
   it('compares sleep with the four weeks before, not with itself', () => {
@@ -257,7 +275,9 @@ describe('this week', () => {
   it('adds up training, and only compares after four weeks of it', () => {
     const session = (n: number) => ({ dateKey: ago(n), durationMin: 45 });
     expect(lines({ sessions: [1, 3, 5].map(session) })).toEqual(['You trained 3 times, 2h 15m in total.']);
-    expect(lines({ sessions: [1, 3, 9, 12, 16, 19, 23, 26, 30, 33].map(session) })).toEqual(['You trained twice, 1h 30m in total. The four weeks before averaged 2 a week.']);
+    expect(lines({ sessions: [1, 3, 9, 12, 16, 19, 23, 26, 30, 35].map(session) })).toEqual(['You trained twice, 1h 30m in total. The four weeks before averaged 2 a week.']);
+    // Thirty days in, there aren't four whole weeks to average yet.
+    expect(lines({ sessions: [1, 3, 9, 12, 16, 19, 23, 26, 30].map(session) })).toEqual(['You trained twice, 1h 30m in total.']);
   });
   it('mentions a real change in cardio fitness', () => {
     const vo2 = [...run(100, [40, 40, 40]), ...run(20, [42, 42, 42])];

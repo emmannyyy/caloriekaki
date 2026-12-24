@@ -16,6 +16,8 @@ Asked for in one sheet, when someone taps **Connect** or **See more from Apple H
 
 Apple never says whether reading was refused: it looks the same as no data. The app says "no data", never "you denied it".
 
+From iOS 27 people can also share only recent history. Older workouts then simply stop coming back, so an imported session is removed only when it ended after the earliest workout Health still returns, and after the date Apple reports as readable when that call is available.
+
 ## Writes
 
 - **Workouts** logged here, with distance and calories. Runs recorded here also get their route and real times.
@@ -27,7 +29,7 @@ Every record has a fixed sync name (`otterlyfit:meal:<id>:<nutrient>`) and a ris
 
 - A weight that came from Health is marked `source: 'health'` and never written back. Our own weights are skipped when reading.
 - Turning the switch off asks whether to keep or remove what was added. Disconnecting and *Delete all data* leave Health as it is.
-- Apple keeps one read/write request per type, and each new request replaces the last. Weight is both read and written, so it must always be asked for both ways once food is on. See `accessList` in `health.ts`.
+- In testing on iOS 26, asking for only one of reading and writing a type dropped the other. Apple doesn't document this. Weight is both read and written, so it is always asked for both ways once food is on. See `accessList` in `health.ts`.
 
 ## Rules for the numbers
 
@@ -35,7 +37,7 @@ Every record has a fixed sync name (`otterlyfit:meal:<id>:<nutrient>`) and a ris
 - **Usual range**: the median of the last 28 days, today left out, plus or minus 1.5 typical spreads. It needs 14 days. "Far" is 3 spreads. HRV uses a log scale. Each measure has a smallest width so a very steady person isn't told off for one beat.
 - **One device at a time.** A watch and a ring disagree, so the device with the most days this month is used, and an older one only fills in the time before it. Steps, energy and exercise use Apple's own totals, which count a walk once.
 - **HRV** compares overnight readings with overnight readings when there are enough of them.
-- **Sleep**: time asleep only. The longest sleep of the day is the night and shorter ones are naps. Awake for over two hours starts a new sleep.
+- **Sleep**: time asleep only. The longest sleep of the day is the night and shorter ones are naps. Awake for over two hours starts a new sleep. Sleep also keeps to one device, and a night it saw less than 70% of (next to another device) is left out rather than shown as a short one.
 - **Garmin** shares heart rate all day but no HRV or VO₂ max, and possibly no resting heart rate. When there's no recent resting value, the lowest half-hour average during sleep is used, under its own name: *Lowest heart rate asleep*.
 - **This week** covers the last 7 finished days. Each sentence has a minimum number of days and never says one thing caused another.
 - There is no recovery or readiness score.
@@ -46,12 +48,19 @@ Every record has a fixed sync name (`otterlyfit:meal:<id>:<nutrient>`) and a ris
 | --- | --- |
 | `src/services/health.ts` | permissions, today's numbers, workouts in and out |
 | `src/services/healthMerge.ts` | one entry when a watch and a person log the same session |
+| `src/services/healthSync.ts` | one look at Health: workouts and weigh-ins into the log |
 | `src/services/healthRun.ts` | one GPS run: heart rate during it, route and times written |
 | `src/services/healthFood.ts`, `healthWriter.ts` | meals and weight: the comparison, and the writing |
 | `src/context/useHealth.ts` | when all of this runs |
 | `src/features/body/` | the Body view. `reader.ts` queries, `history.ts`, `sleep.ts`, `baseline.ts`, `today.ts` and `week.ts` are pure |
 
-Body history lives in memory only and is read again each time. A year is read as one bucket per day. Sleep has no such buckets, so 37 nights are read first and older ones only when a longer chart is opened.
+Body history lives in memory only and is read again each time. A year is read as one bucket per day. Sleep has no such buckets, so 37 nights are read first and older ones only when a longer chart is opened. It isn't read again within 15 minutes on the same day, or within 2 minutes while last night is still missing. **Update now** always reads.
+
+## Backups
+
+What a watch measured during a run (`running-health.json`) sits in `Documents/health-private/`, a folder marked to stay out of iCloud and computer backups, or in the cache if iOS won't confirm the mark. The run itself, with its route and splits, is backed up. Today's Health numbers are never written to disk.
+
+Imported workouts and weigh-ins become part of the person's own log, which is backed up like the rest of it.
 
 ## Privacy test
 

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../../context/AppContext';
+import { useBodyStore } from '../../features/body/store';
 import { useHoldCelebrations } from '../../features/journey';
 import { playGoalComplete, playTap } from '../../services/feedback';
 import { colors, radii, spacing, tabularNums } from '../../theme/tokens';
@@ -37,15 +38,18 @@ export function useConnectHealth(): { busy: boolean; connect: () => Promise<void
 }
 
 export function HealthCard({ compact = false }: { compact?: boolean }) {
-  const { health } = useApp();
+  const { health, todayDateKey } = useApp();
+  const { history } = useBodyStore();
   const [open, setOpen] = useState(false);
   if (!health.available) return null;
 
   const { day } = health;
+  // Once Body has been read, its night is the one to show, so the two never disagree.
+  const asleepMin = history ? history.nights.find((night) => night.dateKey === todayDateKey)?.asleepMin ?? null : day?.asleepMin ?? null;
   const stats = [
     { label: 'Steps', value: day?.steps != null ? day.steps.toLocaleString('en-SG') : null },
     { label: 'Active kcal', value: day?.activeKcal != null ? day.activeKcal.toLocaleString('en-SG') : null },
-    { label: 'Sleep', value: day?.asleepMin != null ? asHours(day.asleepMin) : null },
+    { label: 'Sleep', value: asleepMin !== null ? asHours(asleepMin) : null },
     { label: 'Resting HR', value: day?.restingHr != null ? String(day.restingHr) : null },
   ].filter((stat): stat is { label: string; value: string } => stat.value !== null);
 
@@ -77,7 +81,7 @@ export function HealthCard({ compact = false }: { compact?: boolean }) {
               <Text style={styles.text}>
                 {health.connected
                   ? health.syncing ? 'Looking for new data…' : 'No data yet today. Tap for help.'
-                  : compact ? 'Apple Watch, WHOOP, Fitbit and more' : 'Workouts, steps and sleep from Apple Watch, WHOOP, Fitbit and more.'}
+                  : compact ? 'Apple Watch, Garmin, WHOOP, Fitbit and more' : 'Workouts, heart, sleep and steps from Apple Watch, Garmin, WHOOP, Fitbit and more.'}
               </Text>
             </View>
             <ChevronRightIcon size={18} color={colors.inkMuted} />
@@ -168,7 +172,7 @@ export function HealthSheet({ open, onClose }: { open: boolean; onClose: () => v
                 <Pressable
                   onPress={() => {
                     playTap();
-                    void health.sync();
+                    void health.sync({ everything: true });
                   }}
                   disabled={health.syncing}
                   style={({ pressed }) => [styles.button, pressed && styles.pressed]}
@@ -183,9 +187,12 @@ export function HealthSheet({ open, onClose }: { open: boolean; onClose: () => v
                 ) : null}
               </View>
             ) : (
-              <Pressable onPress={() => void connect()} disabled={busy} style={({ pressed }) => [styles.button, pressed && styles.pressed]} accessibilityRole="button">
-                {busy ? <ActivityIndicator color={colors.inkInverse} /> : <Text style={styles.buttonText}>Connect Apple Health</Text>}
-              </Pressable>
+              <View style={styles.block}>
+                <Pressable onPress={() => void connect()} disabled={busy} style={({ pressed }) => [styles.button, pressed && styles.pressed]} accessibilityRole="button">
+                  {busy ? <ActivityIndicator color={colors.inkInverse} /> : <Text style={styles.buttonText}>Connect Apple Health</Text>}
+                </Pressable>
+                <Text style={styles.text}>Tap “Turn On All” on the next page to see everything.</Text>
+              </View>
             )}
 
             {health.connected ? <FoodSwitch /> : null}

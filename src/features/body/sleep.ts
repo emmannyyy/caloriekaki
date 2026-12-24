@@ -37,6 +37,7 @@ export interface Night {
   stages: { deep: number; core: number; rem: number } | null;
   awakeMin: number;
   source: string;
+  sourceId: string;
 }
 
 type Kind = 'deep' | 'core' | 'rem' | 'awake' | 'asleep';
@@ -110,6 +111,7 @@ function sleepsOf(samples: readonly SleepSample[]): Night[] {
         : null,
       awakeMin: Math.round(minutes(inside, 'awake')),
       source: samples[0].source,
+      sourceId: samples[0].sourceId,
     };
   });
 }
@@ -120,23 +122,34 @@ function isNight(sleep: Night): boolean {
   return sleep.asleepMin >= NIGHT_MIN || (sleep.asleepMin >= 60 && (hour >= 21 || hour < 5));
 }
 
-/** Oldest first, at most one per day. */
-export function nightsFrom(samples: readonly SleepSample[]): Night[] {
+/** Every device's own night for each day, oldest first. */
+export function nightsPerDevice(samples: readonly SleepSample[]): Night[] {
   const bySource = new Map<string, SleepSample[]>();
   for (const sample of samples) {
     const list = bySource.get(sample.sourceId);
     if (list) list.push(sample);
     else bySource.set(sample.sourceId, [sample]);
   }
+  return [...bySource]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .flatMap(([, own]) => {
+      const byDay = new Map<string, Night>();
+      for (const sleep of sleepsOf(own)) {
+        if (isNight(sleep) && sleep.asleepMin > (byDay.get(sleep.dateKey)?.asleepMin ?? 0)) byDay.set(sleep.dateKey, sleep);
+      }
+      return [...byDay.values()];
+    })
+    .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+}
+
+/** The best record of each day whoever made it, oldest first. For one night on its own; a history keeps to one device. */
+export function nightsFrom(samples: readonly SleepSample[]): Night[] {
   const byDay = new Map<string, Night>();
-  for (const [, own] of [...bySource].sort(([a], [b]) => a.localeCompare(b))) {
-    for (const sleep of sleepsOf(own)) {
-      if (!isNight(sleep)) continue;
-      const kept = byDay.get(sleep.dateKey);
-      // The fuller record wins, but stages are worth a little less length.
-      const score = (night: Night) => night.asleepMin * (night.stages ? 1.25 : 1);
-      if (!kept || score(sleep) > score(kept)) byDay.set(sleep.dateKey, sleep);
-    }
+  // The fuller record wins, but stages are worth a little less length.
+  const score = (night: Night) => night.asleepMin * (night.stages ? 1.25 : 1);
+  for (const night of nightsPerDevice(samples)) {
+    const kept = byDay.get(night.dateKey);
+    if (!kept || score(night) > score(kept)) byDay.set(night.dateKey, night);
   }
   return [...byDay.values()].sort((a, b) => a.dateKey.localeCompare(b.dateKey));
 }

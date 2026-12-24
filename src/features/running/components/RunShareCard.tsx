@@ -33,7 +33,7 @@ export function RunShareCard({
   best?: string;
   look: { stage: KakiStage; outfit: KakiOutfit | undefined };
 }) {
-  const shape = useMemo(() => projectSegments(shareSegments(path, hideEnds), MAP.width, MAP.height, 14), [path, hideEnds]);
+  const shape = useMemo(() => projectSegments(shareSegments(path, hideEnds, run.id + run.encodedPath), MAP.width, MAP.height, 14), [path, hideEnds, run.id, run.encodedPath]);
   const climb = run.climbBasis === 'phone' && run.elevationGainM >= 10 ? run.elevationGainM : null;
   return (
     <View style={styles.card}>

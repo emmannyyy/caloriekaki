@@ -28,7 +28,7 @@ import {
   tickClock,
   type RunTrackerState,
 } from '../src/features/running/engine/runTracker';
-import { HIDE_RADIUS_M, projectSegments, shareSegments } from '../src/features/running/engine/shareRoute';
+import { hiddenCentres, HIDE_RADIUS_M, projectSegments, shareSegments } from '../src/features/running/engine/shareRoute';
 import {
   deleteRunRecording,
   listRunRecordings,
@@ -227,8 +227,7 @@ test('splits keep the last part kilometre and know when they were run', () => {
   expect(computeSplits([{ distanceM: 0, movingSec: 0 }, { distanceM: 90, movingSec: 30 }])).toEqual([]);
 });
 
-describe('personal bests', () => {
-  const points = (legs: Array<[number, number]>): AcceptedGpsPoint[] => {
+describe('personal bests', () => {  const points = (legs: Array<[number, number]>): AcceptedGpsPoint[] => {
     const out: AcceptedGpsPoint[] = [{ ...at(0), timestampMs: T0, cumulativeDistanceM: 0 }];
     for (const [metres, secPerKm] of legs) {
       for (let m = 10; m <= metres; m += 10) {
@@ -238,6 +237,11 @@ describe('personal bests', () => {
     }
     return out;
   };
+  test('a bus ride is not a record, even one saved before the limit was raised', () => {
+    expect(bestsFromPoints(points([[1200, 150]]))).toEqual({});
+    expect(bestsOf(run({ bests: { k1: 150, k3: 540 } }))).toEqual({ k3: 540 });
+  });
+
   test('finds the fastest stretch anywhere, not only whole splits', () => {
     // The quick kilometre straddles two splits.
     expect(bestsFromPoints(points([[500, 330], [1000, 280], [1600, 330]]))).toEqual({ k1: 280, k3: 940 });
@@ -344,22 +348,35 @@ describe('sharing', () => {
   const loop = [at(0), at(800), at(800, 800), at(0, 800), at(0)];
   test('hiding leaves out everything near either end, on every pass', () => {
     for (const path of [loop, [...loop, ...loop.slice(1)], [at(0), at(2000)]]) {
-      const shown = shareSegments(path, true).flat();
+      const shown = shareSegments(path, true, 'run').flat();
       expect(shown.length).toBeGreaterThan(20);
       for (const p of shown) {
-        expect(haversineMeters(p, path[0])).toBeGreaterThan(HIDE_RADIUS_M);
-        expect(haversineMeters(p, path[path.length - 1])).toBeGreaterThan(HIDE_RADIUS_M);
+        expect(haversineMeters(p, path[0])).toBeGreaterThan(HIDE_RADIUS_M - 100);
+        expect(haversineMeters(p, path[path.length - 1])).toBeGreaterThan(HIDE_RADIUS_M - 100);
       }
     }
-    expect(shareSegments(loop, false)).toEqual([loop]);
+    expect(shareSegments(loop, false, 'run')).toEqual([loop]);
+  });
+  test('the middle of the hidden circle is not the door', () => {
+    for (let i = 0; i < 200; i += 1) {
+      const [start, finish] = hiddenCentres(loop, `run ${i}`);
+      const off = haversineMeters(start, loop[0]);
+      expect(off).toBeGreaterThan(35);
+      expect(off).toBeLessThan(101);
+      // One door, one circle.
+      expect(haversineMeters(start, finish)).toBeLessThan(0.01);
+      for (const p of shareSegments(loop, true, `run ${i}`).flat()) expect(haversineMeters(p, loop[0])).toBeGreaterThan(195);
+    }
+    expect(hiddenCentres(loop, 'a')).toEqual(hiddenCentres(loop, 'a'));
+    expect(hiddenCentres(loop, 'a')).not.toEqual(hiddenCentres(loop, 'b'));
   });
   test('a run too short to hide shows no route at all', () => {
-    expect(shareSegments([at(0), at(600)], true)).toEqual([]);
-    expect(shareSegments([], true)).toEqual([]);
+    expect(shareSegments([at(0), at(600)], true, 'run')).toEqual([]);
+    expect(shareSegments([], true, 'run')).toEqual([]);
     expect(projectSegments([], 100, 100, 10)).toBeNull();
   });
   test('the shape fits its box', () => {
-    const { d } = projectSegments(shareSegments(loop, true), 324, 236, 14)!;
+    const { d } = projectSegments(shareSegments(loop, true, 'run'), 324, 236, 14)!;
     const numbers = [...d.matchAll(/[ML]([\d.]+),([\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
     expect(Math.min(...numbers.flat())).toBeGreaterThanOrEqual(14);
     expect(Math.max(...numbers.map((n) => n[1]))).toBeLessThanOrEqual(222);
@@ -375,7 +392,7 @@ describe('one run on the phone and the watch', () => {
   const garmin: HealthWorkout = {
     uuid: 'g1', activity: 'running', start: new Date('2026-12-20T08:58:30Z'), end: new Date('2026-12-20T09:16:30Z'), minutes: 18, kcal: 238, distanceKm: 3.25, avgHr: 135, source: 'Connect',
   };
-  const merge = (existing: WorkoutSession[], workouts: HealthWorkout[]) => mergeHealthWorkouts({ existing, workouts, ignored: new Set(), weightKg: 65 });
+  const merge = (existing: WorkoutSession[], workouts: HealthWorkout[], ignored: string[] = []) => mergeHealthWorkouts({ existing, workouts, ignored: new Set(ignored), weightKg: 65 });
 
   test('a Garmin run arriving hours later joins the phone’s', () => {
     const { save, remove } = merge([{ ...phone, healthSavedUuid: 'ours' }], [garmin]);
@@ -399,6 +416,16 @@ describe('one run on the phone and the watch', () => {
     const { save, remove } = merge([imported, phone], [garmin]);
     expect(save.map((s) => s.id)).toEqual([phone.id]);
     expect(remove).toEqual([imported.id]);
+  });
+  test('a second device that syncs later doesn’t add the session again, however good its record', () => {
+    const band = { ...garmin, uuid: 'late', source: 'WHOOP', minutes: garmin.minutes + 5, kcal: 999, distanceKm: 9 };
+    const plain = { ...garmin, kcal: undefined, distanceKm: undefined };
+    const [first] = merge([], [plain]).save;
+    expect(merge([first], [plain, band])).toEqual({ save: [], remove: [] });
+    // Deleted here, so the other device's copy of it stays away too.
+    expect(merge([], [plain, band], [plain.uuid])).toEqual({ save: [], remove: [] });
+    // Deleting one copy doesn't take the other with it.
+    expect(merge([first], [plain, band], ['late'])).toEqual({ save: [], remove: [] });
   });
   test('Garmin, Strava and the phone are still one run', () => {
     expect(merge([phone], [garmin, { ...garmin, uuid: 's1', source: 'Strava', kcal: undefined }]).save).toHaveLength(1);
@@ -549,6 +576,36 @@ test('saved runs: one failed write doesn’t block the next, and a deleted run s
   await deleteRunRecording('s');
   await updateRunRecording('s', { elevationGainM: 1 });
   expect((await listRunRecordings()).map((r) => r.sessionId)).toEqual(['s2']);
+  setRecordingsFsForTests(null);
+});
+
+test('heart rate from Health goes to a file that isn’t backed up, and the run itself stays in one that is', async () => {
+  const files = new Map<string, string>();
+  const fs = {
+    documentDirectory: 'docs/', cacheDirectory: 'cache/',
+    getInfoAsync: async (uri: string) => ({ exists: files.has(uri) }),
+    readAsStringAsync: async (uri: string) => files.get(uri)!,
+    writeAsStringAsync: async (uri: string, text: string) => void files.set(uri, text),
+    moveAsync: async () => undefined,
+    deleteAsync: async (uri: string) => void files.delete(uri),
+  };
+  setRecordingsFsForTests(fs);
+  const heart = { highest: 187, detail: { avg: 151, bucketSec: 15, bpm: [149], coverage: 1 } };
+  await saveRunRecording(run({ elevationGainM: 7, climbBasis: 'phone' }));
+  await updateRunRecording('s', { body: { checkedAtMs: 1, heart }, elevationGainM: 22, climbBasis: 'watch' });
+  setRecordingsFsForTests(fs); // The app was closed and opened again.
+  expect((await listRunRecordings())[0]).toMatchObject({ body: { heart }, elevationGainM: 22, climbBasis: 'watch' });
+  const backedUp = files.get('docs/running-recordings.json')!;
+  expect(backedUp).not.toMatch(/187|151|149|heart|watch/);
+  expect(JSON.parse(backedUp)[0]).toMatchObject({ elevationGainM: 7, climbBasis: 'phone' });
+  // iOS emptied the cache: the run is whole, and Health is asked again.
+  files.delete('cache/running-health.json');
+  setRecordingsFsForTests(fs);
+  expect((await listRunRecordings())[0]).toMatchObject({ elevationGainM: 7, climbBasis: 'phone' });
+  expect((await listRunRecordings())[0].body).toBeUndefined();
+  await updateRunRecording('s', { body: { checkedAtMs: 2, heart } });
+  await deleteRunRecording('s');
+  expect(files.get('cache/running-health.json')).toBe('{}');
   setRecordingsFsForTests(null);
 });
 

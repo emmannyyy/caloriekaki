@@ -6,15 +6,19 @@
 import { useSyncExternalStore } from 'react';
 import { addDaysToDateKey, getSgtDateKey } from '../../db/repository';
 import { USUAL_DAYS } from './baseline';
-import { pickSource, sleepSeries, type BodyHistory, type Series } from './history';
+import { oneDeviceSleep, pickSource, type BodyHistory, type Series } from './history';
 import { METRICS, type MetricId } from './metrics';
 import { bodyReader, sgtTime, type ReadMetric } from './reader';
-import { lowestAsleep, nightsFrom, type Night } from './sleep';
+import { lowestAsleep, nightsPerDevice, type Night } from './sleep';
 
 /** The week, the four weeks before it, and a day to spare. */
 const SHORT_DAYS = USUAL_DAYS + 9;
 const YEAR = 365;
 const SLEEP_STEP = 60;
+/** Opening the app again soon after doesn't read the whole year again. */
+const FRESH_MS = 15 * 60_000;
+/** Sooner while last night is still missing: people go and open their watch's app, then come straight back. */
+const WAITING_MS = 2 * 60_000;
 const QUICK: readonly MetricId[] = ['restingHr', 'hrv'];
 
 interface BodyState {
@@ -28,6 +32,10 @@ let state: BodyState = { history: null, loading: false, openRequests: 0 };
 let wantFull = false;
 /** Goes up on disconnect, so a slow read can't bring old numbers back. */
 let era = 0;
+/** The last read that worked: when it finished, and which day it was. */
+let done: { at: number; day: string } | null = null;
+/** Every device's nights. The screen gets one device's, and which one can change as older nights arrive. */
+let everyNight: Night[] = [];
 let running: Promise<void> | null = null;
 let again = false;
 let yearOfSleep: Promise<void> | null = null;
@@ -49,7 +57,7 @@ export const useBodyStore = (): BodyState => useSyncExternalStore(subscribe, () 
 async function readNights(fromDay: string, toDay: string, now: Date): Promise<Night[]> {
   // A night that ends on the first day can start the evening before.
   const samples = await bodyReader().sleep(sgtTime(fromDay, -12), new Date(Math.min(+now, +sgtTime(toDay, 24))));
-  return nightsFrom(samples).filter((night) => night.dateKey >= fromDay && night.dateKey <= toDay);
+  return nightsPerDevice(samples).filter((night) => night.dateKey >= fromDay && night.dateKey <= toDay);
 }
 
 /** Some devices share heart rate all day but never a resting value. */
@@ -77,7 +85,7 @@ async function read(full: boolean): Promise<void> {
   if (nights?.length && resting && !isCurrent(pickSource(resting, today), today)) {
     const beats = await bodyReader().heartRate(sgtTime(sleepFrom, -12), now).catch(() => []);
     if (mine !== era) return;
-    lowest = pickSource(lowestAsleep(nights, beats), today);
+    lowest = pickSource(lowestAsleep(oneDeviceSleep(nights, today).nights, beats), today);
   }
 
   const before = state.history;
@@ -88,26 +96,37 @@ async function read(full: boolean): Promise<void> {
     const next = row ? pickSource(row, today) : before?.series[metric.id];
     if (next) series[metric.id] = next;
   });
-  const older = (before?.nights ?? []).filter((night) => night.dateKey < sleepFrom);
-  const allNights = [...older, ...(nights ?? (before?.nights ?? []).filter((night) => night.dateKey >= sleepFrom))];
-  const sleep = sleepSeries(allNights);
-  if (sleep) series.sleep = sleep;
+  if (nights) everyNight = [...everyNight.filter((night) => night.dateKey < sleepFrom), ...nights];
+  const sleep = oneDeviceSleep(everyNight, today);
+  if (sleep.series) series.sleep = sleep.series;
   if (lowest) series.sleepHr = lowest;
   set({
     history: {
       series,
-      nights: allNights,
+      nights: sleep.nights,
       nightsFrom: before && before.nightsFrom < sleepFrom ? before.nightsFrom : sleepFrom,
       full,
     },
   });
+  done = { at: Date.now(), day: today };
 }
 
-async function refresh(): Promise<void> {
+/** Read a moment ago, today, and nothing asked for since is missing. */
+function isFresh(): boolean {
+  if (!done || !state.history || (wantFull && !state.history.full)) return false;
+  const today = getSgtDateKey();
+  const age = Date.now() - done.at;
+  const waiting = state.history.nights.length > 0 && !state.history.nights.some((night) => night.dateKey === today);
+  return done.day === today && age >= 0 && age < (waiting ? WAITING_MS : FRESH_MS);
+}
+
+async function refresh(options: { force?: boolean } = {}): Promise<void> {
   if (running) {
-    again = true;
+    // The read under way will do, unless someone asked for a new one.
+    if (options.force) again = true;
     return running;
   }
+  if (!options.force && isFresh()) return;
   running = (async () => {
     set({ loading: true });
     try {
@@ -124,13 +143,16 @@ async function refresh(): Promise<void> {
 }
 
 export const body = {
-  /** Reads again: a few measures for Today, or everything once the Body view has been opened. */
+  /**
+   * Reads again: a few measures for Today, or everything once the Body view has been opened.
+   * Skipped when that was done in the last 15 minutes, unless forced.
+   */
   refresh,
   /** The Body view needs every measure for a year. */
   async openFull(): Promise<void> {
     if (wantFull && state.history?.full) return;
     wantFull = true;
-    await refresh();
+    await refresh({ force: true });
   },
   /** Older nights are many small records, so they're read only when someone asks to see them. */
   async readYearOfSleep(): Promise<void> {
@@ -144,9 +166,9 @@ export const body = {
           const from = [addDaysToDateKey(to, -(SLEEP_STEP - 1)), first].sort()[1];
           const nights = await readNights(from, to, now);
           if (mine !== era || !state.history) return;
-          const all = [...nights, ...state.history.nights];
-          const sleep = sleepSeries(all);
-          set({ history: { ...state.history, nights: all, nightsFrom: from, series: { ...state.history.series, ...(sleep ? { sleep } : {}) } } });
+          everyNight = [...nights, ...everyNight];
+          const sleep = oneDeviceSleep(everyNight, getSgtDateKey(now));
+          set({ history: { ...state.history, nights: sleep.nights, nightsFrom: from, series: { ...state.history.series, ...(sleep.series ? { sleep: sleep.series } : {}) } } });
         }
       } catch {
         // Shows what was read so far. Opening it again carries on from there.
@@ -160,6 +182,8 @@ export const body = {
   clear(): void {
     era += 1;
     wantFull = false;
+    done = null;
+    everyNight = [];
     set({ history: null });
   },
   requestOpen(): void {

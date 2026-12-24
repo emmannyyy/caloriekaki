@@ -15,8 +15,8 @@ const TIMED: ReadonlyArray<{ kind: Exclude<BestKind, 'longest'>; km: number }> =
   { kind: 'k3', km: 3 },
   { kind: 'k5', km: 5 },
 ];
-/** Quicker than any runner alive: a bike, a bus or a GPS fault. */
-const IMPOSSIBLE_SEC_PER_KM = 125;
+/** Quicker than 2:40 a kilometre, only a handful of elite runners. For everyone else it's a bike, a bus or a GPS fault. */
+const IMPOSSIBLE_SEC_PER_KM = 160;
 /** Old runs only kept moving time, so they count only when they barely stopped. */
 const OLD_RUN_MAX_STOPPED_SEC = 60;
 const LONGER_BY_KM = 0.05;
@@ -50,7 +50,10 @@ export function bestsFromPoints(points: readonly AcceptedGpsPoint[]): RunBests {
 
 /** Runs saved before bests were kept still have whole-kilometre splits. */
 export function bestsOf(run: RecordedRun): RunBests {
-  if (run.bests) return run.bests;
+  if (run.bests) {
+    // Saved when the limit was looser.
+    return Object.fromEntries(TIMED.flatMap(({ kind, km }) => (run.bests![kind] !== undefined && run.bests![kind]! / km >= IMPOSSIBLE_SEC_PER_KM ? [[kind, run.bests![kind]]] : [])));
+  }
   if (run.elapsedSec - run.movingSec > OLD_RUN_MAX_STOPPED_SEC) return {};
   const whole = run.splits.filter((s) => !s.partial).map((s) => s.durationSec);
   const bests: RunBests = {};

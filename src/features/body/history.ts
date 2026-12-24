@@ -18,10 +18,13 @@ export interface Series {
   /** Days from the device in use now. Only these make up the usual range, since devices disagree. */
   comparable: DayValue[];
   source: string;
+  /** The device in use now. */
+  sourceId?: string;
 }
 
 export interface BodyHistory {
   series: Partial<Record<MetricId, Series>>;
+  /** One per day, from one device at a time. */
   nights: Night[];
   /** Nights have been read back to this day. */
   nightsFrom: string;
@@ -56,6 +59,7 @@ export function pickSource(rows: readonly SourceDay[], today: string): Series | 
   const ranked = [...devices.values()]
     .map((own) => ({
       source: own[own.length - 1].source,
+      sourceId: own[0].sourceId,
       days: settle(own, since),
       recent: new Set(own.filter((row) => row.dateKey >= since).map((row) => row.dateKey)).size,
     }))
@@ -69,14 +73,29 @@ export function pickSource(rows: readonly SourceDay[], today: string): Series | 
     const first = days[0].dateKey;
     days = [...other.days.filter((day) => day.dateKey < first), ...days];
   }
-  return { days, comparable: main.days, source: main.source };
+  return { days, comparable: main.days, source: main.source, sourceId: main.sourceId };
 }
 
-/** Sleep as a series, next to the others. */
-export function sleepSeries(nights: readonly Night[]): Series | null {
-  if (nights.length === 0) return null;
-  const days = nights.map(({ dateKey, asleepMin }) => ({ dateKey, value: asleepMin }));
-  return { days, comparable: days, source: nights[nights.length - 1].source };
+/** Less than this share of what another device saw that night means ours came off or ran flat. */
+const WHOLE_NIGHT = 0.7;
+
+/**
+ * Sleep by the same rule as the rest: one device now, an older one only for the
+ * time before it. A watch that ran flat at 1am is left out for that night rather
+ * than read as a short sleep, or swapped for a ring that measures differently.
+ */
+export function oneDeviceSleep(all: readonly Night[], today: string): { nights: Night[]; series: Series | null } {
+  const longest = new Map<string, number>();
+  for (const night of all) longest.set(night.dateKey, Math.max(longest.get(night.dateKey) ?? 0, night.asleepMin));
+  const whole = all.filter((night) => night.asleepMin >= longest.get(night.dateKey)! * WHOLE_NIGHT);
+  const series = pickSource(whole.map((night) => ({ dateKey: night.dateKey, value: night.asleepMin, sourceId: night.sourceId, source: night.source })), today);
+  if (!series) return { nights: [], series: null };
+  const ours = new Set(series.comparable.map((day) => day.dateKey));
+  const nights = series.days.flatMap((day) => {
+    const same = whole.filter((night) => night.dateKey === day.dateKey);
+    return (ours.has(day.dateKey) ? same.find((night) => night.sourceId === series.sourceId) : same.find((night) => night.asleepMin === day.value)) ?? [];
+  });
+  return { nights, series };
 }
 
 /** Weigh-ins kept in the app fill in for days Health doesn't have, and a typed weight wins. */
