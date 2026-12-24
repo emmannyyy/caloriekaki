@@ -17,8 +17,10 @@ import {
   temperature,
   toolChoice,
   usageUsd,
+  WORDS_ONLY,
   type Provider,
 } from './aiRequest';
+import { COACH_TOOL_DEFINITIONS } from '../src/ai/coachTools';
 import { isRecord, LIMITS, networkKey, readClientId, readDateKey, readHabitDelta, readJson, readMealFields, RequestError } from './limits';
 
 export { MAX_MEDIA_PARTS } from './aiRequest';
@@ -1690,7 +1692,11 @@ http.route({
       }
 
       const notes = await savedNotes(ctx, caller.userKey, asked.system);
-      const tools = ownTools(body.tools, 'chat');
+      // The app sends no tools on the turn where it needs words. The prompt still
+      // names them, and a model that can't see them writes a call out as text.
+      const asksForTools = ownTools(body.tools, 'chat');
+      const tools = asksForTools ?? ownTools(COACH_TOOL_DEFINITIONS, 'chat');
+      const wordsOnly = asksForTools ? '' : `\n\n${WORDS_ONLY}`;
       const outcome = await runAi(
         ctx,
         request,
@@ -1698,11 +1704,11 @@ http.route({
         // A photo sent to Coach is a photo scan, wherever it is in the conversation.
         { kind: asked.images.length > 0 ? 'photo' : 'chat', images: asked.images, isToolRound: asked.isToolRound },
         {
-          messages: [{ role: 'system', content: coachSystem(asked.system, notes) }, ...asked.messages],
+          messages: [{ role: 'system', content: coachSystem(asked.system, notes) + wordsOnly }, ...asked.messages],
           // Saved notes can hold allergies and conditions.
           hasHealthNotes: Boolean(notes) || /## User memory|## Earlier conversation summary/.test(asked.system),
           tools,
-          tool_choice: tools ? toolChoice(body.tool_choice ?? body.toolChoice) : undefined,
+          tool_choice: asksForTools ? toolChoice(body.tool_choice ?? body.toolChoice) : 'none',
           stream: body.stream === true,
           maxTokens: maxTokens(body, 1024),
           temperature: temperature(body.temperature),

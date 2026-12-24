@@ -164,6 +164,15 @@ describe('what reaches the AI', () => {
     expect(sent[1].body.messages[0].content).not.toContain('essay');
   });
 
+  it('keeps the tools in view but switched off when the app needs a written reply', async () => {
+    const { token } = await phone();
+    await chat(token, say('hi'));
+    const [{ body }] = sent;
+    expect(body.tools).toEqual(COACH_TOOL_DEFINITIONS);
+    expect(body.tool_choice).toBe('none');
+    expect(body.messages[0].content).toContain('No tools can run on this turn');
+  });
+
   it('leaves out made-up tools without losing the conversation', async () => {
     const { token } = await phone();
     const tool = (id: string, name: string) => ({ id, type: 'function', function: { name, arguments: '{}' } });
