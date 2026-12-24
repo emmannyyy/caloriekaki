@@ -1,6 +1,7 @@
 import React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useHoldCelebrations } from '../features/journey/hold';
 import { colors, radii, spacing } from '../theme/tokens';
 import { BarcodeIcon, CameraIcon, SearchIcon, XIcon } from './AppIcons';
 
@@ -21,6 +22,7 @@ const TIPS = [
 /** Opened from an info button; explains how far to trust each way of logging. */
 export function AccuracyInfo({ visible, onClose, onBarcode, onSearch }: AccuracyInfoProps) {
   const insets = useSafeAreaInsets();
+  useHoldCelebrations(visible);
   const ways = [
     {
       title: 'Scan the barcode',

@@ -65,6 +65,7 @@ import type {
   SgFoodItem,
   StreamEvent,
 } from '../types';
+import { whileOpen } from '../features/journey/hold';
 import { formatFriendlyDate, type ScanInitialMode } from './TodayScreen';
 
 export interface ScanScreenProps {
@@ -686,12 +687,12 @@ export function ScanScreen({ visible, initialMode, onClose, onSaved, job = null 
   const handlePickGallery = async () => {
     try {
       // The system picker only shares what is chosen, so no permission prompt is needed.
-      const res = await ImagePicker.launchImageLibraryAsync({
+      const res = await whileOpen(ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         quality: 0.8,
         allowsMultipleSelection: true,
         selectionLimit: batching ? 10 : Math.max(1, MAX_SNAP_PHOTOS - photoUris.length),
-      });
+      }));
       if (res.canceled) return;
       const uris = res.assets.map((asset) => asset.uri).filter(Boolean);
       if (batching) queuePhotos(uris);

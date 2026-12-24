@@ -32,6 +32,7 @@ import {
 import { applyMealChanges } from '../services/mealEdits';
 import { addDaysToDateKey } from '../db/repository';
 import { MyKaki, useHoldCelebrations } from '../features/journey';
+import { whileOpen } from '../features/journey/hold';
 import { orderedPlanKeys, useApp, round1 } from '../context/AppContext';
 import { UpgradeSheet } from '../components/UpgradeSheet';
 import { findActivity } from '../data/activities';
@@ -1574,12 +1575,12 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         setVoiceHint('Allow camera access in Settings to snap a meal photo.');
         return;
       }
-      const res = await ImagePicker.launchCameraAsync({
+      const res = await whileOpen(ImagePicker.launchCameraAsync({
         mediaTypes: ['images'],
         quality: 0.7,
         base64: true,
         allowsEditing: false,
-      });
+      }));
       if (!res.canceled && res.assets[0]?.uri) {
         const asset = res.assets[0];
         let finalBase64 = asset.base64 ?? '';
@@ -1628,14 +1629,14 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
         setVoiceHint('Allow photo library access in Settings to attach meal photos.');
         return;
       }
-      const res = await ImagePicker.launchImageLibraryAsync({
+      const res = await whileOpen(ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         quality: 0.7,
         base64: true,
         allowsMultipleSelection: true,
         selectionLimit: remaining,
         allowsEditing: false,
-      });
+      }));
       if (!res.canceled && res.assets.length > 0) {
         const additions: StagedCoachPhoto[] = [];
         for (const asset of res.assets) {

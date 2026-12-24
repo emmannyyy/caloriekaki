@@ -44,6 +44,7 @@ import {
   type PhysiqueMonthSummary,
 } from '../services/physiqueVault';
 import { setVaultPrivacyCover } from '../services/vaultProtection';
+import { useHoldCelebrations, whileOpen } from '../features/journey/hold';
 import { colors, radii, shadows, spacing, tabularNums } from '../theme/tokens';
 import type { PhysiqueAngle, PhysiqueEntry } from '../types';
 
@@ -450,6 +451,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
 
   // Viewer modal state
   const [activeEntry, setActiveEntry] = useState<PhysiqueEntry | null>(null);
+  useHoldCelebrations(checkInOpen || monthPickerSlot !== null || activeEntry !== null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [wiping, setWiping] = useState(false);
 
@@ -705,11 +707,11 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
         );
         return;
       }
-      const res = await ImagePicker.launchCameraAsync({
+      const res = await whileOpen(ImagePicker.launchCameraAsync({
         mediaTypes: ['images'],
         quality: 0.85,
         allowsEditing: false,
-      });
+      }));
       acceptPicked(res);
     } catch {
       Alert.alert(
@@ -723,11 +725,11 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
     setDraftError(null);
     try {
       // The system picker only shares what is chosen, so no permission prompt is needed.
-      const res = await ImagePicker.launchImageLibraryAsync({
+      const res = await whileOpen(ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         quality: 0.85,
         allowsEditing: false,
-      });
+      }));
       acceptPicked(res);
     } catch {
       Alert.alert('Couldn’t open your photos', 'Please try again.');

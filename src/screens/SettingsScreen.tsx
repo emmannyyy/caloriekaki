@@ -2504,7 +2504,7 @@ const styles = StyleSheet.create({
   },
   macroInputsGrid: {
     flexDirection: 'row',
-    flexBasis: '45%',
+    width: '48%',
     flexGrow: 1,
     gap: spacing.sm,
   },
@@ -2536,6 +2536,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   remindersHeaderRow: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',

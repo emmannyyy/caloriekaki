@@ -857,7 +857,7 @@ export function TodayScreen({
                 isOverNet && caloriesEaten > 0 && { color: colors.primaryDark },
               ]}
             >
-              {netCalories.toLocaleString('en-SG')}
+              {netCalories.toLocaleString('en-SG').replace('-', '−')}
               <Text style={styles.netUnit}> kcal</Text>
             </Text>
           </View>

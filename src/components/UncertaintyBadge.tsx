@@ -60,7 +60,7 @@ export function UncertaintyBadge({
         {label}
       </Text>
 
-      {showUncertainty && (
+      {showUncertainty && roundedPct > 0 && (
         <>
           <View style={[styles.separator, { backgroundColor: tone.borderColor }]} />
           <Text

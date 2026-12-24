@@ -5,7 +5,7 @@ import { useApp } from '../context/AppContext';
 import { playGoalComplete, playTap } from '../services/feedback';
 import { colors, radii, spacing, tabularNums } from '../theme/tokens';
 import { CheckIcon, XIcon } from './AppIcons';
-import { MyKaki } from '../features/journey';
+import { MyKaki, useHoldCelebrations } from '../features/journey';
 
 const PRO = ['Snap every meal, not just 3 a day', 'Chat with Kaki, by text or voice', 'Kaki logs, fixes and plans for you'];
 const FREE = 'Search, barcodes, logging by hand, workouts and progress charts stay free either way.';
@@ -13,6 +13,7 @@ const FREE = 'Search, barcodes, logging by hand, workouts and progress charts st
 export function UpgradeSheet({ visible, onClose, onBought }: { visible: boolean; onClose: () => void; onBought?: () => void }) {
   const { pro } = useApp();
   const insets = useSafeAreaInsets();
+  useHoldCelebrations(visible);
   const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const choice = pro.offers.find((offer) => offer.id === picked) ?? pro.offers[0];
