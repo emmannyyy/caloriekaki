@@ -70,38 +70,50 @@ export async function listRunRecordings(): Promise<RecordedRun[]> {
   return cache;
 }
 
-async function persistAll(items: RecordedRun[]): Promise<void> {
-  const nextItems = items.slice(0, MAX_RECORDINGS);
-  writing = writing.then(async () => {
+/** Changes the saved list one step at a time, so two writers never undo each other. */
+async function change(edit: (items: RecordedRun[]) => RecordedRun[]): Promise<void> {
+  // One failed write must not block every later one.
+  writing = writing.catch(() => {}).then(async () => {
+    const current = await listRunRecordings();
+    const edited = edit(current);
+    if (edited === current) return;
+    const next = edited.slice(0, MAX_RECORDINGS);
     const fs = await getFs();
     if (!fs.documentDirectory) return;
-    await fs.writeAsStringAsync(
-      `${fs.documentDirectory}${RECORDINGS_FILE}`,
-      JSON.stringify(nextItems),
-    );
-    cache = nextItems;
+    await fs.writeAsStringAsync(`${fs.documentDirectory}${RECORDINGS_FILE}`, JSON.stringify(next));
+    cache = next;
   });
   await writing;
 }
 
 /** Saves a finished run's on-device path and splits. Never uploaded anywhere. */
 export async function saveRunRecording(recording: RecordedRun): Promise<void> {
-  const existing = await listRunRecordings();
-  const filtered = existing.filter((r) => r.sessionId !== recording.sessionId && r.id !== recording.id);
-  const next = [recording, ...filtered].sort((a, b) => b.endedAt.localeCompare(a.endedAt));
-  await persistAll(next);
+  await change((items) =>
+    [recording, ...items.filter((r) => r.sessionId !== recording.sessionId && r.id !== recording.id)].sort((a, b) =>
+      b.endedAt.localeCompare(a.endedAt),
+    ),
+  );
+}
+
+/** Adds to a saved run. Does nothing if it was deleted meanwhile. */
+export async function updateRunRecording(sessionId: string, patch: Partial<RecordedRun>): Promise<void> {
+  await change((items) =>
+    items.some((r) => r.sessionId === sessionId)
+      ? items.map((r) => (r.sessionId === sessionId ? { ...r, ...patch } : r))
+      : items,
+  );
 }
 
 export async function deleteRunRecording(sessionId: string): Promise<void> {
-  const existing = await listRunRecordings();
-  const next = existing.filter((r) => r.sessionId !== sessionId);
-  if (next.length !== existing.length) await persistAll(next);
+  await change((items) =>
+    items.some((r) => r.sessionId === sessionId) ? items.filter((r) => r.sessionId !== sessionId) : items,
+  );
 }
 
 export async function clearLocalRunningData(): Promise<void> {
-  cache = [];
   await clearActiveRunDraft();
-  writing = writing.then(async () => {
+  writing = writing.catch(() => {}).then(async () => {
+    cache = [];
     try {
       const fs = await getFs();
       if (!fs.documentDirectory) return;

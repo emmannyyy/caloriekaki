@@ -67,6 +67,7 @@ import {
   calculateEpley1RM,
   computeWorkoutVolumeKg,
   computeWorkoutXp,
+  estimateRunCalories,
   estimateWorkoutCalories,
   formatDuration,
   predictRaceTimeRiegel,
@@ -1283,11 +1284,7 @@ export function TrainScreen({
     const durationMin = Math.max(1, Math.round(durationSec / 60));
     const paceSecPerKm = distanceKm > 0 && durationSec > 0 ? durationSec / distanceKm : 0;
 
-    let intensity: WorkoutIntensity = 'moderate';
-    if (paceSecPerKm > 0 && paceSecPerKm <= 285) intensity = 'high';
-    else if (paceSecPerKm >= 420) intensity = 'low';
-
-    const caloriesBurned = estimateWorkoutCalories('running', durationMin, safeWeightKg, intensity);
+    const caloriesBurned = estimateRunCalories({ distanceKm, movingSec: durationSec, weightKg: safeWeightKg });
     const runType: RunMetrics['runType'] =
       runPreset === '5k' || runPreset === '10k' || runPreset === 'half_marathon' || runPreset === 'marathon'
         ? runPreset

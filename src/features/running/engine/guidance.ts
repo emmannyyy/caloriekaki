@@ -138,3 +138,29 @@ export function routeKindText(kind: RunningRoute['kind']): string {
   if (kind === 'out_and_back') return 'Out and back to the start';
   return 'Loop, ends where it starts';
 }
+
+/**
+ * Labels for the ends of a run. On a loop they sit on top of each other, so
+ * one label says both. How close is too close depends on how far out the map is.
+ */
+export function runEndLabels(
+  path: readonly LatLng[],
+): Array<{ id: string; text: string; coord: LatLng; tone: 'start' | 'finish' }> {
+  if (path.length === 0) return [];
+  const start = path[0];
+  const finish = path[path.length - 1];
+  if (path.length === 1) return [{ id: 'start', text: 'START', coord: start, tone: 'start' }];
+  const lats = path.map((p) => p.lat);
+  const lngs = path.map((p) => p.lng);
+  const across = haversineMeters(
+    { lat: Math.min(...lats), lng: Math.min(...lngs) },
+    { lat: Math.max(...lats), lng: Math.max(...lngs) },
+  );
+  if (haversineMeters(start, finish) <= Math.max(40, across * 0.2)) {
+    return [{ id: 'start-finish', text: 'START / FINISH', coord: finish, tone: 'start' }];
+  }
+  return [
+    { id: 'finish', text: 'FINISH', coord: finish, tone: 'finish' },
+    { id: 'start', text: 'START', coord: start, tone: 'start' },
+  ];
+}
