@@ -19,6 +19,15 @@ async function loadGuard(): Promise<VaultGuardModule | null> {
   }
 }
 
+/** Leaves a folder and everything in it out of backups. True only when iOS confirmed it. */
+export async function excludeFromBackup(path: string): Promise<boolean> {
+  try {
+    return (await (await loadGuard())?.excludeFromBackup(path)) ?? false;
+  } catch {
+    return false;
+  }
+}
+
 /** Protects a folder and everything in it. True only when iOS confirmed both parts. */
 export async function protectVaultPath(path: string): Promise<boolean> {
   try {

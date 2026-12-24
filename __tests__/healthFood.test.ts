@@ -134,6 +134,40 @@ describe('keeping Apple Health in step', () => {
     await next.sync();
     expect(p.health.total('kcal')).toBe(1000);
   });
+  it('removes a meal that was only half written when it was deleted', async () => {
+    const p = phone();
+    p.meals.push(meal());
+    p.health.failAfter = 3;
+    await expect(p.sync()).rejects.toThrow('locked');
+    expect(p.health.records.size).toBe(3);
+    p.meals.pop();
+    p.health.failAfter = Infinity;
+    const next = phone(p.health, p.disk);
+    await next.sync();
+    expect(p.health.records.size).toBe(0);
+  });
+  it('writes an edit in full after it was cut off, even if it was undone', async () => {
+    const p = phone();
+    p.meals.push(meal());
+    await p.sync();
+    p.meals[0] = meal({ totalCalories: 650, totalProteinG: 50 });
+    p.health.failAfter = p.health.writes + 1;
+    await expect(p.sync()).rejects.toThrow('locked');
+    p.health.failAfter = Infinity;
+    p.meals[0] = meal();
+    p.at(new Date(+NOW + 1000));
+    await p.sync();
+    expect(p.health.total('kcal')).toBe(500);
+    expect(p.health.total('protein')).toBe(30);
+  });
+  it('a weight log that can’t be read removes no weights, and meals still go', async () => {
+    const p = phone();
+    p.weights.push({ dateKey: '2026-12-24', weightKg: 70.2, loggedAt: NOW.toISOString() });
+    await p.sync();
+    await p.writer.sync({ since: '2026-12-20', now: NOW, meals: async () => [meal()], weights: async () => { throw new Error('locked'); } });
+    expect(p.health.total('weight')).toBe(70.2);
+    expect(p.health.total('kcal')).toBe(500);
+  });
   it('makes no doubles when the record of what was written is lost', async () => {
     const p = phone();
     p.meals.push(meal());

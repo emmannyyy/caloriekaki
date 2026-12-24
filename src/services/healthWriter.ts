@@ -135,29 +135,38 @@ export class FoodWriter {
       const today = getSgtDateKey(now);
       const recent = [addDaysToDateKey(today, -CHECK_DAYS), input.since].sort()[1];
       const from = ledger.dirtyFrom && ledger.dirtyFrom < recent ? ledger.dirtyFrom : recent;
+      // Unreadable is not the same as none: meals still go, and weights are left exactly as they are.
+      const weights = await input.weights().catch(() => null);
       const entries = [
         ...(await input.meals(from, today)).map(mealEntry),
-        ...(await input.weights()).filter((log) => log.dateKey >= from).flatMap((log) => weightEntry(log) ?? []),
+        ...(weights ?? []).filter((log) => log.dateKey >= from).flatMap((log) => weightEntry(log) ?? []),
       ];
       const plan = planFood({ entries, written: ledger.written, allowed, from, since: input.since, now });
+      if (!weights) plan.remove = plan.remove.filter((id) => !id.startsWith('weight:'));
       if (plan.write.length + plan.remove.length === 0 && ledger.dirtyFrom === null) return;
       try {
         for (const id of plan.remove) {
           for (const key of keysFor(id)) if (allowed.has(key)) await store.remove(key, syncId(id, key));
           delete ledger.written[id];
         }
-        for (const entry of plan.write) await this.writeEntry(store, ledger, entry, allowed, now);
-        ledger.dirtyFrom = null;
+        // Noted before the first number goes, so a meal cut off halfway and then deleted is still found and removed.
+        const before = new Map(plan.write.map((entry) => [entry.id, ledger.written[entry.id]] as const));
+        for (const entry of plan.write) {
+          // Always higher than last time, even if the phone's clock went back.
+          const version = Math.max(+now, (before.get(entry.id)?.version ?? 0) + 1);
+          ledger.written[entry.id] = { dateKey: entry.dateKey, print: '', version };
+        }
+        if (plan.write.length > 0) await this.file.save(ledger);
+        for (const entry of plan.write) await this.writeEntry(store, ledger, entry, allowed, before.get(entry.id) !== undefined);
+        if (weights) ledger.dirtyFrom = null;
       } finally {
         await this.file.save(ledger);
       }
     });
   }
 
-  private async writeEntry(store: FoodStore, ledger: Ledger, entry: HealthEntry, allowed: ReadonlySet<FoodKey>, now: Date): Promise<void> {
-    const before = ledger.written[entry.id];
-    // Always higher than last time, even if the phone's clock went back.
-    const version = Math.max(+now, (before?.version ?? 0) + 1);
+  private async writeEntry(store: FoodStore, ledger: Ledger, entry: HealthEntry, allowed: ReadonlySet<FoodKey>, writtenBefore: boolean): Promise<void> {
+    const { version } = ledger.written[entry.id];
     const at = new Date(entry.at);
     // The same weight from a scale is already there.
     const twin = entry.values.weight !== undefined && allowed.has('weight') && (await this.scaleHas(store, entry));
@@ -166,7 +175,7 @@ export class FoodWriter {
       const value = twin ? undefined : entry.values[key];
       if (value === undefined) {
         // It had this number before and doesn't now.
-        if (before) await store.remove(key, syncId(entry.id, key));
+        if (writtenBefore) await store.remove(key, syncId(entry.id, key));
         continue;
       }
       await store.save(key, value, at, {

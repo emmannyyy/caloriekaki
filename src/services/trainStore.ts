@@ -25,6 +25,7 @@ export interface TrainStore {
     lastSync: number | null;
     /** Imported workouts deleted here, so they stay deleted. */
     ignored: string[];
+    /** In memory only. */
     day: HealthDay | null;
     /** The day meals and typed weights started going to Apple Health. Null when that's off. */
     foodSince: string | null;
@@ -67,7 +68,9 @@ export async function updateTrainStore(change: (store: TrainStore) => Partial<Tr
   writing = writing.then(async () => {
     try {
       const fs = await import('expo-file-system/legacy');
-      await fs.writeAsStringAsync(`${fs.documentDirectory}${FILE}`, JSON.stringify(cache ?? DEFAULT_TRAIN_STORE));
+      // This file is backed up, and today's numbers came from Apple Health. They're read again within a second of opening.
+      const store = cache ?? DEFAULT_TRAIN_STORE;
+      await fs.writeAsStringAsync(`${fs.documentDirectory}${FILE}`, JSON.stringify({ ...store, health: { ...store.health, day: null } }));
     } catch {
       // Kept in memory for this session.
     }

@@ -57,10 +57,14 @@ function overlap(aStart: number, aEnd: number, bStart: number, bEnd: number): nu
   return shorter > 0 ? Math.max(0, shared) / shorter : 0;
 }
 
-/** When a watch and a band both record one session, keep the better record. */
-function withoutDoubles(workouts: readonly HealthWorkout[]): HealthWorkout[] {
+/**
+ * When a watch and a band both record one session, keep the better record. One
+ * already in the log, or already deleted from it, comes first however good the
+ * other is, so a device that syncs late can't add the session a second time.
+ */
+function withoutDoubles(workouts: readonly HealthWorkout[], settled: (uuid: string) => number): HealthWorkout[] {
   const detail = (w: HealthWorkout) => (w.kcal ? 2 : 0) + (w.distanceKm ? 1 : 0) + (w.activity === 'other' ? 0 : 1);
-  const ranked = [...workouts].sort((a, b) => detail(b) - detail(a) || b.minutes - a.minutes || a.uuid.localeCompare(b.uuid));
+  const ranked = [...workouts].sort((a, b) => settled(b.uuid) - settled(a.uuid) || detail(b) - detail(a) || b.minutes - a.minutes || a.uuid.localeCompare(b.uuid));
   const kept: HealthWorkout[] = [];
   for (const workout of ranked) {
     const doubled = kept.some(
@@ -144,6 +148,8 @@ export function mergeHealthWorkouts(input: {
   /** Sessions already logged in the same window. */
   existing: readonly WorkoutSession[];
   workouts: readonly HealthWorkout[];
+  /** Apple Health shares nothing from before this. From iOS 27 people can limit how far back an app sees. */
+  readableFrom?: Date | null;
   /** Workouts the person deleted here; never bring them back. */
   ignored: ReadonlySet<string>;
   weightKg: number;
@@ -152,7 +158,12 @@ export function mergeHealthWorkouts(input: {
   const replaced: string[] = [];
   const linked = new Map(input.existing.flatMap((s) => (s.health ? [[s.health.uuid, s] as const] : [])));
   const matched = new Set<string>();
-  const kept = withoutDoubles(input.workouts.filter((w) => w.minutes >= 5 && !input.ignored.has(w.uuid)));
+  // Logged by hand and linked, then imported, then deleted here, then new.
+  const settled = (uuid: string) => {
+    const session = linked.get(uuid);
+    return session ? (session.health?.imported ? 2 : 3) : input.ignored.has(uuid) ? 1 : 0;
+  };
+  const kept = withoutDoubles(input.workouts.filter((w) => w.minutes >= 5), settled).filter((w) => !input.ignored.has(w.uuid));
 
   for (const workout of kept) {
     const known = linked.get(workout.uuid);
@@ -185,11 +196,12 @@ export function mergeHealthWorkouts(input: {
     });
   }
 
-  // Health hides denied reads as "no data", so an empty answer removes nothing.
+  // Health hides what it won't share as "no data". Missing only means deleted for
+  // the stretch it clearly still shows, so an empty answer removes nothing.
   const current = new Set(kept.map((w) => w.uuid));
-  const remove =
-    input.workouts.length === 0
-      ? []
-      : input.existing.filter((s) => s.health?.imported && !current.has(s.health.uuid)).map((s) => s.id);
+  const shownFrom = Math.max(input.workouts.reduce((first, w) => Math.min(first, +w.start), Infinity), +(input.readableFrom ?? -Infinity));
+  const remove = input.existing
+    .filter((s) => s.health?.imported && !current.has(s.health.uuid) && Date.parse(s.loggedAt) > shownFrom)
+    .map((s) => s.id);
   return { save, remove: [...replaced, ...remove] };
 }

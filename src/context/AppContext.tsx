@@ -30,7 +30,7 @@ import {
 } from '../db/workoutRepo';
 import {
   computeAdaptiveTdee,
-  deleteWeightLog,
+  clearWeightLogs,
   listWeightLogs,
   upsertWeightLog,
   type AdaptiveTdeeEstimate,
@@ -102,6 +102,7 @@ import {
 import { computeJourney, type Journey } from '../features/journey/engine';
 import { protectPhysiqueVault, wipePhysiqueVault } from '../services/physiqueVault';
 import { createConnectorToken, mealSync, revokeConnectorTokens } from '../services/connector';
+import { keepHealthLinks } from '../services/healthSync';
 import { clearTrainStore } from '../services/trainStore';
 import { clearAiTraces } from '../services/aiTrace';
 import { clearAllCoachMemory } from '../services/coachMemory';
@@ -908,8 +909,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const saveWorkoutLocally = useCallback(
-    async (session: WorkoutSession) => {
+    async (typed: WorkoutSession) => {
       let wRepo = ensureWorkoutRepo();
+      // Finish can be tapped again after a failed save. The run may already be in Apple Health by then.
+      const session = await keepHealthLinks(wRepo, typed).catch(() => typed);
       try {
         await wRepo.saveWorkoutSession(session);
       } catch {
@@ -923,6 +926,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (session.dateKey !== activeDateRef.current) {
         setSelectedDateKey(session.dateKey);
       }
+      return session;
     },
     [ensureWorkoutRepo, refreshWorkouts],
   );
@@ -1082,8 +1086,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const saveWorkout = useCallback(
     async (session: WorkoutSession) => {
-      await saveWorkoutLocally(session);
-      void workoutSaved(session);
+      void workoutSaved(await saveWorkoutLocally(session));
     },
     [saveWorkoutLocally, workoutSaved],
   );
@@ -1349,10 +1352,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await clearAllCoachMemory();
     clearAiTraces();
     try {
-      const existingWeights = await listWeightLogs();
-      for (const entry of existingWeights) {
-        await deleteWeightLog(entry.dateKey);
-      }
+      await clearWeightLogs();
     } catch {
       // Ignore weight log cleanup failures during reset
     }

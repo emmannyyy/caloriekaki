@@ -22,6 +22,8 @@ export interface HealthDay {
 
 export interface HealthSnapshot {
   workouts: HealthWorkout[];
+  /** Set when the person shares only recent workouts (iOS 27). */
+  readableFrom: Date | null;
   day: HealthDay;
   /** Newest weigh-in per day. */
   weights: Array<{ dateKey: string; kg: number }>;
@@ -73,8 +75,9 @@ export async function requestHealthAccess(foodOn: boolean): Promise<boolean> {
 
 const WEIGHT = 'HKQuantityTypeIdentifierBodyMass';
 /**
- * Each request replaces the last one for a type, so weight has to be asked for
- * both ways every time once food is on. Leaving one half out makes Apple forget it.
+ * Seen in testing on iOS 26, not something Apple documents: asking for only one of
+ * reading and writing a type dropped the other. So once food is on, weight is
+ * always asked for both ways.
  */
 const accessList = (foodOn: boolean) => ({ toRead: READ, toShare: foodOn ? [...WRITE, WEIGHT] as const : WRITE });
 
@@ -109,6 +112,14 @@ async function optional<T>(read: Promise<T>): Promise<T | null> {
 const WORKOUTS_AT_ONCE = 8;
 type HealthKit = Awaited<ReturnType<typeof load>>;
 
+/** How far back workouts may be read, on iOS 27 with limited history. Older builds of the library don't have the call. */
+async function workoutsReadableFrom(hk: HealthKit): Promise<Date | null> {
+  if (typeof hk.getEarliestAuthorizedSampleDates !== 'function') return null;
+  const dates = await optional(hk.getEarliestAuthorizedSampleDates(['HKWorkoutTypeIdentifier']));
+  const from = dates?.HKWorkoutTypeIdentifier;
+  return from ? new Date(from) : null;
+}
+
 async function readWorkout(hk: HealthKit, item: Awaited<ReturnType<HealthKit['queryWorkoutSamples']>>[number]): Promise<HealthWorkout> {
   const activity = hk.WorkoutActivityType[item.workoutActivityType] ?? 'other';
   const [kcal, distance, heart] = await Promise.all([
@@ -140,13 +151,14 @@ export async function readHealth(since: Date, now = new Date()): Promise<HealthS
   const lastNight = new Date(`${addDaysToDateKey(todayKey, -1)}T12:00:00+08:00`);
   const ours = hk.currentAppSource().bundleIdentifier;
 
-  const [found, steps, energy, resting, sleep, weights] = await Promise.all([
+  const [found, steps, energy, resting, sleep, weights, readableFrom] = await Promise.all([
     hk.queryWorkoutSamples({ filter: { date: { startDate: since } }, limit: 0, ascending: true }),
     optional(hk.queryStatisticsForQuantity('HKQuantityTypeIdentifierStepCount', ['cumulativeSum'], { unit: 'count', filter: { date: { startDate: today, endDate: now } } })),
     optional(hk.queryStatisticsForQuantity('HKQuantityTypeIdentifierActiveEnergyBurned', ['cumulativeSum'], { unit: 'kcal', filter: { date: { startDate: today, endDate: now } } })),
     optional(hk.queryQuantitySamples('HKQuantityTypeIdentifierRestingHeartRate', { unit: 'count/min', limit: 1, ascending: false, filter: { date: { startDate: new Date(+now - 2 * DAY_MS) } } })),
     optional(hk.queryCategorySamples('HKCategoryTypeIdentifierSleepAnalysis', { limit: 0, ascending: true, filter: { date: { startDate: lastNight, endDate: now } } })),
     optional(hk.queryQuantitySamples('HKQuantityTypeIdentifierBodyMass', { unit: 'kg', limit: 60, ascending: false, filter: { date: { startDate: since } } })),
+    optional(workoutsReadableFrom(hk)),
   ]);
 
   const theirs = found.filter((item) => item.sourceRevision.source.bundleIdentifier !== ours);
@@ -176,6 +188,7 @@ export async function readHealth(since: Date, now = new Date()): Promise<HealthS
   const whole = (value: number | undefined) => (value ? Math.round(value) : null);
   return {
     workouts,
+    readableFrom,
     weights: [...byDay].map(([dateKey, kg]) => ({ dateKey, kg })),
     day: {
       dateKey: todayKey,
