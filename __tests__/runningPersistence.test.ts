@@ -341,7 +341,6 @@ describe('safe finish save order and idempotent retry (E.5)', () => {
     const deps = {
       state,
       userWeightKg: 70,
-      dateKey: '2026-12-22',
       endedAtMs: t0 + 62_000,
       stopLocation: async () => {
         callOrder.push('stop');
@@ -381,4 +380,20 @@ describe('safe finish save order and idempotent retry (E.5)', () => {
     expect(out.result.recording.sessionId).toBe('wo_run_fin1');
     expect(out.result.recording.id).toBe('rec_fin1');
   });
+});
+
+test('a run that crosses midnight is saved on the day it began', async () => {
+  const startedAtMs = Date.parse('2026-12-24T23:50:00+08:00');
+  const { result } = await executeFinishRun({
+    state: createRunState({ id: 'late', startedAtMs }),
+    userWeightKg: 70,
+    endedAtMs: startedAtMs + 30 * 60_000,
+    stopLocation: async () => {},
+    flushDraft: async () => {},
+    saveWorkout: async () => {},
+    saveRecording: async () => {},
+    clearDraft: async () => {},
+  });
+  expect(result.session.dateKey).toBe('2026-12-24');
+  expect(result.recording.dateKey).toBe('2026-12-24');
 });

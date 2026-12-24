@@ -1239,10 +1239,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const turnOffConnector = useCallback(async () => {
-    await mealSync.stop({ keep: true });
+    await mealSync.pause();
     const result = await revokeConnectorTokens();
     if (result === 'failed') {
-      void mealSync.start();
+      mealSync.resume();
       return result;
     }
     await mealSync.stop();
@@ -1290,9 +1290,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [resetCount, setResetCount] = useState(0);
   const resetAllLocalData = useCallback(async () => {
-    await mealSync.stop({ keep: true });
+    await mealSync.pause();
     if (!(await deleteCloudData())) {
-      if (providerState.mcpToken) void mealSync.start();
+      mealSync.resume();
       return false;
     }
     await mealSync.stop();
@@ -1367,7 +1367,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setDataVersion((version) => version + 1);
     if (vaultProblem) throw new Error('Some vault photos couldn’t be deleted. Open the Physique Vault and wipe it there.');
     return true;
-  }, [disconnectHealth, ensureRepo, ensureWorkoutRepo, providerState.mcpToken, refreshData, todayDateKey]);
+  }, [disconnectHealth, ensureRepo, ensureWorkoutRepo, refreshData, todayDateKey]);
 
   const subscriptionPlanRef = useRef(subscriptionPlan);
   subscriptionPlanRef.current = subscriptionPlan;

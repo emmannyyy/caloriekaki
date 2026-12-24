@@ -2236,6 +2236,11 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
               {step === 0 ? (
                 <Text style={styles.microFooterNote}>Under a minute. No account needed.</Text>
               ) : null}
+              {step === 4 ? (
+                <Text style={styles.microFooterNote}>
+                  Next, we send your age, sex, height, weight, goal and routine to our AI to write your plan.
+                </Text>
+              ) : null}
             </View>
           ) : null}
         </KeyboardAvoidingView>

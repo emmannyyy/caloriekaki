@@ -93,6 +93,8 @@ interface MealSyncDeps {
 /** Sends changes one at a time in order, and keeps what couldn't be sent for later. */
 export class MealSync {
   private on = false;
+  /** Changes are still kept, but not sent. */
+  private paused = false;
   /** The saved list has been read. Until then nothing is sent or written over it. */
   private loaded = false;
   private waiting: MealChange[] = [];
@@ -115,14 +117,26 @@ export class MealSync {
     void this.flush();
   }
 
-  /** Waits for a request already on its way. Unsent changes are forgotten unless `keep` is set. */
-  async stop({ keep = false } = {}): Promise<void> {
+  /** Holds back sending, for example while asking the server to turn off. Waits for a request already on its way. */
+  async pause(): Promise<void> {
+    this.paused = true;
+    await this.running;
+  }
+
+  resume(): void {
+    this.paused = false;
+    void this.flush();
+  }
+
+  /** Turns syncing off and forgets everything unsent. Only for once the server has confirmed. */
+  async stop(): Promise<void> {
     this.on = false;
+    this.paused = false;
     this.loaded = false;
     this.round += 1;
     this.waiting = [];
     await this.running;
-    if (!keep) await this.deps.save([]).catch(() => undefined);
+    await this.deps.save([]).catch(() => undefined);
   }
 
   private persist(): void {
@@ -146,7 +160,7 @@ export class MealSync {
   }
 
   flush(): Promise<void> {
-    if (this.on && this.loaded && !this.running) {
+    if (this.on && this.loaded && !this.paused && !this.running) {
       this.running = this.run(this.round).finally(() => {
         this.running = null;
       });
@@ -155,7 +169,7 @@ export class MealSync {
   }
 
   private async run(round: number): Promise<void> {
-    while (round === this.round && this.waiting.length > 0) {
+    while (round === this.round && !this.paused && this.waiting.length > 0) {
       const change = this.waiting[0];
       this.sending = change;
       const done = await this.deps.send(change).catch(() => false);

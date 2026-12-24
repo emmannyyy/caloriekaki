@@ -94,7 +94,7 @@ type SecureStoreLike = {
 
 type FileSystemLike = {
   documentDirectory: string | null;
-  getInfoAsync: (uri: string) => Promise<{ exists: boolean }>;
+  getInfoAsync: (uri: string) => Promise<{ exists: boolean; modificationTime?: number }>;
   makeDirectoryAsync: (uri: string, options?: { intermediates?: boolean }) => Promise<void>;
   copyAsync: (options: { from: string; to: string }) => Promise<void>;
   deleteAsync: (uri: string, options?: { idempotent?: boolean }) => Promise<void>;
@@ -302,6 +302,8 @@ function shardKeys(head: string | null): string[] {
 }
 
 interface VaultIndex {
+  /** False when this phone has no list at all: a new install, or one restored from a backup. */
+  exists: boolean;
   entries: PhysiqueEntry[];
   /** Records this version can't read. They are kept, and so are their photos. */
   unreadable: unknown[];
@@ -312,7 +314,7 @@ interface VaultIndex {
 /** Throws when the records exist but can't be read. */
 async function readIndex(): Promise<VaultIndex> {
   const head = await secureGet(PHYSIQUE_VAULT_INDEX_KEY);
-  if (!head) return { entries: [], unreadable: [], hasOldPaths: false };
+  if (!head) return { exists: false, entries: [], unreadable: [], hasOldPaths: false };
   let json = head;
   if (SHARD_HEAD.test(head)) {
     const parts = await Promise.all(shardKeys(head).map(secureGet));
@@ -322,7 +324,7 @@ async function readIndex(): Promise<VaultIndex> {
   const parsed: unknown = JSON.parse(json);
   if (!Array.isArray(parsed)) throw new Error('The vault list could not be read.');
   const dir = await getVaultDirUri();
-  const index: VaultIndex = { entries: [], unreadable: [], hasOldPaths: false };
+  const index: VaultIndex = { exists: true, entries: [], unreadable: [], hasOldPaths: false };
   for (const raw of parsed as Array<PhysiqueEntry | null>) {
     if (
       raw &&
@@ -348,9 +350,7 @@ async function writeIndex({ entries, unreadable }: Pick<VaultIndex, 'entries' | 
   const oldHead = await secureGet(PHYSIQUE_VAULT_INDEX_KEY);
   const records = [...entries.map((e) => ({ ...e, localFilePath: fileNameOf(e.localFilePath) })), ...unreadable];
   const json = JSON.stringify(records);
-  if (records.length === 0) {
-    await secureDelete(PHYSIQUE_VAULT_INDEX_KEY);
-  } else if (json.length <= MAX_CHUNK_CHARS) {
+  if (json.length <= MAX_CHUNK_CHARS) {
     await secureSet(PHYSIQUE_VAULT_INDEX_KEY, json);
   } else {
     const slot = oldHead && SHARD_HEAD.exec(oldHead) && !oldHead.endsWith(':b') ? ':b' : '';
@@ -409,24 +409,64 @@ export async function authenticateVault(): Promise<VaultAuthResult> {
   }
 }
 
+export const RECOVERED_NOTE = 'Recovered photo. Its date and angle are a guess.';
+
+/** Photo files in the vault folder that no record points to. */
+async function filesWithoutRecord({ entries }: VaultIndex): Promise<string[]> {
+  const fs = await loadFileSystem();
+  if (!fs?.readDirectoryAsync) return [];
+  const known = new Set(entries.map((entry) => fileNameOf(entry.localFilePath)));
+  return (await fs.readDirectoryAsync(await ensureVaultDir())).filter((name) => !known.has(name));
+}
+
 /**
- * Call when the vault opens, before listing it. Protects the folder, moves old
- * records to filenames and removes photos no record points to. Throws when the
- * records can't be read, and then no photo is touched.
+ * Reads the list, first giving a record to photos that lost theirs. The list
+ * stays on one phone, so a phone restored from a backup has the photos without
+ * it. A list from an older version may have been started after such a restore.
  */
-export function openPhysiqueVault(): Promise<void> {
+async function readIndexWithRecovery(): Promise<{ index: VaultIndex; recovered: number }> {
+  const index = await readIndex();
+  if (index.exists && !index.hasOldPaths) return { index, recovered: 0 };
+  const fs = await loadFileSystem();
+  const dir = await getVaultDirUri();
+  // With a record that can't be read, its photo may be one of these, so leave them all alone.
+  const lost = index.unreadable.length > 0 ? [] : await filesWithoutRecord(index);
+  const names = lost.filter((name) => !name.startsWith('.'));
+  for (const name of names) {
+    const { modificationTime } = (await fs?.getInfoAsync(dir + name)) ?? {};
+    const taken = modificationTime ? new Date(modificationTime * 1000) : new Date();
+    const dateKey = sgtDateKey(taken);
+    index.entries.push({
+      id: randomUuid(),
+      takenAt: taken.toISOString(),
+      dateKey,
+      monthKey: dateKey.slice(0, 7),
+      angle: 'front',
+      localFilePath: dir + name,
+      note: RECOVERED_NOTE,
+    });
+  }
+  if (names.length > 0 || index.hasOldPaths) await writeIndex(index);
+  return { index, recovered: names.length };
+}
+
+/**
+ * Call when the vault opens, before listing it. Protects the folder, recovers
+ * photos that lost their record, and otherwise removes leftovers. Throws when
+ * the records can't be read, and then no photo is touched.
+ */
+export function openPhysiqueVault(): Promise<{ recovered: number }> {
   return oneAtATime(async () => {
-    const index = await readIndex();
-    if (index.hasOldPaths) await writeIndex(index);
+    const { index, recovered } = await readIndexWithRecovery();
     await protectPhysiqueVault();
-    const fs = await loadFileSystem();
-    // Without a real Keychain or a readable record there is no telling which photos are leftovers.
-    if (!fs?.readDirectoryAsync || !(await loadSecureStore()) || index.unreadable.length > 0) return;
-    const dir = await ensureVaultDir();
-    const known = new Set(index.entries.map((entry) => fileNameOf(entry.localFilePath)));
-    for (const name of await fs.readDirectoryAsync(dir)) {
-      if (!known.has(name)) await deleteFile(dir + name).catch(() => undefined); // Tried again next time.
+    // Leftovers can only be told apart with a list this version wrote, read in full, from the real Keychain.
+    if (index.exists && !index.hasOldPaths && index.unreadable.length === 0 && (await loadSecureStore())) {
+      const dir = await getVaultDirUri();
+      for (const name of await filesWithoutRecord(index)) {
+        await deleteFile(dir + name).catch(() => undefined); // Tried again next time.
+      }
     }
+    return { recovered };
   });
 }
 
@@ -516,7 +556,8 @@ async function addEntry(input: AddPhysiqueEntryInput): Promise<PhysiqueEntry> {
 
   const fs = await loadFileSystem();
   try {
-    const { entries, unreadable } = await readIndex();
+    // Recovers first, so a new list can't make older photos look like leftovers.
+    const { entries, unreadable } = (await readIndexWithRecovery()).index;
     if (fs) await fs.copyAsync({ from: input.sourceUri, to: destination });
     else memoryFiles.add(destination);
     await protectVaultPath(dir);
