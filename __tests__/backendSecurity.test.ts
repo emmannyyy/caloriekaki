@@ -257,6 +257,16 @@ describe('the app on TestFlight (build 19) still works', () => {
     expect(counter('day:scan:')).toBe(1);
   });
 
+  it('a side or drink added to a meal under review', async () => {
+    const { token } = await phone();
+    answer = () => reply(JSON.stringify(meal));
+    const take = (fill: string) =>
+      analyzeMealStream({ imagesBase64: [{ base64: jpeg(fill), mimeType: 'image/jpeg' }], scanId: 'scan_abc123_xyz' } as never, config(token) as never, tools as never, () => undefined);
+    for (const fill of ['A', 'B', 'C', 'D']) expect((await take(fill)).items).toHaveLength(1);
+    expect(sent[0].body.scan_id).toBeUndefined();
+    expect((await usage(token)).photosLeftToday).toBe(2);
+  });
+
   it('a barcode scan, which streams and uses tools', async () => {
     const { token } = await phone();
     const stream = (events: object[]) =>
@@ -397,6 +407,13 @@ describe('separate daily totals', () => {
     expect((await reserve('someone', 0.01)).reason).toBe('busy_today');
   });
 
+  it('has a second cap for a whole IPv6 /48', async () => {
+    for (let i = 0; i < 9; i += 1) await reserve(`fake-${i}`, 0.9, networkKey(`2001:db8:1:${i}::1`));
+    expect(counter('ai:wide:')).toBeCloseTo(5.4, 6);
+    expect((await reserve('next-door', 0.9, networkKey('2001:db8:2:1::1'))).allowed).toBe(true);
+    expect((await db.runQuery(ref('ai', 'status'))).trialNetworks.count).toBe(7);
+  });
+
   it('treats one IPv6 home as one network', () => {
     expect(networkKey('2001:db8:1:2:aaaa::1')).toBe(networkKey('2001:0DB8:1:2:ffff:1:2:3'));
     expect(networkKey('2001:db8:1:3::1')).not.toBe(networkKey('2001:db8:1:2::1'));
@@ -435,10 +452,84 @@ describe('photos', () => {
     expect(await (await scan(token, 'AAAE')).json()).toMatchObject({ reason: 'daily_limit', error: 'Quota exceeded: daily_limit' });
   });
 
-  it('can’t pass new photos off as retries of an old scan', async () => {
+  it('one id covers four photos, then every new photo counts', async () => {
     const { token } = await phone();
-    for (const data of ['AAAA', 'AAAB', 'AAAC']) expect((await scan(token, data, { scan_id: 'scan-same-id' })).status).toBe(200);
-    expect((await scan(token, 'AAAD', { scan_id: 'scan-same-id' })).status).toBe(429);
+    const id = { scan_id: 'scan-same-id' };
+    for (const data of ['AAAA', 'AAAB', 'AAAC', 'AAAD']) await scan(token, data, id);
+    expect(counter('day:photo:')).toBe(1);
+    await scan(token, 'AAAE', id);
+    expect(counter('day:photo:')).toBe(2);
+    await scan(token, 'AAAF', id);
+    expect(counter('day:photo:')).toBe(3);
+    expect((await scan(token, 'AAAG', id)).status).toBe(429);
+    // An old photo doesn't open a new id either.
+    expect((await scan(token, 'AAAA', { scan_id: 'scan-other-id' })).status).toBe(200);
+    expect((await scan(token, 'AAAG', { scan_id: 'scan-other-id' })).status).toBe(429);
+  });
+
+  it('counts new photos in a later round of an answer too', async () => {
+    const { token } = await phone();
+    await scan(token, 'AAAA', { scan_id: 'scan-same-id' });
+    const round = (photo: string) =>
+      scan(token, photo, {
+        scan_id: 'scan-same-id',
+        messages: [
+          { role: 'user', content: [image(photo)] },
+          { role: 'assistant', content: null, tool_calls: [{ id: 'a', type: 'function', function: { name: 'lookup_barcode', arguments: '{}' } }] },
+          { role: 'tool', tool_call_id: 'a', content: '{}' },
+        ],
+      });
+    for (const photo of ['AAAB', 'AAAC', 'AAAD', 'AAAE']) await round(photo);
+    expect(db.rows('photo_scans')[0].photos).toHaveLength(4);
+    expect(counter('day:photo:')).toBe(2);
+  });
+
+  it('closes an id after two hours, and at midnight in Singapore', async () => {
+    const { token } = await phone();
+    const id = { scan_id: 'scan-same-id' };
+    await scan(token, 'AAAA', id);
+    clock += 2 * 3_600_000 - 1;
+    await scan(token, 'AAAB', id);
+    expect(counter('day:photo:')).toBe(1);
+    clock += 1;
+    await scan(token, 'AAAC', id);
+    expect(counter('day:photo:')).toBe(2);
+
+    clock = Date.parse('2026-12-24T15:50:00Z');
+    const late = await phone();
+    await scan(late.token, 'AAAA', id);
+    clock += 11 * 60_000;
+    await scan(late.token, 'AAAB', id);
+    expect((await usage(late.token)).photosLeftToday).toBe(1);
+  });
+
+  it('gives a scan back once when overlapping tries all fail', async () => {
+    const { userKey, token } = await phone();
+    const start = async (photo: string, scanId = 'scan-same-id') =>
+      (await db.runMutation(ref('ai', 'reserve'), { userKey, kind: 'photo', photos: [photo], scanId, estimatedUsd: 0.001, network: 'n' })).reservationId;
+    const end = (reservationId: string, failed: boolean) => db.runMutation(ref('ai', 'settle'), { reservationId, usd: 0, failed });
+    const left = async () => (await usage(token)).photosLeftToday;
+
+    await start('other', 'scan-other-id');
+    const [first, second] = [await start('a'), await start('a')];
+    await end(first, true);
+    expect(await left()).toBe(1);
+    await end(second, true);
+    expect(await left()).toBe(2);
+    await end(second, true);
+    expect(await left()).toBe(2);
+
+    // The meal was answered, so a side that fails gives nothing back, and can be sent again.
+    const [meal, side] = [await start('a'), await start('side')];
+    await end(side, true);
+    await end(meal, false);
+    expect(await left()).toBe(1);
+    expect(db.rows('photo_scans').at(-1)!.photos).toEqual([{ hash: 'a', tries: 1 }]);
+    // The other way round, too: the side was answered.
+    const [failing, answered] = [await start('b', 'scan-third-id'), await start('c', 'scan-third-id')];
+    await end(answered, false);
+    await end(failing, true);
+    expect(await left()).toBe(0);
   });
 
   it('counts retries of one photo once, up to four tries', async () => {
@@ -502,6 +593,29 @@ describe('purchases', () => {
     clock += 1000;
     await db.fetch('/billing/apple-notifications', { body: { signedPayload: JSON.stringify({ data: { signedTransactionInfo: receipt({ revocationDate: clock }) } }) } });
     expect((await usage(token)).tier).toBe('byok_free');
+  });
+
+  it('keeps a grace period when a later receipt has the old end date', async () => {
+    const { token } = await phone();
+    const ends = clock + DAY;
+    const old = () => receipt({ expiresDate: ends, signedDate: clock });
+    const apple = (transaction: string, renewal?: object) =>
+      db.fetch('/billing/apple-notifications', {
+        body: { signedPayload: JSON.stringify({ data: { signedTransactionInfo: transaction, ...(renewal ? { signedRenewalInfo: JSON.stringify(renewal) } : {}) } }) },
+      });
+    await claim(token, old());
+    await apple(old(), { gracePeriodExpiresDate: ends + 6 * DAY });
+    clock += 1000;
+    expect(await claim(token, old())).toEqual({ pro: true, expiresAt: ends + 6 * DAY });
+    clock = ends + 5 * DAY;
+    expect((await usage(token)).tier).toBe('paid_pro');
+    // A refund wins, even over a grace message that turns up late.
+    const before = old();
+    clock += 1000;
+    await apple(receipt({ expiresDate: ends, revocationDate: clock }));
+    await apple(before, { gracePeriodExpiresDate: ends + 60 * DAY });
+    expect((await usage(token)).tier).toBe('byok_free');
+    expect((await claim(token, before)).pro).toBe(false);
   });
 
   it('gives test purchases a small allowance from the trial side', async () => {
@@ -685,6 +799,38 @@ describe('diary routes', () => {
     expect((await post(token, { title: 'full', date_key: '2026-12-01' })).status).toBe(409);
   });
 
+  it('keeps one meal small', async () => {
+    const { token } = await phone();
+    const wordy = { ...egg, name: 'x'.repeat(150), portionLabel: 'y'.repeat(200), sourceLabel: 'z'.repeat(200) };
+    expect((await post(token, { items: Array(40).fill(wordy) })).status).toBe(201);
+    expect(db.rows('meals')[0].itemsJson.length).toBeLessThanOrEqual(12_000);
+    expect(db.rows('meals')[0].totalCalories).toBe(2800);
+    expect((await post(token, { items: Array(40).fill({ ...egg, name: '饭'.repeat(200) }) })).status).toBe(413);
+  });
+
+  it('lets fewer changes through without a paid plan, and per network', async () => {
+    const [free, paid] = [await phone(), await phone()];
+    await claim(paid.token, receipt());
+    let dates = 0;
+    const write = async (token: string, times: number) => {
+      let status = 0;
+      for (let i = 0; i < times; i += 1) {
+        if (i % 50 === 0) {
+          clock += 60_000;
+          dates += 1;
+        }
+        status = (await post(token, { date_key: new Date(START - dates * DAY).toISOString().slice(0, 10) })).status;
+      }
+      return status;
+    };
+    expect(await write(free.token, 150)).toBe(201);
+    expect(await write(free.token, 1)).toBe(429);
+    expect(await write(paid.token, 160)).toBe(201);
+    db.rows('rate_limits').find((row) => row.key === `write_net:${db.ip}`)!.count = 3000;
+    expect(await write((await phone()).token, 1)).toBe(429);
+    expect(await write(paid.token, 1)).toBe(201);
+  });
+
   it('limits food search per network', async () => {
     for (let i = 0; i < 120; i += 1) expect((await db.fetch('/api/foods?q=')).status).toBe(200);
     expect((await db.fetch('/api/foods?q=')).status).toBe(429);
@@ -759,6 +905,14 @@ describe('housekeeping', () => {
     clock += 3 * DAY;
     await db.runMutation(ref('ai', 'cleanUp'));
     expect(db.rows('rate_limits')).toHaveLength(0);
+  });
+
+  it('carries on while there is more to clear', async () => {
+    for (let i = 0; i < 501; i += 1) db.rows('rate_limits').push({ _id: `rate_limits|x${i}`, _creationTime: i, key: `k${i}`, windowStartMs: 1, count: 1 });
+    expect(await db.runMutation(ref('ai', 'cleanUp'))).toEqual({ done: false });
+    expect(db.scheduled).toEqual([{ file: 'ai', name: 'cleanUp' }]);
+    expect(await db.runMutation(ref('ai', 'cleanUp'))).toEqual({ done: true });
+    expect(db.scheduled).toHaveLength(1);
   });
 
   it('deleting an account doesn’t restart the trial', async () => {

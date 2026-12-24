@@ -1,4 +1,6 @@
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from './_generated/server';
+import { internal } from './_generated/api';
+import type { Doc, Id } from './_generated/dataModel';
 import { v } from 'convex/values';
 import {
   accountOf,
@@ -6,6 +8,7 @@ import {
   createProfile,
   DAILY_AI_LIMITS,
   getSgtDateKey,
+  isFreeAccount,
   ONBOARDING_PLAN_LIFETIME_LIMIT,
   ONBOARDING_PLAN_SPEND_CAP_USD,
   profileOf,
@@ -16,6 +19,7 @@ import {
   takeFromWindow,
   type Account,
 } from './core';
+import { widerNetwork } from './limits';
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -32,8 +36,14 @@ export const TRIAL_DAILY_BUDGET_USD = 10;
 export const TESTER_DAILY_BUDGET_USD = 10;
 /** Free trials on one network. Phones on one mobile carrier can share an address. */
 export const NETWORK_DAILY_BUDGET_USD = 3;
+/** All the trials in one IPv6 /48, which one person can hold all of. */
+export const WIDE_NETWORK_DAILY_BUDGET_USD = 6;
 /** Times one photo can be sent before it counts again: automatic retries and "something off?" fixes. */
 export const TRIES_PER_PHOTO = 4;
+/** Different photos one scan covers: a meal, then its sides and drinks. */
+export const PHOTOS_PER_SCAN = 4;
+/** How long a side or drink can still join the meal. It also has to be the same day. */
+export const SCAN_OPEN_MS = 2 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function envUsd(name: string, fallback: number): number {
@@ -58,7 +68,7 @@ const SHARES = 4;
  */
 async function roomFor(ctx: QueryCtx, account: Account, network: string, dateKey: string, usd: number, now: number): Promise<string[] | null> {
   const limit = budgets();
-  const isFree = account.kind === 'trial' || account.kind === 'sandbox';
+  const isFree = isFreeAccount(account);
   const pools: Array<[string, number]> = isFree
     ? [['trial', limit.trial]]
     : [['pro', limit.pro], ...(account.kind === 'tester' ? [['tester', limit.tester] as [string, number]] : [])];
@@ -77,14 +87,54 @@ async function roomFor(ctx: QueryCtx, account: Account, network: string, dateKey
     keys.push(found);
   }
   if (isFree) {
-    const key = `ai:net:${dateKey}:${network}`;
-    if (round6((await readWindow(ctx, key, now)) + usd) > NETWORK_DAILY_BUDGET_USD) return null;
-    keys.push(key);
+    const wider = widerNetwork(network);
+    const networks: Array<[string, number]> = [
+      [`ai:net:${dateKey}:${network}`, NETWORK_DAILY_BUDGET_USD],
+      ...(wider ? [[`ai:wide:${dateKey}:${wider}`, WIDE_NETWORK_DAILY_BUDGET_USD] as [string, number]] : []),
+    ];
+    for (const [key, budget] of networks) {
+      if (round6((await readWindow(ctx, key, now)) + usd) > budget) return null;
+      keys.push(key);
+    }
   }
   return keys;
 }
 
 const poolKey = (dateKey: string, name: string, share: number) => `ai:pool:${dateKey}:${name}:${share}`;
+
+/** A scan already counted, and the photos of it in this call. */
+type Join = { scan: Doc<'photo_scans'>; hashes: string[] };
+
+/**
+ * Matches photos to scans already counted today, or returns null when this is a
+ * new scan. A photo sent before belongs to its scan. A new one can join the scan
+ * with the same id, within the limits above.
+ */
+function matchPhotos(
+  scans: Doc<'photo_scans'>[],
+  hashes: string[],
+  { scanId, dateKey, now }: { scanId?: string; dateKey: string; now: number },
+): Join[] | null {
+  const joins = new Map<string, Join>();
+  const join = (scan: Doc<'photo_scans'>, hash: string) => {
+    const entry = joins.get(scan._id) ?? { scan, hashes: [] };
+    entry.hashes.push(hash);
+    joins.set(scan._id, entry);
+  };
+  const added: string[] = [];
+  for (const hash of hashes) {
+    const scan = scans.find((row) => row.photos.some((photo) => photo.hash === hash));
+    if (!scan) added.push(hash);
+    else if (scan.photos.find((photo) => photo.hash === hash)!.tries >= TRIES_PER_PHOTO) return null;
+    else join(scan, hash);
+  }
+  if (added.length > 0) {
+    const open = scanId ? scans.find((row) => row.scanId === scanId) : undefined;
+    if (!open || open.dateKey !== dateKey || now - open.createdAt >= SCAN_OPEN_MS || open.photos.length + added.length > PHOTOS_PER_SCAN) return null;
+    for (const hash of added) join(open, hash);
+  }
+  return [...joins.values()];
+}
 
 const usageReply = (account: Account, usedUsd: number, profile: { trialExpiresAt?: number; onboardingPlansUsed?: number }) => ({
   tier: account.tier,
@@ -107,6 +157,8 @@ export const reserve = internalMutation({
     photos: v.optional(v.array(v.string())),
     /** A later round of an answer already being given. */
     isToolRound: v.optional(v.boolean()),
+    /** The app's id for the meal being scanned. */
+    scanId: v.optional(v.string()),
     estimatedUsd: v.number(),
     network: v.string(),
   },
@@ -137,19 +189,28 @@ export const reserve = internalMutation({
 
     // Which daily count this uses, if any.
     let counted: 'photo' | 'scan' | 'chat' | null = isPlan ? null : (args.kind as 'photo' | 'scan' | 'chat');
-    const photoTries: Array<{ key: string; seen: number }> = [];
+    const hashes = [...new Set(args.photos ?? [])];
+    let joins: Join[] = [];
+    let newScanId: string | undefined;
     if (args.kind === 'photo') {
-      for (const hash of new Set(args.photos ?? [])) {
-        const key = `photo:${account.id}:${hash}`;
-        photoTries.push({ key, seen: await readWindow(ctx, key, now) });
-      }
-      const allSeen = photoTries.length > 0 && photoTries.every((photo) => photo.seen > 0);
-      if (allSeen && args.isToolRound) {
+      // Newest first, so a photo counted again belongs to its latest scan.
+      const scans = await ctx.db
+        .query('photo_scans')
+        .withIndex('by_account', (q) => q.eq('accountId', account.id).gte('createdAt', now - DAY_MS))
+        .order('desc')
+        .take(300);
+      // Only photos already counted can be part of a later round.
+      const isToolRound = args.isToolRound && hashes.every((hash) => scans.some((row) => row.photos.some((photo) => photo.hash === hash)));
+      const matched = isToolRound ? [] : matchPhotos(scans, hashes, { scanId: args.scanId, dateKey, now });
+      if (isToolRound) {
         // The rest of the same answer is chat, and isn't another try.
         counted = 'chat';
-        photoTries.length = 0;
-      } else if (allSeen && photoTries.every((photo) => photo.seen < TRIES_PER_PHOTO)) {
+      } else if (matched) {
         counted = null;
+        joins = matched;
+      } else if (!scans.some((row) => row.scanId === args.scanId)) {
+        // An id opens one scan. Using it again later doesn't cover more photos.
+        newScanId = args.scanId;
       }
     }
     const dailyKey = counted ? `day:${counted}:${account.id}` : undefined;
@@ -162,7 +223,25 @@ export const reserve = internalMutation({
     // Everything said yes. From here on it is only writing down.
     for (const key of pools) await addToWindow(ctx, key, estimatedUsd, now);
     if (dailyKey) await addToWindow(ctx, dailyKey, 1, now);
-    for (const { key, seen } of photoTries) await addToWindow(ctx, key, seen >= TRIES_PER_PHOTO ? 1 - seen : 1, now);
+    const scans: Array<{ id: Id<'photo_scans'>; hashes: string[] }> = [];
+    if (counted === 'photo' && dailyKey) {
+      const id = await ctx.db.insert('photo_scans', {
+        accountId: account.id,
+        ...(newScanId ? { scanId: newScanId } : {}),
+        dateKey,
+        dailyKey,
+        photos: hashes.map((hash) => ({ hash, tries: 1 })),
+        uses: 1,
+        createdAt: now,
+      });
+      scans.push({ id, hashes });
+    }
+    for (const { scan, hashes: sent } of joins) {
+      const known = scan.photos.map((photo) => (sent.includes(photo.hash) ? { ...photo, tries: photo.tries + 1 } : photo));
+      const added = sent.filter((hash) => !scan.photos.some((photo) => photo.hash === hash)).map((hash) => ({ hash, tries: 1 }));
+      await ctx.db.patch(scan._id, { photos: [...known, ...added], uses: scan.uses + 1 });
+      scans.push({ id: scan._id, hashes: sent });
+    }
     const usedUsd = round6(account.usedUsd + estimatedUsd);
     await setSpend(ctx, account, usedUsd, now);
     if (isPlan) {
@@ -186,8 +265,9 @@ export const reserve = internalMutation({
       dateKey,
       usd: estimatedUsd,
       pools,
-      ...(dailyKey ? { dailyKey } : {}),
-      photoKeys: photoTries.map((photo) => photo.key),
+      // A photo's daily count is kept with its scan, because several tries share it.
+      ...(dailyKey && counted !== 'photo' ? { dailyKey } : {}),
+      scans,
       isPlan,
       createdAt: now,
     });
@@ -269,13 +349,21 @@ export const settle = internalMutation({
       }
     }
     if (failed) {
-      let answeredBefore = false;
-      for (const key of held.photoKeys) {
-        await addToWindow(ctx, key, -1, now, held.createdAt);
-        if ((await readWindow(ctx, key, now)) > 0) answeredBefore = true;
+      if (held.dailyKey) await addToWindow(ctx, held.dailyKey, -1, now, held.createdAt);
+      for (const { id, hashes } of held.scans ?? []) {
+        const scan = await ctx.db.get(id);
+        if (!scan) continue;
+        if (scan.uses <= 1) {
+          // Every try failed, so the scan is given back, once.
+          await addToWindow(ctx, scan.dailyKey, -1, now, scan.createdAt);
+          await ctx.db.delete(id);
+          continue;
+        }
+        const photos = scan.photos
+          .map((photo) => (hashes.includes(photo.hash) ? { ...photo, tries: photo.tries - 1 } : photo))
+          .filter((photo) => photo.tries > 0);
+        await ctx.db.patch(id, { photos, uses: scan.uses - 1 });
       }
-      // Another try of the same photo is running or got its answer, so the scan was used.
-      if (held.dailyKey && !answeredBefore) await addToWindow(ctx, held.dailyKey, -1, now, held.createdAt);
     }
     return { settled: true };
   },
@@ -331,7 +419,7 @@ export const status = internalQuery({
 /** Clears counters nobody reads any more. Runs from crons.ts. */
 export const cleanUp = internalMutation({
   args: {},
-  handler: async (ctx) => {
+  handler: async (ctx): Promise<{ done: boolean }> => {
     const old = Date.now() - 2 * DAY_MS;
     const counters = await ctx.db.query('rate_limits').withIndex('by_window', (q) => q.lt('windowStartMs', old)).take(500);
     const reservations = await ctx.db.query('ai_reservations').withIndex('by_created', (q) => q.lt('createdAt', old)).take(500);
@@ -339,7 +427,10 @@ export const cleanUp = internalMutation({
       .query('ai_daily_spend')
       .withIndex('by_day_spend', (q) => q.lt('dateKey', getSgtDateKey(new Date(Date.now() - 90 * DAY_MS))))
       .take(500);
-    for (const row of [...counters, ...reservations, ...days]) await ctx.db.delete(row._id);
-    return { done: Math.max(counters.length, reservations.length, days.length) < 500 };
+    const scans = await ctx.db.query('photo_scans').withIndex('by_created', (q) => q.lt('createdAt', old)).take(500);
+    for (const row of [...counters, ...reservations, ...days, ...scans]) await ctx.db.delete(row._id);
+    const done = Math.max(counters.length, reservations.length, days.length, scans.length) < 500;
+    if (!done) await ctx.scheduler.runAfter(0, internal.ai.cleanUp, {});
+    return { done };
   },
 });

@@ -29,6 +29,9 @@ function compare(a: any, b: any): number {
 export class FakeConvex {
   tables: Record<string, Row[]> = {};
   ip = '203.0.113.7';
+  /** Functions asked to run later. */
+  scheduled: Array<{ file: string; name: string }> = [];
+  private scheduler = { runAfter: async (_ms: number, target: any) => void this.scheduled.push(target) };
   private nextId = 1;
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -133,7 +136,7 @@ export class FakeConvex {
     const next = this.queue.then(async () => {
       const before = structuredClone(this.tables);
       try {
-        return await this.call(ref, args, { db: this.db });
+        return await this.call(ref, args, { db: this.db, scheduler: this.scheduler });
       } catch (error) {
         this.tables = before;
         throw error;

@@ -1,7 +1,7 @@
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from './_generated/server';
 import type { Doc, Id } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
-import { LIMITS } from './limits';
+import { LIMITS, widerNetwork } from './limits';
 
 const DEFAULT_GOALS = {
   caloriesKcal: 2000,
@@ -193,11 +193,19 @@ export const saveGoals = internalMutation({
 /* ---------------------------------- Diary ---------------------------------- */
 
 /** Counts a write to the diary, and refuses it when someone writes too fast. */
-async function countWrite(ctx: MutationCtx, userKey: string, now: number): Promise<void> {
-  const ok =
-    (await takeFromWindow(ctx, `write_min:${userKey}`, 1, LIMITS.writesPerMinute, now, RATE_LIMIT_WINDOW_MS)) &&
-    (await takeFromWindow(ctx, `write_day:${userKey}`, 1, LIMITS.writesPerDay, now));
-  if (!ok) refuse(429, 'Too many changes. Please try again later.');
+async function countWrite(ctx: MutationCtx, userKey: string, network: string, now: number): Promise<void> {
+  const profile = await profileOf(ctx, userKey);
+  const isFree = !profile || isFreeAccount(await accountOf(ctx, profile, now));
+  const wider = widerNetwork(network);
+  const limits: Array<[key: string, limit: number, windowMs?: number]> = [
+    [`write_min:${userKey}`, LIMITS.writesPerMinute, RATE_LIMIT_WINDOW_MS],
+    [`write_day:${userKey}`, isFree ? LIMITS.freeWritesPerDay : LIMITS.writesPerDay],
+    ...(isFree ? [[`write_net:${network}`, LIMITS.networkWritesPerDay] as [string, number]] : []),
+    ...(isFree && wider ? [[`write_net:${wider}`, 2 * LIMITS.networkWritesPerDay] as [string, number]] : []),
+  ];
+  for (const [key, limit, windowMs] of limits) {
+    if (!(await takeFromWindow(ctx, key, 1, limit, now, windowMs))) refuse(429, 'Too many changes. Please try again later.');
+  }
 }
 
 /** Keeps count of someone's rows, so the database can't be filled up. */
@@ -265,6 +273,7 @@ async function checkRoomOnDate(ctx: QueryCtx, userKey: string, dateKey: string):
 export const logMeal = internalMutation({
   args: {
     userKey: v.string(),
+    network: v.string(),
     title: v.string(),
     mealType: v.string(),
     dateKey: v.optional(v.string()),
@@ -275,7 +284,7 @@ export const logMeal = internalMutation({
   },
   handler: async (ctx, args) => {
     const now = Date.now();
-    await countWrite(ctx, args.userKey, now);
+    await countWrite(ctx, args.userKey, args.network, now);
     if (args.clientId) {
       const existing = await mealByClientId(ctx, args.userKey, args.clientId);
       if (existing) return mealReply(existing);
@@ -305,6 +314,7 @@ export const logMeal = internalMutation({
 export const updateMeal = internalMutation({
   args: {
     userKey: v.string(),
+    network: v.string(),
     clientId: v.string(),
     title: v.optional(v.string()),
     mealType: v.optional(v.string()),
@@ -312,8 +322,8 @@ export const updateMeal = internalMutation({
     notes: v.optional(v.string()),
     items: v.optional(v.array(mealItem)),
   },
-  handler: async (ctx, { userKey, clientId, items, ...fields }) => {
-    await countWrite(ctx, userKey, Date.now());
+  handler: async (ctx, { userKey, network, clientId, items, ...fields }) => {
+    await countWrite(ctx, userKey, network, Date.now());
     const meal = await mealByClientId(ctx, userKey, clientId);
     if (!meal) return null;
     if (fields.dateKey && fields.dateKey !== meal.dateKey) await checkRoomOnDate(ctx, userKey, fields.dateKey);
@@ -323,9 +333,9 @@ export const updateMeal = internalMutation({
 });
 
 export const deleteMeal = internalMutation({
-  args: { userKey: v.string(), clientId: v.string() },
-  handler: async (ctx, { userKey, clientId }) => {
-    await countWrite(ctx, userKey, Date.now());
+  args: { userKey: v.string(), network: v.string(), clientId: v.string() },
+  handler: async (ctx, { userKey, network, clientId }) => {
+    await countWrite(ctx, userKey, network, Date.now());
     const meal = await mealByClientId(ctx, userKey, clientId);
     if (!meal) return { deleted: false };
     await ctx.db.delete(meal._id);
@@ -392,12 +402,13 @@ export const getDailySummary = internalQuery({
 export const logHabit = internalMutation({
   args: {
     userKey: v.string(),
+    network: v.string(),
     habitNameOrId: v.string(),
     delta: v.optional(v.number()),
     dateKey: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    await countWrite(ctx, args.userKey, Date.now());
+    await countWrite(ctx, args.userKey, args.network, Date.now());
     const dateKey = args.dateKey ?? getSgtDateKey();
     const delta = args.delta ?? 1;
     const habits = await ctx.db
@@ -653,12 +664,18 @@ export interface Account {
   purchase?: Doc<'purchases'>;
 }
 
+/** Trials and test purchases, which cost nothing to make. */
+export const isFreeAccount = (account: Account): boolean => account.kind === 'trial' || account.kind === 'sandbox';
+
+/** Apple keeps access on for a while when a payment fails. A refund ends it either way. */
+const purchaseEndsAt = (row: Doc<'purchases'>): number => (row.revoked ? 0 : Math.max(row.expiresAt, row.graceEndsAt ?? 0));
+
 async function activePurchase(ctx: QueryCtx, userKey: string, now: number): Promise<Doc<'purchases'> | undefined> {
   const rows = await ctx.db.query('purchases').withIndex('by_user', (q) => q.eq('userKey', userKey)).order('desc').take(50);
   // A real purchase beats a test one.
   return rows
-    .filter((row) => !row.revoked && row.expiresAt > now)
-    .sort((a, b) => Number(a.sandbox) - Number(b.sandbox) || b.expiresAt - a.expiresAt)[0];
+    .filter((row) => purchaseEndsAt(row) > now)
+    .sort((a, b) => Number(a.sandbox) - Number(b.sandbox) || purchaseEndsAt(b) - purchaseEndsAt(a))[0];
 }
 
 export async function accountOf(ctx: QueryCtx, profile: Doc<'profiles'>, now: number): Promise<Account> {
@@ -696,7 +713,7 @@ async function refreshPlan(ctx: MutationCtx, userKey: string, now: number): Prom
   const keepTester = profile.testerId && profile.testerExpiresAt === undefined ? { testerExpiresAt: testerEndsAt } : {};
   const purchase = await activePurchase(ctx, userKey, now);
   if (purchase) {
-    await ctx.db.patch(profile._id, { tier: 'paid_pro', proExpiresAt: purchase.expiresAt, ...keepTester });
+    await ctx.db.patch(profile._id, { tier: 'paid_pro', proExpiresAt: purchaseEndsAt(purchase), ...keepTester });
     return;
   }
   const tester = profile.testerId ? await ctx.db.get(profile.testerId) : null;
@@ -724,8 +741,10 @@ export const applyPurchase = internalMutation({
     revoked: v.boolean(),
     sandbox: v.boolean(),
     signedAt: v.number(),
+    /** Only Apple's messages say this; receipts don't. */
+    graceEndsAt: v.optional(v.number()),
   },
-  handler: async (ctx, { userKey, ...purchase }): Promise<{ activeUntil: number; reason?: 'too_many_phones' }> => {
+  handler: async (ctx, { userKey, graceEndsAt, ...purchase }): Promise<{ activeUntil: number; reason?: 'too_many_phones' }> => {
     const now = Date.now();
     const known = await ctx.db
       .query('purchases')
@@ -734,11 +753,15 @@ export const applyPurchase = internalMutation({
 
     // Messages can arrive out of order; the newest one Apple signed wins. Kept even
     // with no owner yet, so a receipt from before a refund can't be used later.
-    const state = known && known.signedAt > purchase.signedAt ? {} : purchase;
+    const isOld = known !== null && known.signedAt > purchase.signedAt;
     const id = known?._id ?? (await ctx.db.insert('purchases', purchase));
-    if (known) await ctx.db.patch(id, state);
+    const revoked = isOld ? known.revoked : purchase.revoked;
+    // The later grace period stays, whatever order things arrive in, until a refund.
+    const grace = revoked ? 0 : Math.max(known?.graceEndsAt ?? 0, graceEndsAt ?? 0);
+    await ctx.db.patch(id, { ...(isOld ? {} : purchase), graceEndsAt: grace || undefined });
     const current = (await ctx.db.get(id))!;
-    const activeUntil = current.revoked || current.expiresAt <= now ? 0 : current.expiresAt;
+    const endsAt = purchaseEndsAt(current);
+    const activeUntil = endsAt > now ? endsAt : 0;
 
     const before = current.userKey;
     if (activeUntil > 0 && userKey && userKey !== before) {
@@ -801,12 +824,13 @@ export const countRequest = internalMutation({
 export const saveCoachMemory = internalMutation({
   args: {
     userKey: v.string(),
+    network: v.string(),
     memoryId: v.string(),
     category: v.string(),
     content: v.string(),
   },
   handler: async (ctx, args) => {
-    await countWrite(ctx, args.userKey, Date.now());
+    await countWrite(ctx, args.userKey, args.network, Date.now());
     const memories = await ctx.db
       .query('coach_memories')
       .withIndex('by_user', (q) => q.eq('userKey', args.userKey))

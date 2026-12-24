@@ -707,7 +707,7 @@ async function runAi(
   ctx: HttpCtx,
   request: Request,
   caller: Caller,
-  use: { kind: AiKind; images?: string[]; isToolRound?: boolean },
+  use: { kind: AiKind; images?: string[]; isToolRound?: boolean; scanId?: string },
   llm: UpstreamLlmRequest,
 ): Promise<AiOutcome> {
   const reserved = await mutate(ctx, internal.ai.reserve, {
@@ -715,6 +715,7 @@ async function runAi(
     kind: use.kind,
     ...(use.images?.length ? { photos: await Promise.all(use.images.map(sha256Hex)) } : {}),
     isToolRound: use.isToolRound === true,
+    ...(use.scanId ? { scanId: use.scanId } : {}),
     estimatedUsd: estimateRequestUsd(llm),
     network: await networkOf(ctx, request),
   });
@@ -1369,9 +1370,9 @@ http.route({
   }),
 });
 
-function newMeal(userKey: string, body: unknown, clientId?: unknown) {
+function newMeal(userKey: string, network: string, body: unknown, clientId?: unknown) {
   const { title = 'Meal', mealType = 'lunch', items = [], ...rest } = readMealFields(body);
-  return { userKey, title, mealType, items, ...rest, ...(clientId === undefined || clientId === null ? {} : { clientId: readClientId(clientId) }) };
+  return { userKey, network, title, mealType, items, ...rest, ...(clientId === undefined || clientId === null ? {} : { clientId: readClientId(clientId) }) };
 }
 
 http.route({
@@ -1379,7 +1380,7 @@ http.route({
   method: 'POST',
   handler: withToken('diary', async (ctx, request, { userKey }) => {
     const body = await readJson(request, DIARY_BODY);
-    const meal = newMeal(userKey, body, isRecord(body) ? body.clientId : undefined);
+    const meal = newMeal(userKey, await networkOf(ctx, request), body, isRecord(body) ? body.clientId : undefined);
     return jsonResponse(await mutate(ctx, internal.core.logMeal, meal), 201);
   }),
 });
@@ -1398,7 +1399,7 @@ http.route({
   handler: withToken('phone', async (ctx, request, { userKey }) => {
     const clientId = clientIdIn(request);
     const changes = readMealFields(await readJson(request, DIARY_BODY));
-    const meal = await mutate(ctx, internal.core.updateMeal, { userKey, clientId, ...changes });
+    const meal = await mutate(ctx, internal.core.updateMeal, { userKey, network: await networkOf(ctx, request), clientId, ...changes });
     return meal ? jsonResponse(meal) : jsonResponse({ error: 'No meal with that clientId' }, 404);
   }),
 });
@@ -1408,7 +1409,7 @@ http.route({
   method: 'DELETE',
   // Fine to repeat: a meal that is already gone is also a success.
   handler: withToken('phone', async (ctx, request, { userKey }) =>
-    jsonResponse({ ok: true, ...(await mutate(ctx, internal.core.deleteMeal, { userKey, clientId: clientIdIn(request) })) }),
+    jsonResponse({ ok: true, ...(await mutate(ctx, internal.core.deleteMeal, { userKey, network: await networkOf(ctx, request), clientId: clientIdIn(request) })) }),
   ),
 });
 
@@ -1425,7 +1426,7 @@ http.route({
     const body = await readJson(request, SMALL_BODY);
     if (!isRecord(body)) return jsonResponse({ error: 'habit is required' }, 400);
     const change = habitChange(userKey, body.habit || body.habitId, body.delta, body.date_key || body.dateKey);
-    return jsonResponse(await mutate(ctx, internal.core.logHabit, change));
+    return jsonResponse(await mutate(ctx, internal.core.logHabit, { ...change, network: await networkOf(ctx, request) }));
   }),
 });
 
@@ -1492,7 +1493,7 @@ http.route({
             payload = await ctx.runQuery(internal.foods.searchFoods, foodSearch(args.query, args.chain, args.limit ?? 8));
             break;
           case 'log_meal':
-            payload = await mutate(ctx, internal.core.logMeal, newMeal(auth.userKey, args));
+            payload = await mutate(ctx, internal.core.logMeal, newMeal(auth.userKey, await networkOf(ctx, request), args));
             break;
           case 'get_daily_summary':
             payload = await ctx.runQuery(internal.core.getDailySummary, {
@@ -1501,7 +1502,7 @@ http.route({
             });
             break;
           case 'log_habit':
-            payload = await mutate(ctx, internal.core.logHabit, habitChange(auth.userKey, args.habit, args.delta, args.date_key));
+            payload = await mutate(ctx, internal.core.logHabit, { ...habitChange(auth.userKey, args.habit, args.delta, args.date_key), network: await networkOf(ctx, request) });
             break;
           case 'get_goals':
             payload = await ctx.runQuery(internal.core.getGoals, { userKey: auth.userKey });
@@ -1521,6 +1522,7 @@ http.route({
             const memoryId = String(args.memory_id ?? args.memoryId ?? `mem_${randomHex(6)}`).trim().slice(0, 100);
             payload = await mutate(ctx, internal.core.saveCoachMemory, {
               userKey: auth.userKey,
+              network: await networkOf(ctx, request),
               memoryId: memoryId || `mem_${randomHex(6)}`,
               category,
               content,
@@ -1732,7 +1734,12 @@ http.route({
         ctx,
         request,
         caller,
-        { kind: hasVision ? 'photo' : 'scan', images: asked.images, isToolRound: asked.isToolRound },
+        {
+          kind: hasVision ? 'photo' : 'scan',
+          images: asked.images,
+          isToolRound: asked.isToolRound,
+          ...(typeof body.scan_id === 'string' && /^[\w-]{8,64}$/.test(body.scan_id) ? { scanId: body.scan_id } : {}),
+        },
         {
           messages: [{ role: 'system', content: system }, ...asked.messages],
           tools,

@@ -50,6 +50,8 @@ export default defineSchema({
     revoked: v.boolean(),
     sandbox: v.boolean(),
     signedAt: v.number(),
+    /** When Apple's grace period for a failed payment ends. */
+    graceEndsAt: v.optional(v.number()),
     /** The subscription's AI allowance, whichever phone it is on. */
     allowanceStartedAt: v.optional(v.number()),
     aiSpendUsd: v.optional(v.number()),
@@ -184,10 +186,28 @@ export default defineSchema({
     usd: v.number(),
     pools: v.array(v.string()),
     dailyKey: v.optional(v.string()),
-    photoKeys: v.array(v.string()),
+    /** The scans this call is a try of. */
+    scans: v.optional(v.array(v.object({ id: v.id('photo_scans'), hashes: v.array(v.string()) }))),
+    /** No longer written. */
+    photoKeys: v.optional(v.array(v.string())),
     isPlan: v.boolean(),
     createdAt: v.number(),
   }).index('by_created', ['createdAt']),
+
+  /** One photo scan off someone's daily count, and the photos it covers. See ai.ts. */
+  photo_scans: defineTable({
+    accountId: v.string(),
+    /** The app's id for the meal, so a side or drink can join it. */
+    scanId: v.optional(v.string()),
+    dateKey: v.string(),
+    dailyKey: v.string(),
+    photos: v.array(v.object({ hash: v.string(), tries: v.number() })),
+    /** Calls that are running or were answered. At zero the scan is given back. */
+    uses: v.number(),
+    createdAt: v.number(),
+  })
+    .index('by_account', ['accountId', 'createdAt'])
+    .index('by_created', ['createdAt']),
 
   /** What each account's AI cost, by day. */
   ai_daily_spend: defineTable({

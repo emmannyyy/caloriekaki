@@ -43,12 +43,13 @@ export const notify = internalAction({
       if (!data?.signedTransactionInfo) return true;
       const purchase = readProPurchase(verifyAppleJws(data.signedTransactionInfo));
       if (!purchase) return true;
+      let graceEndsAt: number | undefined;
       if (data.signedRenewalInfo) {
         // Apple keeps access on during a billing problem until this date.
         const { gracePeriodExpiresDate } = verifyAppleJws(data.signedRenewalInfo);
-        if (typeof gracePeriodExpiresDate === 'number') purchase.expiresAt = Math.max(purchase.expiresAt, gracePeriodExpiresDate);
+        if (typeof gracePeriodExpiresDate === 'number') graceEndsAt = gracePeriodExpiresDate;
       }
-      await ctx.runMutation(internal.core.applyPurchase, purchase);
+      await ctx.runMutation(internal.core.applyPurchase, { ...purchase, ...(graceEndsAt ? { graceEndsAt } : {}) });
       return true;
     } catch (error) {
       console.error('Apple notification rejected', error instanceof Error ? error.message : 'unknown');

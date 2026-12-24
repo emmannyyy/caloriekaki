@@ -20,6 +20,8 @@ export const LIMITS = {
   title: 200,
   notes: 2000,
   items: 40,
+  /** One meal's item list as saved, in bytes. */
+  itemsBytes: 12_000,
   itemName: 200,
   itemLabel: 200,
   habitName: 80,
@@ -34,6 +36,10 @@ export const LIMITS = {
   requestsPerMinute: 120,
   writesPerMinute: 60,
   writesPerDay: 1000,
+  /** Without a paid plan. A busy day of logging is about 30. */
+  freeWritesPerDay: 150,
+  /** Everyone without a paid plan on one network. */
+  networkWritesPerDay: 3000,
   claimsPerHour: 20,
   /** Requests a minute from one network to routes that need no token. */
   publicPerMinute: 120,
@@ -74,6 +80,11 @@ export function networkKey(ip: string | null | undefined): string {
     return [high >> 8, high & 255, low >> 8, low & 255].join('.');
   }
   return `${groups.join(':')}::/64`;
+}
+
+/** The /48 an IPv6 network sits in, which one customer can hold all of. Null for IPv4. */
+export function widerNetwork(network: string): string | null {
+  return network.endsWith('::/64') ? `${network.slice(0, -5).split(':').slice(0, 3).join(':')}::/48` : null;
 }
 
 export function readDateKey(value: unknown): string | undefined {
@@ -131,6 +142,17 @@ function readItem(raw: unknown): MealItemInput {
   };
 }
 
+function readItems(raw: unknown[]): MealItemInput[] {
+  if (raw.length > LIMITS.items) throw new RequestError(400, `A meal can have at most ${LIMITS.items} items`);
+  const bytes = (items: MealItemInput[]) => new TextEncoder().encode(JSON.stringify(items)).length;
+  const items = raw.map(readItem);
+  if (bytes(items) <= LIMITS.itemsBytes) return items;
+  // Labels are only for show, so they go before the meal is refused.
+  const short = items.map(({ portionLabel: _portion, sourceLabel: _source, ...item }) => item);
+  if (bytes(short) > LIMITS.itemsBytes) throw new RequestError(413, 'That meal is too large');
+  return short;
+}
+
 export interface MealFields {
   title?: string;
   mealType?: string;
@@ -147,16 +169,13 @@ export function readMealFields(raw: unknown): MealFields {
     throw new RequestError(400, 'meal_type must be breakfast, lunch, dinner or snack');
   }
   if (raw.items !== undefined && !Array.isArray(raw.items)) throw new RequestError(400, 'items must be a list');
-  if (Array.isArray(raw.items) && raw.items.length > LIMITS.items) {
-    throw new RequestError(400, `A meal can have at most ${LIMITS.items} items`);
-  }
   const dateKey = readDateKey(raw.date_key ?? raw.dateKey);
   return {
     ...(typeof raw.title === 'string' && raw.title.trim() ? { title: raw.title.trim().slice(0, LIMITS.title) } : {}),
     ...(mealType !== undefined ? { mealType: String(mealType) } : {}),
     ...(dateKey ? { dateKey } : {}),
     ...(typeof raw.notes === 'string' ? { notes: raw.notes.slice(0, LIMITS.notes) } : {}),
-    ...(Array.isArray(raw.items) ? { items: raw.items.map(readItem) } : {}),
+    ...(Array.isArray(raw.items) ? { items: readItems(raw.items) } : {}),
   };
 }
 
