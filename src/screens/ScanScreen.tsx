@@ -155,7 +155,7 @@ const TWEAK_APPLIES: Record<string, RegExp> = {
   'sg-mod-no-skin': /chicken|duck|ayam|goose/i,
   'sg-mod-extra-gravy': /rice|noodle|mee|nasi|curry|hor fun|prata/i,
   'sg-mod-less-oil': /fried|stir|kway teow|mee|noodle|carrot cake|prata/i,
-  'sg-mod-siu-dai': /kopi|teh|coffee|tea|milo|bandung|yuan ?yang/i,
+  'sg-mod-siu-dai': /\b(kopi|teh|coffee|tea|milo|bandung|yuan ?yang)\b/i,
 };
 
 function tweaksFor(items: MealItem[]): Array<{ id: string; label: string; active: boolean }> {
