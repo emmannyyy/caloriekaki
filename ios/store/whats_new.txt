@@ -61,4 +61,3 @@ Running (Train > Run), all free
 - See whether the heat, rain and haze suit a run right now.
 - Near me sorts routes by distance. Recording keeps going with the screen locked.
 Plans
-- The 3-day free trial has 3 photo scans a day. After that, AI needs Pro. Searching, bar
