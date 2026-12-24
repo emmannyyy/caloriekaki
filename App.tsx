@@ -22,7 +22,7 @@ import {
 } from './src/components/AppIcons';
 import { KakiMotion } from './src/components/kaki';
 import { LoggedToast } from './src/components/LoggedToast';
-import { JourneyProvider, useHoldCelebrations, useJourney } from './src/features/journey';
+import { JourneyProvider, openModals, useHoldCelebrations, useJourney } from './src/features/journey';
 import { AppProvider, useApp } from './src/context/AppContext';
 import { ScanQueueProvider, useScanQueue } from './src/context/ScanQueueContext';
 import type { ScanJob } from './src/services/scanQueue';
@@ -210,6 +210,9 @@ function MainShell() {
 
     // A web page can open these links, so they may only move between screens.
     if (route !== 'onboarding' && !hasOnboarded) return;
+    // Someone editing a meal or recording a run keeps what they're doing. iOS can't show a
+    // second page over it, and trying used to leave the + button dead until a restart.
+    if (onboardingModalOpen || openModals() > (covered ? 1 : 0)) return;
     if (__DEV__ && params.get('demo') === '1' && todaySummary.meals.length === 0) {
       await loadSampleSgDay();
     }

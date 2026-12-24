@@ -17,6 +17,9 @@ export function holdCelebrations(): () => void {
   };
 }
 
+/** How many screens have a modal open right now. */
+export const openModals = (): number => holders.size;
+
 export const celebrationsHeld = (): boolean => holders.size > 0;
 
 function subscribe(listener: () => void): () => void {
