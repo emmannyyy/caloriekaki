@@ -2,17 +2,19 @@ import React, { useEffect, useRef } from 'react';
 import { AccessibilityInfo, Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radii, spacing, tabularNums } from '../theme/tokens';
-import { CheckIcon } from './AppIcons';
+import { CheckIcon, TrashIcon } from './AppIcons';
 
 export interface LoggedToastProps {
   title: string;
   detail: string;
+  /** Something went away rather than being logged. */
+  removed?: boolean;
   onUndo?: () => void;
   onDone: () => void;
 }
 
-/** Brief confirmation after logging: what was added and what is left. */
-export function LoggedToast({ title, detail, onUndo, onDone }: LoggedToastProps) {
+/** Brief confirmation after logging or deleting, with a way back. */
+export function LoggedToast({ title, detail, removed = false, onUndo, onDone }: LoggedToastProps) {
   const insets = useSafeAreaInsets();
   const progress = useRef(new Animated.Value(0)).current;
 
@@ -42,8 +44,8 @@ export function LoggedToast({ title, detail, onUndo, onDone }: LoggedToastProps)
         },
       ]}
     >
-      <View style={styles.icon}>
-        <CheckIcon size={18} color="#FFFFFF" strokeWidth={3} />
+      <View style={[styles.icon, removed && styles.iconRemoved]}>
+        {removed ? <TrashIcon size={18} color="#FFFFFF" /> : <CheckIcon size={18} color="#FFFFFF" strokeWidth={3} />}
       </View>
       <View style={styles.copy}>
         <Text style={styles.title} numberOfLines={1}>{title}</Text>
@@ -76,6 +78,7 @@ const styles = StyleSheet.create({
     elevation: 8,
   },
   icon: { width: 38, height: 38, borderRadius: 19, backgroundColor: colors.protein, alignItems: 'center', justifyContent: 'center' },
+  iconRemoved: { backgroundColor: 'rgba(255,255,255,0.18)' },
   copy: { flex: 1 },
   undo: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.md },
   undoText: { color: '#FFB59B', fontSize: 15, fontWeight: '700' },

@@ -126,6 +126,15 @@ export class ScanQueue {
     this.pump();
   }
 
+  /** Undoes a removal: back where it was. A scan that was cut off starts again. */
+  putBack(job: ScanJob, index: number): void {
+    if (this.jobs.some((entry) => entry.id === job.id)) return;
+    const next = [...this.jobs];
+    next.splice(index, 0, job.status === 'working' ? { ...job, status: 'waiting' } : job);
+    this.commit(next);
+    this.pump();
+  }
+
   clear(): void {
     this.commit([]);
   }

@@ -2,7 +2,7 @@ import React from 'react';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ScanJob } from '../services/scanQueue';
 import { colors, radii, spacing, tabularNums } from '../theme/tokens';
-import { PlusIcon, TypeIcon, XIcon } from './AppIcons';
+import { PlusIcon, TrashIcon, TypeIcon, XIcon } from './AppIcons';
 
 /** Meals being counted, and finished ones waiting for a quick check. */
 export function PendingScans({
@@ -12,6 +12,7 @@ export function PendingScans({
   onAddAll,
   onRetry,
   onRemove,
+  onDiscard,
   onStartTrial,
   onUpgrade,
 }: {
@@ -21,6 +22,8 @@ export function PendingScans({
   onAddAll: (jobs: ScanJob[]) => void;
   onRetry: (jobs: ScanJob[]) => void;
   onRemove: (jobs: ScanJob[]) => void;
+  /** Can be undone, so it doesn't ask first. */
+  onDiscard: (job: ScanJob) => void;
   onStartTrial: () => void;
   onUpgrade?: () => void;
 }) {
@@ -63,32 +66,54 @@ export function PendingScans({
             >
               <Thumb job={job} />
               <View style={styles.copy}>
-                <Text style={styles.name} numberOfLines={2}>{job.draft!.title}</Text>
+                <Text style={styles.name} numberOfLines={3}>{job.draft!.title}</Text>
                 <Text style={styles.meta}>
                   About {Math.round(job.draft!.totalCalories).toLocaleString('en-SG')} kcal
                 </Text>
               </View>
             </Pressable>
-            <Pressable
-              onPress={() => onAdd(job)}
-              style={({ pressed }) => [styles.add, pressed && styles.pressed]}
-              accessibilityRole="button"
-              accessibilityLabel={`Add ${job.draft!.title} without checking`}
-            >
-              <PlusIcon size={16} color={colors.inkInverse} strokeWidth={2.6} />
-              <Text style={styles.addText}>Add</Text>
-            </Pressable>
+            <View style={styles.actions}>
+              <Pressable
+                onPress={() => onDiscard(job)}
+                style={({ pressed }) => [styles.remove, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel={`Delete ${job.draft!.title}`}
+              >
+                <TrashIcon size={20} color={colors.inkSecondary} />
+              </Pressable>
+              <Pressable
+                onPress={() => onAdd(job)}
+                style={({ pressed }) => [styles.add, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel={`Add ${job.draft!.title} without checking`}
+              >
+                <PlusIcon size={16} color={colors.inkInverse} strokeWidth={2.6} />
+                <Text style={styles.addText}>Add</Text>
+              </Pressable>
+            </View>
           </View>
         ))}
 
         {counting.map((job) => (
-          <View key={job.id} style={styles.row} accessible accessibilityLabel={job.text ? `Counting ${job.text}` : 'Counting your meal'}>
-            <Thumb job={job} faded />
-            <View style={styles.copy}>
-              <Text style={styles.name} numberOfLines={1}>{job.text || 'Counting your meal'}</Text>
-              <Text style={styles.meta}>{job.status === 'waiting' ? 'Up next' : 'Usually a few seconds'}</Text>
+          <View key={job.id} style={styles.row}>
+            <View style={styles.main} accessible accessibilityLabel={job.text ? `Counting ${job.text}` : 'Counting your meal'}>
+              <Thumb job={job} faded />
+              <View style={styles.copy}>
+                <Text style={styles.name} numberOfLines={1}>{job.text || 'Counting your meal'}</Text>
+                <Text style={styles.meta}>{job.status === 'waiting' ? 'Up next' : 'Usually a few seconds'}</Text>
+              </View>
             </View>
-            {job.status === 'working' ? <ActivityIndicator size="small" color={colors.primary} style={styles.spinner} /> : null}
+            <View style={styles.actions}>
+              <Pressable
+                onPress={() => onDiscard(job)}
+                style={({ pressed }) => [styles.remove, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel={job.text ? `Delete ${job.text}` : 'Delete this photo'}
+              >
+                <TrashIcon size={20} color={colors.inkSecondary} />
+              </Pressable>
+              {job.status === 'working' ? <ActivityIndicator size="small" color={colors.primary} style={styles.spinner} /> : null}
+            </View>
           </View>
         ))}
 
@@ -159,6 +184,7 @@ const styles = StyleSheet.create({
     gap: spacing.lg,
   },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: 2, marginLeft: -spacing.sm },
   problem: { gap: spacing.xs },
   problemHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   thumbs: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },

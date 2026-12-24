@@ -1,7 +1,12 @@
-Otterly Fit 1.0 (20)
-Kaki grows up with you.
+Otterly Fit 1.0 (21)
+Delete a scan you don't want.
 
 New in this build
+- Every scan waiting under "to check" has a bin button. Tap it and the scan is gone. Undo stays for a few seconds.
+- You can also delete it from the page where you check the meal.
+- Fixed: the camera no longer switches on for a moment when you close that page.
+
+New in build 20: Kaki grows up with you
 Your journey (tap the flame on Today)
 - Log a meal or a workout each day to keep your streak. Kaki grows from Pup to Legend.
 - Unlock 9 outfits and 8 streak badges. Tap an outfit to dress Kaki.

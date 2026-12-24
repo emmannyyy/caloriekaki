@@ -174,16 +174,17 @@ function MainShell() {
       </View>
     ) : null;
   const [scanJob, setScanJob] = useState<ScanJob | null>(null);
-  const { jobs: scanJobs } = useScanQueue();
+  const { jobs: scanJobs, discarded, undoDiscard, finishDiscard } = useScanQueue();
   const [scanMode, setScanMode] = useState<ScanInitialMode>('snap');
   useHoldCelebrations(covered);
   const { openJourney, closeJourney } = useJourney();
   const [justLogged, setJustLogged] = useState<MealLog | null>(null);
   const showLogged = useCallback((meal: MealLog) => {
     setActiveTab('today');
+    finishDiscard();
     setJustLogged(meal);
     playLogSuccess();
-  }, []);
+  }, [finishDiscard]);
   const clearJustLogged = useCallback(() => setJustLogged(null), []);
   const caloriesLeft = Math.round(goals.caloriesKcal - todaySummary.totalCalories);
 
@@ -374,7 +375,16 @@ function MainShell() {
         </SafeAreaView>
       </Modal>
 
-      {justLogged && !scanOpen ? (
+      {discarded && !scanOpen ? (
+        <LoggedToast
+          key={discarded.id}
+          removed
+          title={discarded.draft?.title || discarded.text || 'Photo'}
+          detail="Deleted. Not added to your log"
+          onUndo={undoDiscard}
+          onDone={finishDiscard}
+        />
+      ) : justLogged && !scanOpen ? (
         <LoggedToast
           key={justLogged.id}
           title={justLogged.title}

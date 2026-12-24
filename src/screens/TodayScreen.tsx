@@ -11,6 +11,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import {
   BanIcon,
@@ -333,11 +334,12 @@ export function TodayScreen({
     pro,
     providerConfig,
   } = useApp();
-  const { jobs: scanJobs, retryScan, removeScan, startTrialAndScan } = useScanQueue();
+  const { jobs: scanJobs, retryScan, removeScan, discardScan, startTrialAndScan } = useScanQueue();
   const [upgradeOpen, setUpgradeOpen] = useState(false);
 
   /** Logs finished scans as they are, at the time they were snapped. */
   const addingScans = useRef(new Set<string>()).current;
+  /** When the list of scans last got shorter by a tap. */
   const scanAddedAt = useRef(0);
   const addScans = async (jobs: ScanJob[]) => {
     let last: MealLog | null = null;
@@ -806,6 +808,13 @@ export function TodayScreen({
           onAddAll={(jobs) => void addScans(jobs)}
           onRetry={(jobs) => jobs.forEach((job) => retryScan(job.id))}
           onRemove={confirmRemoveScans}
+          onDiscard={(job) => {
+            // The next meal slides up under a finger double-tapping delete; that one wasn't meant.
+            if (Date.now() - scanAddedAt.current < 500) return;
+            scanAddedAt.current = Date.now();
+            void Haptics.selectionAsync().catch(() => {});
+            discardScan(job.id);
+          }}
           onStartTrial={() => void startTrialAndScan()}
           onUpgrade={pro.offers.length > 0 && providerConfig.mode !== 'own_plan' ? () => setUpgradeOpen(true) : undefined}
         />
