@@ -28,7 +28,17 @@ beforeEach(() => {
 it('saves keys and tokens for this phone only', async () => {
   for (const key of THIS_PHONE_ONLY_KEYS) await setSecureItem(key, 'secret');
   for (const key of THIS_PHONE_ONLY_KEYS) expect(mockKeychain.get(key)?.access).toBe(6);
-  expect(THIS_PHONE_ONLY_KEYS).toEqual(expect.arrayContaining(['gemini_api_key', 'ai_plan_token_pass_key', 'cloud_session_token', 'mcp_api_token']));
+  expect(THIS_PHONE_ONLY_KEYS).toEqual(
+    expect.arrayContaining([
+      'gemini_api_key',
+      'ai_plan_token_pass_key',
+      'ai_plan_opencode_go_key',
+      'ai_plan_claude_key',
+      'ai_plan_openai_key',
+      'cloud_session_token',
+      'mcp_api_token',
+    ]),
+  );
   await setSecureItem('cloud_device_id', 'id');
   expect(mockKeychain.get('cloud_device_id')?.access).toBe(0);
 });

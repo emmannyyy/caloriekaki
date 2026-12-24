@@ -1,13 +1,22 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { AI_PLAN_IDS, AI_PLANS, fetchGoUsage, testPlanKey, type AiPlanId, type PlanUsage } from '../ai/aiPlans';
 import { useApp } from '../context/AppContext';
 import { playGoalComplete, playTap } from '../services/feedback';
 import { colors, radii, spacing, tabularNums } from '../theme/tokens';
 import { CheckIcon, ChevronRightIcon } from './AppIcons';
 
+interface PlanDetails {
+  find: string;
+  billing?: string;
+  linkLabel?: string;
+  linkUrl?: string;
+  shares: string;
+  placeholder: string;
+}
+
 /** Shown before a key is saved. Apple requires naming who receives the data. */
-const DETAILS: Record<AiPlanId, { find: string; shares: string; placeholder: string }> = {
+const DETAILS: Record<AiPlanId, PlanDetails> = {
   token_pass: {
     find: 'In your Vercel dashboard, open AI Gateway, then API Keys, and create a key.',
     shares:
@@ -19,6 +28,24 @@ const DETAILS: Record<AiPlanId, { find: string; shares: string; placeholder: str
     shares:
       'Your meal photos, descriptions, Coach chats and Kaki’s saved notes go straight from this phone to OpenCode and the AI provider it uses. OpenCode makes Go for coding agents and may limit other apps, so use it at your own discretion.',
     placeholder: 'Paste your OpenCode key',
+  },
+  claude: {
+    find: 'Sign in to the Claude Platform, open API keys, and create a key.',
+    billing: "Uses an API key, billed by Anthropic. A Claude Pro subscription doesn't include this.",
+    linkLabel: 'Get a Claude API key',
+    linkUrl: 'https://platform.claude.com/keys/api-keys',
+    shares:
+      'Your meal photos, descriptions and Coach chats go straight from this phone to Anthropic. Kaki’s saved notes, such as allergies, are not sent and Kaki can’t see them.',
+    placeholder: 'Paste your Anthropic API key',
+  },
+  openai: {
+    find: 'Sign in to the OpenAI Platform, open API keys, and create a secret key.',
+    billing: "Uses an API key, billed by OpenAI. A ChatGPT Plus subscription doesn't include this.",
+    linkLabel: 'Get an OpenAI API key',
+    linkUrl: 'https://platform.openai.com/api-keys',
+    shares:
+      'Your meal photos, descriptions and Coach chats go straight from this phone to OpenAI. Kaki’s saved notes, such as allergies, are not sent and Kaki can’t see them.',
+    placeholder: 'Paste your OpenAI API key',
   },
 };
 
@@ -74,14 +101,14 @@ export function AiPlanCard() {
       },
     ]);
 
-  const both = Boolean(aiPlans.keys.token_pass && aiPlans.keys.opencode_go);
+  const hasBackup = AI_PLAN_IDS.filter((id) => Boolean(aiPlans.keys[id])).length > 1;
 
   return (
     <View style={styles.card}>
       <Text style={styles.title}>Use your own AI plan</Text>
       <Text style={styles.text}>
         {aiPlans.active
-          ? `Photos, typed meals and Coach use your ${AI_PLANS[aiPlans.active].name}.${both ? ' If it runs out, your other plan takes over.' : ''} Voice notes still use Otterly Fit AI.`
+          ? `Photos, typed meals and Coach use your ${AI_PLANS[aiPlans.active].name}.${hasBackup ? ' If it runs out, your other plan takes over.' : ''} Voice notes still use Otterly Fit AI.`
           : 'Already have one of these? Connect it with your own key. The key stays on this phone.'}
       </Text>
 
@@ -125,7 +152,21 @@ export function AiPlanCard() {
 
             {expanded && !connected ? (
               <View style={styles.body}>
+                {DETAILS[id].billing ? <Text style={styles.billing}>{DETAILS[id].billing}</Text> : null}
                 <Text style={styles.text}>{DETAILS[id].find}</Text>
+                {DETAILS[id].linkUrl && DETAILS[id].linkLabel ? (
+                  <Pressable
+                    onPress={() => {
+                      playTap();
+                      void Linking.openURL(DETAILS[id].linkUrl as string);
+                    }}
+                    hitSlop={4}
+                    style={({ pressed }) => [styles.keyLink, pressed && styles.pressed]}
+                    accessibilityRole="link"
+                  >
+                    <Text style={styles.keyLinkText}>{DETAILS[id].linkLabel}</Text>
+                  </Pressable>
+                ) : null}
                 <TextInput
                   value={draft}
                   onChangeText={(value) => {
@@ -166,6 +207,9 @@ const styles = StyleSheet.create({
   card: { backgroundColor: colors.surface, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, padding: spacing.lg, gap: spacing.sm },
   title: { fontSize: 17, lineHeight: 22, fontWeight: '700', letterSpacing: -0.3, color: colors.ink },
   text: { fontSize: 14, lineHeight: 20, color: colors.inkSecondary, ...tabularNums },
+  billing: { fontSize: 13, lineHeight: 19, fontWeight: '600', color: colors.ink },
+  keyLink: { alignSelf: 'flex-start', paddingVertical: 2 },
+  keyLinkText: { fontSize: 14, fontWeight: '600', color: colors.primaryDark, textDecorationLine: 'underline' },
   small: { fontSize: 13, lineHeight: 18, color: colors.inkSecondary },
   plan: { borderTopWidth: 1, borderTopColor: colors.divider },
   row: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },

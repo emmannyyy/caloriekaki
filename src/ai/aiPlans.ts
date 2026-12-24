@@ -1,19 +1,31 @@
+import {
+  ANTHROPIC_MESSAGES_URL,
+  ANTHROPIC_MODELS_URL,
+  anthropicHeaders,
+  fromAnthropicResponse,
+  toAnthropicRequest,
+} from './anthropicAdapter';
+
 /**
- * AI plans people already pay for and can use here with their own key: Vercel
- * Token Pass and OpenCode Go. Calls go straight from the phone to the provider;
- * keys stay in the Keychain and never reach our server.
+ * AI plans and API keys people already pay for and can use here directly:
+ * Vercel Token Pass, OpenCode Go, Claude API key, and OpenAI API key.
+ * Calls go straight from the phone to the provider; keys stay in the Keychain
+ * and never reach our server.
  */
-export type AiPlanId = 'token_pass' | 'opencode_go';
+export type AiPlanId = 'token_pass' | 'opencode_go' | 'claude' | 'openai';
 
 export interface AiPlan {
   id: AiPlanId;
   name: string;
+  protocol: 'openai' | 'anthropic';
   url: string;
   /** Default model per job, best first. Photo order was measured; see docs/PHOTO_ACCURACY.md. */
   photoModels: readonly string[];
   textModels: readonly string[];
   /** Fields every request needs, e.g. switching off slow hidden reasoning. */
   body: Record<string, unknown>;
+  /** Free metadata endpoint for checking an API key without spending credits. */
+  keyTestUrl?: string;
 }
 
 export interface AiPlanKey {
@@ -21,10 +33,13 @@ export interface AiPlanKey {
   key: string;
 }
 
+// Model IDs kept in one place. For Claude and OpenAI, cheaper vision-capable
+// model leads with one stronger vision-capable fallback.
 export const AI_PLANS: Record<AiPlanId, AiPlan> = {
   token_pass: {
     id: 'token_pass',
     name: 'Token Pass',
+    protocol: 'openai',
     url: 'https://ai-gateway.vercel.sh/v1/chat/completions',
     photoModels: ['zai/glm-5.3-flash', 'deepseek/deepseek-v4.1-flash'],
     textModels: ['deepseek/deepseek-v4.1-flash', 'zai/glm-5.3-flash'],
@@ -38,11 +53,33 @@ export const AI_PLANS: Record<AiPlanId, AiPlan> = {
   opencode_go: {
     id: 'opencode_go',
     name: 'OpenCode Go',
+    protocol: 'openai',
     url: 'https://opencode.ai/inference/go/openai/v1/chat/completions',
     // DeepSeek needs a privacy setting most accounts don't have on, so GLM leads.
     photoModels: ['glm-5.3-flash', 'deepseek-v4.1-flash'],
     textModels: ['glm-5.3-flash', 'deepseek-v4.1-flash'],
     body: { thinking: { type: 'disabled' } },
+  },
+  claude: {
+    id: 'claude',
+    name: 'Claude',
+    protocol: 'anthropic',
+    url: ANTHROPIC_MESSAGES_URL,
+    photoModels: ['claude-haiku-5-5', 'claude-sonnet-5-6'],
+    textModels: ['claude-haiku-5-5', 'claude-sonnet-5-6'],
+    body: {},
+    keyTestUrl: ANTHROPIC_MODELS_URL,
+  },
+  openai: {
+    id: 'openai',
+    name: 'OpenAI',
+    protocol: 'openai',
+    url: 'https://api.openai.com/v1/chat/completions',
+    // gpt-6.1-terra supports reasoning_effort: 'none' with tools on Chat Completions.
+    photoModels: ['gpt-6-luna', 'gpt-6.1-terra'],
+    textModels: ['gpt-6-luna', 'gpt-6.1-terra'],
+    body: { reasoning_effort: 'none' },
+    keyTestUrl: 'https://api.openai.com/v1/models',
   },
 };
 export const AI_PLAN_IDS = Object.keys(AI_PLANS) as AiPlanId[];
@@ -74,6 +111,9 @@ function sessionId(): string {
 }
 
 export function planHeaders(plan: AiPlanId, key: string): Record<string, string> {
+  if (AI_PLANS[plan].protocol === 'anthropic') {
+    return anthropicHeaders(key);
+  }
   return {
     'Content-Type': 'application/json',
     Accept: 'application/json',
@@ -83,11 +123,14 @@ export function planHeaders(plan: AiPlanId, key: string): Record<string, string>
   };
 }
 
+const NO_CREDIT_PATTERN = /insufficient_quota|credit balance|out of credit|no credit|exceeded your current quota|billing_not_active/i;
+
 /** Sorts a provider's refusal into something the app can explain and act on. */
 export function classifyPlanFailure(status: number, body: string): AiPlanProblem {
-  if (status === 429 || /limit reached|usage limit|allowance|rate.?limit|exhausted|used up/i.test(body)) return 'limit';
   if (status === 401) return 'bad_key';
-  if (status === 402 || status === 403) return 'no_plan';
+  if (status === 402 || NO_CREDIT_PATTERN.test(body)) return 'no_plan';
+  if (status === 429 || /limit reached|usage limit|allowance|rate.?limit|exhausted|used up/i.test(body)) return 'limit';
+  if (status === 403) return 'no_plan';
   return 'busy';
 }
 
@@ -97,6 +140,9 @@ function problemMessage(plan: AiPlanId, problem: AiPlanProblem, resetsAt?: strin
     case 'bad_key':
       return `Your ${name} key was refused. Check it in Profile, under Developer options.`;
     case 'limit': {
+      if (plan === 'claude' || plan === 'openai') {
+        return `${name} hit a rate limit for now. Try again in a moment.`;
+      }
       const reset = resetsAt ? new Date(resetsAt) : null;
       const when =
         reset && Number.isFinite(reset.getTime())
@@ -105,12 +151,35 @@ function problemMessage(plan: AiPlanId, problem: AiPlanProblem, resetsAt?: strin
       return `You’ve reached your ${name} limit for now.${when}`;
     }
     case 'no_plan':
-      return plan === 'token_pass'
-        ? 'Vercel refused this request. Your Token Pass may be used up for the month, or not active on this team.'
-        : 'OpenCode refused this request. Check that Go is active on the workspace this key belongs to.';
+      if (plan === 'token_pass') {
+        return 'Vercel refused this request. Your Token Pass may be used up for the month, or not active on this team.';
+      }
+      if (plan === 'opencode_go') {
+        return 'OpenCode refused this request. Check that Go is active on the workspace this key belongs to.';
+      }
+      if (plan === 'claude') {
+        return 'Anthropic refused this request. Check that your API account has credit and billing is turned on.';
+      }
+      return 'OpenAI refused this request. Check that your API account has credit and billing is turned on.';
     default:
       return `${name} isn’t responding right now. Try again in a moment.`;
   }
+}
+
+function buildPlanBody(plan: AiPlan, body: Record<string, unknown>, model: string): Record<string, unknown> {
+  if (plan.protocol === 'anthropic') {
+    return toAnthropicRequest(body, model);
+  }
+  if (plan.id === 'openai') {
+    const { max_tokens: maxTokens, temperature: _temperature, ...rest } = body;
+    return {
+      ...rest,
+      ...(typeof maxTokens === 'number' ? { max_completion_tokens: maxTokens } : {}),
+      ...plan.body,
+      model,
+    };
+  }
+  return { ...body, ...plan.body, model };
 }
 
 export interface PlanRequest {
@@ -160,7 +229,7 @@ export async function requestOnPlan(request: PlanRequest): Promise<PlanResponse>
         response = await post(
           request.fetchFn,
           plan.url,
-          { method: 'POST', headers: planHeaders(id, key), body: JSON.stringify({ ...request.body, ...plan.body, model }) },
+          { method: 'POST', headers: planHeaders(id, key), body: JSON.stringify(buildPlanBody(plan, request.body, model)) },
           request.timeoutMs ?? 30_000,
         );
       } catch {
@@ -170,8 +239,11 @@ export async function requestOnPlan(request: PlanRequest): Promise<PlanResponse>
       const text = await response.text().catch(() => '');
       if (response.ok) {
         try {
-          const payload = JSON.parse(text) as Record<string, unknown>;
-          if (payload && !payload.error) return { payload, plan: id, model, attempts };
+          const raw = JSON.parse(text) as Record<string, unknown>;
+          if (raw && !raw.error && raw.type !== 'error') {
+            const payload = plan.protocol === 'anthropic' ? fromAnthropicResponse(raw) : raw;
+            return { payload, plan: id, model, attempts };
+          }
         } catch {
           // Treated as a failed attempt below.
         }
@@ -181,8 +253,10 @@ export async function requestOnPlan(request: PlanRequest): Promise<PlanResponse>
       const problem = classifyPlanFailure(response.status, text);
       const resetsAt = problem === 'limit' && id === 'opencode_go' ? await goResetTime(key, request.fetchFn) : undefined;
       lastError = new AiPlanError(id, problem, problemMessage(id, problem, resetsAt), response.status);
-      // A limit or a bad key applies to every model on the plan; a refused model may not.
-      if (problem === 'limit' || problem === 'bad_key') break;
+      // A limit or bad key (or exhausted credit on direct API keys) applies to every model on the plan.
+      const accountWide =
+        problem === 'limit' || problem === 'bad_key' || (problem === 'no_plan' && (id === 'claude' || id === 'openai'));
+      if (accountWide) break;
     }
   }
   throw lastError ?? new Error('No AI plan is connected.');
@@ -224,13 +298,33 @@ async function goResetTime(key: string, fetchFn: FetchLike): Promise<string | un
   return full.map((meter) => meter.resetsAt ?? '').sort().pop() || undefined;
 }
 
-/** A tiny real request: a key can look valid while the plan behind it is inactive. */
+/**
+ * Checks a key. Plans with a free models endpoint (Claude, OpenAI) use a GET
+ * request so no credits are spent; Token Pass and OpenCode Go send a tiny
+ * request because a key can look valid while the plan behind it is inactive.
+ */
 export async function testPlanKey(
   id: AiPlanId,
   key: string,
   fetchFn: FetchLike = fetch,
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   if (!key.trim()) return { ok: false, message: 'Paste your key first.' };
+  const plan = AI_PLANS[id];
+  if (plan.keyTestUrl) {
+    try {
+      const response = await post(fetchFn, plan.keyTestUrl, { method: 'GET', headers: planHeaders(id, key) }, 15_000);
+      if (response.ok) return { ok: true };
+      const text = await response.text().catch(() => '');
+      const problem = classifyPlanFailure(response.status, text);
+      if (problem === 'limit') return { ok: true };
+      if (problem === 'bad_key') {
+        return { ok: false, message: 'That key was refused. Check you copied all of it.' };
+      }
+      return { ok: false, message: problemMessage(id, problem) };
+    } catch {
+      return { ok: false, message: problemMessage(id, 'busy') };
+    }
+  }
   try {
     await requestOnPlan({
       plans: [{ id, key }],

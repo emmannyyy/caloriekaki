@@ -2454,10 +2454,10 @@ export async function sendCoachMessage(
   const memoryState = params.memory
     ? cloneMemory(params.memory)
     : await loadCoachMemory();
-  // Vercel asks people not to send health information, and saved notes can hold
-  // allergies or conditions, so they stay on the phone when Token Pass answers.
+  // Vercel bars health information and saved notes can hold allergies or conditions.
+  // Keep saved notes on the phone for Token Pass, Claude, OpenAI and any future plan.
   const keepNotesPrivate =
-    params.mode === 'own_plan' && Boolean(params.aiPlans?.some((plan) => plan.id === 'token_pass'));
+    params.mode === 'own_plan' && Boolean(params.aiPlans?.some((plan) => plan.id !== 'opencode_go'));
   const memoryPrompt = keepNotesPrivate
     ? 'Saved notes about this user are not available here. Before suggesting specific food, ask once about allergies or foods they avoid, unless they already said.'
     : buildCoachMemoryPrompt(memoryState);
