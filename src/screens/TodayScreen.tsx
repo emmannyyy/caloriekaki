@@ -30,6 +30,7 @@ import {
   XIcon,
 } from '../components/AppIcons';
 import { JourneyStrip, KakiSays, MyKaki, StreakPill, TodaysThree, useHoldCelebrations } from '../features/journey';
+import { BodyNote } from '../features/body';
 import { MacroRings, MealCard } from '../components';
 import { useApp, round1 } from '../context/AppContext';
 import { addDaysToDateKey } from '../db/repository';
@@ -833,6 +834,8 @@ export function TodayScreen({
             if (Date.now() - scanAddedAt.current > 800) onOpenCoach?.();
           }}
         />
+
+        {isToday ? <BodyNote onOpen={() => onOpenTrain?.()} /> : null}
 
         <TodaysThree onLogMeal={() => onOpenScan('snap')} onMove={() => onOpenTrain?.()} />
 

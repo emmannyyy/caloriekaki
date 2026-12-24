@@ -33,6 +33,7 @@ import {
 } from '../components/ExerciseMotionGuide';
 import { bodyFor, ExerciseMotion } from '../components/ExerciseMotion';
 import { HealthCard } from '../components/train/HealthCard';
+import { BodyView, useBodyStore } from '../features/body';
 import { ProgressView } from '../components/train/ProgressView';
 import { RestTimer } from '../components/train/RestTimer';
 import { MyKaki, useHoldCelebrations, useJourney } from '../features/journey';
@@ -863,7 +864,14 @@ export function TrainScreen({
   const body = bodyFor(biometrics?.sex);
   const unifiedStreakDays = appStreakDays ?? strictStreakDays;
   const { openJourney } = useJourney();
-  const [view, setView] = useState<'log' | 'progress'>('log');
+  const [view, setView] = useState<'log' | 'progress' | 'body'>('log');
+  const { openRequests } = useBodyStore();
+  // The line on Today asked for the Body view.
+  const [seenRequests, setSeenRequests] = useState(0);
+  if (openRequests !== seenRequests) {
+    setSeenRequests(openRequests);
+    setView('body');
+  }
   const [pickedDiscipline, setDiscipline] = useState<TrainingStyle | null>(null);
   const [openSession, setOpenSession] = useState<WorkoutSession | null>(null);
   const [weeklyGoal, setWeeklyGoal] = useState(4);
@@ -1730,7 +1738,7 @@ export function TrainScreen({
         ) : null}
 
         <View style={styles.viewSwitch} accessibilityRole="tablist">
-          {(['log', 'progress'] as const).map((key) => (
+          {(['log', 'progress', 'body'] as const).map((key) => (
             <Pressable
               key={key}
               onPress={() => {
@@ -1742,13 +1750,13 @@ export function TrainScreen({
               style={[styles.viewTab, view === key && styles.viewTabActive]}
             >
               <Text style={[styles.viewTabText, view === key && styles.viewTabTextActive]}>
-                {key === 'log' ? 'Log' : 'Progress'}
+                {key === 'log' ? 'Log' : key === 'progress' ? 'Progress' : 'Body'}
               </Text>
             </Pressable>
           ))}
         </View>
 
-        {view === 'log' && gymOpen && discipline === 'gym' ? null : (
+        {view === 'body' || (view === 'log' && gymOpen && discipline === 'gym') ? null : (
         <>
         <Pressable
           onPress={changeWeeklyGoal}
@@ -1783,7 +1791,9 @@ export function TrainScreen({
         </>
         )}
 
-        {view === 'progress' ? (
+        {view === 'body' ? (
+          <BodyView sessions={allSessions} />
+        ) : view === 'progress' ? (
           <ProgressView sessions={allSessions} todayKey={todayDateKey} weeklyGoal={weeklyGoal} />
         ) : (
         <>

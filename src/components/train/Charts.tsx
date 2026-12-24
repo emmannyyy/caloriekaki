@@ -2,10 +2,10 @@ import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Line, Polyline } from 'react-native-svg';
 import { playTap } from '../../services/feedback';
+import { shortDate } from './dates';
 import { colors, spacing, tabularNums } from '../../theme/tokens';
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-export const shortDate = (dateKey: string) => `${Number(dateKey.slice(8, 10))} ${MONTHS[Number(dateKey.slice(5, 7)) - 1]}`;
+export { shortDate };
 
 export interface BarDatum {
   key: string;

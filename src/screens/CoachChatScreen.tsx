@@ -43,6 +43,7 @@ import {
   type CoachMode,
   type SendCoachMessageParams,
 } from '../ai/coachChat';
+import { workoutsForCoach } from '../ai/coachWorkouts';
 import { prepareMealImage } from '../ai/imagePrep';
 import {
   clearCoachHistory,
@@ -1021,10 +1022,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
               const day = dateKey || selectedDateKey;
               return {
                 ...(await repo.getDailySummary(day)),
-                workouts: recentWorkouts
-                  // Apple Health data stays on the phone, so Kaki isn't sent it.
-                  .filter((entry) => entry.dateKey === day && !entry.health)
-                  .map(({ id, title, durationMin, caloriesBurned }) => ({ id, title, durationMin, caloriesBurned })),
+                workouts: workoutsForCoach(recentWorkouts, day),
               };
             },
             logMeal: async (input: CoachLogMealInput) => {
