@@ -17,7 +17,7 @@ async function named(uri: string): Promise<string> {
     const fs = await import('expo-file-system/legacy');
     const to = `${fs.cacheDirectory}Otterly-Fit-run.png`;
     await fs.deleteAsync(to, { idempotent: true });
-    await fs.moveAsync({ from: uri.startsWith('file:') ? uri : `file://${uri}`, to });
+    await fs.copyAsync({ from: uri.startsWith('file:') ? uri : `file://${uri}`, to });
     return to;
   } catch {
     return uri;
