@@ -37,6 +37,7 @@ export function RunSummaryModal({
   recordings,
   onLocateMe,
   onUpdated,
+  onDelete,
   onClose,
 }: {
   recording: RecordedRun | null;
@@ -47,6 +48,8 @@ export function RunSummaryModal({
   onLocateMe: () => Promise<LatLng | null>;
   /** Heart rate or climb from a watch was added to the saved run. */
   onUpdated?: () => void;
+  /** Lets callers offer delete from the summary page. */
+  onDelete?: () => void;
   onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -234,6 +237,16 @@ export function RunSummaryModal({
               )}
             </View>
           ) : null}
+
+          {onDelete ? (
+            <Pressable
+              onPress={onDelete}
+              style={styles.deleteLink}
+              accessibilityRole="button"
+            >
+              <Text style={styles.deleteLinkText}>Delete run</Text>
+            </Pressable>
+          ) : null}
         </ScrollView>
 
         <View style={[styles.footer, { paddingBottom: Math.max(spacing.md, insets.bottom + spacing.xs) }]}>
@@ -366,5 +379,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   doneBtnText: { fontSize: 16, fontWeight: '700', color: colors.inkInverse },
+  deleteLink: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  deleteLinkText: { fontSize: 15, fontWeight: '600', color: colors.danger },
   pressed: { opacity: 0.78 },
 });

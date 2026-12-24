@@ -12,11 +12,14 @@ import { shortDate } from './Charts';
 
 export function SessionSheet({
   session,
+  openRunDirectly = false,
   onClose,
   onRepeat,
   onDelete,
 }: {
   session: WorkoutSession | null;
+  /** Opens the run summary straight away when a GPS recording exists. */
+  openRunDirectly?: boolean;
   onClose: () => void;
   onRepeat: (session: WorkoutSession) => void;
   onDelete: (session: WorkoutSession) => void;
@@ -26,6 +29,20 @@ export function SessionSheet({
   const [runOpen, setRunOpen] = useState(false);
   useEffect(() => setRunOpen(false), [session?.id]);
   if (!session) return null;
+  if (openRunDirectly && session.runMetrics) {
+    if (recorded.run) {
+      return (
+        <SessionRunSummary
+          run={recorded.run}
+          all={recorded.all}
+          onUpdated={recorded.reload}
+          onDelete={() => onDelete(session)}
+          onClose={onClose}
+        />
+      );
+    }
+    if (!recorded.checked) return null;
+  }
   const run = session.runMetrics;
   const done = session.exercises.filter((entry) => entry.sets.some((set) => set.completed));
   const skipped = session.exercises.filter((entry) => !done.includes(entry));

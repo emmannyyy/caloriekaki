@@ -1796,21 +1796,41 @@ export function SettingsScreen({
 
               <View style={styles.divider} />
 
-              {/* Sub-section B: Hosted Convex MCP Server & Token */}
+              {/* Sub-section B: AI connector (Claude / Cursor / Hermes) */}
               <View style={styles.devSubsection}>
                 <View style={styles.devSubHead}>
                   <CodeIcon size={15} color={colors.fatDark} />
                   <View style={styles.flex}>
-                    <Text style={styles.devSubTitle}>Hosted Convex MCP Server &amp; Token</Text>
-                    <Text style={styles.devSubCaption} numberOfLines={1}>
-                      {HOSTED_CONVEX_MCP_URL}
+                    <Text style={styles.devSubTitle}>Use Otterly Fit from Claude or another AI</Text>
+                    <Text style={styles.devSubCaption}>
+                      Works with a Claude subscription (Free, Pro or Max). ChatGPT Plus and Pro do not support custom connectors yet.
                     </Text>
                   </View>
                 </View>
 
                 <View style={styles.tokenDisplay}>
+                  <Text style={styles.devSubCaption}>Address</Text>
                   <Text style={styles.tokenValue} numberOfLines={1} selectable>
-                    {providerState.mcpToken || 'No token generated yet'}
+                    {HOSTED_CONVEX_MCP_URL}
+                  </Text>
+                  <View style={styles.tokenActions}>
+                    <Pressable
+                      onPress={() => void copyOrShareText(HOSTED_CONVEX_MCP_URL, 'Connector address')}
+                      style={styles.smallBtn}
+                      accessibilityRole="button"
+                    >
+                      <CopyIcon size={13} color={colors.primaryDark} />
+                      <Text style={[styles.smallBtnText, { color: colors.primaryDark }]}>
+                        Copy address
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+
+                <View style={styles.tokenDisplay}>
+                  <Text style={styles.devSubCaption}>Key</Text>
+                  <Text style={styles.tokenValue} numberOfLines={1} selectable>
+                    {providerState.mcpToken || 'Not turned on yet'}
                   </Text>
                   <View style={styles.tokenActions}>
                     <Pressable
@@ -1820,25 +1840,27 @@ export function SettingsScreen({
                             await generateMcpToken();
                             playGoalComplete();
                           } catch (error) {
-                            Alert.alert('No token made', error instanceof Error ? error.message : 'Please try again.');
+                            Alert.alert('No key made', error instanceof Error ? error.message : 'Please try again.');
                           }
                         })();
                       }}
                       style={styles.smallBtn}
+                      accessibilityRole="button"
                     >
                       <RefreshIcon size={13} color={colors.ink} />
                       <Text style={styles.smallBtnText}>
-                        {providerState.mcpToken ? 'Rotate' : 'Generate'}
+                        {providerState.mcpToken ? 'New key' : 'Turn on'}
                       </Text>
                     </Pressable>
                     {providerState.mcpToken ? (
                       <Pressable
-                        onPress={() => void copyOrShareText(providerState.mcpToken, 'MCP Token')}
+                        onPress={() => void copyOrShareText(providerState.mcpToken, 'Connector key')}
                         style={styles.smallBtn}
+                        accessibilityRole="button"
                       >
                         <CopyIcon size={13} color={colors.primaryDark} />
                         <Text style={[styles.smallBtnText, { color: colors.primaryDark }]}>
-                          Copy
+                          Copy key
                         </Text>
                       </Pressable>
                     ) : null}
@@ -1851,8 +1873,8 @@ export function SettingsScreen({
                 </View>
                 <Text style={styles.devSubCaption}>
                   {providerState.mcpToken
-                    ? 'On. Meals you log, edit or delete are copied to our server for your AI agent to read. A new token cancels the old one.'
-                    : 'Off. Generating a token copies the meals you log from then on to our server, so your AI agent can read them.'}
+                    ? 'On. Meals you log, edit or delete are copied to our server while this is on, and meals your AI logs show up on this phone. Making a new key cancels the old one.'
+                    : 'Off. Turning this on copies the meals you log to our server while it is on, so your AI can read and add meals.'}
                 </Text>
 
                 <View style={styles.mcpTabs}>
@@ -1877,21 +1899,33 @@ export function SettingsScreen({
                   })}
                 </View>
 
-                <View style={styles.codeBlock}>
-                  <Text style={styles.codeText} selectable>
-                    {mcpSnippet}
-                  </Text>
-                </View>
+                {mcpClient === 'claude' ? (
+                  <View style={styles.claudeSteps}>
+                    <Text style={styles.devSubCaption}>1. Turn on the connector above and copy the key.</Text>
+                    <Text style={styles.devSubCaption}>2. On claude.ai, open Customize &gt; Connectors (or Settings &gt; Connectors) and pick Add custom connector.</Text>
+                    <Text style={styles.devSubCaption}>3. Paste the address above.</Text>
+                    <Text style={styles.devSubCaption}>4. Choose API key, pick &quot;Authorization: Bearer&quot;, and paste the key.</Text>
+                    <Text style={styles.devSubCaption}>5. Save, then ask Claude: &quot;log my lunch: chicken rice&quot;.</Text>
+                  </View>
+                ) : (
+                  <>
+                    <View style={styles.codeBlock}>
+                      <Text style={styles.codeText} selectable>
+                        {mcpSnippet}
+                      </Text>
+                    </View>
 
-                <Pressable
-                  onPress={() =>
-                    void copyOrShareText(mcpSnippet, `Otterly Fit ${mcpClient} MCP config`)
-                  }
-                  style={styles.secondaryBtn}
-                >
-                  <CopyIcon size={14} color={colors.ink} />
-                  <Text style={styles.secondaryBtnText}>Copy MCP Config</Text>
-                </Pressable>
+                    <Pressable
+                      onPress={() =>
+                        void copyOrShareText(mcpSnippet, `Otterly Fit ${mcpClient} MCP config`)
+                      }
+                      style={styles.secondaryBtn}
+                    >
+                      <CopyIcon size={14} color={colors.ink} />
+                      <Text style={styles.secondaryBtnText}>Copy MCP Config</Text>
+                    </Pressable>
+                  </>
+                )}
               </View>
 
               <View style={styles.divider} />
@@ -3058,6 +3092,14 @@ const styles = StyleSheet.create({
   mcpTabTextActive: {
     color: colors.ink,
     fontWeight: '700',
+  },
+  claudeSteps: {
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.md,
+    padding: spacing.md,
+    gap: 6,
   },
   codeBlock: {
     backgroundColor: '#1C1917',

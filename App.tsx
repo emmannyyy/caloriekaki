@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ActionSheetIOS,
   ActivityIndicator,
+  Alert,
   Appearance,
   Linking,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -20,6 +23,7 @@ import {
   SettingsIcon,
   XIcon,
 } from './src/components/AppIcons';
+import { AddExerciseSheet } from './src/components/AddExerciseSheet';
 import { KakiMotion } from './src/components/kaki';
 import { LoggedToast } from './src/components/LoggedToast';
 import { JourneyProvider, openModals, useHoldCelebrations, useJourney } from './src/features/journey';
@@ -32,10 +36,11 @@ import { OnboardingModal } from './src/screens/OnboardingModal';
 import { PhysiqueScreen } from './src/screens/PhysiqueScreen';
 import { ScanScreen } from './src/screens/ScanScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
-import { TodayScreen, type ScanInitialMode } from './src/screens/TodayScreen';
+import { TodayScreen, formatFriendlyDate, type ScanInitialMode } from './src/screens/TodayScreen';
 import { TrainScreen } from './src/screens/TrainScreen';
 import { playLogSuccess, playTap } from './src/services/feedback';
-import type { MealLog } from './src/types';
+import { trainNav } from './src/services/trainNavigation';
+import type { MealLog, WorkoutSession } from './src/types';
 import { colors, radii, shadows, spacing } from './src/theme/tokens';
 
 // The app is light only, so keyboards, alerts and maps should be too.
@@ -49,11 +54,13 @@ function TabBar({
   activeTab,
   onSelectTab,
   onPressScan,
+  onLongPressScan,
   toCheck,
 }: {
   activeTab: TabKey;
   onSelectTab: (tab: TabKey) => void;
   onPressScan: () => void;
+  onLongPressScan: () => void;
   /** Finished background scans waiting on Today. */
   toCheck: number;
 }) {
@@ -111,8 +118,14 @@ function TabBar({
               playTap();
               onPressScan();
             }}
+            onLongPress={() => {
+              playTap();
+              onLongPressScan();
+            }}
+            delayLongPress={350}
             accessibilityRole="button"
             accessibilityLabel="Scan or log a meal"
+            accessibilityHint="Long press for more options, including exercise"
             style={({ pressed }) => [styles.scanFab, pressed && styles.scanFabPressed]}
           >
             <PlusIcon size={25} color="#FFFFFF" strokeWidth={2.5} />
@@ -156,9 +169,10 @@ function MainShell() {
 
   const [activeTab, setActiveTab] = useState<TabKey>('today');
   const [scanOpen, setScanOpen] = useState(false);
+  const [exerciseOpen, setExerciseOpen] = useState(false);
   const [collageOpen, setCollageOpen] = useState(false);
   const [physiqueOpen, setPhysiqueOpen] = useState(false);
-  const covered = scanOpen || collageOpen || physiqueOpen;
+  const covered = scanOpen || exerciseOpen || collageOpen || physiqueOpen;
   // Visited tabs stay mounted so a half-logged workout or a chat isn't lost.
   const visitedTabs = useRef(new Set<TabKey>()).current;
   visitedTabs.add(activeTab);
@@ -179,19 +193,57 @@ function MainShell() {
   useHoldCelebrations(covered);
   const { openJourney, closeJourney } = useJourney();
   const [justLogged, setJustLogged] = useState<MealLog | null>(null);
+  const [justLoggedWorkout, setJustLoggedWorkout] = useState<WorkoutSession | null>(null);
   const showLogged = useCallback((meal: MealLog) => {
     setActiveTab('today');
     finishDiscard();
+    setJustLoggedWorkout(null);
     setJustLogged(meal);
     playLogSuccess();
   }, [finishDiscard]);
+  const showLoggedWorkout = useCallback((workout: WorkoutSession) => {
+    finishDiscard();
+    setJustLogged(null);
+    setJustLoggedWorkout(workout);
+    playLogSuccess();
+  }, [finishDiscard]);
   const clearJustLogged = useCallback(() => setJustLogged(null), []);
+  const clearJustLoggedWorkout = useCallback(() => setJustLoggedWorkout(null), []);
   const caloriesLeft = Math.round(goals.caloriesKcal - todaySummary.totalCalories);
 
   const openScan = (mode: ScanInitialMode = 'snap') => {
     setScanJob(null);
     setScanMode(mode);
     setScanOpen(true);
+  };
+  const openAddMenu = () => {
+    const options = ['Snap a meal', 'Type a meal', 'Add exercise', 'Cancel'];
+    const handle = (index: number) => {
+      if (index === 0) openScan('snap');
+      else if (index === 1) openScan('type');
+      else if (index === 2) setExerciseOpen(true);
+    };
+    if (Platform.OS === 'ios') {
+      ActionSheetIOS.showActionSheetWithOptions(
+        {
+          options,
+          cancelButtonIndex: 3,
+        },
+        handle,
+      );
+    } else {
+      Alert.alert('Add to your log', undefined, [
+        { text: 'Snap a meal', onPress: () => handle(0) },
+        { text: 'Type a meal', onPress: () => handle(1) },
+        { text: 'Add exercise', onPress: () => handle(2) },
+        { text: 'Cancel', style: 'cancel' },
+      ]);
+    }
+  };
+  const openExerciseFromScan = () => {
+    setScanOpen(false);
+    // Let the camera modal finish dismissing before opening the exercise sheet.
+    setTimeout(() => setExerciseOpen(true), 600);
   };
   const reviewScan = (job: ScanJob) => {
     setScanJob(job);
@@ -222,29 +274,35 @@ function MainShell() {
     const present = (open: () => void) => setTimeout(open, 600);
     if (route === 'today' || route === 'train' || route === 'coach' || route === 'profile') {
       setScanOpen(false);
+      setExerciseOpen(false);
       setCollageOpen(false);
       setPhysiqueOpen(false);
       setActiveTab(route);
     } else if (route === 'journey') {
       setScanOpen(false);
+      setExerciseOpen(false);
       setCollageOpen(false);
       setPhysiqueOpen(false);
       present(openJourney);
     } else if (route === 'physique') {
       setScanOpen(false);
+      setExerciseOpen(false);
       setCollageOpen(false);
       present(() => setPhysiqueOpen(true));
     } else if (route === 'settings') {
       setScanOpen(false);
+      setExerciseOpen(false);
       setCollageOpen(false);
       setPhysiqueOpen(false);
       setActiveTab('profile');
     } else if (route === 'collage') {
       setScanOpen(false);
+      setExerciseOpen(false);
       setPhysiqueOpen(false);
       present(() => setCollageOpen(true));
     } else if (route === 'scan') {
       const mode = SCAN_MODES.find((known) => known === params.get('mode')) ?? 'type';
+      setExerciseOpen(false);
       setCollageOpen(false);
       setPhysiqueOpen(false);
       setScanJob(null);
@@ -282,6 +340,7 @@ function MainShell() {
           <TodayScreen
             onOpenScan={openScan}
             onReviewScan={reviewScan}
+            onOpenExercise={() => setExerciseOpen(true)}
             onOpenCollage={() => setCollageOpen(true)}
             onOpenTrain={() => setActiveTab('train')}
             onOpenPhysique={() => setPhysiqueOpen(true)}
@@ -324,6 +383,7 @@ function MainShell() {
           setActiveTab(tab);
         }}
         onPressScan={() => openScan('snap')}
+        onLongPressScan={openAddMenu}
         toCheck={scanJobs.filter((job) => job.status === 'ready').length}
       />
 
@@ -337,6 +397,33 @@ function MainShell() {
           setScanOpen(false);
         }}
         onSaved={showLogged}
+        onOpenExercise={openExerciseFromScan}
+      />
+
+      <AddExerciseSheet
+        visible={exerciseOpen}
+        dateKey={selectedDateKey}
+        todayDateKey={todayDateKey}
+        dateLabel={formatFriendlyDate(selectedDateKey, todayDateKey)}
+        weightKg={biometrics?.currentWeightKg ?? 70}
+        recentWorkouts={recentWorkouts}
+        onClose={() => setExerciseOpen(false)}
+        onStartRun={({ resume }) => {
+          // Live runs always record for today, even if opened while viewing an earlier day.
+          setSelectedDateKey(todayDateKey);
+          trainNav.request({ kind: 'start_run', resume });
+          setActiveTab('train');
+        }}
+        onOpenGym={() => {
+          trainNav.request({ kind: 'gym' });
+          setActiveTab('train');
+        }}
+        onOpenPastRun={() => {
+          trainNav.request({ kind: 'past_run' });
+          setActiveTab('train');
+        }}
+        onSaveWorkout={saveWorkout}
+        onWorkoutLogged={showLoggedWorkout}
       />
 
       <Modal
@@ -384,7 +471,18 @@ function MainShell() {
           onUndo={undoDiscard}
           onDone={finishDiscard}
         />
-      ) : justLogged && !scanOpen ? (
+      ) : justLoggedWorkout && !scanOpen && !exerciseOpen ? (
+        <LoggedToast
+          key={justLoggedWorkout.id}
+          title={justLoggedWorkout.title}
+          detail={`${justLoggedWorkout.durationMin} min · ${Math.round(justLoggedWorkout.caloriesBurned).toLocaleString('en-SG')} kcal burned`}
+          onUndo={() => {
+            void deleteWorkout(justLoggedWorkout.id);
+            clearJustLoggedWorkout();
+          }}
+          onDone={clearJustLoggedWorkout}
+        />
+      ) : justLogged && !scanOpen && !exerciseOpen ? (
         <LoggedToast
           key={justLogged.id}
           title={justLogged.title}

@@ -247,4 +247,6 @@ export interface RunningHubProps {
   onRunFinished?: (result: FinishedRunResult) => void;
   /** Optional callback when user taps a manual-log fallback link. */
   onRequestManualLog?: () => void;
+  /** Bumped when another tab asks to open the recorder straight away. */
+  autoStartRequest?: { seq: number; resume?: boolean } | null;
 }

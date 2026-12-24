@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { shortDate } from '../../components/train/Charts';
 import { formatRunTime } from '../../services/ippt';
@@ -81,6 +81,7 @@ export function RunningHub({
   onSaveWorkout,
   onRunFinished,
   onRequestManualLog,
+  autoStartRequest,
 }: RunningHubProps) {
   const [mapOpen, setMapOpen] = useState(false);
   const [filters, setFilters] = useState<RouteFilters>(DEFAULT_FILTERS);
@@ -153,6 +154,31 @@ export function RunningHub({
     setMapOpen(false);
     setRecorder({ route, resume: existing });
   }, []);
+
+  const seenAutoStartRef = useRef(0);
+  useEffect(() => {
+    if (!autoStartRequest || autoStartRequest.seq === seenAutoStartRef.current) return;
+    seenAutoStartRef.current = autoStartRequest.seq;
+    if (!autoStartRequest.resume) {
+      openRecorder(null);
+      return;
+    }
+    // Load straight from storage so resuming works even when RunningHub just mounted.
+    void loadActiveRunDraft().then((draft) => {
+      if (!draft) {
+        openRecorder(null);
+        return;
+      }
+      const merged =
+        draft.pendingSamples.length > 0
+          ? reconcilePendingSamples(draft.state, draft.pendingSamples)
+          : draft.state;
+      const resumed = continueAfterClosing(merged, Date.now());
+      const route = merged.routeId ? getRouteById(merged.routeId) ?? null : null;
+      setActiveDraft(null);
+      openRecorder(route, resumed);
+    });
+  }, [autoStartRequest, openRecorder]);
 
   /** For the maps' "show where I am" button. */
   const locateMe = useCallback(async () => {

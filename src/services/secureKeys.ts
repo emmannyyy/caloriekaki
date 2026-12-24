@@ -36,6 +36,8 @@ export type SecureKey =
   | 'expense_tracking_enabled'
   | 'ai_plan_token_pass_key'
   | 'ai_plan_opencode_go_key'
+  | 'ai_plan_claude_key'
+  | 'ai_plan_openai_key'
   | 'ai_plan_active'
   | 'keychain_access_version';
 
@@ -83,6 +85,8 @@ export const SECURE_KEYS: readonly SecureKey[] = [
   'expense_tracking_enabled',
   'ai_plan_token_pass_key',
   'ai_plan_opencode_go_key',
+  'ai_plan_claude_key',
+  'ai_plan_openai_key',
   'ai_plan_active',
   'keychain_access_version',
 ] as const;
@@ -94,6 +98,8 @@ export const THIS_PHONE_ONLY_KEYS: readonly SecureKey[] = [
   'openrouter_api_key',
   'ai_plan_token_pass_key',
   'ai_plan_opencode_go_key',
+  'ai_plan_claude_key',
+  'ai_plan_openai_key',
   'supabase_anon_key',
   'mcp_api_token',
   'cloud_session_token',
@@ -764,19 +770,22 @@ export interface AiPlanSettings {
 const AI_PLAN_KEY_NAMES = {
   token_pass: 'ai_plan_token_pass_key',
   opencode_go: 'ai_plan_opencode_go_key',
+  claude: 'ai_plan_claude_key',
+  openai: 'ai_plan_openai_key',
 } as const satisfies Record<AiPlanId, SecureKey>;
 
 export async function getAiPlanSettings(): Promise<AiPlanSettings> {
-  const [tokenPass, openCodeGo, active] = await Promise.all([
-    getSecureItem('ai_plan_token_pass_key'),
-    getSecureItem('ai_plan_opencode_go_key'),
+  const ids = Object.keys(AI_PLAN_KEY_NAMES) as AiPlanId[];
+  const [values, active] = await Promise.all([
+    Promise.all(ids.map((id) => getSecureItem(AI_PLAN_KEY_NAMES[id]))),
     getSecureItem('ai_plan_active'),
   ]);
-  const keys: AiPlanSettings['keys'] = {
-    ...(tokenPass?.trim() ? { token_pass: tokenPass.trim() } : {}),
-    ...(openCodeGo?.trim() ? { opencode_go: openCodeGo.trim() } : {}),
-  };
-  const chosen = active === 'token_pass' || active === 'opencode_go' ? active : null;
+  const keys: AiPlanSettings['keys'] = {};
+  ids.forEach((id, index) => {
+    const trimmed = values[index]?.trim();
+    if (trimmed) keys[id] = trimmed;
+  });
+  const chosen = active && active in AI_PLAN_KEY_NAMES ? (active as AiPlanId) : null;
   return { keys, active: chosen && keys[chosen] ? chosen : null };
 }
 

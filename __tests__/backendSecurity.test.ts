@@ -708,7 +708,7 @@ describe('tokens', () => {
     const agent = await connector(token);
     const closed: Array<[string, string]> = [
       ['/ai/chat', 'POST'], ['/ai/analyze', 'POST'], ['/ai/onboarding-plan', 'POST'], ['/api/account', 'DELETE'], ['/api/export', 'GET'], ['/api/tokens', 'POST'],
-      ['/api/tokens', 'DELETE'], ['/billing/apple', 'POST'], ['/auth/usage', 'GET'], ['/auth/tester-code', 'POST'], ['/api/meals/by-client-id/x', 'PATCH'], ['/api/meals/by-client-id/x', 'DELETE'],
+      ['/api/tokens', 'DELETE'], ['/billing/apple', 'POST'], ['/auth/usage', 'GET'], ['/auth/tester-code', 'POST'], ['/api/meals/changes', 'GET'], ['/api/meals/by-client-id/x', 'PATCH'], ['/api/meals/by-client-id/x', 'DELETE'],
     ];
     for (const [path, method] of closed) expect([path, (await db.fetch(path, { method, token: agent })).status]).toEqual([path, 403]);
     expect((await db.fetch('/api/summary', { token: agent })).status).toBe(200);
@@ -769,6 +769,107 @@ describe('diary routes', () => {
     expect(changed).toMatchObject({ title: 'Two eggs', totalCalories: 140, mealType: 'breakfast' });
     expect(await (await db.fetch(path, { method: 'DELETE', token })).json()).toEqual({ ok: true, deleted: true });
     expect(await (await db.fetch(path, { method: 'DELETE', token })).json()).toEqual({ ok: true, deleted: false });
+  });
+
+  it('serves incremental meal changes with phone auth, own data only, legacy rows and cursor pagination', async () => {
+    const me = await phone();
+    const other = await phone();
+    const agent = ((await (await db.fetch('/api/tokens', { token: me.token, body: { label: 'Claude' } })).json()) as { token: string }).token;
+
+    // Unauthenticated rejected; connector token forbidden.
+    expect((await db.fetch('/api/meals/changes')).status).toBe(401);
+    expect((await db.fetch('/api/meals/changes', { token: agent })).status).toBe(403);
+    expect((await db.fetch('/api/meals/changes?since=bogus', { token: me.token })).status).toBe(400);
+
+    // Seed two legacy rows (no changeSeq / updatedAt / origin) for me and one for other.
+    db.rows('meals').push(
+      { _id: 'meals|leg1', _creationTime: 100, mealId: 'leg_1', userKey: me.userKey, loggedAt: '2026-12-20T04:00:00Z', dateKey: '2026-12-20', mealType: 'lunch', title: 'Old agent', totalCalories: 500, totalProteinG: 20, totalCarbsG: 60, totalFatG: 15, uncertaintyPct: 10, aiProvider: 'mcp_agent', aiModel: 'external', itemsJson: '[]', createdAt: 100 },
+      { _id: 'meals|leg2', _creationTime: 101, mealId: 'leg_2', userKey: me.userKey, clientId: 'old-phone-1', loggedAt: '2026-12-21T04:00:00Z', dateKey: '2026-12-21', mealType: 'dinner', title: 'Old phone', totalCalories: 600, totalProteinG: 25, totalCarbsG: 70, totalFatG: 20, uncertaintyPct: 10, aiProvider: 'mcp_agent', aiModel: 'external', itemsJson: '[]', createdAt: 100 },
+      { _id: 'meals|other1', _creationTime: 102, mealId: 'other_1', userKey: other.userKey, loggedAt: '2026-12-22T04:00:00Z', dateKey: '2026-12-22', mealType: 'lunch', title: 'Not mine', totalCalories: 900, totalProteinG: 40, totalCarbsG: 90, totalFatG: 30, uncertaintyPct: 10, aiProvider: 'mcp_agent', aiModel: 'external', itemsJson: '[]', createdAt: 100 },
+    );
+
+    // Add two new meals at the exact same timestamp (one from phone, one from agent).
+    const pRes = (await (await post(me.token, { clientId: 'ph-1', title: 'Phone meal', items: [egg] })).json()) as any;
+    const aRes = (await (await post(agent, { title: 'Agent meal', items: [egg] })).json()) as any;
+    expect(pRes.origin).toBe('phone');
+    expect(aRes.origin).toBe('agent');
+
+    // Page size 2 walks legacy then sequenced with no duplicates or skips.
+    const seen: any[] = [];
+    let cursor = '';
+    for (let i = 0; i < 5; i += 1) {
+      const qs = new URLSearchParams({ limit: '2', ...(cursor ? { since: cursor } : {}) });
+      const page = (await (await db.fetch(`/api/meals/changes?${qs}`, { token: me.token })).json()) as any;
+      seen.push(...page.meals);
+      cursor = page.nextCursor;
+      if (!page.hasMore) break;
+    }
+    expect(seen.map((m) => m.id)).toEqual(['leg_1', 'leg_2', pRes.id, aRes.id]);
+    expect(seen.find((m) => m.id === 'leg_1').origin).toBe('agent');
+    expect(seen.find((m) => m.id === 'leg_2').origin).toBe('phone');
+
+    // Phone can edit and delete an agent meal by its server mealId; other user cannot.
+    const agentPath = `/api/meals/by-client-id/${aRes.id}`;
+    expect((await db.fetch(agentPath, { method: 'PATCH', token: other.token, body: { title: 'Hack' } })).status).toBe(404);
+    expect(await (await db.fetch(agentPath, { method: 'DELETE', token: other.token })).json()).toEqual({ ok: true, deleted: false });
+    const edited = (await (await db.fetch(agentPath, { method: 'PATCH', token: me.token, body: { title: 'Edited agent' } })).json()) as any;
+    expect(edited).toMatchObject({ id: aRes.id, title: 'Edited agent', origin: 'agent', lastEditedBy: 'phone' });
+    const delta = (await (await db.fetch(`/api/meals/changes?since=${cursor}&limit=9999`, { token: me.token })).json()) as any;
+    expect(delta.meals.map((m: any) => [m.id, m.title])).toEqual([[aRes.id, 'Edited agent']]);
+    expect(await (await db.fetch(agentPath, { method: 'DELETE', token: me.token })).json()).toEqual({ ok: true, deleted: true });
+
+    // Rate limited like the other non-AI routes.
+    const limited = await phone();
+    for (let i = 0; i < 120; i += 1) {
+      expect((await db.fetch('/api/meals/changes', { token: limited.token })).status).toBe(200);
+    }
+    expect((await db.fetch('/api/meals/changes', { token: limited.token })).status).toBe(429);
+  });
+
+  it('follows MCP 2025-03-26 basics and accepts natural log_meal inputs', async () => {
+    const { token } = await phone();
+    const agent = ((await (await db.fetch('/api/tokens', { token, body: { label: 'Claude' } })).json()) as { token: string }).token;
+    const mcp = (body: unknown) => db.fetch('/mcp', { token: agent, body });
+
+    expect((await db.fetch('/mcp', { method: 'GET' })).status).toBe(405);
+    const badJson = (await (await db.fetch('/mcp', { token: agent, body: '{oops' })).json()) as any;
+    expect(badJson.error.code).toBe(-32700);
+    const badRpc = (await (await mcp({ hello: 'world' })).json()) as any;
+    expect(badRpc.error.code).toBe(-32600);
+
+    const init = (await (await mcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } })).json()) as any;
+    expect(init.result.protocolVersion).toBe('2024-11-05');
+    expect(typeof init.result.instructions).toBe('string');
+
+    const initNew = (await (await mcp({ jsonrpc: '2.0', id: 2, method: 'initialize', params: { protocolVersion: '2099-01-01' } })).json()) as any;
+    expect(initNew.result.protocolVersion).toBe('2025-03-26');
+
+    expect((await mcp({ jsonrpc: '2.0', method: 'notifications/cancelled', params: {} })).status).toBe(202);
+    expect((await (await mcp({ jsonrpc: '2.0', id: 3, method: 'ping' })).json()) as any).toMatchObject({ result: {} });
+
+    const blankSearch = (await (await mcp({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'search_sg_food', arguments: { query: '   ' } } })).json()) as any;
+    expect(blankSearch.result.isError).toBe(true);
+
+    const emptyItems = (await (await mcp({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'log_meal', arguments: { title: 'Lunch', meal_type: 'lunch', items: [] } } })).json()) as any;
+    expect(emptyItems.result.isError).toBe(true);
+
+    const logged = (await (await mcp({
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'tools/call',
+      params: {
+        name: 'log_meal',
+        arguments: {
+          title: 'Chicken rice',
+          meal_type: 'Lunch',
+          date: '2026-12-24',
+          items: [{ name: 'Chicken rice', kcal: 610, protein_g: 30, carbs_g: 70, fat_g: 22, portion_label: '1 plate' }],
+        },
+      },
+    })).json()) as any;
+    const text = JSON.parse(logged.result.content[0].text);
+    expect(text).toMatchObject({ dateKey: '2026-12-24', mealType: 'lunch', totalCalories: 610, origin: 'agent' });
+    expect(text.message).toContain('2026-12-24');
   });
 
   it('checks sizes, numbers and dates', async () => {
