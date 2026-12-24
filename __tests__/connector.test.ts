@@ -478,7 +478,7 @@ describe('meal puller', () => {
     expect(h.local.has('agent_1')).toBe(false);
   });
 
-  it('brings back only the agent's meals, never one deleted on the phone while the connector was off', async () => {
+  it('brings back only meals from the agent, never one deleted on the phone while the connector was off', async () => {
     const h = setup({
       pages: {
         '': {
