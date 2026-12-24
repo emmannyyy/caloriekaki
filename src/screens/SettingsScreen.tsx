@@ -16,6 +16,7 @@ import {
   View,
 } from 'react-native';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { TESTER_CODES_ENABLED, TesterCodeCard } from '../components/TesterCodeCard';
 import { readGoalNumber } from '../services/goalTarget';
 import { AiPlanCard } from '../components/AiPlanCard';
@@ -62,6 +63,13 @@ import {
   testOpenRouterApiKey,
   type SubscriptionPlan,
 } from '../services/secureKeys';
+import {
+  biometricShortCopy,
+  healthPlatformName,
+  keystoreName,
+  phoneLabel,
+  vaultLockSubCopy,
+} from '../services/platformCopy';
 import { colors, mealTypeMeta, radii, shadows, spacing, tabularNums } from '../theme/tokens';
 import type {
   AiProviderMode,
@@ -403,6 +411,7 @@ export function SettingsScreen({
   onRerunOnboarding,
   onOpenPhysique,
 }: SettingsScreenProps) {
+  const insets = useSafeAreaInsets();
   const {
     providerState,
     goals,
@@ -719,7 +728,7 @@ export function SettingsScreen({
   const handleResetData = () => {
     Alert.alert(
       'Delete all your data?',
-      'Your meals, workouts, habits, physique photos and keys are deleted from this phone, along with anything saved on our server. This can’t be undone. Anything already in Apple Health stays there.',
+      `Your meals, workouts, habits, physique photos and keys are deleted from this phone, along with anything saved on our server. This can’t be undone. Anything already in ${healthPlatformName()} stays there.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -804,7 +813,7 @@ export function SettingsScreen({
       openRouterMonthlyCap: capSelection,
     });
     playGoalComplete();
-    setKeyStatus({ ok: true, msg: 'Keys & monthly cap saved securely to device Keychain.' });
+    setKeyStatus({ ok: true, msg: `Keys & monthly cap saved securely to device ${keystoreName()}.` });
   };
 
   const handleTestByok = async (provider: 'gemini' | 'openrouter' | 'deepseek') => {
@@ -820,7 +829,7 @@ export function SettingsScreen({
           setSelectedMode('gemini_byok');
           setKeyStatus({
             ok: true,
-            msg: 'Gemini key (gemini-3.5-flash-lite) verified & stored in Keychain.',
+            msg: `Gemini key (gemini-3.5-flash-lite) verified & stored in ${keystoreName()}.`,
           });
           playGoalComplete();
         } else {
@@ -860,7 +869,7 @@ export function SettingsScreen({
           await saveDeveloperByok({ developerModeEnabled: true, deepseekKey: key });
           setDevModeSwitch(true);
           setSelectedMode('deepseek_byok');
-          setKeyStatus({ ok: true, msg: 'DeepSeek key verified & stored in Keychain.' });
+          setKeyStatus({ ok: true, msg: `DeepSeek key verified & stored in ${keystoreName()}.` });
           playGoalComplete();
         } else {
           setKeyStatus({ ok: false, msg: `DeepSeek returned HTTP ${response.status}.` });
@@ -990,16 +999,18 @@ export function SettingsScreen({
           )}
 
           {isPaidPro ? (
-            <Pressable
-              onPress={() => {
-                playTap();
-                void manageSubscription().catch(() => Linking.openURL('https://apps.apple.com/account/subscriptions'));
-              }}
-              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedSubtle]}
-              accessibilityRole="button"
-            >
-              <Text style={styles.secondaryBtnText}>Manage plan</Text>
-            </Pressable>
+            Platform.OS === 'ios' ? (
+              <Pressable
+                onPress={() => {
+                  playTap();
+                  void manageSubscription().catch(() => Linking.openURL('https://apps.apple.com/account/subscriptions'));
+                }}
+                style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedSubtle]}
+                accessibilityRole="button"
+              >
+                <Text style={styles.secondaryBtnText}>Manage plan</Text>
+              </Pressable>
+            ) : null
           ) : pro.offers.length > 0 && !testerName ? (
             <Pressable
               onPress={() => {
@@ -1038,7 +1049,7 @@ export function SettingsScreen({
             <View style={styles.vaultTextCol}>
               <Text style={styles.vaultTitle}>Private physique vault</Text>
               <Text style={styles.vaultSub}>
-                Locked with Face ID or your passcode
+                {vaultLockSubCopy()}
               </Text>
             </View>
             <ChevronRightIcon size={18} color="rgba(255,255,255,0.65)" />
@@ -1590,7 +1601,7 @@ export function SettingsScreen({
                   <View style={{ flex: 1 }}>
                     <Text style={styles.switchTitle}>Developer BYOK Mode</Text>
                     <Text style={styles.switchSub}>
-                      All keys stay strictly in device Keychain / Keystore
+                      All keys stay strictly in device {keystoreName()}
                     </Text>
                   </View>
                   <Switch
@@ -1790,7 +1801,7 @@ export function SettingsScreen({
                   style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedSubtle]}
                 >
                   <ShieldIcon size={14} color={colors.ink} />
-                  <Text style={styles.secondaryBtnText}>Save Keys to Keychain</Text>
+                  <Text style={styles.secondaryBtnText}>Save Keys to {keystoreName()}</Text>
                 </Pressable>
               </View>
 
@@ -1810,7 +1821,7 @@ export function SettingsScreen({
 
                 <View style={styles.tokenDisplay}>
                   <Text style={styles.devSubCaption}>Address</Text>
-                  <Text style={styles.tokenValue} numberOfLines={1} selectable>
+                  <Text style={styles.tokenValue} numberOfLines={Platform.OS === 'android' ? undefined : 1} selectable>
                     {HOSTED_CONVEX_MCP_URL}
                   </Text>
                   <View style={styles.tokenActions}>
@@ -1829,7 +1840,7 @@ export function SettingsScreen({
 
                 <View style={styles.tokenDisplay}>
                   <Text style={styles.devSubCaption}>Key</Text>
-                  <Text style={styles.tokenValue} numberOfLines={1} selectable>
+                  <Text style={styles.tokenValue} numberOfLines={Platform.OS === 'android' ? undefined : 1} selectable>
                     {providerState.mcpToken || 'Not turned on yet'}
                   </Text>
                   <View style={styles.tokenActions}>
@@ -2084,7 +2095,7 @@ export function SettingsScreen({
             style={StyleSheet.absoluteFill}
             onPress={() => setPlanInfoModalOpen(false)}
           />
-          <View style={styles.sheetContainer}>
+          <View style={[styles.sheetContainer, { paddingBottom: Math.max(spacing.xl, insets.bottom + spacing.md) }]}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
               <View style={styles.flex}>
@@ -2141,7 +2152,7 @@ export function SettingsScreen({
             style={StyleSheet.absoluteFill}
             onPress={() => setPrivacyModalOpen(false)}
           />
-          <View style={styles.sheetContainer}>
+          <View style={[styles.sheetContainer, { paddingBottom: Math.max(spacing.xl, insets.bottom + spacing.md) }]}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
               <View style={styles.flex}>
@@ -2166,13 +2177,13 @@ export function SettingsScreen({
               <View style={styles.infoCard}>
                 <Text style={styles.infoCardTitle}>Stored safely on your phone</Text>
                 <Text style={styles.infoCardBody}>
-                  Your meals and workouts are saved on your phone, and physique vault photos are never sent to us or to AI. What you read in from Apple Health stays here too. When you use Kaki AI, it gets the photos and messages you send, plus what it needs to answer, like your saved notes and that day’s meals and workouts. Your age, height, weight and goal are sent when it writes your plan. Your meals are copied to our server only if you turn on the AI connector.
+                  Your meals and workouts are saved on your phone, and physique vault photos are never sent to us or to AI. What you read in from {healthPlatformName()} stays here too. When you use Kaki AI, it gets the photos and messages you send, plus what it needs to answer, like your saved notes and that day’s meals and workouts. Your age, height, weight and goal are sent when it writes your plan. Your meals are copied to our server only if you turn on the AI connector.
                 </Text>
               </View>
               <View style={styles.infoCard}>
                 <Text style={styles.infoCardTitle}>Your physique vault stays locked</Text>
                 <Text style={styles.infoCardBody}>
-                  Progress photos open only with Face ID, Touch ID or your passcode. They are never sent to our server or to AI, and never included in exports. Open the vault to see if they are left out of iPhone backups.
+                  Progress photos open only with {biometricShortCopy()}. They are never sent to our server or to AI, and never included in exports. Open the vault to see if they are left out of {phoneLabel()} backups.
                 </Text>
               </View>
               <View style={styles.infoCard}>

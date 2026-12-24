@@ -4,6 +4,7 @@ import {
   Image,
   Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -329,7 +330,7 @@ export function RouteDetailModal({
                 })}
               </ScrollView>
             ) : null}
-            {streetViews.length > 0 ? (
+            {Platform.OS === 'ios' && streetViews.length > 0 ? (
               <>
                 <Text style={styles.streetTitle}>Look around at street level</Text>
                 <ScrollView

@@ -281,7 +281,7 @@ export function CollageScreen() {
     } catch (err) {
       Alert.alert(
         'Could not share collage',
-        err instanceof Error ? err.message : 'Please try again on a physical device or iOS Simulator.',
+        err instanceof Error ? err.message : 'Please try again on a physical device.',
       );
     } finally {
       setSharing(false);

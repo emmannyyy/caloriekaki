@@ -13,6 +13,9 @@ expo-env.d.ts
 .kotlin/
 *.orig.*
 *.jks
+*.keystore
+signing.properties
+modules/vault-guard/android/build/
 *.p8
 *.p12
 *.key

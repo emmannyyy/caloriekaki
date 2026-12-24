@@ -6,7 +6,10 @@ module.exports = {
   testMatch: ['**/__tests__/**/*.test.ts'],
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json'],
   // Metro turns an image import into a number.
-  moduleNameMapper: { '\\.webp$': '<rootDir>/__tests__/imageStub.js' },
+  moduleNameMapper: {
+    '\\.webp$': '<rootDir>/__tests__/imageStub.js',
+    '^react-native$': '<rootDir>/__tests__/reactNativeStub.js',
+  },
   transform: {
     '^.+\\.tsx?$': ['ts-jest', { tsconfig: { module: 'commonjs', jsx: 'react-jsx' } }],
   },

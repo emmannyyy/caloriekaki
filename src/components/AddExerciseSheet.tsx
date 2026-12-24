@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -21,6 +22,7 @@ import {
 } from '../services/dayLog';
 import { playTap } from '../services/feedback';
 import { loadTrainStore } from '../services/trainStore';
+import { pageSheetTopInset } from '../theme/platform';
 import {
   estimateWorkoutCalories,
   formatDuration,
@@ -127,7 +129,8 @@ export function AddExerciseSheet({
       afterDismissRef.current = action;
       onClose();
       if (fallbackTimerRef.current) clearTimeout(fallbackTimerRef.current);
-      fallbackTimerRef.current = setTimeout(flushAfterDismiss, 480);
+      // Android <Modal> never fires onDismiss, so flush promptly after closing.
+      fallbackTimerRef.current = setTimeout(flushAfterDismiss, Platform.OS === 'android' ? 80 : 480);
     },
     [flushAfterDismiss, onClose],
   );
@@ -214,7 +217,7 @@ export function AddExerciseSheet({
       onRequestClose={onClose}
       onDismiss={flushAfterDismiss}
     >
-      <View style={styles.root}>
+      <View style={[styles.root, { paddingTop: pageSheetTopInset(insets.top) }]}>
         <View style={styles.handle} />
         <View style={styles.header}>
           <View style={styles.headerCopy}>

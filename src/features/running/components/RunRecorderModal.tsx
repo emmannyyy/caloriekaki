@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronRightIcon, XIcon } from '../../../components/AppIcons';
 import { formatRunTime } from '../../../services/ippt';
 import { stageRunTrack } from '../../../services/healthRun';
+import { healthPlatformName } from '../../../services/platformCopy';
 import { formatDuration } from '../../../services/workoutEngine';
 import { colors, radii, spacing, tabularNums } from '../../../theme/tokens';
 import type { WorkoutSession } from '../../../types';
@@ -395,7 +396,7 @@ export function RunRecorderModal({
     }
     Alert.alert(
       'Finish this run?',
-      `${(state.distanceM / 1000).toFixed(2)} km in ${formatDuration(state.movingMs / 1000)}. Save to your workout log and Apple Health if connected?`,
+      `${(state.distanceM / 1000).toFixed(2)} km in ${formatDuration(state.movingMs / 1000)}. Save to your workout log and ${healthPlatformName()} if connected?`,
       [
         { text: 'Keep going', style: 'cancel' },
         { text: 'Save run', onPress: () => void performSave() },
@@ -583,7 +584,18 @@ export function RunRecorderModal({
       visible
       animationType="slide"
       presentationStyle="fullScreen"
-      onRequestClose={() => (state ? handleFinishTap() : onClose())}
+      onRequestClose={() => {
+        if (pickingRoute) {
+          setPickingRoute(false);
+          return;
+        }
+        if (countdown !== null) {
+          setCountdown(null);
+          return;
+        }
+        if (state) handleFinishTap();
+        else onClose();
+      }}
     >
       <View style={styles.root}>
         <View style={[styles.flex, expanded && styles.hidden]}>

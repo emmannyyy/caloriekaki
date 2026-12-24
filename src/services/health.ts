@@ -3,14 +3,21 @@
  * others) save here, so one connection covers them all. Nothing read from
  * Health leaves the phone.
  */
-import { Platform } from 'react-native';
+import { Linking, Platform } from 'react-native';
 import { addDaysToDateKey, getSgtDateKey } from '../db/repository';
 import type { WorkoutSession } from '../types';
 import { nightsFrom } from '../features/body/sleep';
 import type { HealthWorkout } from './healthMerge';
 import { FOOD_KEYS, FOOD_TYPES } from './healthFood';
 import { sourceName } from './healthSource';
-import { hasRunTrack, isHeartRateDense, removeWorkoutFromHealth, saveRunToHealth } from './healthRun';
+import {
+  clearStagedRunTrack,
+  getStagedRunTrack,
+  hasRunTrack,
+  isHeartRateDense,
+  removeWorkoutFromHealth,
+  saveRunToHealth,
+} from './healthRun';
 
 export interface HealthDay {
   dateKey: string;
@@ -58,8 +65,12 @@ const WRITE = ['HKWorkoutTypeIdentifier', 'HKWorkoutRouteTypeIdentifier', 'HKQua
 const DAY_MS = 86_400_000;
 
 const load = () => import('@kingstinct/react-native-healthkit');
+const loadAndroid = () => import('./healthAndroid');
 
 export async function isHealthAvailable(): Promise<boolean> {
+  if (Platform.OS === 'android') {
+    return (await loadAndroid()).isHealthAvailableAndroid();
+  }
   if (Platform.OS !== 'ios') return false;
   try {
     return (await load()).isHealthDataAvailable();
@@ -68,8 +79,11 @@ export async function isHealthAvailable(): Promise<boolean> {
   }
 }
 
-/** Shows Apple's permission sheet the first time. */
+/** Shows Apple's permission sheet or Android Health Connect permissions. */
 export async function requestHealthAccess(foodOn: boolean): Promise<boolean> {
+  if (Platform.OS === 'android') {
+    return (await loadAndroid()).requestHealthAccessAndroid(foodOn);
+  }
   return (await load()).requestAuthorization(accessList(foodOn));
 }
 
@@ -83,6 +97,9 @@ const accessList = (foodOn: boolean) => ({ toRead: READ, toShare: foodOn ? [...W
 
 /** True when the sheet would ask about something new. Never opens it. */
 export async function hasMoreToShare(foodOn: boolean): Promise<boolean> {
+  if (Platform.OS === 'android') {
+    return (await loadAndroid()).hasMoreToShareAndroid(foodOn);
+  }
   try {
     const hk = await load();
     return (await hk.getRequestStatusForAuthorization(accessList(foodOn))) === hk.AuthorizationRequestStatus.shouldRequest;
@@ -93,11 +110,26 @@ export async function hasMoreToShare(foodOn: boolean): Promise<boolean> {
 
 /** Asks to add meals and weight. False when none of it was allowed; Apple does say so for writing. */
 export async function requestFoodAccess(): Promise<boolean> {
+  if (Platform.OS === 'android') {
+    return (await loadAndroid()).requestFoodAccessAndroid();
+  }
   const hk = await load();
   const types = FOOD_KEYS.map((key) => FOOD_TYPES[key].type);
   // Weight both ways: see `accessList`.
   await hk.requestAuthorization({ toRead: [WEIGHT], toShare: types });
   return types.some((type) => hk.authorizationStatusFor(type) === hk.AuthorizationStatus.sharingAuthorized);
+}
+
+export async function openHealthSettings(): Promise<void> {
+  if (Platform.OS === 'android') {
+    await (await loadAndroid()).openHealthConnectSettingsAndroid();
+    return;
+  }
+  try {
+    await Linking.openURL('x-apple-health://');
+  } catch {
+    // Ignore unsupported runtime.
+  }
 }
 
 /** One failed or unshared data type should never hide the others. */
@@ -144,6 +176,9 @@ async function readWorkout(hk: HealthKit, item: Awaited<ReturnType<HealthKit['qu
 }
 
 export async function readHealth(since: Date, now = new Date()): Promise<HealthSnapshot> {
+  if (Platform.OS === 'android') {
+    return (await loadAndroid()).readHealthAndroid(since, now);
+  }
   const hk = await load();
   const todayKey = getSgtDateKey(now);
   const today = new Date(`${todayKey}T00:00:00+08:00`);
@@ -200,8 +235,14 @@ export async function readHealth(since: Date, now = new Date()): Promise<HealthS
   };
 }
 
-/** Adds a workout logged here to Apple Health. Null when writing isn't allowed. */
+/** Adds a workout logged here to Apple Health or Health Connect. Null when writing isn't allowed. */
 export async function saveToHealth(session: WorkoutSession): Promise<string | null> {
+  if (Platform.OS === 'android') {
+    const track = hasRunTrack(session.id) ? getStagedRunTrack(session.id) : null;
+    const uuid = await (await loadAndroid()).saveWorkoutAndroid(session, track);
+    if (uuid && track) clearStagedRunTrack(session.id);
+    return uuid;
+  }
   const hk = await load();
   if (hk.authorizationStatusFor('HKWorkoutTypeIdentifier') !== hk.AuthorizationStatus.sharingAuthorized) return null;
   // A run recorded here has real times and a route; everything below is for sessions typed in.

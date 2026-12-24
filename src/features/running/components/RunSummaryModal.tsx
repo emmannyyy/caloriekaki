@@ -5,6 +5,7 @@ import { ShareIcon, XIcon } from '../../../components/AppIcons';
 import { shortDate } from '../../../components/train/Charts';
 import { formatRunTime } from '../../../services/ippt';
 import { formatDuration } from '../../../services/workoutEngine';
+import { pageSheetTopInset } from '../../../theme/platform';
 import { colors, radii, spacing, tabularNums } from '../../../theme/tokens';
 import type { WorkoutSession } from '../../../types';
 import { getRouteById, getRouteCoordinates } from '../data/routes';
@@ -113,7 +114,7 @@ export function RunSummaryModal({
 
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={() => (sharing ? setSharing(false) : onClose())}>
-      <View style={styles.root}>
+      <View style={[styles.root, { paddingTop: pageSheetTopInset(insets.top) }]}>
         <View style={styles.topBar}>
           <View style={styles.topCopy}>
             <Text style={styles.title} numberOfLines={2}>

@@ -8,6 +8,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../context/AppContext';
 import { clipFor, type ClipBody } from '../data/exerciseClips';
 import { findExerciseId, getExerciseGuide } from '../data/exerciseGuides';
@@ -41,6 +42,7 @@ export function ExerciseGuideModal({
   onClose,
 }: ExerciseGuideModalProps) {
   const guide = getExerciseGuide(exerciseName, muscleGroup);
+  const insets = useSafeAreaInsets();
   const { biometrics } = useApp();
   const { width } = useWindowDimensions();
   const [body, setBody] = useState<ClipBody>(bodyFor(biometrics?.sex));
@@ -64,7 +66,7 @@ export function ExerciseGuideModal({
       <View style={styles.modalBackdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
 
-        <View style={styles.modalSheet}>
+        <View style={[styles.modalSheet, { paddingBottom: Math.max(spacing.xxl, insets.bottom + spacing.md) }]}>
           <View style={styles.dragHandle} />
 
           <View style={styles.modalHeader}>

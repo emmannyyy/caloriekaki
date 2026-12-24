@@ -139,7 +139,7 @@ function SvgFallbackMap({
   if (allPts.length === 0) {
     return (
       <View style={[styles.fallback, { height }]}>
-        <Text style={styles.fallbackText}>Map preview on iPhone</Text>
+        <Text style={styles.fallbackText}>Map preview</Text>
       </View>
     );
   }
@@ -212,6 +212,7 @@ export const RunningMap = forwardRef<RunningMapHandle, RunningMapProps>(function
   ref,
 ) {
   const appleRef = useRef<import('expo-maps').AppleMaps.MapView | null>(null);
+  const androidRef = useRef<import('./RunningMapAndroid').RunningMapAndroidHandle | null>(null);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const [mapStyle, setMapStyleState] = useState<MapStyleMode>(rememberedStyle);
   const [layersOpen, setLayersOpen] = useState(false);
@@ -228,6 +229,10 @@ export const RunningMap = forwardRef<RunningMapHandle, RunningMapProps>(function
   };
 
   const moveCamera = useCallback((cam: { latitude: number; longitude: number; zoom: number }) => {
+    if (Platform.OS === 'android') {
+      androidRef.current?.moveCamera(cam);
+      return;
+    }
     if (Platform.OS !== 'ios') return;
     void appleRef.current
       ?.setCameraPosition({ coordinates: { latitude: cam.latitude, longitude: cam.longitude }, zoom: cam.zoom })
@@ -332,8 +337,32 @@ export const RunningMap = forwardRef<RunningMapHandle, RunningMapProps>(function
     };
 
     try {
+      if (Platform.OS === 'android') {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { RunningMapAndroid } = require('./RunningMapAndroid') as typeof import('./RunningMapAndroid');
+        return (
+          <RunningMapAndroid
+            ref={androidRef}
+            initialCamera={initialCamera}
+            mapStyle={mapStyle}
+            polylines={polylines.filter((p) => mapReady || !p.onTop)}
+            labels={labels}
+            arrows={arrows}
+            photoPins={photoPins}
+            onPressPhoto={onPressPhoto}
+            toilets={toilets}
+            waterPoints={waterPoints}
+            showPois={showPois}
+            overviewMarkers={overviewMarkers}
+            onPressMarker={onPressMarker}
+            showUserLocation={showUserLocation}
+            onMapReady={() => setMapReady(true)}
+            onUserMove={() => !movedByHand && setMovedByHand(true)}
+          />
+        );
+      }
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { AppleMaps, GoogleMaps } = require('expo-maps') as typeof import('expo-maps');
+      const { AppleMaps } = require('expo-maps') as typeof import('expo-maps');
       if (Platform.OS === 'ios' && AppleMaps?.View) {
         return (
           <AppleMaps.View
@@ -414,19 +443,6 @@ export const RunningMap = forwardRef<RunningMapHandle, RunningMapProps>(function
           />
         );
       }
-      if (Platform.OS === 'android' && GoogleMaps?.View) {
-        return (
-          <GoogleMaps.View
-            style={StyleSheet.absoluteFill}
-            cameraPosition={cameraPosition}
-            properties={{
-              mapType: mapStyle === 'standard' ? GoogleMaps.MapType.NORMAL : GoogleMaps.MapType.HYBRID,
-              isMyLocationEnabled: showUserLocation,
-            }}
-            polylines={lines}
-          />
-        );
-      }
       return fallback;
     } catch {
       return fallback;
@@ -451,7 +467,7 @@ export const RunningMap = forwardRef<RunningMapHandle, RunningMapProps>(function
             {(
               [
                 ['Map', mapStyle === 'standard', () => setMapStyle('standard')],
-                ['Satellite', mapStyle !== 'standard', () => setMapStyle('hybrid')],
+                [Platform.OS === 'android' ? 'Minimal' : 'Satellite', mapStyle !== 'standard', () => setMapStyle('hybrid')],
                 ...(hasPois ? [['Toilets and water', showPois, () => setShowPois((v) => !v)] as const] : []),
               ] as ReadonlyArray<readonly [string, boolean, () => void]>
             ).map(([label, on, press]) => (

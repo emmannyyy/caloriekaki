@@ -15,6 +15,7 @@ import {
   View,
 } from 'react-native';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   CheckCircleIcon,
   CheckIcon,
@@ -86,6 +87,7 @@ import {
 } from '../services/trainProgress';
 import { loadTrainStore, updateTrainStore, type GymDraft } from '../services/trainStore';
 import { trainNav, useTrainNavRequest } from '../services/trainNavigation';
+import { pageSheetTopInset } from '../theme/platform';
 import { colors, radii, shadows, spacing, tabularNums } from '../theme/tokens';
 import type {
   BftSessionMetrics,
@@ -521,6 +523,7 @@ function ExercisePickerModal({
   onClose: () => void;
   onSelect: (exercise: ExerciseDefinition) => void;
 }) {
+  const insets = useSafeAreaInsets();
   const { biometrics } = useApp();
   const body = bodyFor(biometrics?.sex);
   const [query, setQuery] = useState('');
@@ -632,7 +635,7 @@ function ExercisePickerModal({
       onRequestClose={handleClose}
     >
       <KeyboardAvoidingView
-        style={styles.modalRoot}
+        style={[styles.modalRoot, { paddingTop: pageSheetTopInset(insets.top) }]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <View style={styles.modalHeader}>

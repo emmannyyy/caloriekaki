@@ -61,7 +61,7 @@ export const METRICS: readonly Metric[] = [
     id: 'vo2', group: 'Heart', name: 'Cardio fitness', unit: 'VO₂ max', decimals: 1, compare: 'trend', floor: 1,
     trend: { ...SEASON, least: 1 },
     what: 'An estimate of how much oxygen your body can use when you work hard. Higher means you can keep going at a faster pace.',
-    moves: 'Regular runs, brisk walks and intervals tend to raise it over weeks and months. Apple Watch works it out from outdoor walks, runs and hikes.',
+    moves: 'Regular runs, brisk walks and intervals tend to raise it over weeks and months. Watches that measure it work it out from outdoor walks, runs and hikes.',
   },
   {
     id: 'walkingHr', group: 'Heart', name: 'Walking heart rate', unit: 'bpm', decimals: 0, compare: 'usual', floor: 3, extra: true,
@@ -116,7 +116,7 @@ export const METRICS: readonly Metric[] = [
   },
   {
     id: 'steps', group: 'Movement', name: 'Steps', unit: '', decimals: 0, rangeDecimals: -2, compare: 'usual', total: true, floor: 1000,
-    what: 'Steps from your phone and watch. When both counted the same walk, Apple Health counts it once.',
+    what: 'Steps from your phone and watch. When both counted the same walk, it’s counted once.',
     moves: 'The walk to the MRT, stairs and a stroll after lunch add up faster than you’d think.',
   },
   {
