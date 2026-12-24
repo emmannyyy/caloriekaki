@@ -19,6 +19,7 @@ import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { TESTER_CODES_ENABLED, TesterCodeCard } from '../components/TesterCodeCard';
 import { readGoalNumber } from '../services/goalTarget';
+import { formatWeightKg, resolveCurrentEnergy } from '../services/energy';
 import { AiPlanCard } from '../components/AiPlanCard';
 import { HealthCard } from '../components/train/HealthCard';
 import { UpgradeSheet } from '../components/UpgradeSheet';
@@ -416,6 +417,7 @@ export function SettingsScreen({
     providerState,
     goals,
     biometrics,
+    adaptiveTdee,
     streakDays,
     subscriptionPlan,
     pro,
@@ -444,6 +446,10 @@ export function SettingsScreen({
   // Plain-English info modals
   const [planInfoModalOpen, setPlanInfoModalOpen] = useState(false);
   const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
+  const currentEnergy = useMemo(
+    () => resolveCurrentEnergy(biometrics, adaptiveTdee.latestWeightKg),
+    [biometrics, adaptiveTdee.latestWeightKg],
+  );
 
   // Subscription & live cloud trial status
   const [savingPlan, setSavingPlan] = useState(false);
@@ -1072,29 +1078,29 @@ export function SettingsScreen({
             </View>
           </View>
 
-          {biometrics ? (
+          {biometrics && currentEnergy ? (
             <>
               <View style={styles.bioMetricsRow}>
                 <View style={styles.bioCell}>
                   <Text maxFontSizeMultiplier={1.15} style={styles.bioLabel}>RESTING BURN</Text>
                   <Text maxFontSizeMultiplier={1.4} style={styles.bioValue}>
-                    {Math.round(biometrics.bmrKcal).toLocaleString('en-SG')}
+                    {currentEnergy.bmrKcal.toLocaleString('en-SG')}
                   </Text>
                 </View>
                 <View style={styles.bioPipe} />
                 <View style={styles.bioCell}>
                   <Text maxFontSizeMultiplier={1.15} style={styles.bioLabel}>DAILY BURN</Text>
                   <Text maxFontSizeMultiplier={1.4} style={styles.bioValue}>
-                    {Math.round(biometrics.tdeeKcal).toLocaleString('en-SG')}
+                    {currentEnergy.tdeeKcal.toLocaleString('en-SG')}
                   </Text>
                 </View>
                 <View style={styles.bioPipe} />
                 <View style={styles.bioCell}>
                   <Text maxFontSizeMultiplier={1.15} style={styles.bioLabel}>WEIGHT</Text>
                   <Text maxFontSizeMultiplier={1.4} style={styles.bioValue}>
-                    {biometrics.currentWeightKg === biometrics.targetWeightKg
-                      ? biometrics.currentWeightKg
-                      : `${biometrics.currentWeightKg}→${biometrics.targetWeightKg}`}
+                    {currentEnergy.weightKg === biometrics.targetWeightKg
+                      ? formatWeightKg(currentEnergy.weightKg)
+                      : `${formatWeightKg(currentEnergy.weightKg)}→${formatWeightKg(biometrics.targetWeightKg)}`}
                     <Text style={styles.bioUnit}> kg</Text>
                   </Text>
                 </View>
