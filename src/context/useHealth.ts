@@ -15,6 +15,7 @@ import {
   type HealthDay,
 } from '../services/health';
 import { mergeHealthWorkouts } from '../services/healthMerge';
+import { hasRunTrack } from '../services/healthRun';
 import { foodWriter } from '../services/healthWriter';
 import { loadTrainStore, updateTrainStore } from '../services/trainStore';
 import type { MealLog, WorkoutSession } from '../types';
@@ -233,8 +234,8 @@ export function useHealth(deps: {
       const repo = latest.current.getRepo();
       const find = async () => (await repo.listWorkoutsByDate(session.dateKey)).find((s) => s.id === session.id);
       const current = await find();
-      // Only today's workouts have a time worth writing.
-      if (!current || current.health || current.dateKey !== getSgtDateKey()) return;
+      // Only today's workouts, and runs recorded here, have a time worth writing.
+      if (!current || current.health || (current.dateKey !== getSgtDateKey() && !hasRunTrack(current.id))) return;
       const uuid = await saveToHealth(current).catch(() => null);
       if (!uuid) return;
       const still = await find();

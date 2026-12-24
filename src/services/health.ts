@@ -10,6 +10,7 @@ import { nightsFrom } from '../features/body/sleep';
 import type { HealthWorkout } from './healthMerge';
 import { FOOD_KEYS, FOOD_TYPES } from './healthFood';
 import { sourceName } from './healthSource';
+import { hasRunTrack, isHeartRateDense, removeWorkoutFromHealth, saveRunToHealth } from './healthRun';
 
 export interface HealthDay {
   dateKey: string;
@@ -97,6 +98,32 @@ async function optional<T>(read: Promise<T>): Promise<T | null> {
   }
 }
 
+const WORKOUTS_AT_ONCE = 8;
+type HealthKit = Awaited<ReturnType<typeof load>>;
+
+async function readWorkout(hk: HealthKit, item: Awaited<ReturnType<HealthKit['queryWorkoutSamples']>>[number]): Promise<HealthWorkout> {
+  const activity = hk.WorkoutActivityType[item.workoutActivityType] ?? 'other';
+  const [kcal, distance, heart] = await Promise.all([
+    optional(item.getStatistic('HKQuantityTypeIdentifierActiveEnergyBurned', 'kcal')),
+    optional(item.getStatistic('HKQuantityTypeIdentifierDistanceWalkingRunning', 'km')),
+    optional(item.getStatistic('HKQuantityTypeIdentifierHeartRate', 'count/min')),
+  ]);
+  const seconds = item.duration.unit === 'min' ? item.duration.quantity * 60 : item.duration.quantity;
+  // Only runs show an average, so only runs are checked. Garmin's high and low would make a made-up one.
+  const average = activity === 'running' ? heart?.averageQuantity?.quantity : undefined;
+  return {
+    uuid: item.uuid,
+    activity,
+    start: item.startDate,
+    end: item.endDate,
+    minutes: seconds / 60,
+    kcal: kcal?.sumQuantity?.quantity,
+    distanceKm: distance?.sumQuantity?.quantity,
+    avgHr: average !== undefined && (await isHeartRateDense(item.startDate, item.endDate)) ? average : undefined,
+    source: item.sourceRevision.productType?.startsWith('Watch') ? 'Apple Watch' : sourceName(item.sourceRevision.source),
+  };
+}
+
 export async function readHealth(since: Date, now = new Date()): Promise<HealthSnapshot> {
   const hk = await load();
   const todayKey = getSgtDateKey(now);
@@ -114,27 +141,11 @@ export async function readHealth(since: Date, now = new Date()): Promise<HealthS
     optional(hk.queryQuantitySamples('HKQuantityTypeIdentifierBodyMass', { unit: 'kg', limit: 60, ascending: false, filter: { date: { startDate: since } } })),
   ]);
 
+  const theirs = found.filter((item) => item.sourceRevision.source.bundleIdentifier !== ours);
   const workouts: HealthWorkout[] = [];
-  for (const item of found) {
-    if (item.sourceRevision.source.bundleIdentifier === ours) continue;
-    const [kcal, distance, heart] = await Promise.all([
-      optional(item.getStatistic('HKQuantityTypeIdentifierActiveEnergyBurned', 'kcal')),
-      optional(item.getStatistic('HKQuantityTypeIdentifierDistanceWalkingRunning', 'km')),
-      optional(item.getStatistic('HKQuantityTypeIdentifierHeartRate', 'count/min')),
-    ]);
-    const seconds = item.duration.unit === 'min' ? item.duration.quantity * 60 : item.duration.quantity;
-    const device = item.sourceRevision.productType?.startsWith('Watch') ? 'Apple Watch' : sourceName(item.sourceRevision.source);
-    workouts.push({
-      uuid: item.uuid,
-      activity: hk.WorkoutActivityType[item.workoutActivityType] ?? 'other',
-      start: item.startDate,
-      end: item.endDate,
-      minutes: seconds / 60,
-      kcal: kcal?.sumQuantity?.quantity,
-      distanceKm: distance?.sumQuantity?.quantity,
-      avgHr: heart?.averageQuantity?.quantity,
-      source: device,
-    });
+  // A few at a time: the first look back covers 90 days.
+  for (let i = 0; i < theirs.length; i += WORKOUTS_AT_ONCE) {
+    workouts.push(...(await Promise.all(theirs.slice(i, i + WORKOUTS_AT_ONCE).map((item) => readWorkout(hk, item)))));
   }
 
   const byDay = new Map<string, number>();
@@ -172,6 +183,8 @@ export async function readHealth(since: Date, now = new Date()): Promise<HealthS
 export async function saveToHealth(session: WorkoutSession): Promise<string | null> {
   const hk = await load();
   if (hk.authorizationStatusFor('HKWorkoutTypeIdentifier') !== hk.AuthorizationStatus.sharingAuthorized) return null;
+  // A run recorded here has real times and a route; everything below is for sessions typed in.
+  if (hasRunTrack(session.id)) return saveRunToHealth(hk, session);
   const type = hk.WorkoutActivityType;
   const activity =
     session.category === 'running' ? type.running
@@ -222,9 +235,5 @@ const HEALTH_ACTIVITY: Record<string, 'walking' | 'cycling' | 'swimming' | 'badm
 };
 
 export async function removeFromHealth(uuid: string): Promise<void> {
-  try {
-    await (await load()).deleteObjects('HKWorkoutTypeIdentifier', { uuid });
-  } catch {
-    // Already gone, or access was turned off.
-  }
+  await removeWorkoutFromHealth(uuid);
 }

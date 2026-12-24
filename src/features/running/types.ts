@@ -150,6 +150,46 @@ export interface RunKmSplit {
   durationSec: number;
   paceSecPerKm: number;
   partial?: boolean;
+  /** Clock times of this split. Missing on runs saved before they were kept. */
+  startedAtMs?: number;
+  endedAtMs?: number;
+}
+
+export interface RunPause {
+  startMs: number;
+  endMs: number;
+}
+
+/** Fastest 1, 3 and 5 km inside a run, in seconds by the clock. */
+export interface RunBests {
+  k1?: number;
+  k3?: number;
+  k5?: number;
+}
+
+/** Heart rate all the way through a run. */
+export interface HeartDetail {
+  avg: number;
+  bucketSec: number;
+  /** One value per bucket from the start of the run, null where nothing was measured. */
+  bpm: Array<number | null>;
+  /** Share of the moving time that was measured, 0 to 1. */
+  coverage: number;
+  /** What the zones are a share of. Missing when neither a hard effort nor an age is known. */
+  max?: { bpm: number; basis: 'workouts' | 'age' };
+}
+
+export interface RunHeart {
+  highest: number;
+  /** Missing when only a few readings came through: Garmin, for one, shares just a high and a low. */
+  detail?: HeartDetail;
+}
+
+/** What a watch or phone saved to Apple Health during the run. Never leaves the phone. */
+export interface RunBody {
+  checkedAtMs: number;
+  heart?: RunHeart;
+  cadenceSpm?: number;
 }
 
 export interface RecordedRun {
@@ -165,13 +205,27 @@ export interface RecordedRun {
   elapsedSec: number;
   avgPaceSecPerKm: number;
   elevationGainM: number;
+  /** Where the climb came from. Missing on older runs, whose climb was not smoothed. */
+  climbBasis?: 'phone' | 'watch' | 'route';
   encodedPath: string;
   splits: RunKmSplit[];
+  pauses?: RunPause[];
+  bests?: RunBests;
+  body?: RunBody;
+}
+
+/** Everything Apple Health needs about a finished run. Held in memory until it is written. */
+export interface RunTrack {
+  startMs: number;
+  endMs: number;
+  pauses: RunPause[];
+  points: AcceptedGpsPoint[];
 }
 
 export interface FinishedRunResult {
   session: WorkoutSession;
   recording: RecordedRun;
+  track: RunTrack;
 }
 
 export interface RouteFilters {

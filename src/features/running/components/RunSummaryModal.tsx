@@ -1,41 +1,64 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { XIcon } from '../../../components/AppIcons';
+import { ShareIcon, XIcon } from '../../../components/AppIcons';
 import { shortDate } from '../../../components/train/Charts';
 import { formatRunTime } from '../../../services/ippt';
 import { formatDuration } from '../../../services/workoutEngine';
 import { colors, radii, spacing, tabularNums } from '../../../theme/tokens';
 import type { WorkoutSession } from '../../../types';
 import { getRouteById, getRouteCoordinates } from '../data/routes';
+import { runEndLabels } from '../engine/guidance';
+import { heartPerSplit } from '../engine/heart';
+import { BEST_NAMES, judgeRun } from '../engine/personalBests';
 import { decodePolyline } from '../engine/polyline';
+import { useRunBody } from '../services/useRunBody';
 import { findEarlierRunsOnRoute } from '../storage/runRecordings';
 import type { LatLng, RecordedRun } from '../types';
+import { HeartRateCard } from './HeartRateCard';
+import { bestValue, RunBestsCard } from './RunBestsCard';
 import { RunningMap, type MapLabel } from './RunningMap';
+import { RunShareView } from './RunShareView';
 import { SplitsChart } from './SplitsChart';
 
+/** "3.15 km run", or the route's name. */
+export const runTitle = (run: RecordedRun): string => run.routeName || `${run.distanceKm.toFixed(2)} km run`;
+
+function climbText(run: RecordedRun): string | null {
+  if (run.elevationGainM > 0) return `+${run.elevationGainM} m`;
+  // Measured and found level is worth saying. Not measured is not.
+  return run.climbBasis === 'phone' || run.climbBasis === 'watch' ? '0 m' : null;
+}
+
 export function RunSummaryModal({
-  recording,
+  recording: saved,
   session,
   recentWorkouts,
   recordings,
   onLocateMe,
+  onUpdated,
   onClose,
 }: {
   recording: RecordedRun | null;
+  /** Set only when the run has just finished. */
   session?: WorkoutSession | null;
   recentWorkouts: readonly WorkoutSession[];
   recordings: readonly RecordedRun[];
   onLocateMe: () => Promise<LatLng | null>;
+  /** Heart rate or climb from a watch was added to the saved run. */
+  onUpdated?: () => void;
   onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
+  const recording = useRunBody(saved, onUpdated);
+  const [sharing, setSharing] = useState(false);
+  useEffect(() => setSharing(false), [saved?.sessionId]);
 
   const pathCoords = useMemo(
     () => (recording && recording.encodedPath ? decodePolyline(recording.encodedPath) : []),
-    [recording],
+    [recording?.encodedPath],
   );
-  const route = useMemo(() => (recording?.routeId ? getRouteById(recording.routeId) : undefined), [recording]);
+  const route = useMemo(() => (recording?.routeId ? getRouteById(recording.routeId) : undefined), [recording?.routeId]);
   const routeCoords = useMemo(() => (route ? getRouteCoordinates(route) : []), [route]);
 
   const earlierRuns = useMemo(
@@ -52,10 +75,20 @@ export function RunSummaryModal({
     [recording, recentWorkouts, recordings],
   );
 
-  if (!recording) return null;
+  const verdict = useMemo(
+    () => (recording ? judgeRun(recording, recordings, recentWorkouts) : null),
+    [recording, recordings, recentWorkouts],
+  );
 
+  if (!recording || !verdict) return null;
+
+  // The logged one first: a watch's calories may have replaced ours since the run finished.
   const matchedSession =
-    session ?? recentWorkouts.find((w) => w.id === recording.sessionId) ?? null;
+    recentWorkouts.find((w) => w.id === recording.sessionId) ?? session ?? null;
+  const top = verdict.records[0];
+  const startMs = Date.parse(recording.startedAt);
+  const climb = climbText(recording);
+  const body = recording.body;
 
   const bestEarlierPace =
     earlierRuns.length > 0
@@ -71,22 +104,17 @@ export function RunSummaryModal({
     ...(routeCoords.length >= 2 ? [{ id: 'route-bg', coordinates: routeCoords, color: colors.primary, width: 4 }] : []),
     ...(pathCoords.length >= 2 ? [{ id: 'recorded', coordinates: pathCoords, color: colors.fat, width: 5, onTop: true }] : []),
   ];
-  const startCoord = pathCoords[0] ?? route?.start;
-  const endCoord = pathCoords.length > 1 ? pathCoords[pathCoords.length - 1] : null;
-  const labels: MapLabel[] = [
-    ...(endCoord ? [{ id: 'finish', text: 'FINISH', coord: endCoord, tone: 'finish' as const }] : []),
-    ...(startCoord ? [{ id: 'start', text: 'START', coord: startCoord, tone: 'start' as const }] : []),
-  ];
+  const labels: MapLabel[] = runEndLabels(pathCoords.length > 0 ? pathCoords : route ? [route.start] : []);
 
   const focusCoords = pathCoords.length >= 2 ? pathCoords : routeCoords;
 
   return (
-    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={() => (sharing ? setSharing(false) : onClose())}>
       <View style={styles.root}>
         <View style={styles.topBar}>
           <View style={styles.topCopy}>
             <Text style={styles.title} numberOfLines={2}>
-              {recording.routeName || `${recording.distanceKm.toFixed(1)} km Run`}
+              {runTitle(recording)}
             </Text>
             <Text style={styles.subtitle}>{shortDate(recording.dateKey)} · Saved on this phone</Text>
           </View>
@@ -125,10 +153,10 @@ export function RunSummaryModal({
                     : '—'}
                 </Text>
               </View>
-              {recording.elevationGainM > 0 ? (
+              {climb ? (
                 <View style={styles.heroCell}>
                   <Text style={styles.heroLabel}>CLIMB</Text>
-                  <Text style={styles.heroVal}>+{recording.elevationGainM} m</Text>
+                  <Text style={styles.heroVal}>{climb}</Text>
                 </View>
               ) : null}
               {matchedSession ? (
@@ -137,12 +165,25 @@ export function RunSummaryModal({
                   <Text style={styles.heroVal}>{matchedSession.caloriesBurned} kcal</Text>
                 </View>
               ) : null}
+              {body?.cadenceSpm ? (
+                <View style={styles.heroCell}>
+                  <Text style={styles.heroLabel}>STEPS A MINUTE</Text>
+                  <Text style={styles.heroVal}>{body.cadenceSpm}</Text>
+                </View>
+              ) : null}
             </View>
+            {matchedSession?.health ? (
+              <Text style={styles.heroNote}>Calories from {matchedSession.health.source}</Text>
+            ) : null}
           </View>
+
+          <RunBestsCard run={recording} verdict={verdict} fresh={Boolean(session)} />
+
+          {body?.heart ? <HeartRateCard heart={body.heart} startMs={startMs} pauses={recording.pauses ?? []} /> : null}
 
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Kilometre splits</Text>
-            <SplitsChart splits={recording.splits} />
+            <SplitsChart splits={recording.splits} heart={heartPerSplit(recording)} />
           </View>
 
           {recording.routeName ? (
@@ -197,6 +238,14 @@ export function RunSummaryModal({
 
         <View style={[styles.footer, { paddingBottom: Math.max(spacing.md, insets.bottom + spacing.xs) }]}>
           <Pressable
+            onPress={() => setSharing(true)}
+            style={({ pressed }) => [styles.shareBtn, pressed && styles.pressed]}
+            accessibilityRole="button"
+          >
+            <ShareIcon size={18} color={colors.ink} />
+            <Text style={styles.shareBtnText}>Share</Text>
+          </Pressable>
+          <Pressable
             onPress={onClose}
             style={({ pressed }) => [styles.doneBtn, pressed && styles.pressed]}
             accessibilityRole="button"
@@ -204,6 +253,15 @@ export function RunSummaryModal({
             <Text style={styles.doneBtnText}>Done</Text>
           </Pressable>
         </View>
+
+        {sharing ? (
+          <RunShareView
+            run={recording}
+            path={pathCoords}
+            best={top ? `${BEST_NAMES[top.kind]} yet: ${bestValue(top.kind, top.value)}` : undefined}
+            onBack={() => setSharing(false)}
+          />
+        ) : null}
       </View>
     </Modal>
   );
@@ -243,6 +301,7 @@ const styles = StyleSheet.create({
   heroCell: { width: '46%', gap: 2 },
   heroLabel: { fontSize: 10.5, fontWeight: '700', letterSpacing: 0.85, color: '#A8A29E' },
   heroVal: { fontSize: 20, fontWeight: '700', color: colors.inkInverse, ...tabularNums },
+  heroNote: { marginTop: spacing.md, fontSize: 13, color: '#A8A29E' },
   card: {
     backgroundColor: colors.surface,
     borderRadius: radii.xl,
@@ -278,13 +337,28 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
+    flexDirection: 'row',
+    gap: spacing.md,
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.md,
     backgroundColor: colors.surface,
     borderTopWidth: 1,
     borderTopColor: colors.border,
   },
+  shareBtn: {
+    flex: 1,
+    minHeight: 48,
+    flexDirection: 'row',
+    gap: spacing.sm,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shareBtnText: { fontSize: 16, fontWeight: '700', color: colors.ink },
   doneBtn: {
+    flex: 1,
     minHeight: 48,
     borderRadius: radii.md,
     backgroundColor: colors.primary,

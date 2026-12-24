@@ -46,6 +46,34 @@ export function estimateWorkoutCalories(
   return Math.round(net * weightKg * (durationMin / 60));
 }
 
+/** Below this pace people walk, above it they run, in metres a minute (10:00/km and 7:28/km). */
+const WALK_M_PER_MIN = 100;
+const RUN_M_PER_MIN = 134;
+const KCAL_PER_LITRE_O2 = 5;
+
+/**
+ * Active (net) calories for ground covered on foot, from the ACSM equations
+ * (Guidelines for Exercise Testing and Prescription), leaving out their 3.5 ml/kg/min
+ * at rest because TDEE already counts it:
+ *   running  0.2 ml oxygen per kg per metre, plus 0.9 per metre climbed
+ *   walking  0.1 ml oxygen per kg per metre, plus 1.8 per metre climbed
+ * Running on the flat comes to about 1 kcal per kg per km. Speeds between a walk and a run blend the two.
+ */
+export function estimateRunCalories(input: {
+  distanceKm: number;
+  movingSec: number;
+  weightKg: number;
+  climbM?: number;
+}): number {
+  const { distanceKm, movingSec, weightKg, climbM = 0 } = input;
+  if (!(distanceKm > 0) || !(movingSec > 0) || !(weightKg > 0)) return 0;
+  const metres = distanceKm * 1000;
+  const speed = metres / (movingSec / 60);
+  const run = Math.min(1, Math.max(0, (speed - WALK_M_PER_MIN) / (RUN_M_PER_MIN - WALK_M_PER_MIN)));
+  const oxygenMl = metres * (0.1 + 0.1 * run) + Math.max(0, climbM) * (1.8 - 0.9 * run);
+  return Math.round((oxygenMl / 1000) * KCAL_PER_LITRE_O2 * weightKg);
+}
+
 /** Epley estimated one-rep max, rounded to 0.1 kg. A single rep returns the weight lifted. */
 export function calculateEpley1RM(weightKg: number, reps: number): number {
   if (!(weightKg > 0) || !(reps > 0)) return 0;
