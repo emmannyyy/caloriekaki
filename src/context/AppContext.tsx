@@ -105,6 +105,7 @@ import {
   bindMealPuller,
   createConnectorToken,
   fetchMealChanges,
+  goalsSync,
   loadMealPullState,
   MealPuller,
   mealSync,
@@ -847,6 +848,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             .start()
             .then(() => mealPuller.start())
             .then(() => mealPuller.pull());
+          void goalsSync
+            .start()
+            .then(() => ensureRepo().getGoals())
+            .then((currentGoals) => goalsSync.sync(currentGoals))
+            .catch(() => undefined);
         }
 
         if (!cancelled) {
@@ -1116,6 +1122,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (nextGoals: DailyGoals, options?: { syncReminders?: boolean }) => {
       await ensureRepo().saveGoals(nextGoals);
       setGoals(nextGoals);
+      void goalsSync.push(nextGoals);
       if (options?.syncReminders) {
         void scheduleMealReminders(nextGoals);
       }
@@ -1290,10 +1297,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (state === 'active') {
         void mealSync.flush();
         void mealPuller.pull();
+        void ensureRepo()
+          .getGoals()
+          .then((currentGoals) => goalsSync.sync(currentGoals))
+          .catch(() => undefined);
       }
     });
     return () => sub.remove();
-  }, [mealPuller]);
+  }, [ensureRepo, mealPuller]);
 
   const generateMcpToken = useCallback(async () => {
     const token = await createConnectorToken();
@@ -1304,18 +1315,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       .start()
       .then(() => mealPuller.start())
       .then(() => mealPuller.pull());
+    void goalsSync
+      .start()
+      .then(() => ensureRepo().getGoals())
+      .then((currentGoals) => goalsSync.push(currentGoals, { force: true }))
+      .catch(() => undefined);
     return token;
-  }, [mealPuller]);
+  }, [ensureRepo, mealPuller]);
 
   const turnOffConnector = useCallback(async () => {
-    await mealSync.pause();
+    await Promise.all([mealSync.pause(), goalsSync.pause()]);
     const result = await revokeConnectorTokens();
     if (result === 'failed') {
       mealSync.resume();
+      goalsSync.resume();
       return result;
     }
-    await mealSync.stop();
-    await mealPuller.stop();
+    await Promise.all([mealSync.stop(), mealPuller.stop(), goalsSync.stop()]);
     await removeMcpApiToken();
     setProviderState((prev) => ({ ...prev, mcpToken: '' }));
     return result;
@@ -1360,13 +1376,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [resetCount, setResetCount] = useState(0);
   const resetAllLocalData = useCallback(async () => {
-    await mealSync.pause();
+    await Promise.all([mealSync.pause(), goalsSync.pause()]);
     if (!(await deleteCloudData())) {
       mealSync.resume();
+      goalsSync.resume();
       return false;
     }
-    await mealSync.stop();
-    await mealPuller.reset();
+    await Promise.all([mealSync.stop(), mealPuller.reset(), goalsSync.stop()]);
     // Before the meals go, or emptying the log would look like deleting each one from Apple Health.
     await disconnectHealth();
     let vaultProblem: unknown;

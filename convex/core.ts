@@ -151,31 +151,93 @@ export const resolveApiToken = internalQuery({
   },
 });
 
+export interface SyncedGoals {
+  caloriesKcal: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  waterMl?: number;
+  goalMode?: 'cut' | 'maintain' | 'bulk';
+}
+
+const GOALS_UNKNOWN_MESSAGE =
+  'Daily goals are not known yet. Open Otterly Fit with the connector on to sync your real targets.';
+
+function readSyncedGoals(profile: Doc<'profiles'> | null): {
+  goalsKnown: boolean;
+  goals: SyncedGoals | null;
+  goalsUpdatedAt: number | null;
+} {
+  if (!profile || profile.goalsUpdatedAt === undefined) {
+    return { goalsKnown: false, goals: null, goalsUpdatedAt: null };
+  }
+  try {
+    const parsed: unknown = JSON.parse(profile.goalsJson);
+    if (
+      typeof parsed !== 'object' ||
+      parsed === null ||
+      Array.isArray(parsed) ||
+      typeof (parsed as Record<string, unknown>).caloriesKcal !== 'number' ||
+      !Number.isFinite((parsed as Record<string, unknown>).caloriesKcal)
+    ) {
+      return { goalsKnown: false, goals: null, goalsUpdatedAt: null };
+    }
+    const raw = parsed as Record<string, unknown>;
+    const goals: SyncedGoals = {
+      caloriesKcal: raw.caloriesKcal as number,
+      proteinG: typeof raw.proteinG === 'number' && Number.isFinite(raw.proteinG) ? raw.proteinG : 0,
+      carbsG: typeof raw.carbsG === 'number' && Number.isFinite(raw.carbsG) ? raw.carbsG : 0,
+      fatG: typeof raw.fatG === 'number' && Number.isFinite(raw.fatG) ? raw.fatG : 0,
+      ...(typeof raw.waterMl === 'number' && Number.isFinite(raw.waterMl) ? { waterMl: raw.waterMl } : {}),
+      ...(raw.goalMode === 'cut' || raw.goalMode === 'maintain' || raw.goalMode === 'bulk'
+        ? { goalMode: raw.goalMode }
+        : {}),
+    };
+    return { goalsKnown: true, goals, goalsUpdatedAt: profile.goalsUpdatedAt };
+  } catch {
+    return { goalsKnown: false, goals: null, goalsUpdatedAt: null };
+  }
+}
+
 export const getGoals = internalQuery({
   args: { userKey: v.string() },
   handler: async (ctx, args) => {
-    const profile = await ctx.db
-      .query('profiles')
-      .withIndex('by_user_key', (q) => q.eq('userKey', args.userKey))
-      .first();
-    if (!profile) return DEFAULT_GOALS;
-    try {
-      return JSON.parse(profile.goalsJson);
-    } catch {
-      return DEFAULT_GOALS;
+    const profile = await profileOf(ctx, args.userKey);
+    const { goalsKnown, goals, goalsUpdatedAt } = readSyncedGoals(profile);
+    if (!goalsKnown) {
+      return { goalsKnown: false, goals: null, updatedAt: null, message: GOALS_UNKNOWN_MESSAGE };
     }
+    return { goalsKnown: true, goals, updatedAt: goalsUpdatedAt };
   },
 });
 
 export const saveGoals = internalMutation({
-  args: { userKey: v.string(), goalsJson: v.string() },
+  args: {
+    userKey: v.string(),
+    network: v.string(),
+    goalsJson: v.string(),
+    updatedAt: v.optional(v.number()),
+  },
   handler: async (ctx, args) => {
-    const profile = await ctx.db
-      .query('profiles')
-      .withIndex('by_user_key', (q) => q.eq('userKey', args.userKey))
-      .first();
+    const now = Date.now();
+    await countWrite(ctx, args.userKey, args.network, now);
+    const requestedAt =
+      args.updatedAt !== undefined && Number.isFinite(args.updatedAt) && args.updatedAt > 0
+        ? Math.min(Math.floor(args.updatedAt), now)
+        : now;
+    const profile = await profileOf(ctx, args.userKey);
     if (profile) {
-      await ctx.db.patch(profile._id, { goalsJson: args.goalsJson });
+      if (profile.goalsUpdatedAt !== undefined && requestedAt < profile.goalsUpdatedAt) {
+        const existing = readSyncedGoals(profile);
+        return {
+          ok: true,
+          updated: false,
+          goalsKnown: existing.goalsKnown,
+          goals: existing.goals,
+          updatedAt: existing.goalsUpdatedAt,
+        };
+      }
+      await ctx.db.patch(profile._id, { goalsJson: args.goalsJson, goalsUpdatedAt: requestedAt });
     } else {
       await ctx.db.insert('profiles', {
         userKey: args.userKey,
@@ -183,10 +245,18 @@ export const saveGoals = internalMutation({
         dailyScanLimit: 10,
         trialScansUsed: 0,
         goalsJson: args.goalsJson,
-        createdAt: Date.now(),
+        goalsUpdatedAt: requestedAt,
+        createdAt: now,
       });
     }
-    return { ok: true };
+    const saved = readSyncedGoals(await profileOf(ctx, args.userKey));
+    return {
+      ok: true,
+      updated: true,
+      goalsKnown: saved.goalsKnown,
+      goals: saved.goals,
+      updatedAt: saved.goalsUpdatedAt,
+    };
   },
 });
 
@@ -261,15 +331,20 @@ const mealReply = (meal: Doc<'meals'>) => ({
   ...(meal.lastEditedBy ? { lastEditedBy: meal.lastEditedBy } : {}),
 });
 
-const mealByClientId = (ctx: QueryCtx, userKey: string, clientId: string) =>
-  ctx.db.query('meals').withIndex('by_user_client', (q) => q.eq('userKey', userKey).eq('clientId', clientId)).first();
+const mealByClientId = async (ctx: QueryCtx, userKey: string, clientId: string): Promise<Doc<'meals'> | null> => {
+  const matches = await ctx.db
+    .query('meals')
+    .withIndex('by_user_client', (q) => q.eq('userKey', userKey).eq('clientId', clientId))
+    .collect();
+  return matches.find((meal) => !meal.deleted) ?? null;
+};
 
-/** Matches the phone's clientId first, then an agent meal's server mealId for the same user. */
+/** Matches the phone's clientId first, then an agent meal's server mealId for the same user. Ignores tombstones. */
 async function findUserMeal(ctx: QueryCtx, userKey: string, id: string): Promise<Doc<'meals'> | null> {
   const byClient = await mealByClientId(ctx, userKey, id);
   if (byClient) return byClient;
   const byServer = await ctx.db.query('meals').withIndex('by_meal_id', (q) => q.eq('mealId', id)).first();
-  return byServer && byServer.userKey === userKey ? byServer : null;
+  return byServer && byServer.userKey === userKey && !byServer.deleted ? byServer : null;
 }
 
 async function nextMealSeq(ctx: MutationCtx, userKey: string): Promise<number> {
@@ -293,8 +368,10 @@ async function checkRoomOnDate(ctx: QueryCtx, userKey: string, dateKey: string):
   const sameDate = await ctx.db
     .query('meals')
     .withIndex('by_user_date', (q) => q.eq('userKey', userKey).eq('dateKey', dateKey))
-    .take(LIMITS.mealsPerDate);
-  if (sameDate.length >= LIMITS.mealsPerDate) refuse(409, 'That day already has too many meals.');
+    .collect();
+  if (sameDate.filter((meal) => !meal.deleted).length >= LIMITS.mealsPerDate) {
+    refuse(409, 'That day already has too many meals.');
+  }
 }
 
 /** Fields are checked by readMealFields in limits.ts first. */
@@ -345,19 +422,20 @@ export const logMeal = internalMutation({
   },
 });
 
-/** Null when this person has no meal with that id. */
+/** Null when this person has no active meal with that id. */
 export const updateMeal = internalMutation({
   args: {
     userKey: v.string(),
     network: v.string(),
     clientId: v.string(),
+    editedBy: v.optional(v.union(v.literal('phone'), v.literal('agent'))),
     title: v.optional(v.string()),
     mealType: v.optional(v.string()),
     dateKey: v.optional(v.string()),
     notes: v.optional(v.string()),
     items: v.optional(v.array(mealItem)),
   },
-  handler: async (ctx, { userKey, network, clientId, items, ...fields }) => {
+  handler: async (ctx, { userKey, network, clientId, editedBy, items, ...fields }) => {
     const now = Date.now();
     await countWrite(ctx, userKey, network, now);
     const meal = await findUserMeal(ctx, userKey, clientId);
@@ -369,19 +447,33 @@ export const updateMeal = internalMutation({
       ...(items ? itemTotals(items) : {}),
       updatedAt: now,
       changeSeq,
-      lastEditedBy: 'phone',
+      lastEditedBy: editedBy ?? 'phone',
     });
     return mealReply((await ctx.db.get(meal._id))!);
   },
 });
 
 export const deleteMeal = internalMutation({
-  args: { userKey: v.string(), network: v.string(), clientId: v.string() },
-  handler: async (ctx, { userKey, network, clientId }) => {
-    await countWrite(ctx, userKey, network, Date.now());
+  args: {
+    userKey: v.string(),
+    network: v.string(),
+    clientId: v.string(),
+    deletedBy: v.optional(v.union(v.literal('phone'), v.literal('agent'))),
+  },
+  handler: async (ctx, { userKey, network, clientId, deletedBy }) => {
+    const now = Date.now();
+    await countWrite(ctx, userKey, network, now);
     const meal = await findUserMeal(ctx, userKey, clientId);
     if (!meal) return { deleted: false };
-    await ctx.db.delete(meal._id);
+    const changeSeq = await nextMealSeq(ctx, userKey);
+    // Keep a tombstone so phones can pull the delete; ai.cleanUp purges it after 90 days.
+    await ctx.db.patch(meal._id, {
+      deleted: true,
+      deletedAt: now,
+      updatedAt: now,
+      changeSeq,
+      lastEditedBy: deletedBy ?? 'phone',
+    });
     await countRows(ctx, userKey, 'meals', -1, LIMITS.mealsPerPerson);
     return { deleted: true };
   },
@@ -454,11 +546,23 @@ export const listMealChanges = internalQuery({
     }
 
     return {
-      meals: page.map((meal) => ({
-        ...mealReply(meal),
-        ...(meal.notes !== undefined ? { notes: meal.notes } : {}),
-        items: safeParseItems(meal.itemsJson),
-      })),
+      meals: page.map((meal) => {
+        if (meal.deleted) {
+          return {
+            id: meal.mealId,
+            ...(meal.clientId ? { clientId: meal.clientId } : {}),
+            origin: meal.origin ?? (meal.clientId ? 'phone' : 'agent'),
+            ...(meal.lastEditedBy ? { lastEditedBy: meal.lastEditedBy } : {}),
+            updatedAt: meal.updatedAt ?? meal.deletedAt ?? meal.createdAt,
+            deleted: true,
+          };
+        }
+        return {
+          ...mealReply(meal),
+          ...(meal.notes !== undefined ? { notes: meal.notes } : {}),
+          items: safeParseItems(meal.itemsJson),
+        };
+      }),
       nextCursor,
       hasMore,
     };
@@ -469,29 +573,30 @@ export const getDailySummary = internalQuery({
   args: { userKey: v.string(), dateKey: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const dateKey = args.dateKey ?? getSgtDateKey();
-    const meals = await ctx.db
-      .query('meals')
+    const meals = (
+      await ctx.db
+        .query('meals')
+        .withIndex('by_user_date', (q) => q.eq('userKey', args.userKey).eq('dateKey', dateKey))
+        .collect()
+    ).filter((meal) => !meal.deleted);
+
+    const workouts = await ctx.db
+      .query('workouts')
       .withIndex('by_user_date', (q) => q.eq('userKey', args.userKey).eq('dateKey', dateKey))
       .collect();
 
-    const profile = await ctx.db
-      .query('profiles')
-      .withIndex('by_user_key', (q) => q.eq('userKey', args.userKey))
-      .first();
-
-    let goals = DEFAULT_GOALS;
-    if (profile) {
-      try {
-        goals = JSON.parse(profile.goalsJson);
-      } catch {
-        goals = DEFAULT_GOALS;
-      }
-    }
+    const profile = await profileOf(ctx, args.userKey);
+    const { goalsKnown, goals } = readSyncedGoals(profile);
 
     const totalCalories = Math.round(meals.reduce((s, m) => s + m.totalCalories, 0));
     const totalProteinG = Number(meals.reduce((s, m) => s + m.totalProteinG, 0).toFixed(1));
     const totalCarbsG = Number(meals.reduce((s, m) => s + m.totalCarbsG, 0).toFixed(1));
     const totalFatG = Number(meals.reduce((s, m) => s + m.totalFatG, 0).toFixed(1));
+
+    const exerciseIncluded = workouts.length > 0;
+    const exerciseCalories = exerciseIncluded
+      ? Math.round(workouts.reduce((s, w) => s + Math.max(0, w.caloriesBurned || 0), 0))
+      : null;
 
     return {
       dateKey,
@@ -499,9 +604,27 @@ export const getDailySummary = internalQuery({
       totalProteinG,
       totalCarbsG,
       totalFatG,
-      remainingCalories: Math.max(0, goals.caloriesKcal - totalCalories),
+      remainingCalories: goalsKnown && goals ? Math.max(0, goals.caloriesKcal - totalCalories) : null,
       mealCount: meals.length,
+      goalsKnown,
       goals,
+      ...(!goalsKnown ? { goalsNote: GOALS_UNKNOWN_MESSAGE } : {}),
+      exerciseIncluded,
+      exerciseCalories,
+      exerciseNote: exerciseIncluded
+        ? 'exerciseCalories is listed separately; remainingCalories compares food eaten against your daily goal only.'
+        : 'Exercise is not included on the server, so remainingCalories compares food eaten against your daily goal only.',
+      ...(exerciseIncluded
+        ? {
+            workouts: workouts.map((w) => ({
+              id: w.workoutId,
+              title: w.title,
+              activityType: w.activityType,
+              durationMin: w.durationMin,
+              caloriesBurned: w.caloriesBurned,
+            })),
+          }
+        : {}),
       meals: meals.map((m) => ({
         id: m.mealId,
         loggedAt: m.loggedAt,
@@ -509,12 +632,13 @@ export const getDailySummary = internalQuery({
         dateKey: m.dateKey,
         mealType: m.mealType,
         title: m.title,
+        ...(m.notes !== undefined ? { notes: m.notes } : {}),
         totalCalories: m.totalCalories,
         totalProteinG: m.totalProteinG,
         totalCarbsG: m.totalCarbsG,
         totalFatG: m.totalFatG,
         uncertaintyPct: m.uncertaintyPct,
-        items: JSON.parse(m.itemsJson || '[]'),
+        items: safeParseItems(m.itemsJson),
       })),
     };
   },
@@ -579,24 +703,25 @@ export const logHabit = internalMutation({
 export const exportUserData = internalQuery({
   args: { userKey: v.string() },
   handler: async (ctx, args) => {
-    const meals = await ctx.db
-      .query('meals')
-      .withIndex('by_user', (q) => q.eq('userKey', args.userKey))
-      .collect();
+    const meals = (
+      await ctx.db
+        .query('meals')
+        .withIndex('by_user', (q) => q.eq('userKey', args.userKey))
+        .collect()
+    ).filter((meal) => !meal.deleted);
     const habits = await ctx.db
       .query('habits')
       .withIndex('by_user_key', (q) => q.eq('userKey', args.userKey))
       .collect();
-    const profile = await ctx.db
-      .query('profiles')
-      .withIndex('by_user_key', (q) => q.eq('userKey', args.userKey))
-      .first();
+    const profile = await profileOf(ctx, args.userKey);
+    const { goalsKnown, goals } = readSyncedGoals(profile);
 
     return {
       schemaVersion: '1.0.0',
       app: 'Otterly Fit',
       exportedAt: new Date().toISOString(),
-      goals: profile ? JSON.parse(profile.goalsJson) : DEFAULT_GOALS,
+      goalsKnown,
+      goals,
       meals: meals.map((m) => ({
         id: m.mealId,
         loggedAt: m.loggedAt,
@@ -609,7 +734,7 @@ export const exportUserData = internalQuery({
         totalCarbsG: m.totalCarbsG,
         totalFatG: m.totalFatG,
         uncertaintyPct: m.uncertaintyPct,
-        items: JSON.parse(m.itemsJson || '[]'),
+        items: safeParseItems(m.itemsJson),
       })),
       habits,
     };
@@ -1031,7 +1156,13 @@ export const deleteUserData = internalMutation({
     const tokens = await ctx.db.query('api_tokens').withIndex('by_user_key', (q) => q.eq('userKey', userKey)).take(LIMIT);
     for (const token of tokens) await ctx.db.delete(token._id);
     const profile = await ctx.db.query('profiles').withIndex('by_user_key', (q) => q.eq('userKey', userKey)).first();
-    if (profile) await ctx.db.patch(profile._id, { goalsJson: JSON.stringify(DEFAULT_GOALS), rows: { meals: 0, habitLogs: 0 } });
+    if (profile) {
+      await ctx.db.patch(profile._id, {
+        goalsJson: JSON.stringify(DEFAULT_GOALS),
+        goalsUpdatedAt: undefined,
+        rows: { meals: 0, habitLogs: 0 },
+      });
+    }
     return { done: tokens.length < LIMIT };
   },
 });

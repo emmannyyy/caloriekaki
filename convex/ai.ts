@@ -428,8 +428,13 @@ export const cleanUp = internalMutation({
       .withIndex('by_day_spend', (q) => q.lt('dateKey', getSgtDateKey(new Date(Date.now() - 90 * DAY_MS))))
       .take(500);
     const scans = await ctx.db.query('photo_scans').withIndex('by_created', (q) => q.lt('createdAt', old)).take(500);
-    for (const row of [...counters, ...reservations, ...days, ...scans]) await ctx.db.delete(row._id);
-    const done = Math.max(counters.length, reservations.length, days.length, scans.length) < 500;
+    const tombstoneCutoff = Date.now() - 90 * DAY_MS;
+    const tombstones = await ctx.db
+      .query('meals')
+      .withIndex('by_deleted_at', (q) => q.eq('deleted', true).lt('deletedAt', tombstoneCutoff))
+      .take(500);
+    for (const row of [...counters, ...reservations, ...days, ...scans, ...tombstones]) await ctx.db.delete(row._id);
+    const done = Math.max(counters.length, reservations.length, days.length, scans.length, tombstones.length) < 500;
     if (!done) await ctx.scheduler.runAfter(0, internal.ai.cleanUp, {});
     return { done };
   },

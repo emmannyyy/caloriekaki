@@ -8,6 +8,8 @@ export default defineSchema({
     dailyScanLimit: v.number(),
     trialScansUsed: v.number(),
     goalsJson: v.string(),
+    /** When the phone last synced real daily goals (ms). Missing means server only has defaults. */
+    goalsUpdatedAt: v.optional(v.number()),
     createdAt: v.number(),
     trialStartedAt: v.optional(v.number()),
     trialExpiresAt: v.optional(v.number()),
@@ -129,12 +131,17 @@ export default defineSchema({
     origin: v.optional(v.union(v.literal('phone'), v.literal('agent'))),
     /** Who made the most recent edit. */
     lastEditedBy: v.optional(v.union(v.literal('phone'), v.literal('agent'))),
+    /** True when the meal was deleted; kept briefly so phones can pull the delete. */
+    deleted: v.optional(v.boolean()),
+    /** When the tombstone was written (ms). */
+    deletedAt: v.optional(v.number()),
   })
     .index('by_meal_id', ['mealId'])
     .index('by_user_date', ['userKey', 'dateKey'])
     .index('by_user_client', ['userKey', 'clientId'])
     .index('by_user', ['userKey'])
-    .index('by_user_seq', ['userKey', 'changeSeq', 'createdAt']),
+    .index('by_user_seq', ['userKey', 'changeSeq', 'createdAt'])
+    .index('by_deleted_at', ['deleted', 'deletedAt']),
 
   habits: defineTable({
     habitId: v.string(),

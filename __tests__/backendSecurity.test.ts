@@ -708,14 +708,26 @@ describe('tokens', () => {
     const agent = await connector(token);
     const closed: Array<[string, string]> = [
       ['/ai/chat', 'POST'], ['/ai/analyze', 'POST'], ['/ai/onboarding-plan', 'POST'], ['/api/account', 'DELETE'], ['/api/export', 'GET'], ['/api/tokens', 'POST'],
-      ['/api/tokens', 'DELETE'], ['/billing/apple', 'POST'], ['/auth/usage', 'GET'], ['/auth/tester-code', 'POST'], ['/api/meals/changes', 'GET'], ['/api/meals/by-client-id/x', 'PATCH'], ['/api/meals/by-client-id/x', 'DELETE'],
+      ['/api/tokens', 'DELETE'], ['/api/goals', 'GET'], ['/api/goals', 'PUT'], ['/billing/apple', 'POST'], ['/auth/usage', 'GET'], ['/auth/tester-code', 'POST'], ['/api/meals/changes', 'GET'], ['/api/meals/by-client-id/x', 'PATCH'], ['/api/meals/by-client-id/x', 'DELETE'],
     ];
     for (const [path, method] of closed) expect([path, (await db.fetch(path, { method, token: agent })).status]).toEqual([path, 403]);
     expect((await db.fetch('/api/summary', { token: agent })).status).toBe(200);
     expect((await db.fetch('/api/meals', { token: agent, body: { title: 'Egg', items: [] } })).status).toBe(201);
     expect((await db.fetch('/api/habits/log', { token: agent, body: { habit: 'water' } })).status).toBe(200);
-    const names = (await mcp(agent, 'tools/list')).result.tools.map((tool: any) => tool.name);
-    expect(names).toEqual(['search_sg_food', 'log_meal', 'get_daily_summary', 'log_habit', 'get_goals']);
+    const agentTools = (await mcp(agent, 'tools/list')).result.tools as Array<any>;
+    const names = agentTools.map((tool) => tool.name);
+    expect(names).toEqual(['search_sg_food', 'log_meal', 'update_meal', 'delete_meal', 'get_daily_summary', 'log_habit', 'get_goals']);
+    for (const tool of [...agentTools, ...((await mcp(token, 'tools/list')).result.tools as Array<any>)]) {
+      expect(typeof tool.annotations?.readOnlyHint).toBe('boolean');
+      expect(typeof tool.annotations?.destructiveHint).toBe('boolean');
+      expect(typeof tool.annotations?.idempotentHint).toBe('boolean');
+    }
+    const updateTool = agentTools.find((tool) => tool.name === 'update_meal');
+    const deleteTool = agentTools.find((tool) => tool.name === 'delete_meal');
+    expect(updateTool.annotations).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
+    expect(updateTool.description).toMatch(/instead of calling log_meal again/i);
+    expect(deleteTool.annotations).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: true });
+    expect(deleteTool.description).toMatch(/only call this when the user asks/i);
     for (const name of ['save_memory', 'list_memories', 'forget_memory', 'export_data']) expect((await mcp(agent, 'tools/call', { name })).error.code).toBe(-32601);
     expect((await mcp(token, 'tools/call', { name: 'list_memories' })).result).toBeDefined();
     expect((await db.fetch('/mcp', { body: {} })).status).toBe(401);
@@ -1032,5 +1044,257 @@ describe('housekeeping', () => {
     const again = await phone('mine');
     expect((await usage(again.token)).photosLeftToday).toBe(2);
     expect((await usage(again.token)).spendUsedUsd).toBeGreaterThan(0);
+  });
+});
+
+describe('goals sync, meal updates, deletes and tombstones', () => {
+  const egg = { name: 'Egg', calories: 70, proteinG: 6, carbsG: 1, fatG: 5 };
+  const chickenRice = { name: 'Roasted chicken rice', calories: 600, proteinG: 30, carbsG: 70, fatG: 20 };
+  const connector = async (token: string) =>
+    ((await (await db.fetch('/api/tokens', { token, body: { label: 'Claude' } })).json()) as { token: string }).token;
+  const callTool = async (token: string, name: string, args: Record<string, unknown> = {}) => {
+    const res = await db.fetch('/mcp', { token, body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } });
+    const body = (await res.json()) as any;
+    const text = body.result?.content?.[0]?.text;
+    let parsed: any = text;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      // Plain text error or CSV
+    }
+    return { isError: body.result?.isError === true, data: parsed, text, raw: body };
+  };
+
+  it('reports goals as unknown until the phone syncs real targets, then uses them everywhere', async () => {
+    const me = await phone();
+    const other = await phone();
+    const agent = await connector(me.token);
+
+    // Before sync: no default 2000 kcal pretending to be the user's goal.
+    const beforeGoals = await callTool(agent, 'get_goals');
+    expect(beforeGoals.data).toMatchObject({ goalsKnown: false, goals: null, updatedAt: null });
+    expect(beforeGoals.data.message).toMatch(/not known/i);
+
+    const beforeSummary = await callTool(agent, 'get_daily_summary', { date_key: '2026-12-24' });
+    expect(beforeSummary.data).toMatchObject({
+      goalsKnown: false,
+      goals: null,
+      remainingCalories: null,
+      exerciseIncluded: false,
+      exerciseCalories: null,
+    });
+    expect(beforeSummary.data.exerciseNote).toMatch(/exercise/i);
+
+    // Unauthenticated rejected; bad payloads rejected.
+    expect((await db.fetch('/api/goals')).status).toBe(401);
+    expect((await db.fetch('/api/goals', { method: 'PUT', token: me.token, body: { caloriesKcal: 100, proteinG: 100, carbsG: 100, fatG: 50 } })).status).toBe(400);
+    expect((await db.fetch('/api/goals', { method: 'PUT', token: me.token, body: { caloriesKcal: 1800, proteinG: -1, carbsG: 100, fatG: 50 } })).status).toBe(400);
+    expect((await db.fetch('/api/goals', { method: 'PUT', token: me.token, body: { caloriesKcal: 1800, proteinG: 100, carbsG: 100, fatG: 50, goalMode: 'yolo' } })).status).toBe(400);
+    expect((await db.fetch('/api/goals', { method: 'PUT', token: me.token, body: { caloriesKcal: 1800, proteinG: 100, carbsG: 100, fatG: 50, updatedAt: -5 } })).status).toBe(400);
+
+    // Phone syncs real goals.
+    const put = await db.fetch('/api/goals', {
+      method: 'PUT',
+      token: me.token,
+      body: { caloriesKcal: 1750, proteinG: 145.5, carbsG: 180, fatG: 55, waterMl: 2800, goalMode: 'cut', updatedAt: clock },
+    });
+    expect(put.status).toBe(200);
+    expect(await put.json()).toMatchObject({
+      ok: true,
+      updated: true,
+      goalsKnown: true,
+      goals: { caloriesKcal: 1750, proteinG: 145.5, carbsG: 180, fatG: 55, waterMl: 2800, goalMode: 'cut' },
+      updatedAt: clock,
+    });
+
+    // Stale updatedAt does not overwrite newer server copy.
+    const stale = await (await db.fetch('/api/goals', {
+      method: 'PUT',
+      token: me.token,
+      body: { caloriesKcal: 2500, proteinG: 120, carbsG: 250, fatG: 80, updatedAt: clock - 10_000 },
+    })).json() as any;
+    expect(stale.updated).toBe(false);
+    expect(stale.goals.caloriesKcal).toBe(1750);
+
+    // Own data only: other user still has unknown goals.
+    const otherGoals = await (await db.fetch('/api/goals', { token: other.token })).json() as any;
+    expect(otherGoals).toMatchObject({ goalsKnown: false, goals: null });
+
+    // After sync, MCP tools return real goals and remaining budget.
+    const afterGoals = await callTool(agent, 'get_goals');
+    expect(afterGoals.data).toMatchObject({
+      goalsKnown: true,
+      goals: { caloriesKcal: 1750, proteinG: 145.5, carbsG: 180, fatG: 55, waterMl: 2800, goalMode: 'cut' },
+    });
+    await callTool(agent, 'log_meal', { title: 'Lunch', meal_type: 'lunch', date_key: '2026-12-24', items: [chickenRice] });
+    const afterSummary = await callTool(agent, 'get_daily_summary', { date_key: '2026-12-24' });
+    expect(afterSummary.data).toMatchObject({
+      goalsKnown: true,
+      totalCalories: 600,
+      remainingCalories: 1150,
+      exerciseIncluded: false,
+      exerciseCalories: null,
+    });
+
+    // When a workout exists on the server for that date, exercise is included.
+    db.rows('workouts').push({
+      _id: 'workouts|w1',
+      _creationTime: clock,
+      workoutId: 'wk_1',
+      userKey: me.userKey,
+      loggedAt: '2026-12-24T00:00:00Z',
+      dateKey: '2026-12-24',
+      title: 'Easy run',
+      activityType: 'run',
+      durationMin: 30,
+      caloriesBurned: 320,
+    });
+    const withExercise = await callTool(agent, 'get_daily_summary', { date_key: '2026-12-24' });
+    expect(withExercise.data).toMatchObject({ exerciseIncluded: true, exerciseCalories: 320 });
+    expect(withExercise.data.workouts[0]).toMatchObject({ id: 'wk_1', caloriesBurned: 320 });
+
+    // Deleting account clears goalsKnown back to false.
+    await db.fetch('/api/account', { method: 'DELETE', token: me.token });
+    const afterDelete = await (await db.fetch('/api/goals', { token: (await phone()).token })).json() as any;
+    expect(afterDelete.goalsKnown).toBe(false);
+    expect(profile(me.userKey).goalsUpdatedAt).toBeUndefined();
+
+    // Rate limited like other write routes.
+    const limited = await phone();
+    for (let i = 0; i < 60; i += 1) {
+      expect((await db.fetch('/api/goals', { method: 'PUT', token: limited.token, body: { caloriesKcal: 1800, proteinG: 120, carbsG: 200, fatG: 60 } })).status).toBe(200);
+    }
+    expect((await db.fetch('/api/goals', { method: 'PUT', token: limited.token, body: { caloriesKcal: 1800, proteinG: 120, carbsG: 200, fatG: 60 } })).status).toBe(429);
+  });
+
+  it('supports update_meal and delete_meal round trips, excludes tombstones everywhere, blocks other users, and purges old tombstones', async () => {
+    const me = await phone();
+    const other = await phone();
+    const agent = await connector(me.token);
+    const otherAgent = await connector(other.token);
+
+    // Phone logs a meal with clientId; agent logs another meal.
+    const phoneMeal = (await (await db.fetch('/api/meals', {
+      token: me.token,
+      body: { clientId: 'phone-m1', title: 'Toast', meal_type: 'breakfast', date_key: '2026-12-24', notes: 'butter', items: [egg] },
+    })).json()) as any;
+    const agentLog = await callTool(agent, 'log_meal', {
+      title: 'Laksa',
+      meal_type: 'lunch',
+      date_key: '2026-12-24',
+      notes: 'extra hum',
+      items: [chickenRice],
+    });
+    expect(agentLog.isError).toBe(false);
+    expect(agentLog.data.id).toBeTruthy();
+    expect(agentLog.data.message).toContain(agentLog.data.id);
+
+    // get_daily_summary returns meal ids for both.
+    const summary1 = await callTool(agent, 'get_daily_summary', { date_key: '2026-12-24' });
+    expect(summary1.data.meals.map((m: any) => m.id).sort()).toEqual([agentLog.data.id, phoneMeal.id].sort());
+
+    // Other user's connector token cannot update or delete either meal.
+    const crossUpdate = await callTool(otherAgent, 'update_meal', { meal_id: phoneMeal.id, title: 'Hacked' });
+    expect(crossUpdate.isError).toBe(true);
+    const crossUpdateClient = await callTool(otherAgent, 'update_meal', { meal_id: 'phone-m1', title: 'Hacked' });
+    expect(crossUpdateClient.isError).toBe(true);
+    const crossDelete = await callTool(otherAgent, 'delete_meal', { meal_id: agentLog.data.id });
+    expect(crossDelete.data.deleted).toBe(false);
+
+    // Validation matches log_meal.
+    expect((await callTool(agent, 'update_meal', { meal_id: agentLog.data.id })).isError).toBe(true);
+    expect((await callTool(agent, 'update_meal', { meal_id: agentLog.data.id, items: [] })).isError).toBe(true);
+    expect((await callTool(agent, 'update_meal', { meal_id: agentLog.data.id, meal_type: 'brunch' })).isError).toBe(true);
+    expect((await callTool(agent, 'update_meal', { meal_id: agentLog.data.id, items: [{ ...egg, calories: -10 }] })).isError).toBe(true);
+    expect((await callTool(agent, 'update_meal', { meal_id: '../bad', title: 'x' })).isError).toBe(true);
+
+    // Agent updates phone's own meal (clears notes, swaps items, changes meal_type & date).
+    clock += 1000;
+    const updPhone = await callTool(agent, 'update_meal', {
+      meal_id: phoneMeal.id,
+      title: 'Two eggs',
+      meal_type: 'snack',
+      date_key: '2026-12-23',
+      notes: '',
+      items: [egg, egg],
+    });
+    expect(updPhone.isError).toBe(false);
+    expect(updPhone.data).toMatchObject({
+      id: phoneMeal.id,
+      clientId: 'phone-m1',
+      title: 'Two eggs',
+      mealType: 'snack',
+      dateKey: '2026-12-23',
+      totalCalories: 140,
+      origin: 'phone',
+      lastEditedBy: 'agent',
+    });
+
+    // Agent deletes its own meal -> tombstone created; second delete is idempotent.
+    clock += 1000;
+    const del = await callTool(agent, 'delete_meal', { meal_id: agentLog.data.id });
+    expect(del.data).toMatchObject({ ok: true, id: agentLog.data.id, deleted: true });
+    const delAgain = await callTool(agent, 'delete_meal', { meal_id: agentLog.data.id });
+    expect(delAgain.data).toMatchObject({ ok: true, id: agentLog.data.id, deleted: false });
+
+    // Updating a tombstoned meal fails.
+    expect((await callTool(agent, 'update_meal', { meal_id: agentLog.data.id, title: 'Back' })).isError).toBe(true);
+
+    // Tombstone is excluded from summary, JSON export, CSV export, and row count.
+    const summaryDec24 = await callTool(agent, 'get_daily_summary', { date_key: '2026-12-24' });
+    expect(summaryDec24.data).toMatchObject({ mealCount: 0, totalCalories: 0, totalProteinG: 0, meals: [] });
+    const summaryDec23 = await callTool(agent, 'get_daily_summary', { date_key: '2026-12-23' });
+    expect(summaryDec23.data).toMatchObject({ mealCount: 1, totalCalories: 140 });
+    expect(summaryDec23.data.meals[0].notes).toBe('');
+    const exportJson = await (await db.fetch('/api/export?format=json', { token: me.token })).json() as any;
+    expect(exportJson.meals.map((m: any) => m.id)).toEqual([phoneMeal.id]);
+    const exportCsv = await (await db.fetch('/api/export?format=csv', { token: me.token })).text();
+    expect(exportCsv).toContain('Two eggs');
+    expect(exportCsv).not.toContain('Laksa');
+    expect(profile(me.userKey).rows.meals).toBe(1);
+
+    // /api/meals/changes returns the edited phone meal AND the tombstone (safe for build 24).
+    const changes = (await (await db.fetch('/api/meals/changes', { token: me.token })).json()) as any;
+    const tombstone = changes.meals.find((m: any) => m.id === agentLog.data.id);
+    expect(tombstone).toEqual({
+      id: agentLog.data.id,
+      origin: 'agent',
+      lastEditedBy: 'agent',
+      updatedAt: clock,
+      deleted: true,
+    });
+    const editedEntry = changes.meals.find((m: any) => m.id === phoneMeal.id);
+    expect(editedEntry).toMatchObject({ id: phoneMeal.id, clientId: 'phone-m1', origin: 'phone', lastEditedBy: 'agent', title: 'Two eggs' });
+
+    // Deleting a phone meal tombstones it; re-adding the same clientId inserts a new live row.
+    clock += 1000;
+    const delPhone = await callTool(agent, 'delete_meal', { meal_id: 'phone-m1' });
+    expect(delPhone.data.deleted).toBe(true);
+    expect(profile(me.userKey).rows.meals).toBe(0);
+    const readded = (await (await db.fetch('/api/meals', {
+      token: me.token,
+      body: { clientId: 'phone-m1', title: 'Re-added eggs', meal_type: 'breakfast', date_key: '2026-12-24', items: [egg] },
+    })).json()) as any;
+    expect(readded.title).toBe('Re-added eggs');
+    expect(readded.id).not.toBe(phoneMeal.id);
+    expect(profile(me.userKey).rows.meals).toBe(1);
+
+    // Tombstones don't count toward the per-date meal limit.
+    const capUser = await phone();
+    for (let i = 0; i < 100; i += 1) {
+      if (i === 50) clock += 60_000;
+      await db.fetch('/api/meals', { token: capUser.token, body: { clientId: `c${i}`, title: `m${i}`, date_key: '2026-12-24', items: [egg] } });
+    }
+    expect((await db.fetch('/api/meals', { token: capUser.token, body: { title: 'over', date_key: '2026-12-24', items: [egg] } })).status).toBe(409);
+    await db.fetch('/api/meals/by-client-id/c0', { method: 'DELETE', token: capUser.token });
+    expect((await db.fetch('/api/meals', { token: capUser.token, body: { title: 'fits', date_key: '2026-12-24', items: [egg] } })).status).toBe(201);
+
+    // cleanUp keeps recent tombstones and purges ones older than 90 days without double-decrementing rows.meals.
+    await db.runMutation(ref('ai', 'cleanUp'));
+    expect(db.rows('meals').some((r) => r.mealId === agentLog.data.id && r.deleted === true)).toBe(true);
+    clock += 91 * DAY;
+    await db.runMutation(ref('ai', 'cleanUp'));
+    expect(db.rows('meals').some((r) => r.mealId === agentLog.data.id)).toBe(false);
+    expect(profile(me.userKey).rows.meals).toBe(1);
   });
 });
