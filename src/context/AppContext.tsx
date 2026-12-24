@@ -105,7 +105,7 @@ import { createConnectorToken, mealSync, revokeConnectorTokens } from '../servic
 import { clearTrainStore } from '../services/trainStore';
 import { clearAiTraces } from '../services/aiTrace';
 import { clearAllCoachMemory } from '../services/coachMemory';
-import { clearLocalRunningData } from '../features/running/storage/runRecordings';
+import { clearLocalRunningData, deleteRunRecording } from '../features/running/storage/runRecordings';
 import { computeStrictDaySummary } from '../services/workoutEngine';
 import { useHealth, type HealthState } from './useHealth';
 import { usePro, type ProState } from './usePro';
@@ -1081,6 +1081,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const session = (await wRepo.listRecentWorkouts(1000)).find((entry) => entry.id === id);
         await wRepo.deleteWorkoutSession(id);
         if (session) void workoutDeleted(session);
+        // Where they ran goes too, not just the line in the log.
+        await deleteRunRecording(id);
       } catch {
         // Ignore deletion error if fallback repo is empty
       }

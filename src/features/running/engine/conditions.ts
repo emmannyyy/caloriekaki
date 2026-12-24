@@ -223,7 +223,7 @@ export function parseDataGovConditions(
   return {
     fetchedAtMs: nowMs,
     forecastArea: forecast?.area,
-    forecastText: forecast?.text,
+    forecastText: forecast?.text.replace(/ \((?:Day|Night)\)$/, ''),
     rainfallMm: rainfall?.value,
     rainfallStation: rainfall?.name,
     wbgtC: wbgt?.wbgtC,

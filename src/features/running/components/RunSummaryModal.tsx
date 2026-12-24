@@ -132,16 +132,10 @@ export function RunSummaryModal({
                 </View>
               ) : null}
               {matchedSession ? (
-                <>
-                  <View style={styles.heroCell}>
-                    <Text style={styles.heroLabel}>BURNED</Text>
-                    <Text style={styles.heroVal}>{matchedSession.caloriesBurned} kcal</Text>
-                  </View>
-                  <View style={styles.heroCell}>
-                    <Text style={styles.heroLabel}>XP</Text>
-                    <Text style={styles.heroVal}>+{matchedSession.xpEarned}</Text>
-                  </View>
-                </>
+                <View style={styles.heroCell}>
+                  <Text style={styles.heroLabel}>BURNED</Text>
+                  <Text style={styles.heroVal}>{matchedSession.caloriesBurned} kcal</Text>
+                </View>
               ) : null}
             </View>
           </View>

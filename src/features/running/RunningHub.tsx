@@ -109,11 +109,13 @@ export function RunningHub({
 
   useEffect(() => {
     void (async () => {
-      const [draft, savedRecs] = await Promise.all([loadActiveRunDraft(), listRunRecordings()]);
-      setActiveDraft(draft);
-      setRecordings(savedRecs);
+      setActiveDraft(await loadActiveRunDraft());
     })();
   }, []);
+  // Again whenever the log changes, so a deleted run goes from here too.
+  useEffect(() => {
+    void listRunRecordings().then(setRecordings);
+  }, [recentWorkouts]);
 
   // Already allowed: show how far the start is. Never prompts.
   useEffect(() => {
@@ -244,6 +246,36 @@ export function RunningHub({
         <Text style={styles.startText}>Start a run</Text>
         <Text style={styles.startSub}>Go anywhere, or pick a route below</Text>
       </Pressable>
+
+      {/* Recent GPS runs saved on this phone. Above the routes: nobody scrolls past 29 of them. */}
+      {recordings.length > 0 ? (
+        <View style={styles.recentCard}>
+          <Text style={styles.recentTitle}>Recent recorded runs</Text>
+          {recordings.slice(0, 2).map((rec) => (
+            <Pressable
+              key={rec.id}
+              onPress={() => {
+                setSummarySession(null);
+                setSummaryRecording(rec);
+              }}
+              style={({ pressed }) => [styles.recentRow, pressed && styles.pressed]}
+              accessibilityRole="button"
+            >
+              <View style={styles.recentCopy}>
+                <Text style={styles.recentName} numberOfLines={1}>
+                  {rec.routeName || `${rec.distanceKm.toFixed(1)} km Run`}
+                </Text>
+                <Text style={styles.recentMeta}>
+                  {shortDate(rec.dateKey)} · {rec.distanceKm.toFixed(2)} km · {formatDuration(rec.movingSec)}
+                </Text>
+              </View>
+              <Text style={styles.recentPace}>
+                {rec.avgPaceSecPerKm > 0 ? `${formatRunTime(rec.avgPaceSecPerKm)}/km` : '—'}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
 
       {/* Filter strips */}
       <View style={styles.filtersBlock}>
@@ -389,36 +421,6 @@ export function RunningHub({
           ))}
         </View>
       )}
-
-      {/* Recent GPS runs saved on this phone */}
-      {recordings.length > 0 ? (
-        <View style={styles.recentCard}>
-          <Text style={styles.recentTitle}>Recent recorded runs</Text>
-          {recordings.slice(0, 4).map((rec) => (
-            <Pressable
-              key={rec.id}
-              onPress={() => {
-                setSummarySession(null);
-                setSummaryRecording(rec);
-              }}
-              style={({ pressed }) => [styles.recentRow, pressed && styles.pressed]}
-              accessibilityRole="button"
-            >
-              <View style={styles.recentCopy}>
-                <Text style={styles.recentName} numberOfLines={1}>
-                  {rec.routeName || `${rec.distanceKm.toFixed(1)} km Run`}
-                </Text>
-                <Text style={styles.recentMeta}>
-                  {shortDate(rec.dateKey)} · {rec.distanceKm.toFixed(2)} km · {formatDuration(rec.movingSec)}
-                </Text>
-              </View>
-              <Text style={styles.recentPace}>
-                {rec.avgPaceSecPerKm > 0 ? `${formatRunTime(rec.avgPaceSecPerKm)}/km` : '—'}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
 
       {/* Modals */}
       <RouteMapModal
