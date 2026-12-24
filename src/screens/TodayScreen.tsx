@@ -881,6 +881,9 @@ export function TodayScreen({
           fatGoalG={goals.fatG}
         />
 
+        {/* On screen the moment the app opens, food and exercise side by side. */}
+        {logActionRow}
+
         <PendingScans
           jobs={scanJobs}
           onReview={onReviewScan}
@@ -986,7 +989,6 @@ export function TodayScreen({
               <Text maxFontSizeMultiplier={1.5} style={styles.emptyLogTitle}>
                 {isToday ? 'Nothing logged yet' : `Nothing logged for ${dateLabel}`}
               </Text>
-              {logActionRow}
               <Pressable
                 onPress={() => {
                   playTap();
@@ -1001,7 +1003,6 @@ export function TodayScreen({
             </View>
           ) : (
             <View style={styles.mealsList}>
-              {logActionRow}
               {dayEntries.map((entry) =>
                 entry.kind === 'meal' ? (
                   <MealCard

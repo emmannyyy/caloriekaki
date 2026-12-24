@@ -37,7 +37,7 @@ import type { WorkoutSession } from '../types';
 import {
   ChevronRightIcon,
   DumbbellIcon,
-  FlameIcon,
+  RunnerIcon,
   MinusIcon,
   PlusIcon,
   RefreshIcon,
@@ -262,7 +262,7 @@ export function AddExerciseSheet({
               }
             >
               <View style={[styles.optionIcon, styles.runIcon]}>
-                <FlameIcon size={18} color={colors.primaryDark} />
+                <RunnerIcon size={21} color={colors.primaryDark} />
               </View>
               <View style={styles.optionCopy}>
                 <Text maxFontSizeMultiplier={1.5} style={styles.optionTitle}>

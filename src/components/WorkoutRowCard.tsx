@@ -20,7 +20,7 @@ import {
   tabularNums,
 } from '../theme/tokens';
 import type { TrainingStyle, WorkoutSession } from '../types';
-import { DumbbellIcon, FlameIcon } from './AppIcons';
+import { DumbbellIcon, FlameIcon, RunnerIcon } from './AppIcons';
 
 export interface WorkoutRowCardProps {
   workout: WorkoutSession;
@@ -92,6 +92,8 @@ export const WorkoutRowCard = React.memo(function WorkoutRowCard({
       <View style={[styles.badgeBox, { backgroundColor: tone.bg, borderColor: tone.border }]}>
         {workout.category === 'gym' ? (
           <DumbbellIcon size={18} color={tone.fg} strokeWidth={2} />
+        ) : workout.category === 'running' ? (
+          <RunnerIcon size={20} color={tone.fg} />
         ) : (
           <FlameIcon size={17} color={tone.fg} />
         )}

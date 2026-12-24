@@ -267,6 +267,18 @@ export function FlameIcon({ size = 16, color = colors.primary }: IconProps) {
   );
 }
 
+/** A runner mid-stride. */
+export function RunnerIcon({ size = 18, color = colors.primary, strokeWidth = 2 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
+      <Circle cx="15.5" cy="4.2" r="1.9" fill={color} stroke="none" />
+      <Path d="M6.5 10.2 9.8 7.4l3.9 1.3-2.6 5.1 3.4 2.6-1 4.6" />
+      <Path d="M13.7 8.7l2.2 3 3.3.5" />
+      <Path d="M10.3 15.2 8.6 17.9l-4.3-.3" />
+    </Svg>
+  );
+}
+
 export function DropletIcon({ size = 18, color = colors.fat, strokeWidth = 1.9 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
