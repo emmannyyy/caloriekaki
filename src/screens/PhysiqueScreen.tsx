@@ -730,7 +730,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
       });
       acceptPicked(res);
     } catch {
-      Alert.alert('Photo Library Error', 'Could not open your photo library right now.');
+      Alert.alert('Couldn’t open your photos', 'Please try again.');
     }
   };
 
@@ -806,7 +806,7 @@ export function PhysiqueScreen({ onClose }: PhysiqueScreenProps) {
                 setActiveEntry((prev) => (prev?.id === entry.id ? null : prev));
                 await refreshVault();
               } catch {
-                Alert.alert('Delete Failed', 'Could not delete this photo. Please try again.');
+                Alert.alert('Couldn’t delete that photo', 'Please try again.');
               } finally {
                 setDeletingId(null);
               }

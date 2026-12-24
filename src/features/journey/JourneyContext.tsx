@@ -142,19 +142,21 @@ export function JourneyProvider({ children }: { children: ReactNode }) {
     setSheetOpen(true);
   }, []);
 
+  const closeJourney = useCallback(() => setSheetOpen(false), []);
+
   const stage = journey?.stage ?? 'pup';
   const outfit = wornOutfit(state, journey);
   const celebrating = celebration !== null || waiting.length > 0;
   const remindersOn = wantsReminders && permission.granted;
   const value = useMemo<JourneyContextValue>(
-    () => ({ look: { stage, outfit }, wear, openJourney, remindersOn, setReminders, celebrating }),
-    [stage, outfit, wear, openJourney, remindersOn, setReminders, celebrating],
+    () => ({ look: { stage, outfit }, wear, openJourney, closeJourney, remindersOn, setReminders, celebrating }),
+    [stage, outfit, wear, openJourney, closeJourney, remindersOn, setReminders, celebrating],
   );
 
   return (
     <JourneyContext.Provider value={value}>
       {children}
-      {journey ? <JourneySheet visible={sheetOpen} journey={journey} onClose={() => setSheetOpen(false)} /> : null}
+      {journey ? <JourneySheet visible={sheetOpen} journey={journey} onClose={closeJourney} /> : null}
       {celebration ? (
         <CelebrationScreen
           celebration={celebration}

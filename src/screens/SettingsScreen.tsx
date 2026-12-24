@@ -586,7 +586,7 @@ export function SettingsScreen({
       setFatInput(String(Math.round(next.fatG)));
       await saveGoals(next, { syncReminders: true });
       playGoalComplete();
-      Alert.alert('Goals Updated', `${Math.round(next.caloriesKcal).toLocaleString('en-SG')} kcal a day, ${Math.round(next.proteinG)}g protein. Meal reminders are saved too.`);
+      Alert.alert('Goals saved', `${Math.round(next.caloriesKcal).toLocaleString('en-SG')} kcal a day, ${Math.round(next.proteinG)}g protein. Meal reminders are saved too.`);
     } finally {
       setSavingGoals(false);
     }
@@ -670,8 +670,8 @@ export function SettingsScreen({
       } else {
         await exportDataCsv();
       }
-    } catch (err) {
-      Alert.alert('Export failed', err instanceof Error ? err.message : 'Could not export file.');
+    } catch {
+      Alert.alert('Couldn’t export your data', 'Please try again in a moment.');
     } finally {
       setExportBusy(null);
     }
@@ -1448,7 +1448,7 @@ export function SettingsScreen({
           </View>
 
           <Text style={styles.privacyBodyText}>
-            Your meals and workouts are saved on your phone, and private Physique Vault photos are never sent to us or to AI. What you read in from Apple Health stays here too. Only the food photos and messages you send to Kaki AI leave your phone, plus your meals if you turn on the AI connector.
+            Your meals and workouts are saved on your phone, and private Physique Vault photos are never sent to us or to AI. What you read in from Apple Health stays here too. When you use Kaki AI, it gets the photos and messages you send, plus what it needs to answer, like your saved notes and that day’s meals and workouts. Your age, height, weight and goal are sent when it writes your plan. Your meals are copied to our server only if you turn on the AI connector.
           </Text>
 
           <Pressable
@@ -2079,7 +2079,7 @@ export function SettingsScreen({
               <View style={styles.infoCard}>
                 <Text style={styles.infoCardTitle}>Stored safely on your phone</Text>
                 <Text style={styles.infoCardBody}>
-                  Your meals and workouts are saved on your phone, and private Physique Vault photos are never sent to us or to AI. What you read in from Apple Health stays here too. Only the food photos and messages you send to Kaki AI leave your phone, plus your meals if you turn on the AI connector.
+                  Your meals and workouts are saved on your phone, and private Physique Vault photos are never sent to us or to AI. What you read in from Apple Health stays here too. When you use Kaki AI, it gets the photos and messages you send, plus what it needs to answer, like your saved notes and that day’s meals and workouts. Your age, height, weight and goal are sent when it writes your plan. Your meals are copied to our server only if you turn on the AI connector.
                 </Text>
               </View>
               <View style={styles.infoCard}>

@@ -1664,7 +1664,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
 
                     <View style={styles.reminderCardHintRow}>
                       <Text style={styles.reminderMicroLabel}>
-                        TAP ±15M OR A TIME FOR PRESETS
+                        TAP − OR + FOR 15 MINUTES, OR TAP THE TIME
                       </Text>
                     </View>
 

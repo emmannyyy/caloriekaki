@@ -829,6 +829,7 @@ export function TodayScreen({
           <View style={styles.netCell}>
             <Text maxFontSizeMultiplier={1.4} style={styles.netLabel}>BURNED</Text>
             <Text
+              maxFontSizeMultiplier={1.5}
               style={[
                 styles.netValue,
                 caloriesBurned > 0 && { color: colors.protein },
@@ -841,6 +842,7 @@ export function TodayScreen({
           <View style={styles.netCell}>
             <Text maxFontSizeMultiplier={1.4} style={styles.netLabel}>NET</Text>
             <Text
+              maxFontSizeMultiplier={1.5}
               style={[
                 styles.netValue,
                 isOverNet && caloriesEaten > 0 && { color: colors.primaryDark },

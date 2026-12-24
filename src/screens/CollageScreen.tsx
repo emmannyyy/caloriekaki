@@ -275,7 +275,7 @@ export function CollageScreen() {
           dialogTitle: `Share Otterly Fit · ${selectedDateKey}`,
         });
       } else {
-        Alert.alert('Collage Captured', `Saved temporarily to:\n${uri}`);
+        Alert.alert('Couldn’t share your collage', 'Sharing isn’t available on this device.');
       }
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     } catch (err) {

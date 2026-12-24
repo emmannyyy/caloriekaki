@@ -5,6 +5,7 @@ export interface JourneyContextValue {
   look: { stage: KakiStage; outfit: KakiOutfit | undefined };
   wear: (outfit: KakiOutfit | 'none') => void;
   openJourney: () => void;
+  closeJourney: () => void;
   /** True only when reminders are wanted and the phone allows them. */
   remindersOn: boolean;
   setReminders: (on: boolean) => Promise<void>;
@@ -16,6 +17,7 @@ export const JourneyContext = createContext<JourneyContextValue>({
   look: { stage: 'pup', outfit: undefined },
   wear: () => undefined,
   openJourney: () => undefined,
+  closeJourney: () => undefined,
   remindersOn: false,
   setReminders: async () => undefined,
   celebrating: false,

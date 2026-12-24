@@ -177,7 +177,7 @@ function MainShell() {
   const { jobs: scanJobs } = useScanQueue();
   const [scanMode, setScanMode] = useState<ScanInitialMode>('snap');
   useHoldCelebrations(covered);
-  const { openJourney } = useJourney();
+  const { openJourney, closeJourney } = useJourney();
   const [justLogged, setJustLogged] = useState<MealLog | null>(null);
   const showLogged = useCallback((meal: MealLog) => {
     setActiveTab('today');
@@ -213,6 +213,9 @@ function MainShell() {
     if (__DEV__ && params.get('demo') === '1' && todaySummary.meals.length === 0) {
       await loadSampleSgDay();
     }
+    if (route !== 'journey') closeJourney();
+    // Another sheet has to finish closing before iOS will show the next one.
+    const present = (open: () => void) => setTimeout(open, 600);
     if (route === 'today' || route === 'train' || route === 'coach' || route === 'profile') {
       setScanOpen(false);
       setCollageOpen(false);
@@ -222,12 +225,11 @@ function MainShell() {
       setScanOpen(false);
       setCollageOpen(false);
       setPhysiqueOpen(false);
-      // Another sheet has to finish closing before iOS will show this one.
-      setTimeout(openJourney, 600);
+      present(openJourney);
     } else if (route === 'physique') {
       setScanOpen(false);
       setCollageOpen(false);
-      setPhysiqueOpen(true);
+      present(() => setPhysiqueOpen(true));
     } else if (route === 'settings') {
       setScanOpen(false);
       setCollageOpen(false);
@@ -236,14 +238,14 @@ function MainShell() {
     } else if (route === 'collage') {
       setScanOpen(false);
       setPhysiqueOpen(false);
-      setCollageOpen(true);
+      present(() => setCollageOpen(true));
     } else if (route === 'scan') {
       const mode = SCAN_MODES.find((known) => known === params.get('mode')) ?? 'type';
       setCollageOpen(false);
       setPhysiqueOpen(false);
       setScanJob(null);
       setScanMode(mode);
-      setScanOpen(true);
+      present(() => setScanOpen(true));
     }
   };
 
