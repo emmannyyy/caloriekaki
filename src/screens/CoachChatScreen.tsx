@@ -2389,6 +2389,7 @@ const styles = StyleSheet.create({
   },
   emptyTitle: {
     fontSize: 22,
+    textAlign: 'center',
     fontWeight: '700',
     letterSpacing: -0.4,
     color: colors.ink,

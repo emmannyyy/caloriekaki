@@ -2510,6 +2510,8 @@ const styles = StyleSheet.create({
   },
   spendStrip: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    rowGap: 2,
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.md,

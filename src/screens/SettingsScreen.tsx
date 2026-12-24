@@ -1242,6 +1242,7 @@ export function SettingsScreen({
                               !cfg.enabled && styles.reminderTitleMuted,
                             ]}
                             numberOfLines={1}
+                            maxFontSizeMultiplier={1.35}
                           >
                             {meta.label}
                           </Text>
@@ -2504,12 +2505,12 @@ const styles = StyleSheet.create({
   },
   macroInputsGrid: {
     flexDirection: 'row',
-    width: '48%',
-    flexGrow: 1,
-    gap: spacing.sm,
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: spacing.sm,
   },
   macroInputCell: {
-    width: '48%',
+    width: '48.5%',
     gap: 4,
   },
   divider: {

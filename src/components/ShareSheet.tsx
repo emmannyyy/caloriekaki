@@ -140,7 +140,7 @@ export function ShareSheet({ visible, items, onClose, onApply }: ShareSheetProps
             style={({ pressed }) => [styles.done, pressed && styles.pressed]}
             accessibilityRole="button"
           >
-            <Text style={styles.doneText}>
+            <Text maxFontSizeMultiplier={1.5} style={styles.doneText}>
               Count {Math.round(mine).toLocaleString('en-SG')} of {Math.round(total).toLocaleString('en-SG')} kcal
             </Text>
           </Pressable>
