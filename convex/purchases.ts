@@ -12,6 +12,9 @@ import {
 import { internal } from './_generated/api';
 import { internalAction } from './_generated/server';
 
+/** A slow payment that never came. Its linked plan is still being paid for, so it must not be replaced. */
+const NEVER_PAID = 'SUBSCRIPTION_STATE_PENDING_PURCHASE_CANCELED';
+
 const TOO_MANY_PHONES_ERROR =
   'This subscription has moved to 3 new phones in the last 30 days. Use it on one of those, or try again later.';
 
@@ -104,6 +107,7 @@ export const claimGoogle = internalAction({
       }
       if (result.status !== 'ok') continue;
       sawValidResult = true;
+      if (result.state === NEVER_PAID) continue;
       if (result.pending) {
         sawPending = true;
         // Pending cash or slow payments must not unlock Pro.
@@ -176,7 +180,7 @@ export const notifyGoogle = internalAction({
       console.error('Google RTDN re-read failed', result.detail);
       return { status: 500, ok: false, error: 'Could not reach Google Play' };
     }
-    if (result.status !== 'ok' || result.pending) return { status: 200, ok: true };
+    if (result.status !== 'ok' || result.pending || result.state === NEVER_PAID) return { status: 200, ok: true };
     await ctx.runMutation(internal.core.applyPurchase, { ...result.record });
     return { status: 200, ok: true };
   },

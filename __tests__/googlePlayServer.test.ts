@@ -291,6 +291,20 @@ describe('Google Play subscription states and validation', () => {
     expect((await usage(token)).tier).toBe('byok_free');
   });
 
+  it('keeps the plan someone already pays for when a switch is never paid', async () => {
+    const { token } = await phone();
+    googleApiReplies['tok-keep'] = () => json(makeSubV2({ lineItems: [{ productId: PRO_MONTHLY, expiryTime: new Date(clock + 20 * DAY).toISOString() }] }));
+    expect((await (await claimGoogle(token, ['tok-keep'])).json()).pro).toBe(true);
+
+    clock += 1000;
+    googleApiReplies['tok-unpaid'] = () =>
+      json(makeSubV2({ subscriptionState: 'SUBSCRIPTION_STATE_PENDING_PURCHASE_CANCELED', linkedPurchaseToken: 'tok-keep', lineItems: [{ productId: PRO_ANNUAL, expiryTime: new Date(clock).toISOString() }] }));
+    expect((await pushRtdn({ packageName: APP_PACKAGE_NAME, subscriptionNotification: { purchaseToken: 'tok-unpaid', notificationType: 20 } })).status).toBe(200);
+    expect((await usage(token)).tier).toBe('paid_pro');
+    await claimGoogle(token, ['tok-unpaid']);
+    expect((await usage(token)).tier).toBe('paid_pro');
+  });
+
   it('keeps access during CANCELED (future expiry) and IN_GRACE_PERIOD, drops on ON_HOLD, PAUSED, EXPIRED and revoked', async () => {
     const { token } = await phone();
     const graceEnd = clock + 5 * DAY;
