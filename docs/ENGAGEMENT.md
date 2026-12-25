@@ -1,6 +1,6 @@
 # Otterly Fit: Kaki World (Engagement, Clams, Shop, Badges & Referrals)
 
-Status: **In development** on branch `feat/kaki-world` (base `main` at `a29146a`).
+Status: **In review (PR #20)** on branch `feat/kaki-world` (base `main` at `a29146a`).
 Last updated: 25 December 2026.
 
 ## Core Design Principles
