@@ -92,6 +92,8 @@ const noWeightFood: SgFoodItem = {
 
 describe('portion maths', () => {
   it('parses decimals, comma decimals and rejects invalid values', () => {
+    expect(parseLocaleNumber('1,200')).toBe(1200);
+    expect(parseLocaleNumber('0,250')).toBe(0.25);
     expect(parseLocaleNumber('0')).toBe(0);
     expect(parseLocaleNumber('137.5')).toBe(137.5);
     expect(parseLocaleNumber('137,5')).toBe(137.5);

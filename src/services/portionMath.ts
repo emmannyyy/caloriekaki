@@ -104,11 +104,14 @@ export function parseLocaleNumber(raw: string): number | null {
       normalized = trimmed.replace(/,/g, '');
     }
   } else if (hasComma) {
-    // Only allow a single comma as decimal separator unless used strictly as thousands?
-    // The brief asks for comma decimals (e.g. "137,5", "1,5", "0,25").
-    const parts = trimmed.split(',');
-    if (parts.length !== 2) return null;
-    normalized = `${parts[0]}.${parts[1]}`;
+    // "1,200" is twelve hundred here in Singapore; "137,5" and "0,250" are decimals.
+    if (/^[1-9]\d{0,2}(,\d{3})+$/.test(trimmed)) {
+      normalized = trimmed.replace(/,/g, '');
+    } else {
+      const parts = trimmed.split(',');
+      if (parts.length !== 2) return null;
+      normalized = `${parts[0]}.${parts[1]}`;
+    }
   }
 
   if (!/^\d*(?:\.\d+)?$/.test(normalized) || normalized === '.') return null;
