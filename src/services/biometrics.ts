@@ -48,6 +48,7 @@ const CARB_HEAVY_STYLES: ReadonlySet<TrainingStyle> = new Set<TrainingStyle>([
   'hyrox',
   'bft',
   'revel',
+  'f45',
   'ippt',
 ]);
 

@@ -253,6 +253,8 @@ export async function saveToHealth(session: WorkoutSession): Promise<string | nu
     : session.category === 'gym' ? type.traditionalStrengthTraining
     : session.category === 'other' ? (HEALTH_ACTIVITY[session.activity ?? ''] ? type[HEALTH_ACTIVITY[session.activity ?? '']!] : type.other)
     : session.category === 'revel' ? type.cycling
+    : session.category === 'f45'
+      ? (session.f45Metrics?.classType === 'Strength' ? type.functionalStrengthTraining : type.highIntensityIntervalTraining)
     : type.highIntensityIntervalTraining;
   const end = new Date(session.loggedAt);
   const start = new Date(+end - session.durationMin * 60000);

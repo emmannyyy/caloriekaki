@@ -76,6 +76,9 @@ describe('healthConnectMapper', () => {
     expect(sessionToExerciseType({ category: 'revel' })).toBe(9);
     expect(sessionToExerciseType({ category: 'hyrox' })).toBe(36);
     expect(sessionToExerciseType({ category: 'bft' })).toBe(36);
+    expect(sessionToExerciseType({ category: 'f45', f45Metrics: { classType: 'Cardio' } })).toBe(36);
+    expect(sessionToExerciseType({ category: 'f45', f45Metrics: { classType: 'Hybrid' } })).toBe(36);
+    expect(sessionToExerciseType({ category: 'f45', f45Metrics: { classType: 'Strength' } })).toBe(70);
     expect(sessionToExerciseType({ category: 'ippt' })).toBe(36);
     expect(sessionToExerciseType({ category: 'other', activity: 'Badminton' })).toBe(2);
     expect(sessionToExerciseType({ category: 'other', activity: 'Swimming' })).toBe(74);

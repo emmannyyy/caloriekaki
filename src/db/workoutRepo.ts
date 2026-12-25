@@ -8,7 +8,7 @@ import { SCHEMA_SQL } from './schema';
 /*  The v1 table has no columns for rich sessions, so the full WorkoutSession */
 /*  is stored as a JSON envelope in `exercises_json` ({ v: 2, session }) and   */
 /*  the legacy columns are filled in so v1 export/import keeps working.        */
-/*  `activity_type` has a CHECK constraint, so hyrox/bft/revel/ippt map to     */
+/*  `activity_type` has a CHECK constraint, so hyrox/bft/revel/f45/ippt map to */
 /*  'other'; the real category lives inside the envelope.                      */
 /* -------------------------------------------------------------------------- */
 

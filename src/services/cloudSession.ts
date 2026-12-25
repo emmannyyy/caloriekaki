@@ -374,6 +374,7 @@ const STYLE_NAMES: Record<string, string> = {
   hyrox: 'HYROX',
   bft: 'BFT',
   revel: 'Revel',
+  f45: 'F45',
   ippt: 'IPPT',
 };
 

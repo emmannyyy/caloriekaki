@@ -203,6 +203,7 @@ const TRAINING_STYLE_LABELS: Record<TrainingStyle, string> = {
   hyrox: 'HYROX',
   bft: 'BFT',
   revel: 'Revel',
+  f45: 'F45',
   ippt: 'IPPT',
   other: 'Other sports',
 };

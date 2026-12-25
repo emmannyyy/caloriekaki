@@ -3,13 +3,15 @@ import type {
   EquipmentType,
   ExerciseDefinition,
   ExerciseTrackingType,
+  F45ClassType,
+  F45SessionMetrics,
   RevelSessionMetrics,
   TrainingStyle,
   WorkoutSession,
 } from '../types';
 
 /* -------------------------------------------------------------------------- */
-/*  v2.0 exercise library: gym, running, HYROX, BFT, Revel, IPPT              */
+/*  v2.0 exercise library: gym, running, HYROX, BFT, Revel, F45, IPPT         */
 /* -------------------------------------------------------------------------- */
 
 export type HyroxDivision = NonNullable<WorkoutSession['hyroxDivision']>;
@@ -186,6 +188,27 @@ export const REVEL_CLASSES: RevelClassDefinition[] = [
   { id: 'revel-hiit', classType: 'HIIT', name: 'Revel HIIT', focus: 'Work/rest interval blocks for peak heart rate.', metValue: 9.0 },
   { id: 'revel-strength-sweat', classType: 'Strength & Sweat', name: 'Revel Strength & Sweat', focus: 'Weights and conditioning blocks in one session.', metValue: 6.5 },
 ];
+
+export interface F45ClassDefinition {
+  id: string;
+  classType: F45SessionMetrics['classType'];
+  name: string;
+  focus: string;
+  metValue: number;
+}
+
+/** Three lasting F45 session types (quarterly class names change, so keep them free-text). */
+export const F45_CLASSES: F45ClassDefinition[] = [
+  { id: 'f45-cardio', classType: 'Cardio', name: 'F45 Cardio', focus: 'High-energy interval stations to push heart rate and stamina.', metValue: 8.5 },
+  { id: 'f45-strength', classType: 'Strength', name: 'F45 Strength', focus: 'Resistance-led pods for full-body strength and muscle.', metValue: 5.5 },
+  { id: 'f45-hybrid', classType: 'Hybrid', name: 'F45 Hybrid', focus: 'Mixed cardio and resistance stations in one 45 min class.', metValue: 7.5 },
+];
+
+export function formatF45Title(classType: F45ClassType, className?: string): string {
+  const trimmed = className?.trim() ?? '';
+  if (!trimmed) return `F45 ${classType}`;
+  return /^f45\b/i.test(trimmed) ? trimmed : `F45 ${trimmed}`;
+}
 
 /* ---------------------------------- builders -------------------------------- */
 
@@ -423,6 +446,10 @@ const REVEL_EXERCISES: ExerciseDefinition[] = REVEL_CLASSES.map((c) =>
   ),
 );
 
+const F45_EXERCISES: ExerciseDefinition[] = F45_CLASSES.map((c) =>
+  ex(c.id, c.name, 'f45', 'Full Body', 'bodyweight', 'time_only', c.metValue, '45 min class', c.focus),
+);
+
 const IPPT_EXERCISES: ExerciseDefinition[] = [
   ex('ippt-pushup-60s', 'IPPT 60s Push-Up Test', 'ippt', 'Chest', 'bodyweight', 'bodyweight_reps', 8.0, 'Max reps in 60 s', 'Plank body, chest to a fist-height mark, full lockout.'),
   ex('ippt-situp-60s', 'IPPT 60s Sit-Up Test', 'ippt', 'Core', 'bodyweight', 'bodyweight_reps', 8.0, 'Max reps in 60 s', 'Hands behind the ears, shoulder blades touch the mat.'),
@@ -440,6 +467,7 @@ export const EXERCISES: ExerciseDefinition[] = [
   ...HYROX_EXERCISES,
   ...BFT_EXERCISES,
   ...REVEL_EXERCISES,
+  ...F45_EXERCISES,
   ...IPPT_EXERCISES,
 ];
 

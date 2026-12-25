@@ -164,6 +164,7 @@ const TRAINING_STYLE_OPTIONS: Array<{ id: TrainingStyle; label: string }> = [
   { id: 'hyrox', label: 'HYROX' },
   { id: 'bft', label: 'BFT' },
   { id: 'revel', label: 'Revel' },
+  { id: 'f45', label: 'F45' },
   { id: 'ippt', label: 'SG IPPT' },
 ];
 
@@ -1177,7 +1178,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                     <View style={styles.valueTextCol}>
                       <Text style={styles.valueTitle}>Strength, running &amp; hybrid training</Text>
                       <Text style={styles.valueSub}>
-                        Gym, HYROX, BFT, Revel &amp; SG IPPT in one place
+                        Gym, HYROX, BFT, Revel, F45 &amp; SG IPPT in one place
                       </Text>
                     </View>
                   </View>

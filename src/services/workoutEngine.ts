@@ -19,6 +19,7 @@ export const CATEGORY_BASE_MET: Record<TrainingStyle, number> = {
   hyrox: 9.5,
   bft: 8.0,
   revel: 8.5,
+  f45: 7.5,
   ippt: 8.0,
   other: 5.0,
 };

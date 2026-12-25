@@ -74,6 +74,8 @@ export function workoutBadgeLabel(category: TrainingStyle): string {
       return 'BFT';
     case 'revel':
       return 'REVEL';
+    case 'f45':
+      return 'F45';
     case 'ippt':
       return 'IPPT';
     case 'other':
@@ -107,6 +109,17 @@ export function getWorkoutRowDetail(session: WorkoutSession): string {
     ]
       .filter(Boolean)
       .join(' · ');
+  }
+  if (session.f45Metrics) {
+    const effort =
+      session.f45Metrics.effort === 'low'
+        ? 'Easy'
+        : session.f45Metrics.effort === 'high'
+          ? 'Hard'
+          : session.f45Metrics.effort === 'moderate'
+            ? 'Moderate'
+            : '';
+    return [session.f45Metrics.classType, effort].filter(Boolean).join(' · ');
   }
   if (session.totalVolumeKg && session.totalVolumeKg > 0) {
     const vol =

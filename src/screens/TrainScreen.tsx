@@ -46,6 +46,8 @@ import { ACTIVITIES } from '../data/activities';
 import {
   BFT_CLASSES,
   EXERCISES,
+  F45_CLASSES,
+  formatF45Title,
   HYROX_DIVISION_WEIGHTS,
   HYROX_STATIONS,
   REVEL_CLASSES,
@@ -93,6 +95,7 @@ import type {
   BftSessionMetrics,
   EquipmentType,
   ExerciseDefinition,
+  F45SessionMetrics,
   HyroxSplit,
   IpptAward,
   IpptVocation,
@@ -130,6 +133,7 @@ const DISCIPLINES: ReadonlyArray<{ key: TrainingStyle; label: string }> = [
   { key: 'hyrox', label: 'HYROX' },
   { key: 'bft', label: 'BFT' },
   { key: 'revel', label: 'Revel' },
+  { key: 'f45', label: 'F45' },
   { key: 'ippt', label: 'IPPT' },
   { key: 'other', label: 'Other' },
 ];
@@ -167,6 +171,12 @@ const DISCIPLINE_BADGE_META: Record<
     bg: '#F3F0FA',
     fg: '#5B21B6',
     border: '#DDD6FE',
+  },
+  f45: {
+    label: 'F45',
+    bg: '#E6F4F1',
+    fg: '#0F766E',
+    border: '#99F6E4',
   },
   ippt: {
     label: 'IPPT',
@@ -388,6 +398,14 @@ function getSessionDetail(session: WorkoutSession): string {
     const parts: string[] = [session.revelMetrics.classType];
     if (session.revelMetrics.avgOutputW) parts.push(`${session.revelMetrics.avgOutputW}W`);
     if (session.revelMetrics.avgCadenceRpm) parts.push(`${session.revelMetrics.avgCadenceRpm} RPM`);
+    return parts.join(' · ');
+  }
+  if (session.f45Metrics) {
+    const parts: string[] = [session.f45Metrics.classType];
+    if (session.f45Metrics.effort) {
+      const label = EFFORTS.find((e) => e.key === session.f45Metrics?.effort)?.label;
+      if (label) parts.push(label);
+    }
     return parts.join(' · ');
   }
   if (session.totalVolumeKg && session.totalVolumeKg > 0) {
@@ -1564,6 +1582,56 @@ export function TrainScreen({
       xpEarned: revelComputed.xpEarned,
       exercises: [],
       revelMetrics: revelComputed.revelMetrics,
+    };
+    await persistWorkout(session);
+  };
+
+  /* ----------------------------- 5b. F45 STATE ----------------------------- */
+
+  const [f45Type, setF45Type] = useState<F45SessionMetrics['classType']>('Hybrid');
+  const [f45ClassName, setF45ClassName] = useState('');
+  const [f45DurationMin, setF45DurationMin] = useState(45);
+  const [f45Effort, setF45Effort] = useState<WorkoutIntensity>('moderate');
+
+  const selectedF45Def = useMemo(
+    () => F45_CLASSES.find((c) => c.classType === f45Type) ?? F45_CLASSES[0],
+    [f45Type],
+  );
+
+  const f45Computed = useMemo(() => {
+    const caloriesBurned = estimateWorkoutCalories(
+      'f45',
+      f45DurationMin,
+      safeWeightKg,
+      f45Effort,
+      selectedF45Def.metValue,
+    );
+    const trimmedName = f45ClassName.trim();
+    const f45Metrics: F45SessionMetrics = {
+      classType: f45Type,
+      ...(trimmedName ? { className: trimmedName } : {}),
+      effort: f45Effort,
+    };
+    const xpEarned = computeWorkoutXp({
+      category: 'f45',
+      durationMin: f45DurationMin,
+      f45Metrics,
+    });
+    return { caloriesBurned, f45Metrics, xpEarned };
+  }, [f45Type, f45ClassName, f45DurationMin, f45Effort, safeWeightKg, selectedF45Def.metValue]);
+
+  const handleLogF45 = async () => {
+    const session: WorkoutSession = {
+      id: makeId('wo_f45'),
+      loggedAt: new Date().toISOString(),
+      dateKey,
+      category: 'f45',
+      title: formatF45Title(f45Type, f45ClassName),
+      durationMin: f45DurationMin,
+      caloriesBurned: f45Computed.caloriesBurned,
+      xpEarned: f45Computed.xpEarned,
+      exercises: [],
+      f45Metrics: f45Computed.f45Metrics,
     };
     await persistWorkout(session);
   };
@@ -2905,6 +2973,121 @@ export function TrainScreen({
               <Text style={styles.primaryCtaText}>{saving ? 'Saving...' : 'Log Revel class'}</Text>
               <View style={styles.ctaMetaPill}>
                 <Text style={styles.ctaMetaText}>{revelComputed.caloriesBurned} kcal</Text>
+              </View>
+            </Pressable>
+          </View>
+        )}
+
+        {/* ---------------------------- F45 MODE ---------------------------- */}
+        {discipline === 'f45' && (
+          <View style={styles.sectionStack}>
+            <View style={styles.obsidianHero}>
+              <View style={styles.heroStatsRow}>
+                <View style={styles.heroStatCell}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>TYPE</Text>
+                  <Text style={styles.heroStatValueSmall} numberOfLines={1}>
+                    {f45Type}
+                  </Text>
+                </View>
+                <View style={styles.heroDivider} />
+                <View style={styles.heroStatCell}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>DURATION</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>{f45DurationMin}m</Text>
+                </View>
+                <View style={styles.heroDivider} />
+                <View style={styles.heroStatCell}>
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>EST. KCAL</Text>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>{f45Computed.caloriesBurned}</Text>
+                </View>
+              </View>
+              <Text style={styles.heroCaptionText}>{selectedF45Def.focus}</Text>
+            </View>
+
+            <View style={styles.card}>
+              <Text style={styles.cardEyebrow}>CLASS TYPE</Text>
+              <View style={styles.bftGrid}>
+                {F45_CLASSES.map((cls) => {
+                  const active = f45Type === cls.classType;
+                  return (
+                    <Pressable
+                      key={cls.id}
+                      onPress={() => {
+                        playTap();
+                        setF45Type(cls.classType);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={`Select F45 ${cls.classType}`}
+                      style={({ pressed }) => [
+                        styles.bftTile,
+                        styles.bftTileTap,
+                        active && styles.bftTileActive,
+                        pressed && styles.pressedSubtle,
+                      ]}
+                    >
+                      <Text
+                        style={[styles.bftTileTitle, active && styles.bftTileTitleActive]}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.8}
+                      >
+                        {cls.classType}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            <View style={styles.card}>
+              <Text style={styles.cardEyebrow}>CLASS NAME (OPTIONAL)</Text>
+              <TextInput
+                value={f45ClassName}
+                onChangeText={setF45ClassName}
+                returnKeyType="done"
+                placeholder="e.g. Athletica, Romans, Hollywood"
+                placeholderTextColor={colors.inkMuted}
+                accessibilityLabel="F45 class name"
+                style={styles.cleanInput}
+              />
+            </View>
+
+            <StepperRow
+              label="Duration"
+              subText="Standard F45 class is 45 min"
+              valueText={`${f45DurationMin}m`}
+              smallStep={5}
+              onStep={(d) => setF45DurationMin((v) => Math.max(15, Math.min(120, v + d)))}
+            />
+
+            <View style={styles.vocationBar}>
+              {EFFORTS.map((item) => {
+                const active = f45Effort === item.key;
+                return (
+                  <Pressable
+                    key={item.key}
+                    onPress={() => {
+                      playTap();
+                      setF45Effort(item.key);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    style={[styles.vocationSeg, active && styles.vocationSegActive]}
+                  >
+                    <Text style={[styles.vocationText, active && styles.vocationTextActive]}>{item.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <Pressable
+              disabled={saving}
+              onPress={() => void handleLogF45()}
+              style={({ pressed }) => [styles.primaryCta, pressed && styles.primaryCtaPressed]}
+            >
+              <Text style={styles.primaryCtaText}>{saving ? 'Saving...' : 'Log F45 class'}</Text>
+              <View style={styles.ctaMetaPill}>
+                <Text style={styles.ctaMetaText}>{f45Computed.caloriesBurned} kcal</Text>
               </View>
             </Pressable>
           </View>

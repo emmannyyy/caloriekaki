@@ -124,7 +124,7 @@ function ranTogether(session: WorkoutSession, workout: HealthWorkout): boolean {
 /** Is this hand-logged session the one the watch recorded? */
 function isSameSession(session: WorkoutSession, workout: HealthWorkout): boolean {
   const kind = categoryOf(workout.activity);
-  const isClass = ['hyrox', 'bft', 'revel', 'ippt'].includes(session.category);
+  const isClass = ['hyrox', 'bft', 'revel', 'f45', 'ippt'].includes(session.category);
   const sameKind = session.category === kind || (isClass && kind !== 'running') || workout.activity === 'other';
   const end = Date.parse(session.loggedAt);
   if (ranTogether(session, workout)) return sameKind || isClass;
