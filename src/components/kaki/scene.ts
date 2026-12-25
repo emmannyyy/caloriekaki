@@ -1,9 +1,12 @@
+import { accessoryGroup } from './accessories';
+import { backgroundPart } from './backgrounds';
 import { arm, bodyDefs, builds, clothesBack, clothesFront, leg, ring, shoulderOf, tail, torso, type ArmPose, type Build, type LegPose, type Spine } from './body';
 import { at, circle, group, line, nest, oval, path, place, worn, type Defs, type Frame, type Pt, type Shape } from './core';
 import { headBack, headBase, headTies, headDefs, headEyes, headFront, type Face, type HeadLook } from './head';
 import { pulse, swing, wave, type Motion, type Part } from './motion';
+import { petPart } from './pets';
 import { barbell, bowlBack, bowlFront, chopsticks, kopi, noodles, pillow, sparkle, steam, thought, water, zed } from './props';
-import type { KakiMood, KakiOutfit, KakiPose, KakiStage } from './types';
+import type { KakiAccessory, KakiBackground, KakiMood, KakiOutfit, KakiPet, KakiPose, KakiStage, WeeklyVibe } from './types';
 
 export const VIEW = 400;
 const GROUND = 374;
@@ -20,6 +23,10 @@ export interface SceneOptions {
   mood?: KakiMood;
   stage: KakiStage;
   outfit?: KakiOutfit;
+  accessory?: KakiAccessory;
+  pet?: KakiPet;
+  background?: KakiBackground;
+  vibe?: WeeklyVibe;
 }
 
 const poseMood: Record<KakiPose, Face> = {
@@ -326,7 +333,34 @@ function legendSparkles(): Part {
 const over = (m: (Omit<Motion, 'origin'> & { origin?: Pt }) | undefined, origin: Pt, f?: Frame): Motion | undefined =>
   m && { ...m, origin: m.origin && f ? at(f, m.origin) : origin };
 
-export function buildScene({ pose, mood: asked, stage, outfit }: SceneOptions): Scene {
+function vibeAura(vibe: WeeklyVibe | undefined, cy: number): Part[] {
+  if (!vibe) return [];
+  const fillMap: Record<WeeklyVibe, string> = {
+    radiant: 'url(#vibeRadiant)',
+    steady: 'url(#vibeSteady)',
+    cozy: 'url(#vibeCozy)',
+    rested: 'url(#vibeRested)',
+  };
+  const out: Part[] = [
+    {
+      key: `vibe-${vibe}`,
+      fx: true,
+      motion: { ms: BREATH, origin: [200, cy], opacity: pulse(-0.2, 1), scaleX: pulse(0.03, 1), scaleY: pulse(0.03, 1) },
+      c: [circle(200, cy, 178, fillMap[vibe])],
+    },
+  ];
+  if (vibe === 'radiant') {
+    out.push({
+      key: 'vibe-glints',
+      fx: true,
+      motion: { ms: 2600, origin: [200, 200], opacity: pulse(-0.55, 1) },
+      c: [sparkle(56, 128, 10, '#FFCF57'), sparkle(344, 118, 11, '#FFCF57'), sparkle(44, 240, 8, '#F58A4B')],
+    });
+  }
+  return out;
+}
+
+export function buildScene({ pose, mood: asked, stage, outfit, accessory, pet, background, vibe }: SceneOptions): Scene {
   const mood: Face = asked ?? poseMood[pose];
   const b = builds[stage];
   const p = stance(pose, b);
@@ -379,7 +413,16 @@ export function buildScene({ pose, mood: asked, stage, outfit }: SceneOptions): 
     ],
   };
 
-  const dress = outfit === 'hoodie' || outfit === 'apron' || outfit === 'cape' || outfit === 'towel';
+  const dress =
+    outfit === 'hoodie' ||
+    outfit === 'apron' ||
+    outfit === 'cape' ||
+    outfit === 'towel' ||
+    outfit === 'singlet' ||
+    outfit === 'batik' ||
+    outfit === 'hawker_tee' ||
+    outfit === 'raincoat' ||
+    outfit === 'buddy_scarf';
   const wearRing = stage === 'paddler' && !p.noRing && !dress;
   const legend = stage === 'legend';
 
@@ -422,7 +465,7 @@ export function buildScene({ pose, mood: asked, stage, outfit }: SceneOptions): 
     motion: p.root,
     c: [
       ...(p.tailFront ? [] : [tailPart]),
-      ...(outfit === 'cape' || outfit === 'hoodie'
+      ...(outfit === 'cape' || outfit === 'hoodie' || outfit === 'raincoat'
         ? [{ key: 'drape', motion: { ms: pose === 'run' ? 640 : 2600, origin: neck, rotate: swing(outfit === 'cape' ? (pose === 'run' ? 4 : 1.6) : 0) }, c: [place(T, [worn(clothesBack(spine, outfit, p.capeFlow ?? [0, 0], upright ? 1.75 : 1.02))])] }]
         : []),
       ...legParts(false),
@@ -433,12 +476,27 @@ export function buildScene({ pose, mood: asked, stage, outfit }: SceneOptions): 
   };
 
   const cy = upright ? 196 : pose === 'float' ? 178 : 222;
+  const accessoryItem: Part[] = accessory
+    ? [
+        {
+          key: `acc-${accessory}`,
+          fx: true,
+          motion: { ms: 2600, origin: [74, 294], y: swing(3) },
+          c: [accessoryGroup(accessory, pose === 'sleep' ? 84 : 74, pose === 'sleep' ? 326 : 302, 1.05)],
+        },
+      ]
+    : [];
+  const petItem: Part[] = pet ? [petPart(pet, 330, 340, 1.12)] : [];
   const parts: Part[] = [
+    ...(background ? [backgroundPart(background)] : []),
+    ...vibeAura(vibe, cy),
     ...aura(stage, cy, upright ? 1 : 0.84),
     ...(p.behind ?? []),
     ...(p.shadow ? [{ key: 'shadow', fx: true, motion: p.shadow.motion, c: [oval(p.shadow.x, GROUND + 2, p.shadow.w, 11, 'url(#ground)', { opacity: p.shadow.o ?? 1 })] }] : []),
     ...(pose === 'sleep' ? [{ key: 'pillow', c: [place({ x: headFrame.x + 4, y: GROUND - 22 * p.scale, s: 1.05 * p.scale }, pillow())] }] : []),
     body,
+    ...accessoryItem,
+    ...petItem,
     ...(p.above ?? []),
     ...(legend ? [legendSparkles()] : []),
   ];
@@ -450,7 +508,7 @@ export function buildFace({ pose = 'idle', mood: asked, stage, outfit, small }: 
   const mood: Face = asked ?? poseMood[pose];
   const o: HeadLook = { mood, stage, outfit, look: pose === 'think' ? [0.45, -0.5] : [0, 0], small };
   const blinks = mood !== 'proud' && mood !== 'sleepy' && outfit !== 'shades';
-  const tall = outfit === 'crown' ? 26 : outfit === 'cap' ? 14 : stage === 'pup' && !outfit ? 14 : 0;
+  const tall = outfit === 'crown' ? 26 : outfit === 'cap' || outfit === 'bucket_hat' ? 14 : stage === 'pup' && !outfit ? 14 : 0;
   const side = 208 + tall;
   return {
     view: [-side / 2, -side / 2 - tall / 2, side],

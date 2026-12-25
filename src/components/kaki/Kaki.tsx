@@ -9,12 +9,14 @@ const drawn = new Map<string, Scene>();
 const KEEP = 60;
 const REST_SECONDS = 20;
 
-function sceneFor({ pose = 'idle', mood, stage = 'athlete', outfit, face, silhouette, size }: KakiProps): Scene {
+function sceneFor({ pose = 'idle', mood, stage = 'athlete', outfit, accessory, pet, background, vibe, face, silhouette, size }: KakiProps): Scene {
   const small = !!face && size <= 48;
-  const key = [face ? 'face' : '', pose, mood, stage, outfit, silhouette, small].join();
+  const key = [face ? 'face' : '', pose, mood, stage, outfit, accessory, pet, background, vibe, silhouette, small].join();
   let scene = drawn.get(key);
   if (!scene) {
-    scene = face ? buildFace({ pose, mood, stage, outfit, small }) : buildScene({ pose, mood, stage, outfit });
+    scene = face
+      ? buildFace({ pose, mood, stage, outfit, small })
+      : buildScene({ pose, mood, stage, outfit, accessory, pet, background, vibe });
     if (silhouette) scene = { ...scene, parts: flatten(scene.parts) as Scene['parts'] };
     if (drawn.size >= KEEP) drawn.delete(drawn.keys().next().value as string);
     drawn.set(key, scene);

@@ -188,6 +188,32 @@ export interface MealDraft {
   aiModel: string;
 }
 
+export interface ClamLedgerEntry {
+  id: string;
+  kind: 'spend' | 'refund';
+  itemId: string;
+  amount: number;
+  createdAt: string;
+}
+
+export interface ReferralRedeemedStatus {
+  status: 'pending' | 'qualified';
+  daysLogged: number;
+  daysRequired: number;
+  rewardClams: number;
+}
+
+export interface ReferralCache {
+  code: string;
+  qualifiedCount: number;
+  pendingCount: number;
+  bonusClamsEarned: number;
+  inviteOutfitUnlocked: boolean;
+  redeemed: ReferralRedeemedStatus | null;
+  pendingCode?: string;
+  updatedAt: number;
+}
+
 export interface ExportBundle {
   schemaVersion: '1.0.0';
   app: 'Otterly Fit';
@@ -199,6 +225,8 @@ export interface ExportBundle {
   workouts: WorkoutLogStub[];
   /** Kaki's outfit, reminder choice and what was already celebrated. */
   journey?: JourneyState;
+  /** Clam shop spend/refund ledger (optional for backwards compatibility with older backups). */
+  clamLedger?: ClamLedgerEntry[];
 }
 
 /* -------------------------------------------------------------------------- */

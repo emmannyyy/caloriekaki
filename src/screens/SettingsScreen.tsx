@@ -59,7 +59,8 @@ import {
   playTap,
   setSoundEnabled,
 } from '../services/feedback';
-import { ReminderRow, useHoldCelebrations } from '../features/journey';
+import { ClamIcon } from '../components/kaki';
+import { ReminderRow, useHoldCelebrations, useJourney } from '../features/journey';
 import { askReminderPermission, getReminderPermission, scheduleMealReminders } from '../services/notifications';
 import {
   testGeminiApiKey,
@@ -477,6 +478,7 @@ export function SettingsScreen({
   // Collapsed-by-default single Developer & Advanced accordion
   const [devExpanded, setDevExpanded] = useState(false);
   const [traceEntries, setTraceEntries] = useState<AiTraceEntry[]>([]);
+  const { openJourney, clams, referralStatus } = useJourney();
   const [mcpClient, setMcpClient] = useState<McpClientTab>('claude');
   const [exportBusy, setExportBusy] = useState<'json' | 'csv' | null>(null);
   const [selectedMode, setSelectedMode] = useState<AiProviderMode>(providerState.preferredMode);
@@ -1049,6 +1051,38 @@ export function SettingsScreen({
         </View>
 
         {TESTER_CODES_ENABLED && !testerName && !isPaidPro ? <TesterCodeCard /> : null}
+
+        {/* Kaki World: Shop, Badges, Weekly Recap & Invite Friends */}
+        <View style={styles.card}>
+          <View style={styles.cardHead}>
+            <View style={[styles.cardIcon, { backgroundColor: colors.carbsSoft }]}>
+              <ClamIcon size={18} />
+            </View>
+            <View style={styles.cardHeadText}>
+              <Text style={styles.cardTitle}>Kaki world &amp; friends</Text>
+              <Text style={styles.cardSub}>
+                {clams.balance.toLocaleString('en-SG')} clams
+                {referralStatus?.code ? ` · Invite code ${referralStatus.code}` : ' · Shop, badges & share cards'}
+              </Text>
+            </View>
+          </View>
+          <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+            <Pressable
+              onPress={() => openJourney('invite')}
+              style={({ pressed }) => [styles.primaryBtn, { flex: 1 }, pressed && styles.btnPressed]}
+              accessibilityRole="button"
+            >
+              <Text style={styles.primaryBtnText}>Invite friends</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => openJourney('recap')}
+              style={({ pressed }) => [styles.secondaryBtn, { flex: 1 }, pressed && styles.pressedSubtle]}
+              accessibilityRole="button"
+            >
+              <Text style={styles.secondaryBtnText}>Weekly recap</Text>
+            </Pressable>
+          </View>
+        </View>
 
         <HealthCard />
 

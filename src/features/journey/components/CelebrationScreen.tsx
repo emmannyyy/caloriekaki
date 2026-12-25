@@ -16,11 +16,20 @@ import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ViewShot, { type ViewShotRef } from 'react-native-view-shot';
 import { OtterMark, ShareIcon } from '../../../components/AppIcons';
-import { Kaki, KakiCelebration, MilestoneBadge, type KakiOutfit, type MilestoneDays } from '../../../components/kaki';
+import {
+  AchievementBadge,
+  ClamIcon,
+  Kaki,
+  KakiCelebration,
+  MilestoneBadge,
+  type KakiOutfit,
+  type MilestoneDays,
+} from '../../../components/kaki';
 import { playTap } from '../../../services/feedback';
-import { colors, radii, shadows, spacing } from '../../../theme/tokens';
+import { colors, radii, spacing } from '../../../theme/tokens';
+import type { NonStreakBadgeId } from '../badges';
 import { OUTFITS, type Celebration } from '../engine';
-import { useKakiLook } from '../look';
+import { useJourney, useKakiLook } from '../look';
 import { useReduceMotion } from '../useReduceMotion';
 import { Confetti } from './Confetti';
 import { Rays } from './Rays';
@@ -30,6 +39,7 @@ const TONES = {
   streak: { back: '#BF3F17', ray: '#AD340F' },
   stage: { back: '#16803C', ray: '#127033' },
   outfit: { back: '#1D4ED8', ray: '#1943BF' },
+  badge: { back: '#0F766E', ray: '#0B5C56' },
 };
 
 /** Keeps "7 active days" on one line. */
@@ -51,17 +61,18 @@ export function CelebrationScreen({
   onWear: (outfit: KakiOutfit) => void;
   onClose: () => void;
 }) {
-  const { title, message, milestone, stage, outfit, outfitNames } = celebration;
+  const { title, message, milestone, stage, outfit, outfitNames, badgeId, clamsAwarded } = celebration;
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const look = useKakiLook();
+  const { referralStatus } = useJourney();
   const reduce = useReduceMotion();
   const enter = useRef(new Animated.Value(0)).current;
   const card = useRef<ViewShotRef | null>(null);
   const [sharing, setSharing] = useState(false);
   const small = height < 700;
   const hero = small ? 220 : 300;
-  const tone = milestone ? TONES.streak : stage ? TONES.stage : TONES.outfit;
+  const tone = milestone ? TONES.streak : stage ? TONES.stage : outfit ? TONES.outfit : badgeId ? TONES.badge : TONES.outfit;
 
   useEffect(() => {
     AccessibilityInfo.announceForAccessibility(`${title} ${message}`);
@@ -128,18 +139,31 @@ export function CelebrationScreen({
               <KakiCelebration
                 size={hero}
                 pose="cheer"
-                mood={milestone ? 'proud' : 'wow'}
+                mood={milestone || badgeId ? 'proud' : 'wow'}
                 stage={look.stage}
                 outfit={outfit ?? look.outfit}
+                accessory={look.accessory}
+                pet={look.pet}
+                vibe={look.vibe}
               />
               {milestone ? (
                 <View style={styles.badge}>
                   <MilestoneBadge days={milestone as MilestoneDays} size={small ? 74 : 96} />
                 </View>
+              ) : badgeId ? (
+                <View style={styles.badge}>
+                  <AchievementBadge badgeId={badgeId as NonStreakBadgeId} size={small ? 74 : 96} />
+                </View>
               ) : null}
             </View>
             <Text maxFontSizeMultiplier={1.4} style={styles.title} accessibilityRole="header">{title}</Text>
             <Text maxFontSizeMultiplier={1.6} style={styles.message}>{together(message)}</Text>
+            {clamsAwarded && clamsAwarded > 0 ? (
+              <View style={styles.clamRewardPill}>
+                <ClamIcon size={18} />
+                <Text maxFontSizeMultiplier={1.4} style={styles.clamRewardText}>+{clamsAwarded} clams</Text>
+              </View>
+            ) : null}
             {unlocked.length > 0 ? (
               <View style={styles.unlocked}>
                 <Text maxFontSizeMultiplier={1.6} style={styles.unlockedText}>{unlocked.length > 2 ? `${unlocked.length} new outfits for Kaki` : `New for Kaki: ${unlocked.join(', ')}`}</Text>
@@ -195,10 +219,23 @@ export function CelebrationScreen({
             <View style={styles.pictureHero}>
               <Rays size={760} color={tone.ray} />
               <View style={[styles.glow, styles.pictureGlow]} />
-              <Kaki size={226} pose="cheer" mood={milestone ? 'proud' : 'wow'} stage={look.stage} outfit={outfit ?? look.outfit} />
+              <Kaki
+                size={226}
+                pose="cheer"
+                mood={milestone || badgeId ? 'proud' : 'wow'}
+                stage={look.stage}
+                outfit={outfit ?? look.outfit}
+                accessory={look.accessory}
+                pet={look.pet}
+                vibe={look.vibe}
+              />
               {milestone ? (
                 <View style={styles.pictureBadge}>
                   <MilestoneBadge days={milestone as MilestoneDays} size={92} />
+                </View>
+              ) : badgeId ? (
+                <View style={styles.pictureBadge}>
+                  <AchievementBadge badgeId={badgeId as NonStreakBadgeId} size={92} />
                 </View>
               ) : null}
             </View>
@@ -207,6 +244,9 @@ export function CelebrationScreen({
             <View style={styles.brand}>
               <OtterMark size={26} />
               <Text allowFontScaling={false} style={styles.brandText}>Otterly Fit</Text>
+              {referralStatus?.code ? (
+                <Text allowFontScaling={false} style={styles.brandCode}>· Code: {referralStatus.code}</Text>
+              ) : null}
             </View>
           </ViewShot>
         </View>
@@ -228,6 +268,9 @@ const styles = StyleSheet.create({
   message: { maxWidth: 310, fontSize: 17, lineHeight: 24, fontWeight: '500', color: colors.inkInverse, textAlign: 'center' },
   unlocked: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, borderRadius: radii.pill, backgroundColor: colors.inkInverse },
   unlockedText: { fontSize: 15, lineHeight: 21, fontWeight: '700', color: colors.ink, textAlign: 'center' },
+  clamRewardPill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: spacing.md, paddingVertical: 7, borderRadius: radii.pill, backgroundColor: '#FFF6E6' },
+  clamRewardText: { fontSize: 15, fontWeight: '800', color: '#92400E' },
+  brandCode: { fontSize: 13, fontWeight: '700', color: 'rgba(255,255,255,0.88)', marginLeft: 2 },
   actions: { paddingHorizontal: spacing.xl, paddingTop: spacing.md, gap: spacing.sm },
   row: { flexDirection: 'row', gap: spacing.sm },
   primary: { minHeight: 54, borderRadius: radii.md, backgroundColor: colors.inkInverse, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.lg },

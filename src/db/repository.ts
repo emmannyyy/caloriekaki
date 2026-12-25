@@ -2,6 +2,7 @@ import { resolveMealPhoto } from '../services/mealPhotos';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import type {
   AiProviderMode,
+  ClamLedgerEntry,
   DailyGoals,
   DailySummary,
   ExportBundle,
@@ -10,6 +11,7 @@ import type {
   MealItem,
   MealLog,
   MealType,
+  ReferralCache,
   WorkoutLogStub,
 } from '../types';
 import { computeJourney } from '../features/journey/engine';
@@ -84,6 +86,8 @@ export interface StorageAdapter {
   getMealById?(id: string): Promise<MealLog | null>;
   getMealsByDate(dateKey: string): Promise<MealLog[]>;
   getMealsRange(start: string, end: string): Promise<MealLog[]>;
+  getAllMeals(): Promise<MealLog[]>;
+  getAllHabitLogs(): Promise<HabitLog[]>;
   getDailySummary(dateKey: string): Promise<DailySummary>;
   /** Every date with a meal or a workout, in no particular order. */
   getActiveDateKeys(): Promise<string[]>;
@@ -91,6 +95,10 @@ export interface StorageAdapter {
   getStreakDays(todayDateKey: string): Promise<number>;
   getJourneyState(): Promise<JourneyState | null>;
   saveJourneyState(state: JourneyState): Promise<void>;
+  listClamLedger(): Promise<ClamLedgerEntry[]>;
+  recordClamSpend(entry: ClamLedgerEntry): Promise<void>;
+  getReferralCache(): Promise<ReferralCache | null>;
+  saveReferralCache(cache: ReferralCache | null): Promise<void>;
   getGoals(): Promise<DailyGoals>;
   saveGoals(goals: DailyGoals): Promise<void>;
   listHabits(): Promise<Habit[]>;
@@ -130,6 +138,8 @@ export class InMemoryRepository implements StorageAdapter {
   private habitLogs = new Map<string, HabitLog>();
   private workouts = new Map<string, WorkoutLogStub>();
   private journey: JourneyState | null = null;
+  private clamLedger: ClamLedgerEntry[] = [];
+  private referralCache: ReferralCache | null = null;
 
   constructor(options: { seedDefaults?: boolean } = {}) {
     if (options.seedDefaults !== false) {
@@ -182,6 +192,24 @@ export class InMemoryRepository implements StorageAdapter {
       .map(clone);
   }
 
+  async getAllMeals(): Promise<MealLog[]> {
+    return Array.from(this.meals.values())
+      .sort(
+        (a, b) =>
+          a.dateKey.localeCompare(b.dateKey) || a.loggedAt.localeCompare(b.loggedAt),
+      )
+      .map(clone);
+  }
+
+  async getAllHabitLogs(): Promise<HabitLog[]> {
+    return Array.from(this.habitLogs.values())
+      .sort(
+        (a, b) =>
+          a.dateKey.localeCompare(b.dateKey) || a.habitId.localeCompare(b.habitId),
+      )
+      .map(clone);
+  }
+
   async getDailySummary(dateKey: string): Promise<DailySummary> {
     const meals = await this.getMealsByDate(dateKey);
     const goals = await this.getGoals();
@@ -213,6 +241,23 @@ export class InMemoryRepository implements StorageAdapter {
 
   async saveJourneyState(state: JourneyState): Promise<void> {
     this.journey = clone(state);
+  }
+
+  async listClamLedger(): Promise<ClamLedgerEntry[]> {
+    return clone(this.clamLedger);
+  }
+
+  async recordClamSpend(entry: ClamLedgerEntry): Promise<void> {
+    if (this.clamLedger.some((row) => row.id === entry.id)) return;
+    this.clamLedger.push(clone(entry));
+  }
+
+  async getReferralCache(): Promise<ReferralCache | null> {
+    return this.referralCache ? clone(this.referralCache) : null;
+  }
+
+  async saveReferralCache(cache: ReferralCache | null): Promise<void> {
+    this.referralCache = cache ? clone(cache) : null;
   }
 
   async getGoals(): Promise<DailyGoals> {
@@ -307,6 +352,7 @@ export class InMemoryRepository implements StorageAdapter {
         )
         .map(clone),
       ...(this.journey ? { journey: clone(this.journey) } : {}),
+      ...(this.clamLedger.length > 0 ? { clamLedger: clone(this.clamLedger) } : {}),
     };
   }
 
@@ -317,6 +363,22 @@ export class InMemoryRepository implements StorageAdapter {
     this.habitLogs = new Map();
     this.workouts = new Map();
     this.journey = parseJourneyState(bundle.journey);
+    this.clamLedger = Array.isArray(bundle.clamLedger)
+      ? bundle.clamLedger
+          .filter(
+            (entry): entry is ClamLedgerEntry =>
+              Boolean(entry) &&
+              typeof entry.id === 'string' &&
+              (entry.kind === 'spend' || entry.kind === 'refund') &&
+              typeof entry.itemId === 'string' &&
+              typeof entry.amount === 'number' &&
+              Number.isFinite(entry.amount) &&
+              entry.amount > 0 &&
+              typeof entry.createdAt === 'string',
+          )
+          .map((entry) => ({ ...clone(entry), amount: Math.round(entry.amount) }))
+      : [];
+    this.referralCache = null;
     this.goals = clone(bundle.goals);
     for (const meal of bundle.meals) {
       this.meals.set(meal.id, clone(meal));
@@ -339,6 +401,8 @@ export class InMemoryRepository implements StorageAdapter {
     this.habitLogs.clear();
     this.workouts.clear();
     this.journey = null;
+    this.clamLedger = [];
+    this.referralCache = null;
   }
 }
 
@@ -405,6 +469,24 @@ interface WorkoutRow {
   calories_burned: number;
   photo_uri: string | null;
   exercises_json: string | null;
+}
+
+interface ClamLedgerRow {
+  id: string;
+  kind: 'spend' | 'refund';
+  item_id: string;
+  amount: number;
+  created_at: string;
+}
+
+function rowToClamLedger(row: ClamLedgerRow): ClamLedgerEntry {
+  return {
+    id: row.id,
+    kind: row.kind,
+    itemId: row.item_id,
+    amount: Math.round(row.amount),
+    createdAt: row.created_at,
+  };
 }
 
 function rowToMeal(row: MealRow): MealLog {
@@ -701,6 +783,22 @@ export class ExpoSqliteRepository implements StorageAdapter {
     return rows.map(rowToMeal);
   }
 
+  async getAllMeals(): Promise<MealLog[]> {
+    const db = await this.getDb();
+    const rows = await db.getAllAsync<MealRow>(
+      'SELECT * FROM meals ORDER BY date_key ASC, logged_at ASC',
+    );
+    return rows.map(rowToMeal);
+  }
+
+  async getAllHabitLogs(): Promise<HabitLog[]> {
+    const db = await this.getDb();
+    const rows = await db.getAllAsync<HabitLogRow>(
+      'SELECT * FROM habit_logs ORDER BY date_key ASC, habit_id ASC',
+    );
+    return rows.map(rowToHabitLog);
+  }
+
   async getDailySummary(dateKey: string): Promise<DailySummary> {
     const meals = await this.getMealsByDate(dateKey);
     const goals = await this.getGoals();
@@ -747,6 +845,49 @@ export class ExpoSqliteRepository implements StorageAdapter {
     const db = await this.getDb();
     await db.runAsync("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('journey', ?)", [
       JSON.stringify(state),
+    ]);
+  }
+
+  async listClamLedger(): Promise<ClamLedgerEntry[]> {
+    const db = await this.getDb();
+    const rows = await db.getAllAsync<ClamLedgerRow>(
+      'SELECT * FROM clam_ledger ORDER BY created_at ASC, id ASC',
+    );
+    return rows.map(rowToClamLedger);
+  }
+
+  async recordClamSpend(entry: ClamLedgerEntry): Promise<void> {
+    const db = await this.getDb();
+    await db.runAsync(
+      `INSERT OR IGNORE INTO clam_ledger (id, kind, item_id, amount, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      [entry.id, entry.kind, entry.itemId, Math.round(entry.amount), entry.createdAt],
+    );
+  }
+
+  async getReferralCache(): Promise<ReferralCache | null> {
+    const db = await this.getDb();
+    const row = await db.getFirstAsync<{ value: string }>(
+      "SELECT value FROM app_meta WHERE key = 'referral_status'",
+    );
+    if (!row) return null;
+    try {
+      const parsed = JSON.parse(row.value) as ReferralCache;
+      if (!parsed || typeof parsed !== 'object') return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  async saveReferralCache(cache: ReferralCache | null): Promise<void> {
+    const db = await this.getDb();
+    if (!cache) {
+      await db.runAsync("DELETE FROM app_meta WHERE key = 'referral_status'");
+      return;
+    }
+    await db.runAsync("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('referral_status', ?)", [
+      JSON.stringify(cache),
     ]);
   }
 
@@ -880,6 +1021,7 @@ export class ExpoSqliteRepository implements StorageAdapter {
       'SELECT * FROM workouts ORDER BY date_key ASC, logged_at ASC',
     );
     const journey = await this.getJourneyState();
+    const clamLedger = await this.listClamLedger();
     return {
       schemaVersion: '1.0.0',
       app: 'Otterly Fit',
@@ -890,12 +1032,26 @@ export class ExpoSqliteRepository implements StorageAdapter {
       habitLogs: habitLogRows.map(rowToHabitLog),
       workouts: workoutRows.map(rowToWorkout).flatMap(workoutForExport),
       ...(journey ? { journey } : {}),
+      ...(clamLedger.length > 0 ? { clamLedger } : {}),
     };
   }
 
   async importBundle(bundle: ExportBundle): Promise<void> {
     validateBundle(bundle);
     const journey = parseJourneyState(bundle.journey);
+    const clamLedger = Array.isArray(bundle.clamLedger)
+      ? bundle.clamLedger.filter(
+          (entry): entry is ClamLedgerEntry =>
+            Boolean(entry) &&
+            typeof entry.id === 'string' &&
+            (entry.kind === 'spend' || entry.kind === 'refund') &&
+            typeof entry.itemId === 'string' &&
+            typeof entry.amount === 'number' &&
+            Number.isFinite(entry.amount) &&
+            entry.amount > 0 &&
+            typeof entry.createdAt === 'string',
+        )
+      : [];
     const db = await this.getDb();
     await db.withTransactionAsync(async () => {
       await db.runAsync('DELETE FROM meal_items');
@@ -904,9 +1060,18 @@ export class ExpoSqliteRepository implements StorageAdapter {
       await db.runAsync('DELETE FROM habits');
       await db.runAsync('DELETE FROM workouts');
       await db.runAsync('DELETE FROM daily_goals');
+      await db.runAsync('DELETE FROM clam_ledger');
       await db.runAsync("DELETE FROM app_meta WHERE key = 'journey'");
+      await db.runAsync("DELETE FROM app_meta WHERE key = 'referral_status'");
       if (journey) {
         await db.runAsync("INSERT INTO app_meta (key, value) VALUES ('journey', ?)", [JSON.stringify(journey)]);
+      }
+      for (const entry of clamLedger) {
+        await db.runAsync(
+          `INSERT OR IGNORE INTO clam_ledger (id, kind, item_id, amount, created_at)
+           VALUES (?, ?, ?, ?, ?)`,
+          [entry.id, entry.kind, entry.itemId, Math.round(entry.amount), entry.createdAt],
+        );
       }
 
       await this.insertGoals(db, bundle.goals);
@@ -957,7 +1122,9 @@ export class ExpoSqliteRepository implements StorageAdapter {
       await db.runAsync('DELETE FROM habits');
       await db.runAsync('DELETE FROM workouts');
       await db.runAsync('DELETE FROM daily_goals');
+      await db.runAsync('DELETE FROM clam_ledger');
       await db.runAsync("DELETE FROM app_meta WHERE key = 'journey'");
+      await db.runAsync("DELETE FROM app_meta WHERE key = 'referral_status'");
       await db.runAsync('DELETE FROM sync_queue');
     });
   }

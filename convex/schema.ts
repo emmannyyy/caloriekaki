@@ -245,4 +245,27 @@ export default defineSchema({
     content: v.string(),
     updatedAt: v.number(),
   }).index('by_user', ['userKey']),
+
+  referral_codes: defineTable({
+    userKey: v.string(),
+    code: v.string(),
+    createdAt: v.number(),
+  })
+    .index('by_user_key', ['userKey'])
+    .index('by_code', ['code']),
+
+  referrals: defineTable({
+    referrerUserKey: v.string(),
+    inviteeUserKey: v.string(),
+    inviteeFingerprint: v.optional(v.string()),
+    code: v.string(),
+    status: v.union(v.literal('pending'), v.literal('qualified')),
+    activeDays: v.array(v.string()),
+    rewardClams: v.number(),
+    createdAt: v.number(),
+    qualifiedAt: v.optional(v.number()),
+  })
+    .index('by_referrer', ['referrerUserKey'])
+    .index('by_invitee', ['inviteeUserKey'])
+    .index('by_invitee_fingerprint', ['inviteeFingerprint']),
 });

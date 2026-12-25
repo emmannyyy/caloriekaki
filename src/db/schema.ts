@@ -124,6 +124,17 @@ CREATE TABLE IF NOT EXISTS workouts (
 );
 
 CREATE INDEX IF NOT EXISTS idx_workouts_date_key ON workouts (date_key);
+
+-- Minimal spend ledger for Kaki's clam shop. Everything earned is computed from history.
+CREATE TABLE IF NOT EXISTS clam_ledger (
+  id TEXT PRIMARY KEY NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('spend', 'refund')),
+  item_id TEXT NOT NULL,
+  amount INTEGER NOT NULL CHECK (amount > 0),
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_clam_ledger_item ON clam_ledger (item_id);
 `;
 
 /** Individual DDL statements, handy for migrations and tests. */

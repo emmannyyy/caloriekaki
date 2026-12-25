@@ -1160,6 +1160,19 @@ export const deleteUserData = internalMutation({
     for (const row of batches.flat()) await ctx.db.delete(row._id);
     if (batches.some((rows) => rows.length === LIMIT)) return { done: false };
 
+    // Invites: drop their code and unlink their name from invites they sent or used.
+    // The invite rows stay (anonymised) so a deleted-and-remade account can't
+    // redeem a second invite from the same phone.
+    const codes = await ctx.db.query('referral_codes').withIndex('by_user_key', (q) => q.eq('userKey', userKey)).take(LIMIT);
+    for (const row of codes) await ctx.db.delete(row._id);
+    const [asInvitee, asReferrer] = await Promise.all([
+      ctx.db.query('referrals').withIndex('by_invitee', (q) => q.eq('inviteeUserKey', userKey)).take(LIMIT),
+      ctx.db.query('referrals').withIndex('by_referrer', (q) => q.eq('referrerUserKey', userKey)).take(LIMIT),
+    ]);
+    for (const row of asInvitee) await ctx.db.patch(row._id, { inviteeUserKey: `deleted:${row._id}`, activeDays: [] });
+    for (const row of asReferrer) await ctx.db.patch(row._id, { referrerUserKey: `deleted:${row._id}` });
+    if (codes.length === LIMIT || asInvitee.length === LIMIT || asReferrer.length === LIMIT) return { done: false };
+
     // Tokens go last, so a request that fails halfway can be sent again.
     const tokens = await ctx.db.query('api_tokens').withIndex('by_user_key', (q) => q.eq('userKey', userKey)).take(LIMIT);
     for (const token of tokens) await ctx.db.delete(token._id);

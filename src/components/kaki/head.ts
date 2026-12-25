@@ -24,10 +24,10 @@ export const headDefs: Defs = {
   headWide: { t: 'clip', d: HEAD_WIDE },
 };
 
-type Gear = 'tuft' | 'goggles' | 'band' | 'champ' | 'legend' | 'cap' | 'crown';
+type Gear = 'tuft' | 'goggles' | 'band' | 'champ' | 'legend' | 'cap' | 'crown' | 'bucket_hat';
 function gearFor(stage: KakiStage, outfit?: KakiOutfit): Gear {
   if (outfit === 'headband') return 'band';
-  if (outfit === 'cap' || outfit === 'crown') return outfit;
+  if (outfit === 'cap' || outfit === 'crown' || outfit === 'bucket_hat') return outfit;
   return { pup: 'tuft', paddler: 'goggles', athlete: 'band', champion: 'champ', legend: 'legend' }[stage] as Gear;
 }
 
@@ -217,7 +217,7 @@ export function headFront(o: HeadLook): Shape[] {
   if (mood === 'worried' && !small) {
     out.push(path('M71 -30C79 -18 81 -12 76 -7C71 -3 64 -6 64 -13C64 -18 68 -23 71 -30Z', 'url(#glass)'), circle(69, -12, 2, '#FFFFFF', { opacity: 0.8 }));
   }
-  out.push(...(outfit === 'headband' || outfit === 'cap' || outfit === 'crown' ? [worn(gear(o))] : gear(o)));
+  out.push(...(outfit === 'headband' || outfit === 'cap' || outfit === 'crown' || outfit === 'bucket_hat' ? [worn(gear(o))] : gear(o)));
   if (outfit === 'shades') out.push(worn(shades(tx, ty)), ...(mood === 'worried' || mood === 'focused' ? brows(mood, tx, ty - 1, small) : []));
   return out;
 }
@@ -325,6 +325,17 @@ function gear({ stage, outfit, look: [tx, ty], small }: HeadLook): Shape[] {
           { transform: `translate(${5 + tx * 4} -62) rotate(5)` },
         ),
       ];
+    case 'bucket_hat': {
+      const x = tx * 8;
+      return [
+        // Wide floppy safari bucket hat in olive green with cream band
+        path('M-96 -28C-78 -48 78 -48 96 -28C88 -12 52 -16 0 -16C-52 -16 -88 -12 -96 -28Z', 'url(#oliveDeep)', { stroke: '#2C3B1F', strokeWidth: 1.5 }),
+        path('M-68 -36C-64 -76 -38 -94 0 -94C38 -94 64 -76 68 -36Z', 'url(#olive)', { stroke: '#2C3B1F', strokeWidth: 1.5 }),
+        path('M-67 -46Q0 -38 67 -46L66 -35Q0 -28 -66 -35Z', '#F6E3C8'),
+        circle(x, -40, 4.5, '#E05224'),
+        line('M-52 -54C-46 -76 -26 -88 -8 -90', '#FFFFFF', 3, { opacity: 0.25 }),
+      ];
+    }
   }
 }
 

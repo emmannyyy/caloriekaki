@@ -16,6 +16,7 @@ import type * as foods from "../foods.js";
 import type * as http from "../http.js";
 import type * as limits from "../limits.js";
 import type * as purchases from "../purchases.js";
+import type * as referrals from "../referrals.js";
 import type * as testerCode from "../testerCode.js";
 import type * as testers from "../testers.js";
 
@@ -34,6 +35,7 @@ declare const fullApi: ApiFromModules<{
   http: typeof http;
   limits: typeof limits;
   purchases: typeof purchases;
+  referrals: typeof referrals;
   testerCode: typeof testerCode;
   testers: typeof testers;
 }>;

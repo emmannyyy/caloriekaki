@@ -1246,6 +1246,9 @@ for (const path of [
   '/ai/onboarding-plan',
   '/auth/device-session',
   '/auth/usage',
+  '/api/referrals/status',
+  '/api/referrals/redeem',
+  '/api/referrals/checkin',
   '/api/foods',
   '/api/goals',
   '/api/summary',
@@ -1385,6 +1388,43 @@ http.route({
   path: '/auth/usage',
   method: 'GET',
   handler: withToken('phone', async (ctx, _request, { userKey }) => jsonResponse(await ctx.runQuery(internal.core.getUsage, { userKey }))),
+});
+
+/* -------------------------------- Referrals -------------------------------- */
+
+http.route({
+  path: '/api/referrals/status',
+  method: 'GET',
+  handler: withToken('phone', async (ctx, _request, { userKey }) =>
+    jsonResponse(await mutate(ctx, internal.referrals.getOrCreateStatus, { userKey })),
+  ),
+});
+
+http.route({
+  path: '/api/referrals/redeem',
+  method: 'POST',
+  handler: withToken('phone', async (ctx, request, { userKey }) => {
+    const body = await readJson(request, SMALL_BODY);
+    const code = isRecord(body) && typeof body.code === 'string' ? body.code : '';
+    if (!code.trim()) {
+      return jsonResponse({ ok: false, reason: 'not_found', error: 'code is required' }, 400);
+    }
+    const result = await mutate(ctx, internal.referrals.redeemCode, {
+      userKey,
+      code,
+      network: await networkOf(ctx, request),
+    });
+    if (result.ok) return jsonResponse(result, 200);
+    return jsonResponse(result, result.reason === 'too_many_tries' ? 429 : 400);
+  }),
+});
+
+http.route({
+  path: '/api/referrals/checkin',
+  method: 'POST',
+  handler: withToken('phone', async (ctx, _request, { userKey }) =>
+    jsonResponse(await mutate(ctx, internal.referrals.recordActiveDay, { userKey })),
+  ),
 });
 
 /* ----------------------------------- Diary --------------------------------- */

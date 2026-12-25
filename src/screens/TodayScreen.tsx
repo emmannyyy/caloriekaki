@@ -31,7 +31,7 @@ import {
   UtensilsIcon,
   XIcon,
 } from '../components/AppIcons';
-import { JourneyStrip, KakiSays, MyKaki, StreakPill, TodaysThree, useHoldCelebrations } from '../features/journey';
+import { ClamPill, JourneyStrip, KakiSays, MyKaki, StreakPill, TodaysThree, useHoldCelebrations } from '../features/journey';
 import { BodyNote } from '../features/body';
 import { stepsForDate, formatStepsLine } from '../features/body/steps';
 import { useBodyStore } from '../features/body/store';
@@ -851,10 +851,11 @@ export function TodayScreen({
                 accessibilityLabel="Open private physique vault"
               >
                 <LockIcon size={11} color={colors.inkSecondary} />
-                <Text maxFontSizeMultiplier={1.15} style={styles.physiquePillText}>Physique</Text>
+                <Text maxFontSizeMultiplier={1.15} style={styles.physiquePillText}>Vault</Text>
               </Pressable>
             ) : null}
 
+            <ClamPill />
             <StreakPill />
           </View>
         </View>
