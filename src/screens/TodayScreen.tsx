@@ -32,6 +32,9 @@ import {
 } from '../components/AppIcons';
 import { JourneyStrip, KakiSays, MyKaki, StreakPill, TodaysThree, useHoldCelebrations } from '../features/journey';
 import { BodyNote } from '../features/body';
+import { stepsForDate, formatStepsLine } from '../features/body/steps';
+import { useBodyStore } from '../features/body/store';
+import { useConnectHealth } from '../components/train/HealthCard';
 import { EnergySheet, MacroRings, MealCard, WorkoutRowCard } from '../components';
 import { SessionSheet } from '../components/train/SessionSheet';
 import { useApp, round1 } from '../context/AppContext';
@@ -432,6 +435,11 @@ export function TodayScreen({
   const isFuture = selectedDateKey > todayDateKey;
   const dateLabel = formatFriendlyDate(selectedDateKey, todayDateKey);
   const caloriesEaten = Math.round(todaySummary.totalCalories);
+  const bodyState = useBodyStore();
+  const { connect: connectHealth } = useConnectHealth();
+  const daySteps = health.connected
+    ? stepsForDate(bodyState.history, selectedDateKey, health.day)
+    : null;
   const stepsText = isToday && health.day?.steps ? ` · ${health.day.steps.toLocaleString('en-SG')} steps` : '';
   const caloriesBurned = Math.round(todayCaloriesBurned);
   const effectiveGoal = biometrics?.eatBackWorkouts
@@ -990,6 +998,11 @@ export function TodayScreen({
             </View>
           </Pressable>
         )}
+        {!isFuture && daySteps !== null ? (
+          <Text maxFontSizeMultiplier={1.4} style={styles.stepsLine} numberOfLines={1}>
+            {formatStepsLine(daySteps, isToday)}
+          </Text>
+        ) : null}
 
         {/* On screen the moment the app opens, food and exercise side by side. */}
         {logActionRow}
@@ -1607,6 +1620,10 @@ export function TodayScreen({
         dateLabel={dateLabel}
         summary={energySummary}
         biometrics={biometrics}
+        steps={daySteps}
+        healthConnected={health.connected}
+        healthAvailable={health.available}
+        onConnectHealth={() => void connectHealth()}
         onClose={() => setEnergySheetOpen(false)}
         onOpenPlanEditor={openOnboardingModal}
       />
@@ -1994,6 +2011,15 @@ const styles = StyleSheet.create({
     paddingRight: 4,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  stepsLine: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '500',
+    color: colors.inkMuted,
+    textAlign: 'center',
+    marginTop: -6,
+    ...tabularNums,
   },
   quickPillPressed: {
     opacity: 0.75,

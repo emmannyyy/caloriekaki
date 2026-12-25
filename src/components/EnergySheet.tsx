@@ -9,9 +9,10 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { XIcon } from './AppIcons';
+import { ChevronRightIcon, XIcon } from './AppIcons';
 import { formatWeightKg, type EnergySummary } from '../services/energy';
 import { playTap } from '../services/feedback';
+import { connectHealthForStepsCopy } from '../services/platformCopy';
 import { androidRipple, pageSheetTopInset } from '../theme/platform';
 import { colors, radii, shadows, spacing, tabularNums } from '../theme/tokens';
 import type { UserBiometrics } from '../types';
@@ -22,6 +23,10 @@ export interface EnergySheetProps {
   dateLabel: string;
   summary: EnergySummary;
   biometrics: UserBiometrics | null;
+  steps?: number | null;
+  healthConnected?: boolean;
+  healthAvailable?: boolean;
+  onConnectHealth?: () => void;
   onClose: () => void;
   onOpenPlanEditor: () => void;
 }
@@ -41,6 +46,10 @@ export function EnergySheet({
   dateLabel,
   summary,
   biometrics,
+  steps = null,
+  healthConnected = false,
+  healthAvailable = false,
+  onConnectHealth,
   onClose,
   onOpenPlanEditor,
 }: EnergySheetProps) {
@@ -342,6 +351,39 @@ export function EnergySheet({
               </View>
             </View>
           )}
+
+          {healthConnected && steps !== null && steps > 0 ? (
+            <View style={styles.card}>
+              <View style={styles.sumRow}>
+                <Text maxFontSizeMultiplier={1.5} style={styles.sumTotalLabel}>
+                  {isToday ? 'Steps today' : 'Steps'}
+                </Text>
+                <Text maxFontSizeMultiplier={1.5} style={styles.sumTotalValue}>
+                  {fmt(steps)}
+                </Text>
+              </View>
+              <Text maxFontSizeMultiplier={1.5} style={styles.noteText}>
+                Steps do not add calories on top because your daily movement estimate already covers
+                walking.
+              </Text>
+            </View>
+          ) : !healthConnected && healthAvailable && onConnectHealth ? (
+            <Pressable
+              onPress={() => {
+                playTap();
+                closeThen(onConnectHealth);
+              }}
+              android_ripple={androidRipple()}
+              style={({ pressed }) => [styles.quietHealthRow, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel={connectHealthForStepsCopy()}
+            >
+              <Text maxFontSizeMultiplier={1.5} style={styles.quietHealthText}>
+                {connectHealthForStepsCopy()}
+              </Text>
+              <ChevronRightIcon size={16} color={colors.inkMuted} />
+            </Pressable>
+          ) : null}
 
           <View style={styles.card}>
             <Text maxFontSizeMultiplier={1.4} style={styles.cardTitle} accessibilityRole="header">
@@ -697,5 +739,25 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.75,
+  },
+  quietHealthRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    backgroundColor: colors.surfaceSubtle,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    minHeight: 48,
+  },
+  quietHealthText: {
+    flex: 1,
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '500',
+    color: colors.inkSecondary,
   },
 });
