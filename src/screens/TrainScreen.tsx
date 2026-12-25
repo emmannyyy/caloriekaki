@@ -1595,6 +1595,8 @@ export function TrainScreen({
   const [f45Effort, setF45Effort] = useState<WorkoutIntensity>('moderate');
   const [f45CustomKcalText, setF45CustomKcalText] = useState('');
   const [f45EditingKcal, setF45EditingKcal] = useState(false);
+  const f45StackYRef = useRef(0);
+  const f45KcalYRef = useRef(0);
 
   const selectedF45Def = useMemo(
     () => F45_CLASSES.find((c) => c.classType === f45Type) ?? F45_CLASSES[0],
@@ -1785,6 +1787,7 @@ export function TrainScreen({
 
   return (
     <View style={styles.screen}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
       <ScrollView
         ref={pageRef}
         automaticallyAdjustKeyboardInsets
@@ -2992,7 +2995,12 @@ export function TrainScreen({
 
         {/* ---------------------------- F45 MODE ---------------------------- */}
         {discipline === 'f45' && (
-          <View style={styles.sectionStack}>
+          <View
+            style={styles.sectionStack}
+            onLayout={(event) => {
+              f45StackYRef.current = event.nativeEvent.layout.y;
+            }}
+          >
             <View style={styles.obsidianHero}>
               <View style={styles.heroStatsRow}>
                 <View style={styles.heroStatCell}>
@@ -3106,7 +3114,12 @@ export function TrainScreen({
               })}
             </View>
 
-            <View style={styles.card}>
+            <View
+              style={styles.card}
+              onLayout={(event) => {
+                f45KcalYRef.current = event.nativeEvent.layout.y;
+              }}
+            >
               <View style={styles.cardHeaderRow}>
                 <Text style={styles.cardEyebrow}>CALORIES (OPTIONAL)</Text>
                 {f45Computed.isCustom ? (
@@ -3135,6 +3148,19 @@ export function TrainScreen({
                   onBlur={() => setF45EditingKcal(false)}
                   onSubmitEditing={() => setF45EditingKcal(false)}
                   autoFocus
+                  onFocus={
+                    Platform.OS === 'android'
+                      ? () =>
+                          setTimeout(
+                            () =>
+                              pageRef.current?.scrollTo({
+                                y: Math.max(0, f45StackYRef.current + f45KcalYRef.current - 24),
+                                animated: true,
+                              }),
+                            260,
+                          )
+                      : undefined
+                  }
                   keyboardType="number-pad"
                   returnKeyType="done"
                   maxLength={4}
@@ -3506,6 +3532,7 @@ export function TrainScreen({
         </>
         )}
       </ScrollView>
+      </KeyboardAvoidingView>
 
       {/* Floats, because the Log buttons sit far below the top of the page. */}
       {toast ? (

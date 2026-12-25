@@ -87,6 +87,12 @@ export async function requestHealthAccess(foodOn: boolean): Promise<boolean> {
   return (await load()).requestAuthorization(accessList(foodOn));
 }
 
+/** True when the last Android Health Connect prompt resolved with zero permissions granted (user declined). */
+export async function wasLastHealthAccessDenied(): Promise<boolean> {
+  if (Platform.OS !== 'android') return false;
+  return (await loadAndroid()).wasLastHealthAccessDeniedAndroid();
+}
+
 const WEIGHT = 'HKQuantityTypeIdentifierBodyMass';
 /**
  * Seen in testing on iOS 26, not something Apple documents: asking for only one of

@@ -986,6 +986,10 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
   };
 
   const handleRequestClose = () => {
+    if (addingPhoto) {
+      setAddingPhoto(false);
+      return;
+    }
     if (addingToReview) {
       setAddingToReview(false);
       return;
@@ -1068,7 +1072,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
         <StatusBar style="dark" />
         <KeyboardAvoidingView
           style={styles.flex}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior="padding"
         >
           {/* Header */}
           <View style={styles.header}>

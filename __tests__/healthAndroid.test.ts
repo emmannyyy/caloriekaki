@@ -273,6 +273,36 @@ describe('FoodWriter Android whole-meal dispatch', () => {
   });
 });
 
+describe('healthAndroid decline handling', () => {
+  it('distinguishes user declining Health Connect permissions from init failure', async () => {
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('react-native-health-connect', () => ({
+        initialize: jest.fn(async () => true),
+        requestPermission: jest.fn(async () => []),
+        getSdkStatus: jest.fn(async () => 3),
+        SdkAvailabilityStatus: { SDK_AVAILABLE: 3 },
+      }));
+      const mod = require('../src/services/healthAndroid') as typeof import('../src/services/healthAndroid');
+      expect(await mod.requestHealthAccessAndroid(false)).toBe(false);
+      expect(mod.wasLastHealthAccessDeniedAndroid()).toBe(true);
+    });
+  });
+
+  it('clears the declined flag when initialization fails', async () => {
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('react-native-health-connect', () => ({
+        initialize: jest.fn(async () => false),
+        requestPermission: jest.fn(async () => []),
+        getSdkStatus: jest.fn(async () => 1),
+        SdkAvailabilityStatus: { SDK_AVAILABLE: 3 },
+      }));
+      const mod = require('../src/services/healthAndroid') as typeof import('../src/services/healthAndroid');
+      expect(await mod.requestHealthAccessAndroid(false)).toBe(false);
+      expect(mod.wasLastHealthAccessDeniedAndroid()).toBe(false);
+    });
+  });
+});
+
 describe('platformCopy on Android', () => {
   it('uses Android-native terms without Apple/iOS names', () => {
     expect(healthPlatformName()).toBe('Health Connect');

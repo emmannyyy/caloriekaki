@@ -5,7 +5,7 @@ import { useApp } from '../../context/AppContext';
 import { useBodyStore } from '../../features/body/store';
 import { useHoldCelebrations } from '../../features/journey';
 import { playGoalComplete, playTap } from '../../services/feedback';
-import { openHealthSettings } from '../../services/health';
+import { openHealthSettings, wasLastHealthAccessDenied } from '../../services/health';
 import {
   healthCardSubtitleCopy,
   healthConnectHintCopy,
@@ -29,8 +29,16 @@ export function useConnectHealth(): { busy: boolean; connect: () => Promise<bool
     setBusy(true);
     const ok = await health.connect();
     setBusy(false);
-    if (ok) playGoalComplete();
-    else Alert.alert(`Couldn’t open ${healthPlatformName()}`, 'Please try again. If it keeps happening, restart your phone.');
+    if (ok) {
+      playGoalComplete();
+    } else if (await wasLastHealthAccessDenied()) {
+      Alert.alert(
+        `${healthPlatformName()} not connected`,
+        `You didn’t allow access. You can turn it on anytime in ${healthPlatformName()}.`,
+      );
+    } else {
+      Alert.alert(`Couldn’t open ${healthPlatformName()}`, 'Please try again. If it keeps happening, restart your phone.');
+    }
     return ok;
   };
   return { busy, connect };

@@ -66,7 +66,7 @@ export function BadgeCabinetView({ journey }: { journey: Journey }) {
   return (
     <View style={styles.wrap}>
       <View style={styles.summary}>
-        <View>
+        <View style={styles.summaryCopy}>
           <Text maxFontSizeMultiplier={1.4} style={styles.summaryTitle}>Badge cabinet</Text>
           <Text maxFontSizeMultiplier={1.3} style={styles.summarySub}>
             {totalEarned} of {totalAll} earned · keep showing up!
@@ -240,6 +240,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     ...shadows.soft,
   },
+  summaryCopy: { flex: 1, minWidth: 0 },
   summaryTitle: { fontSize: 18, fontWeight: '800', color: colors.ink },
   summarySub: { fontSize: 13, color: colors.inkSecondary, marginTop: 2, ...tabularNums },
   summaryPill: {

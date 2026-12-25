@@ -110,6 +110,7 @@ export function AddExerciseSheet({
   const [runDraft, setRunDraft] = useState<{ label: string; meta: string } | null>(null);
 
   // Defer navigation until the modal finishes dismissing so iOS can present the next sheet/recorder.
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const afterDismissRef = useRef<(() => void) | null>(null);
   const fallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -260,6 +261,7 @@ export function AddExerciseSheet({
         {/* iOS scrolls the calorie box into view by itself; Android needs the space made for it. */}
         <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
         <ScrollView
+          ref={scrollRef}
           automaticallyAdjustKeyboardInsets
           contentContainerStyle={[styles.body, { paddingBottom: Math.max(insets.bottom, spacing.lg) + spacing.lg }]}
           showsVerticalScrollIndicator={false}
@@ -507,6 +509,11 @@ export function AddExerciseSheet({
                         onBlur={() => setEditingKcal(false)}
                         onSubmitEditing={() => setEditingKcal(false)}
                         autoFocus
+                        onFocus={
+                          Platform.OS === 'android'
+                            ? () => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 260)
+                            : undefined
+                        }
                         keyboardType="number-pad"
                         returnKeyType="done"
                         maxLength={4}

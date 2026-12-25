@@ -84,6 +84,19 @@ No server files were changed or deployed by the Android port. The backend still 
 - `convex/testers.ts` comments say "TestFlight testers", though tester codes already work on Android.
 - Auth, AI scans/Coach, BYOK/own-plan calls, MCP connector, and `DELETE /api/account` are platform-agnostic.
 
+## Parity status since 24 Dec 2026
+
+Verified on `Play_Phone` (Android 15, API 35, release APK signed with the Android debug keystore, tested with real Gboard soft keyboard, normal 411 dp and 360 dp at 1.3× font scale):
+
+| Feature | Android status | Difference and why |
+|---|---|---|
+| **Onboarding + Health Connect page + step count** | Parity | Step count shows 7 steps when Health Connect is available (step 5 is Health Connect with Connect and Not now). Copy uses **Health Connect** and **phone**. Fixed: full-screen Modal `KeyboardAvoidingView` now uses `padding` on Android and scrolls the expanded invite code box clear of Gboard. Declining Health Connect permissions now shows "Health Connect not connected" instead of "Couldn't open Health Connect". |
+| **Today energy strip & "Your energy today" sheet** | Parity | Clams pill, streak pill, vault pill, resting burn / eaten / exercise strip, Kaki weekly mood ("Rested week" / "Cosy week"), and `HealthPrompt` (closing persists across relaunch) all match iOS. Fixed: `RESTING BURN` and `Add food` / `Add exercise` use `adjustsFontSizeToFit` so nothing truncates or wraps unevenly at 360 dp / 1.3×. |
+| **By hand mode & food search** | Parity | Search, chain chips, Your usuals, PortionSheet (`137.5 g` decimal pad clears Gboard), OwnFoodSheet (per serving & per 100 g), My foods edit/delete, Exact numbers editor, "Track food by hand" toggle (updates FAB and Add food icon), and system Back discard prompt all work. Fixed: `PortionSheet` Android footer uses `Math.max(insets.bottom, spacing.md)` so Add sits clear of the gesture bar; `ScanScreen` system Back dismisses `addingPhoto` before prompting discard and uses `padding` keyboard avoidance on Android. |
+| **Add exercise typed calories & Train > F45** | Parity | Both sheets log custom calories cleanly. Fixed: `AddExerciseSheet` scrolls its calorie input clear of Gboard on focus; `TrainScreen` wraps its `ScrollView` in `KeyboardAvoidingView` (`behavior="padding"` on Android) and scrolls the F45 calorie box into view on focus. |
+| **Kaki world, Shop, Badges & Weekly recap** | Parity | Journey hero, Shop try/wear/backgrounds (`Void Deck`, `Hawker Centre`, `East Coast Park`, `MRT Platform`), Badges cabinet, and Weekly recap (4:5 + 9:16 + offscreen `ViewShot` PNG capture into Android share sheet) all render cleanly. Fixed: system Back on Recap/Invite subpages returns to Journey instead of closing the modal; `KakiShopView` shows insufficient-clams notes even during try-on and no longer truncates helper text; `BadgeCabinetView` prevents the clams pill from overflowing at 360 dp / 1.3×; `InviteFriendsView` scrolls the friend code box clear of Gboard on focus. |
+| **Profile, Developer options & Claude connector** | Parity | Shows `Keystore` instead of `Keychain`, wraps the MCP URL cleanly without clipping, and displays Claude/Cursor/Hermes setup steps cleanly. |
+
 ## Real-phone verification checklist
 
 Verify on physical Android hardware (API 26–36) before widening past internal testing:

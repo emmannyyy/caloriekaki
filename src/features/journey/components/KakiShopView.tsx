@@ -95,7 +95,11 @@ export function KakiShopView({ journey, onOpenInvite }: { journey: Journey; onOp
             vibe={previewLook.vibe}
           />
         </View>
-        {previewItem ? (
+        {note ? (
+          <Text maxFontSizeMultiplier={1.35} style={styles.helperText}>
+            {note}
+          </Text>
+        ) : previewItem ? (
           <View style={styles.tryRow}>
             <Text maxFontSizeMultiplier={1.3} style={styles.tryText} numberOfLines={1}>
               Trying: {previewItem.name}
@@ -112,8 +116,8 @@ export function KakiShopView({ journey, onOpenInvite }: { journey: Journey; onOp
             </Pressable>
           </View>
         ) : (
-          <Text maxFontSizeMultiplier={1.35} style={styles.helperText} numberOfLines={2}>
-            {note ?? 'Tap any item to try it on Kaki. Earn clams from meals, water, protein & workouts.'}
+          <Text maxFontSizeMultiplier={1.35} style={styles.helperText}>
+            Tap any item to try it on Kaki. Earn clams from meals, water, protein &amp; workouts.
           </Text>
         )}
       </View>

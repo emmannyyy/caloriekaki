@@ -7,7 +7,7 @@ import { INVITE_REQUIRED_DAYS, INVITE_REWARD_CLAMS, normalizeInviteCode } from '
 import { colors, radii, shadows, spacing, tabularNums } from '../../../theme/tokens';
 import { useJourney } from '../look';
 
-export function InviteFriendsView() {
+export function InviteFriendsView({ onInputFocus }: { onInputFocus?: () => void } = {}) {
   const { look, referralStatus, refreshReferrals, applyInviteCode } = useJourney();
   const [friendCode, setFriendCode] = useState('');
   const [loadingCode, setLoadingCode] = useState(false);
@@ -197,6 +197,7 @@ export function InviteFriendsView() {
                 autoCorrect={false}
                 maxLength={10}
                 returnKeyType="done"
+                onFocus={onInputFocus}
                 onSubmitEditing={() => void handleApply()}
                 style={styles.input}
                 accessibilityLabel="Friend's invite code"

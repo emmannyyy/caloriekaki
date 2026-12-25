@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -235,7 +236,7 @@ export function PortionSheet({ food, lastAmount, onClose, onAdd }: PortionSheetP
             </ScrollView>
 
             {/* Pinned, so the number pad never covers it. */}
-            <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom - 14, spacing.md) }]}>
+            <View style={[styles.footer, { paddingBottom: Platform.OS === 'android' ? Math.max(insets.bottom, spacing.md) : Math.max(insets.bottom - 14, spacing.md) }]}>
               <Pressable
                 onPress={handleAdd}
                 style={({ pressed }) => [styles.addBtn, !validAmount && styles.addBtnDim, pressed && styles.pressed]}

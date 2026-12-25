@@ -196,7 +196,14 @@ export async function isHealthAvailableAndroid(): Promise<boolean> {
   return (await ensureInitialized()) !== null;
 }
 
+let lastAccessDenied = false;
+
+export function wasLastHealthAccessDeniedAndroid(): boolean {
+  return lastAccessDenied;
+}
+
 export async function requestHealthAccessAndroid(foodOn: boolean): Promise<boolean> {
+  lastAccessDenied = false;
   const hc = await ensureInitialized();
   if (!hc) return false;
   const wanted: HcPermission[] = foodOn
@@ -204,12 +211,14 @@ export async function requestHealthAccessAndroid(foodOn: boolean): Promise<boole
     : BASE_PERMISSIONS;
   try {
     const granted = await hc.requestPermission(wanted);
+    if (granted.length === 0) lastAccessDenied = true;
     return granted.length > 0;
   } catch {
     // Older Health Connect versions may reject ExerciseRoute; retry without it.
     const fallback = wanted.filter((p) => p.recordType !== 'ExerciseRoute');
     try {
       const granted = await hc.requestPermission(fallback);
+      if (granted.length === 0) lastAccessDenied = true;
       return granted.length > 0;
     } catch {
       return false;
