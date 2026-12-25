@@ -547,3 +547,18 @@ export function BrainIcon({ size = 16, color = colors.ink, strokeWidth = 1.9 }: 
     </Svg>
   );
 }
+
+export function PencilIcon({ size = 18, color = colors.ink, strokeWidth = 1.9 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5Z"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Line x1={14.5} y1={5.5} x2={18.5} y2={9.5} stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+    </Svg>
+  );
+}

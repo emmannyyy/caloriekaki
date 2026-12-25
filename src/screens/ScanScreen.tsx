@@ -31,12 +31,29 @@ import {
   XIcon,
 } from '../components/AppIcons';
 import { AccuracyInfo } from '../components/AccuracyInfo';
+import { ByHandTab } from '../components/ByHandTab';
 import { CaptureView } from '../components/CaptureView';
 import { MealReview } from '../components/MealReview';
+import { OwnFoodSheet } from '../components/OwnFoodSheet';
+import { PortionSheet } from '../components/PortionSheet';
 import { UpgradeSheet } from '../components/UpgradeSheet';
-import { useApp, round1 } from '../context/AppContext';
+import { useApp } from '../context/AppContext';
 import { lookupBarcode } from '../services/barcode';
-import { commonShare, rescaleWhole, shareOf, wholeOf, withShare } from '../services/sharing';
+import { scanModeTabs } from '../services/manualMode';
+import { searchMyFoods } from '../services/myFoods';
+import {
+  applyExactNutrition,
+  buildPortionMealItem,
+  cleanDecimal,
+  isExactMeal,
+  per100gToServing,
+  preserveManualItems,
+  rescaleMealItem,
+  type NutritionValues,
+  type PortionChoice,
+  type ValidatedOwnFood,
+} from '../services/portionMath';
+import { commonShare, shareOf, wholeOf, withShare } from '../services/sharing';
 import { useScanQueue } from '../context/ScanQueueContext';
 import { explainScanError, friendlyScanError, NeedsTrialError, type ScanProblem } from '../services/scanErrors';
 import { newScanId, type ScanJob } from '../services/scanQueue';
@@ -55,7 +72,6 @@ import {
   colors,
   radii,
   shadows,
-  sourceBadgeMeta,
   spacing,
   tabularNums,
 } from '../theme/tokens';
@@ -195,65 +211,8 @@ function modifierToMealItem(mod: HawkerModifier): MealItem {
   };
 }
 
-function parseMacroInput(raw: string): number | null {
-  const cleaned = raw.trim().replace(',', '.');
-  if (!cleaned) return 0;
-  const num = Number(cleaned);
-  if (!Number.isFinite(num) || num < 0) return null;
-  return num;
-}
-
-function sgFoodToDraftItem(food: SgFoodItem): MealItem {
-  const uncertaintyPct =
-    food.source === 'sg_chain' || food.source === 'open_food_facts'
-      ? 5
-      : food.source === 'hpb_sg_foodid'
-        ? 6
-        : food.source === 'recipe_estimate'
-          ? 30
-          : 10;
-  const sourceLabel = food.chainName
-    ? `${food.chainName} SG`
-    : sourceBadgeMeta[food.source]?.label ?? 'SG Food';
-  return {
-    id: `${food.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    name: food.name,
-    matchedFoodId: food.id,
-    portionLabel: food.servingDesc || '1 serving',
-    portionMultiplier: 1,
-    grams: Math.round(food.servingGrams || 0),
-    calories: Math.round(food.calories || 0),
-    proteinG: round1(food.proteinG || 0),
-    carbsG: round1(food.carbsG || 0),
-    fatG: round1(food.fatG || 0),
-    fiberG: food.fiberG,
-    sodiumMg: food.sodiumMg,
-    source: food.source,
-    sourceLabel,
-    confidence: Math.max(0.5, Math.min(0.98, 1 - uncertaintyPct / 100)),
-    uncertaintyPct,
-  };
-}
-
 function rescaleFromBase(base: MealItem, nextMult: number, nextGrams?: number): MealItem {
-  const baseMult = base.portionMultiplier > 0 ? base.portionMultiplier : 1;
-  const factor =
-    nextGrams !== undefined && base.grams > 0 ? nextGrams / base.grams : nextMult / baseMult;
-  const clampedMult = Math.max(0.05, Math.round(baseMult * factor * 100) / 100);
-  return {
-    ...rescaleWhole(base, factor),
-    portionMultiplier: clampedMult,
-    // The original label ("2 eggs") no longer describes a resized portion.
-    portionLabel: Math.abs(factor - 1) < 0.02 ? base.portionLabel : 'Adjusted portion',
-    grams: nextGrams !== undefined ? nextGrams : Math.round(base.grams * factor),
-    calories: Math.max(0, Math.round(base.calories * factor)),
-    proteinG: Math.max(0, round1(base.proteinG * factor)),
-    carbsG: Math.max(0, round1(base.carbsG * factor)),
-    fatG: Math.max(0, round1(base.fatG * factor)),
-    fiberG: base.fiberG !== undefined ? Math.max(0, round1(base.fiberG * factor)) : undefined,
-    sodiumMg:
-      base.sodiumMg !== undefined ? Math.max(0, Math.round(base.sodiumMg * factor)) : undefined,
-  };
+  return rescaleMealItem(base, nextMult, nextGrams);
 }
 
 export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSaved, onOpenExercise, job = null }: ScanScreenProps) {
@@ -262,6 +221,13 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
     selectedDateKey,
     todayDateKey,
     expenseTrackingEnabled,
+    trackByHandEnabled,
+    myFoods,
+    saveMyFood,
+    updateMyFood,
+    deleteMyFood,
+    lastAmounts,
+    recordFoodAmount,
     pro,
     saveMeal,
     recordProScanUsed,
@@ -291,15 +257,10 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [chainFilter, setChainFilter] = useState('All');
 
-  // Inline custom food form inside SG DB tab
-  const [showCustomFoodForm, setShowCustomFoodForm] = useState(false);
-  const [customName, setCustomName] = useState('');
-  const [customCalories, setCustomCalories] = useState('');
-  const [customProtein, setCustomProtein] = useState('');
-  const [customCarbs, setCustomCarbs] = useState('');
-  const [customFat, setCustomFat] = useState('');
-  const [customGrams, setCustomGrams] = useState('');
-  const [customFormError, setCustomFormError] = useState<string | null>(null);
+  // Portion picker and own-food sheets for the By hand tab
+  const [pickingFood, setPickingFood] = useState<SgFoodItem | null>(null);
+  const [ownFoodOpen, setOwnFoodOpen] = useState(false);
+  const [editingMyFood, setEditingMyFood] = useState<SgFoodItem | null>(null);
 
   const [costInput, setCostInput] = useState('');
   const itemBaseRef = useRef<Record<string, MealItem>>({});
@@ -379,14 +340,9 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
       setBarcodeInput('');
       setAnalysisError(null);
       setAddingToReview(false);
-      setShowCustomFoodForm(false);
-      setCustomName('');
-      setCustomCalories('');
-      setCustomProtein('');
-      setCustomCarbs('');
-      setCustomFat('');
-      setCustomGrams('');
-      setCustomFormError(null);
+      setPickingFood(null);
+      setOwnFoodOpen(false);
+      setEditingMyFood(null);
       setCostInput('');
       setSearchQuery('');
       setDebouncedSearchQuery('');
@@ -448,6 +404,11 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
   }, [isAnalyzing, barcodeBusy, progressAnim]);
 
   const logDay = job?.dateKey ?? selectedDateKey;
+  const myFoodsMatches = useMemo(() => {
+    if (chainFilter !== 'All') return [];
+    return searchMyFoods(myFoods, debouncedSearchQuery);
+  }, [myFoods, debouncedSearchQuery, chainFilter]);
+
   const searchResults = useMemo(() => {
     const q = debouncedSearchQuery.trim();
     if (chainFilter !== 'All') {
@@ -539,7 +500,12 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
                 ...appendTo,
                 items: [...appendTo.items, ...draft.items.map((item) => ({ ...item, id: `${item.id}_${runId}` }))],
               })
-            : draft,
+            : fallback
+              ? recalcDraft({
+                  ...draft,
+                  items: preserveManualItems(fallback.items, draft.items),
+                })
+              : draft,
         );
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       } catch (err) {
@@ -633,22 +599,22 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
   const handleCorrect = (words: string) => {
     const last = lastAnalysisInputRef.current;
     if (!last) return;
+    const foods = (finalDraft?.items ?? []).filter((item) => !isHawkerModifierItem(item));
     // Send what is on screen so only the corrected part moves.
-    const current = (finalDraft?.items ?? [])
-      .filter((item) => !isHawkerModifierItem(item))
-      .map((item) => `${item.name} ${Math.round(wholeOf(item).grams)}g`)
+    const current = foods
+      .map((item) => `${item.name} ${Math.round(wholeOf(item).grams)}g${item.manualOverride ? ' (entered by hand, do not change)' : ''}`)
       .join('; ');
     void runAnalysis(
       {
       ...last,
       text: [last.text, words].filter(Boolean).join('. '),
       notes: current
-        ? `This is a correction to an earlier estimate: ${current}. Change only what the user mentions. Keep every other item with the same name and grams.`
+        ? `This is a correction to an earlier estimate: ${current}. Change only what the user mentions. Keep every other item with the same name and grams. Never change items entered by hand.`
         : undefined,
       },
       {
         fallback: finalDraft ?? undefined,
-        share: commonShare((finalDraft?.items ?? []).filter((item) => !isHawkerModifierItem(item))) ?? 1,
+        share: commonShare(foods) ?? 1,
       },
     );
   };
@@ -730,10 +696,10 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
     try {
       const item = await lookupBarcode(code);
       if (!item) {
-        setFriendlyError(`Barcode ${code} isn’t in Open Food Facts. Try Search instead.`);
+        setFriendlyError(`Barcode ${code} isn’t in Open Food Facts. Try By hand instead.`);
         return;
       }
-      const mealItem = sgFoodToDraftItem(item);
+      const mealItem = buildPortionMealItem(item, { mode: 'servings', amount: 1 }, { exact: true, sourceLabel: 'Label' });
       const draft: MealDraft = recalcDraft({
         title: item.name,
         mealType: inferDefaultMealType(),
@@ -743,7 +709,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
         totalCarbsG: mealItem.carbsG,
         totalFatG: mealItem.fatG,
         uncertaintyPct: mealItem.uncertaintyPct,
-        reasoning: 'From the product label, via Open Food Facts.',
+        reasoning: 'From the product label.',
         aiProvider: 'local_heuristic',
         aiModel: 'open-food-facts-v2',
       });
@@ -757,22 +723,21 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
     }
   };
 
-  const handleAddFoodItemFromSearch = (food: SgFoodItem) => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    const newItem = sgFoodToDraftItem(food);
+  const appendOrStartDraft = (newItem: MealItem, title: string, reasoning: string, aiModel: string) => {
     if (finalDraft) {
-      const next = recalcDraft({
-        ...finalDraft,
-        items: [...finalDraft.items, newItem],
-      });
-      setFinalDraft(next);
+      setFinalDraft(
+        recalcDraft({
+          ...finalDraft,
+          items: [...finalDraft.items, newItem],
+        }),
+      );
       setAddingToReview(false);
     } else {
       itemBaseRef.current = {};
       lastAnalysisInputRef.current = null;
       setFinalDraft(
         recalcDraft({
-          title: food.name,
+          title,
           mealType: inferDefaultMealType(),
           items: [newItem],
           totalCalories: newItem.calories,
@@ -780,12 +745,30 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
           totalCarbsG: newItem.carbsG,
           totalFatG: newItem.fatG,
           uncertaintyPct: newItem.uncertaintyPct,
-          reasoning: food.source === 'recipe_estimate' ? 'No published figure exists, so this is worked out from typical ingredients.' : food.chainName ? `Published by ${food.chainName}.` : 'From the HPB Singapore food database.',
+          reasoning,
           aiProvider: 'local_heuristic',
-          aiModel: 'sg-food-db',
+          aiModel,
         }),
       );
     }
+  };
+
+  const handleConfirmPortion = (food: SgFoodItem, choice: PortionChoice) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    setPickingFood(null);
+    void recordFoodAmount(food.id, choice);
+    const newItem = buildPortionMealItem(food, choice, {
+      exact: food.source !== 'recipe_estimate',
+    });
+    const reasoning =
+      food.source === 'recipe_estimate'
+        ? 'No published figure exists, so this is worked out from typical ingredients.'
+        : food.source === 'user_custom'
+          ? 'From My foods.'
+          : food.chainName
+            ? `Published by ${food.chainName}.`
+            : 'From the HPB Singapore food database.';
+    appendOrStartDraft(newItem, food.name, reasoning, food.source === 'user_custom' ? 'user-custom' : 'sg-food-db');
   };
 
   const handlePickUsual = (meal: (typeof frequentMeals)[number]) => {
@@ -833,7 +816,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
   };
 
   const handleSetItemGrams = (itemId: string, nextGrams: number) => {
-    const clampedGrams = Math.max(1, Math.min(5000, Math.round(nextGrams)));
+    const clampedGrams = cleanDecimal(Math.max(0.1, Math.min(5000, nextGrams)));
     void Haptics.selectionAsync().catch(() => {});
     setFinalDraft((prev) => {
       if (!prev) return null;
@@ -856,6 +839,18 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
     });
   };
 
+  const handleExactItem = (itemId: string, values: NutritionValues) => {
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    delete itemBaseRef.current[itemId];
+    setFinalDraft((prev) => {
+      if (!prev) return null;
+      return recalcDraft({
+        ...prev,
+        items: prev.items.map((item) => (item.id === itemId ? applyExactNutrition(item, values) : item)),
+      });
+    });
+  };
+
   const handleToggleHawkerModifier = (mod: HawkerModifier) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setFinalDraft((prev) => {
@@ -871,89 +866,66 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
     });
   };
 
-  const resetCustomFoodForm = () => {
-    setCustomName('');
-    setCustomCalories('');
-    setCustomProtein('');
-    setCustomCarbs('');
-    setCustomFat('');
-    setCustomGrams('');
-    setCustomFormError(null);
-  };
-
-  const handleAddCustomFood = () => {
-    const name = customName.trim();
-    if (!name) {
-      setCustomFormError('Enter a food name.');
-      return;
-    }
-    if (!customCalories.trim()) {
-      setCustomFormError('Enter calories (kcal).');
-      return;
-    }
-    const calories = parseMacroInput(customCalories);
-    const proteinG = parseMacroInput(customProtein);
-    const carbsG = parseMacroInput(customCarbs);
-    const fatG = parseMacroInput(customFat);
-    const grams = parseMacroInput(customGrams);
-
-    if (
-      calories === null ||
-      proteinG === null ||
-      carbsG === null ||
-      fatG === null ||
-      grams === null
-    ) {
-      setCustomFormError('Use valid non-negative numbers for calories, macros, and grams.');
+  const handleOwnFoodSubmit = async (
+    validated: ValidatedOwnFood,
+    options: { saveToMyFoods: boolean; editingId?: string },
+  ) => {
+    if (options.editingId) {
+      await updateMyFood(options.editingId, validated);
+      setOwnFoodOpen(false);
+      setEditingMyFood(null);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       return;
     }
 
-    const roundedGrams = Math.round(grams);
+    let savedFood: SgFoodItem | null = null;
+    if (options.saveToMyFoods) {
+      savedFood = await saveMyFood(validated);
+    }
+
+    const isPer100 = validated.servingMode === 'per_100g' && typeof validated.gramsEaten === 'number';
+    const mealNutrition = isPer100
+      ? per100gToServing(validated, validated.gramsEaten!)
+      : {
+          calories: validated.calories,
+          proteinG: validated.proteinG,
+          carbsG: validated.carbsG,
+          fatG: validated.fatG,
+        };
+    const grams = isPer100 ? validated.gramsEaten! : validated.servingGrams;
+    const portionLabel = isPer100
+      ? `${grams} g`
+      : validated.servingDesc || '1 serving';
+
+    if (savedFood) {
+      void recordFoodAmount(
+        savedFood.id,
+        isPer100 ? { mode: 'grams', amount: validated.gramsEaten! } : { mode: 'servings', amount: 1 },
+      );
+    }
+
     const newItem: MealItem = {
       id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      name,
-      portionLabel: roundedGrams > 0 ? `${roundedGrams}g custom serving` : '1 custom serving',
-      portionMultiplier: 1,
-      grams: roundedGrams,
-      calories: Math.round(calories),
-      proteinG: round1(proteinG),
-      carbsG: round1(carbsG),
-      fatG: round1(fatG),
+      name: validated.name,
+      ...(savedFood ? { matchedFoodId: savedFood.id } : {}),
+      portionLabel,
+      portionMultiplier: isPer100 ? cleanDecimal(validated.gramsEaten! / 100, 4) : 1,
+      grams,
+      calories: mealNutrition.calories,
+      proteinG: mealNutrition.proteinG,
+      carbsG: mealNutrition.carbsG,
+      fatG: mealNutrition.fatG,
       source: 'user_custom',
-      sourceLabel: sourceBadgeMeta.user_custom?.label ?? 'Custom',
+      sourceLabel: 'By hand',
       confidence: 1,
       uncertaintyPct: 0,
+      manualOverride: true,
     };
 
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    if (finalDraft) {
-      setFinalDraft(
-        recalcDraft({
-          ...finalDraft,
-          items: [...finalDraft.items, newItem],
-        }),
-      );
-      setAddingToReview(false);
-    } else {
-      itemBaseRef.current = {};
-      setFinalDraft(
-        recalcDraft({
-          title: name,
-          mealType: inferDefaultMealType(),
-          items: [newItem],
-          totalCalories: newItem.calories,
-          totalProteinG: newItem.proteinG,
-          totalCarbsG: newItem.carbsG,
-          totalFatG: newItem.fatG,
-          uncertaintyPct: 0,
-          reasoning: 'Entered by you.',
-          aiProvider: 'local_heuristic',
-          aiModel: 'user-custom',
-        }),
-      );
-    }
-    resetCustomFoodForm();
-    setShowCustomFoodForm(false);
+    setOwnFoodOpen(false);
+    setEditingMyFood(null);
+    appendOrStartDraft(newItem, validated.name, 'Entered by you.', 'user-custom');
   };
 
   const handleSaveDraftToLog = async () => {
@@ -1001,10 +973,33 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
     setSearchQuery('');
     setDebouncedSearchQuery('');
     setChainFilter('All');
-    setShowCustomFoodForm(false);
+    setOwnFoodOpen(false);
+    setEditingMyFood(null);
     setMode('search');
     setAddingToReview(true);
   };
+
+  const handleRequestClose = () => {
+    if (addingToReview) {
+      setAddingToReview(false);
+      return;
+    }
+    const unsavedManualMeal =
+      !jobRef.current && finalDraft !== null && finalDraft.items.length > 0 && !lastAnalysisInputRef.current;
+    if (unsavedManualMeal) {
+      Alert.alert(
+        'Discard this meal?',
+        'You haven’t logged it yet.',
+        [
+          { text: 'Keep editing', style: 'cancel' },
+          { text: 'Discard', style: 'destructive', onPress: onClose },
+        ],
+      );
+      return;
+    }
+    onClose();
+  };
+
   // Closing clears the meal while the sheet slides away. That must not start the camera.
   const capturingRef = useRef(false);
   if (visible) {
@@ -1014,18 +1009,14 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
   }
   const showCapture = capturingRef.current;
 
-  const modeTabs: Array<{ id: ScanInitialMode; label: string }> = [
-    { id: 'snap', label: 'Photo' },
-    { id: 'type', label: 'Type' },
-    { id: 'search', label: 'Search' },
-  ];
+  const modeTabs = scanModeTabs(trackByHandEnabled);
 
   return (
     <Modal
       visible={visible}
       animationType="slide"
       presentationStyle="fullScreen"
-      onRequestClose={onClose}
+      onRequestClose={handleRequestClose}
     >
       {showCapture ? (
         <>
@@ -1076,7 +1067,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
           {/* Header */}
           <View style={styles.header}>
             <Pressable
-              onPress={addingToReview ? () => setAddingToReview(false) : onClose}
+              onPress={handleRequestClose}
               style={styles.closeBtn}
               accessibilityRole="button"
               accessibilityLabel="Close scanner"
@@ -1208,7 +1199,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
                       accessibilityRole="button"
                     >
                       <SearchIcon size={13} color={colors.ink} />
-                      <Text style={styles.errorSearchBtnText}>Search instead</Text>
+                      <Text style={styles.errorSearchBtnText}>By hand instead</Text>
                     </Pressable>
                     <UpgradeSheet
                       visible={upgradeOpen}
@@ -1259,7 +1250,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
                       accessibilityRole="button"
                     >
                       <SearchIcon size={13} color={colors.ink} />
-                      <Text style={styles.errorSearchBtnText}>Search instead</Text>
+                      <Text style={styles.errorSearchBtnText}>By hand instead</Text>
                     </Pressable>
                   </View>
                 )}
@@ -1410,7 +1401,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
                   draft={finalDraft}
                   photoUris={photoUris}
                   tweaks={tweaksFor(finalDraft.items)}
-                  canAddPhoto={photoUris.length < MAX_SNAP_PHOTOS}
+                  canAddPhoto={photoUris.length < MAX_SNAP_PHOTOS && !isExactMeal(finalDraft.items)}
                   canCorrect={Boolean(lastAnalysisInputRef.current)}
                   isTweak={isHawkerModifierItem}
                   onTitle={(title) => setFinalDraft((prev) => (prev ? { ...prev, title } : null))}
@@ -1423,6 +1414,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
                     const current = finalDraft.items.find((item) => item.id === itemId);
                     if (current) handleRescaleItemMultiplier(itemId, current.portionMultiplier * factor);
                   }}
+                  onExactItem={handleExactItem}
                   onSwap={(itemId, name) => void handleSwap(itemId, name)}
                   onRemove={handleRemoveItem}
                   onTweak={(id) => {
@@ -1431,6 +1423,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
                   }}
                   onAddPhoto={() => setAddingPhoto(true)}
                   onAddSearch={addAnotherFood}
+                  addSearchLabel="Add another food"
                   onCorrect={handleCorrect}
                   onInfo={() => setInfoOpen(true)}
                   onShares={handleShares}
@@ -1522,255 +1515,49 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
                   </View>
                 )}
 
-                {/* SG FOOD DB SEARCH */}
+                {/* BY HAND TAB (Search, barcode, own food, My foods, usuals) */}
                 {(addingToReview || mode === 'search') && (
-                  <View style={styles.searchWrap}>
-                    <View style={styles.searchBar}>
-                      <SearchIcon size={17} color={colors.inkMuted} />
-                      <TextInput
-                        value={searchQuery}
-                        onChangeText={setSearchQuery}
-                        placeholder="Search a dish, drink or brand"
-                        placeholderTextColor={colors.inkMuted}
-                        style={styles.searchInput}
-                        autoCorrect={false}
-                      />
-                      {searchQuery.length > 0 && (
-                        <Pressable
-                          onPress={() => {
-                            setSearchQuery('');
-                            setDebouncedSearchQuery('');
-                          }}
-                          hitSlop={8}
-                        >
-                          <XIcon size={16} color={colors.inkMuted} />
-                        </Pressable>
-                      )}
-                    </View>
-
-                    <ScrollView
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      contentContainerStyle={styles.chainScroll}
-                    >
-                      {CHAIN_FILTERS.map((chain) => {
-                        const active = chainFilter === chain;
-                        return (
-                          <Pressable
-                            key={chain}
-                            onPress={() => {
-                              void Haptics.selectionAsync().catch(() => {});
-                              setChainFilter(chain);
-                            }}
-                            style={[styles.chainPill, active && styles.chainPillActive]}
-                          >
-                            <Text style={[styles.chainPillText, active && styles.chainPillTextActive]}>
-                              {chain}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </ScrollView>
-
-                    <View style={styles.searchMetaRow}>
-                      <Text style={styles.fieldLabel}>
-                        {!searchQuery.trim() && chainFilter === 'All'
-                          ? 'Suggestions'
-                          : searchQuery !== debouncedSearchQuery
-                          ? `${searchResults.length} matches…`
-                          : `${searchResults.length} ${searchResults.length === 1 ? 'match' : 'matches'}`}
-                      </Text>
-                      <Pressable
-                        onPress={() => {
-                          void Haptics.selectionAsync().catch(() => {});
-                          setCustomFormError(null);
-                          setShowCustomFoodForm((prev) => !prev);
-                        }}
-                        style={({ pressed }) => [
-                          styles.customFoodToggleBtn,
-                          showCustomFoodForm && styles.customFoodToggleBtnActive,
-                          pressed && styles.pressedSubtle,
-                        ]}
-                        accessibilityRole="button"
-                      >
-                        {showCustomFoodForm ? (
-                          <XIcon size={13} color={colors.inkSecondary} />
-                        ) : (
-                          <PlusIcon size={13} color={colors.primaryDark} />
-                        )}
-                        <Text
-                          style={[
-                            styles.customFoodToggleText,
-                            showCustomFoodForm && styles.customFoodToggleTextActive,
-                          ]}
-                        >
-                          {showCustomFoodForm ? 'Close' : 'Add my own'}
-                        </Text>
-                      </Pressable>
-                    </View>
-
-                    {showCustomFoodForm && (
-                      <View style={styles.customFoodCard}>
-                        <View style={styles.customFoodHead}>
-                          <Text style={styles.fieldLabel}>ADD YOUR OWN</Text>
-                          <Text style={styles.customFoodHint}>Home-cooked or shakes</Text>
-                        </View>
-
-                        {customFormError && (
-                          <Text style={styles.customFoodError}>{customFormError}</Text>
-                        )}
-
-                        <View style={styles.customFieldGroup}>
-                          <Text style={styles.customFieldLabel}>Food name</Text>
-                          <TextInput
-                            value={customName}
-                            onChangeText={(t) => {
-                              setCustomName(t);
-                              if (customFormError) setCustomFormError(null);
-                            }}
-                            placeholder="e.g. Whey protein shake or salmon bowl"
-                            placeholderTextColor={colors.inkMuted}
-                            style={styles.customInput}
-                          />
-                        </View>
-
-                        <View style={styles.customRowTwo}>
-                          <View style={[styles.customFieldGroup, styles.flex]}>
-                            <Text style={styles.customFieldLabel}>Calories (kcal) *</Text>
-                            <TextInput
-                              value={customCalories}
-                              onChangeText={(t) => {
-                                setCustomCalories(t);
-                                if (customFormError) setCustomFormError(null);
-                              }}
-                              keyboardType="decimal-pad"
-                              returnKeyType="done"
-                              placeholder="e.g. 240"
-                              placeholderTextColor={colors.inkMuted}
-                              style={styles.customInput}
-                            />
-                          </View>
-                          <View style={[styles.customFieldGroup, styles.flex]}>
-                            <Text style={styles.customFieldLabel}>Grams (optional)</Text>
-                            <TextInput
-                              value={customGrams}
-                              onChangeText={setCustomGrams}
-                              keyboardType="decimal-pad"
-                              returnKeyType="done"
-                              placeholder="e.g. 300"
-                              placeholderTextColor={colors.inkMuted}
-                              style={styles.customInput}
-                            />
-                          </View>
-                        </View>
-
-                        <View style={styles.customRowThree}>
-                          <View style={[styles.customFieldGroup, styles.flex]}>
-                            <Text style={[styles.customFieldLabel, { color: colors.protein }]}>
-                              Protein (g)
-                            </Text>
-                            <TextInput
-                              value={customProtein}
-                              onChangeText={setCustomProtein}
-                              keyboardType="decimal-pad"
-                              returnKeyType="done"
-                              placeholder="0"
-                              placeholderTextColor={colors.inkMuted}
-                              style={styles.customInput}
-                            />
-                          </View>
-                          <View style={[styles.customFieldGroup, styles.flex]}>
-                            <Text style={[styles.customFieldLabel, { color: colors.carbsDark }]}>
-                              Carbs (g)
-                            </Text>
-                            <TextInput
-                              value={customCarbs}
-                              onChangeText={setCustomCarbs}
-                              keyboardType="decimal-pad"
-                              returnKeyType="done"
-                              placeholder="0"
-                              placeholderTextColor={colors.inkMuted}
-                              style={styles.customInput}
-                            />
-                          </View>
-                          <View style={[styles.customFieldGroup, styles.flex]}>
-                            <Text style={[styles.customFieldLabel, { color: colors.fatDark }]}>
-                              Fat (g)
-                            </Text>
-                            <TextInput
-                              value={customFat}
-                              onChangeText={setCustomFat}
-                              keyboardType="decimal-pad"
-                              returnKeyType="done"
-                              placeholder="0"
-                              placeholderTextColor={colors.inkMuted}
-                              style={styles.customInput}
-                            />
-                          </View>
-                        </View>
-
-                        <Pressable
-                          onPress={handleAddCustomFood}
-                          style={({ pressed }) => [
-                            styles.primaryBtn,
-                            pressed && styles.primaryBtnPressed,
-                          ]}
-                        >
-                          <PlusIcon size={16} color={colors.inkInverse} />
-                          <Text style={styles.primaryBtnText}>Add to meal</Text>
-                        </Pressable>
-                      </View>
-                    )}
-
-                    {!searchQuery.trim() && chainFilter === 'All' && frequentMeals.length > 0 ? (
-                      <View style={styles.usuals}>
-                        <Text style={styles.usualsTitle}>Your usuals</Text>
-                        {frequentMeals.slice(0, 5).map((meal) => (
-                          <Pressable
-                            key={meal.key}
-                            onPress={() => handlePickUsual(meal)}
-                            style={({ pressed }) => [styles.usual, pressed && styles.pressedSubtle]}
-                            accessibilityRole="button"
-                            accessibilityLabel={`Add ${meal.title}, ${Math.round(meal.totalCalories)} kcal`}
-                          >
-                            <Text style={styles.usualName} numberOfLines={2}>{meal.title}</Text>
-                            <Text style={styles.usualKcal}>{Math.round(meal.totalCalories).toLocaleString('en-SG')} kcal</Text>
-                            <PlusIcon size={16} color={colors.primaryDark} strokeWidth={2.4} />
-                          </Pressable>
-                        ))}
-                      </View>
-                    ) : null}
-                    {searchResults.length === 0 ? (
-                      <View style={styles.emptySearch}>
-                        <Text style={styles.emptySearchText}>
-                          No match. Try another word, or tap Add my own.
-                        </Text>
-                      </View>
-                    ) : (
-                      searchResults.map((item) => (
-                        <Pressable
-                          key={item.id}
-                          onPress={() => handleAddFoodItemFromSearch(item)}
-                          style={({ pressed }) => [styles.resultCard, pressed && styles.pressedSubtle]}
-                        >
-                          <View style={styles.resultTop}>
-                            <Text style={styles.resultName} numberOfLines={2}>
-                              {item.name}
-                            </Text>
-                            <View style={styles.resultKcalWrap}>
-                              <Text style={styles.resultKcal}>{Math.round(item.calories).toLocaleString('en-SG')}</Text>
-                              <Text style={styles.resultKcalUnit}>kcal</Text>
-                            </View>
-                          </View>
-                          <Text style={styles.resultMacros}>
-                            {[item.chainName, item.source === 'recipe_estimate' ? 'Estimate' : '', item.servingDesc, `${Math.round(item.proteinG)}g protein`]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </Text>
-                        </Pressable>
-                      ))
-                    )}
-                  </View>
+                  <ByHandTab
+                    query={searchQuery}
+                    debouncedQuery={debouncedSearchQuery}
+                    chainFilter={chainFilter}
+                    chainFilters={CHAIN_FILTERS}
+                    myFoodsMatches={myFoodsMatches}
+                    usuals={frequentMeals}
+                    dbResults={searchResults}
+                    onChangeQuery={(value) => {
+                      setSearchQuery(value);
+                      if (!value) setDebouncedSearchQuery('');
+                    }}
+                    onChangeChain={(chain) => {
+                      void Haptics.selectionAsync().catch(() => {});
+                      setChainFilter(chain);
+                    }}
+                    onPressBarcode={() => {
+                      void Haptics.selectionAsync().catch(() => {});
+                      setAnalysisError(null);
+                      setManualBarcode(false);
+                      setMode('barcode');
+                    }}
+                    onOpenOwnFood={() => {
+                      void Haptics.selectionAsync().catch(() => {});
+                      setEditingMyFood(null);
+                      setOwnFoodOpen(true);
+                    }}
+                    onPickFood={(food) => {
+                      void Haptics.selectionAsync().catch(() => {});
+                      setPickingFood(food);
+                    }}
+                    onEditMyFood={(food) => {
+                      void Haptics.selectionAsync().catch(() => {});
+                      setEditingMyFood(food);
+                      setOwnFoodOpen(true);
+                    }}
+                    onDeleteMyFood={(food) => {
+                      void deleteMyFood(food.id);
+                    }}
+                    onPickUsual={handlePickUsual}
+                  />
                 )}
               </>
             )}
@@ -1814,6 +1601,21 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
         </KeyboardAvoidingView>
       </SafeAreaView>
       )}
+      <PortionSheet
+        food={pickingFood}
+        lastAmount={pickingFood ? lastAmounts[pickingFood.id] : null}
+        onClose={() => setPickingFood(null)}
+        onAdd={handleConfirmPortion}
+      />
+      <OwnFoodSheet
+        visible={ownFoodOpen}
+        editingFood={editingMyFood}
+        onClose={() => {
+          setOwnFoodOpen(false);
+          setEditingMyFood(null);
+        }}
+        onSubmit={handleOwnFoodSubmit}
+      />
       <AccuracyInfo
         visible={infoOpen}
         onClose={() => setInfoOpen(false)}

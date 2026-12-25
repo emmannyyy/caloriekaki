@@ -39,26 +39,29 @@ export const MEAL_NUDGE_WINDOWS: Record<NudgeMealType, MealNudgeWindow> = {
 
 export const MEAL_NUDGE_COPY: Record<
   NudgeMealType,
-  { title: string; message: string }
+  { title: string; message: string; manualMessage: string }
 > = {
   breakfast: {
     title: 'Breakfast time!',
     message: 'Morning! Snap your kaya toast or kopi-o in 5s ☕',
+    manualMessage: 'Morning! Log your breakfast when you’re ready.',
   },
   lunch: {
     title: 'Lunchtime!',
     message: 'Lunchtime! Snap your cai fan or chicken rice in 5s 🍗',
+    manualMessage: 'Lunchtime! Log your lunch when you’re ready.',
   },
   dinner: {
     title: 'Dinner time!',
     message: 'Dinner time! Snap your zi char or hawker feast in 5s 🍲',
+    manualMessage: 'Dinner time! Log your dinner when you’re ready.',
   },
 };
 
 export const MEAL_NUDGE_CHANNEL_ID = 'meal-reminders';
 
-export function getMealNudgeMessage(mealType: NudgeMealType): string {
-  return MEAL_NUDGE_COPY[mealType].message;
+export function getMealNudgeMessage(mealType: NudgeMealType, options: { byHand?: boolean } = {}): string {
+  return options.byHand ? MEAL_NUDGE_COPY[mealType].manualMessage : MEAL_NUDGE_COPY[mealType].message;
 }
 
 export interface MealNudge {
@@ -175,6 +178,7 @@ export async function cancelMealReminders(): Promise<void> {
  */
 export async function scheduleMealReminders(
   input: DailyGoals | MealReminderConfig,
+  options: { byHand?: boolean } = {},
 ): Promise<string[]> {
   const reminders: MealReminderConfig =
     'reminders' in input ? input.reminders : input;
@@ -218,7 +222,7 @@ export async function scheduleMealReminders(
       const id = await Notifications.scheduleNotificationAsync({
         content: {
           title: MEAL_NUDGE_COPY[mealType].title,
-          body: MEAL_NUDGE_COPY[mealType].message,
+          body: getMealNudgeMessage(mealType, options),
           sound: 'default',
           data: { kind: 'meal_nudge', mealType },
         },

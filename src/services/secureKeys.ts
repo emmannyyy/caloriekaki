@@ -34,6 +34,7 @@ export type SecureKey =
   | 'mascot_style'
   | 'mascot_accessory'
   | 'expense_tracking_enabled'
+  | 'track_by_hand_enabled'
   | 'ai_plan_token_pass_key'
   | 'ai_plan_opencode_go_key'
   | 'ai_plan_claude_key'
@@ -83,6 +84,7 @@ export const SECURE_KEYS: readonly SecureKey[] = [
   'mascot_style',
   'mascot_accessory',
   'expense_tracking_enabled',
+  'track_by_hand_enabled',
   'ai_plan_token_pass_key',
   'ai_plan_opencode_go_key',
   'ai_plan_claude_key',
@@ -526,6 +528,16 @@ export async function getExpenseTrackingEnabled(): Promise<boolean> {
 
 export async function setExpenseTrackingEnabled(enabled: boolean): Promise<void> {
   await setSecureItem('expense_tracking_enabled', enabled ? 'true' : 'false');
+}
+
+/* --------------------- Track food by hand preference ---------------------- */
+
+export async function getTrackByHandEnabled(): Promise<boolean> {
+  return (await getSecureItem('track_by_hand_enabled')) === 'true';
+}
+
+export async function setTrackByHandEnabled(enabled: boolean): Promise<void> {
+  await setSecureItem('track_by_hand_enabled', enabled ? 'true' : 'false');
 }
 
 /* ------------------- v2.0 developer BYOK (OpenRouter) --------------------- */
