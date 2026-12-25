@@ -315,19 +315,27 @@ export async function redeemTesterCode(code: string, token: string, options?: Cl
   const offline = 'Couldn’t check the code. Check your internet and try again.';
   const fetchFn = resolveFetch(options);
   if (!fetchFn) return offline;
-  try {
-    const response = await fetchWithTimeout(
+  const send = (authToken: string) =>
+    fetchWithTimeout(
       fetchFn,
       `${resolveSiteUrl()}/auth/tester-code`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
         body: JSON.stringify({ code }),
       },
       options?.timeoutMs,
     );
+  try {
+    let response = await send(token);
+    if (response.status === 401) {
+      await removeCloudSessionToken();
+      const fresh = await ensureCloudSession(undefined, options);
+      if (!fresh?.token) return offline;
+      response = await send(fresh.token);
+    }
     if (response.ok) return null;
-    const { reason } = (await response.json()) as { reason?: string };
+    const { reason } = (await response.json().catch(() => ({}))) as { reason?: string };
     return TESTER_CODE_PROBLEMS[reason ?? ''] ?? offline;
   } catch {
     return offline;

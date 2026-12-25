@@ -4,7 +4,8 @@
  */
 import { Platform } from 'react-native';
 import type { ProductSubscriptionIOS, Purchase } from 'expo-iap';
-import { DEFAULT_CONVEX_SITE_URL } from './cloudSession';
+import { DEFAULT_CONVEX_SITE_URL, ensureCloudSession, type CloudRequestOptions } from './cloudSession';
+import { removeCloudSessionToken } from './secureKeys';
 
 export const PRO_ANNUAL = 'caloriekaki.pro.annual';
 export const PRO_MONTHLY = 'caloriekaki.pro.monthly';
@@ -80,14 +81,38 @@ export async function claimOnServer(
   transactions: string[],
   token: string,
   fetchImpl: typeof fetch = fetch,
+  options?: { timeoutMs?: number },
 ): Promise<{ pro: boolean; expiresAt: number } | null> {
   if (transactions.length === 0) return { pro: false, expiresAt: 0 };
-  try {
-    const response = await fetchImpl(`${DEFAULT_CONVEX_SITE_URL}/billing/apple`, {
+  const timeoutMs = options?.timeoutMs ?? 15_000;
+  const send = async (authToken: string): Promise<Response> => {
+    const init: RequestInit = {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
       body: JSON.stringify({ transactions }),
-    });
+    };
+    if (typeof AbortController === 'undefined' || timeoutMs <= 0) {
+      return fetchImpl(`${DEFAULT_CONVEX_SITE_URL}/billing/apple`, init);
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetchImpl(`${DEFAULT_CONVEX_SITE_URL}/billing/apple`, { ...init, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  try {
+    let response = await send(token);
+    if (response.status === 401) {
+      await removeCloudSessionToken();
+      const fresh = await ensureCloudSession(undefined, {
+        fetchImpl: fetchImpl as CloudRequestOptions['fetchImpl'],
+        timeoutMs,
+      });
+      if (!fresh?.token) return null;
+      response = await send(fresh.token);
+    }
     return response.ok ? ((await response.json()) as { pro: boolean; expiresAt: number }) : null;
   } catch {
     return null;
