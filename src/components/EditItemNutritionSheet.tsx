@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSheetKeyboard } from './useSheetKeyboard';
 import type { MealItem } from '../types';
 import {
   formatNumber,
@@ -28,6 +29,7 @@ export interface EditItemNutritionSheetProps {
 
 export function EditItemNutritionSheet({ item, onClose, onSave }: EditItemNutritionSheetProps) {
   const insets = useSafeAreaInsets();
+  const sheet = useSheetKeyboard();
   const [calories, setCalories] = useState('');
   const [proteinG, setProteinG] = useState('');
   const [carbsG, setCarbsG] = useState('');
@@ -61,8 +63,8 @@ export function EditItemNutritionSheet({ item, onClose, onSave }: EditItemNutrit
       onRequestClose={onClose}
     >
       {item ? (
-        <View style={[styles.root, { paddingTop: pageSheetTopInset(insets.top) }]}>
-          <KeyboardAvoidingView style={styles.flex} behavior={modalKeyboardBehavior}>
+        <View style={[styles.root, { paddingTop: pageSheetTopInset(insets.top) }]} onLayout={sheet.onLayout}>
+          <KeyboardAvoidingView style={styles.flex} behavior={modalKeyboardBehavior} keyboardVerticalOffset={sheet.keyboardVerticalOffset}>
             <View style={styles.header}>
               <Pressable
                 onPress={onClose}

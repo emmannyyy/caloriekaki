@@ -12,7 +12,7 @@
 ## Key Features
 
 1. **7-Step Biometric Onboarding & Personalized Plans:**
-   - Mifflin-St Jeor BMR + TDEE + body-weight macro split tailored to sex, age, height, current/target weight, weekly pace, activity level, and training styles (Gym, Running/Marathon, HYROX, BFT, Revel, SG IPPT).
+   - Mifflin-St Jeor BMR + TDEE + body-weight macro split tailored to sex, age, height, current/target weight, weekly pace, activity level, and training styles (Gym, Running/Marathon, HYROX, BFT, Revel, F45, SG IPPT).
    - Subscription-first happy path (**Otterly Fit Pro**), with **Developer / BYOK Keys** (Google AI Studio Gemini + OpenRouter with SGT monthly scan cap + DeepSeek) discreetly tucked under Advanced settings.
 2. **Singapore Food & Chain Nutrition Index (`2,857` verified items):**
    - **2,692** official **HPB SG FoodID** (Health Promotion Board) dishes including hawker centre plates, *cai fan*, and *kopi/teh* modifiers (`kopi o kosong`, `teh c siu dai`, `peng`, etc.).

@@ -8,6 +8,7 @@ import {
   formatNumber,
   isExactMeal,
   parseExactNutritionInput,
+  mealTitleFor,
   parseLocaleNumber,
   per100gToServing,
   preserveManualItems,
@@ -485,4 +486,11 @@ describe('track by hand setting and entry points', () => {
     expect(getMealNudgeMessage('lunch', { byHand: true }).toLowerCase()).not.toContain('snap');
     expect(getMealNudgeMessage('dinner', { byHand: true }).toLowerCase()).not.toContain('snap');
   });
+});
+
+it('names a meal from its foods', () => {
+  const foods = ['Kaya toast', 'Kopi', 'Eggs'].map((name) => ({ name }));
+  expect(mealTitleFor(foods.slice(0, 1))).toBe('Kaya toast');
+  expect(mealTitleFor(foods.slice(0, 2))).toBe('Kaya toast and kopi');
+  expect(mealTitleFor(foods)).toBe('Kaya toast + 2 more');
 });

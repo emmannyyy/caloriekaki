@@ -506,3 +506,12 @@ export function sumItemField(
 ): number {
   return cleanDecimal(items.reduce((sum, item) => sum + (Number.isFinite(item[field]) ? item[field] : 0), 0));
 }
+
+/** Names a meal built food by food: "Kaya toast", "Kaya toast and kopi", "Kaya toast + 2 more". */
+export function mealTitleFor(items: readonly Pick<MealItem, 'name'>[]): string {
+  const [first, second] = items;
+  if (!first) return '';
+  if (items.length === 1) return first.name;
+  if (items.length === 2) return `${first.name} and ${second.name.charAt(0).toLowerCase()}${second.name.slice(1)}`;
+  return `${first.name} + ${items.length - 1} more`;
+}

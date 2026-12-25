@@ -46,6 +46,7 @@ import {
   buildPortionMealItem,
   cleanDecimal,
   isExactMeal,
+  mealTitleFor,
   per100gToServing,
   preserveManualItems,
   rescaleMealItem,
@@ -728,6 +729,11 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
       setFinalDraft(
         recalcDraft({
           ...finalDraft,
+          // Keep up with the foods until the person names the meal themselves.
+          title:
+            finalDraft.title === mealTitleFor(finalDraft.items)
+              ? mealTitleFor([...finalDraft.items, newItem])
+              : finalDraft.title,
           items: [...finalDraft.items, newItem],
         }),
       );

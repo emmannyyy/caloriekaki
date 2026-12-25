@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSheetKeyboard } from './useSheetKeyboard';
 import type { SgFoodItem } from '../types';
 import {
   computePortionNutrition,
@@ -34,6 +35,7 @@ export interface PortionSheetProps {
 
 export function PortionSheet({ food, lastAmount, onClose, onAdd }: PortionSheetProps) {
   const insets = useSafeAreaInsets();
+  const sheet = useSheetKeyboard();
   const [mode, setMode] = useState<PortionMode>('servings');
   const [amountText, setAmountText] = useState('1');
   const [error, setError] = useState<string | null>(null);
@@ -99,8 +101,15 @@ export function PortionSheet({ food, lastAmount, onClose, onAdd }: PortionSheetP
       onRequestClose={onClose}
     >
       {food ? (
-        <View style={[styles.root, { paddingTop: pageSheetTopInset(insets.top) }]}>
-          <KeyboardAvoidingView style={styles.flex} behavior={modalKeyboardBehavior}>
+        <View
+          style={[styles.root, { paddingTop: pageSheetTopInset(insets.top) }]}
+          onLayout={sheet.onLayout}
+        >
+          <KeyboardAvoidingView
+            style={styles.flex}
+            behavior={modalKeyboardBehavior}
+            keyboardVerticalOffset={sheet.keyboardVerticalOffset}
+          >
             <View style={styles.header}>
               <Pressable
                 onPress={onClose}
@@ -115,7 +124,8 @@ export function PortionSheet({ food, lastAmount, onClose, onAdd }: PortionSheetP
             </View>
 
             <ScrollView
-              contentContainerStyle={[styles.body, { paddingBottom: Math.max(insets.bottom, spacing.xl) }]}
+              style={styles.flex}
+              contentContainerStyle={styles.body}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
             >
@@ -175,7 +185,6 @@ export function PortionSheet({ food, lastAmount, onClose, onAdd }: PortionSheetP
                       if (error) setError(null);
                     }}
                     keyboardType="decimal-pad"
-                    returnKeyType="done"
                     selectTextOnFocus
                     autoFocus
                     style={styles.amountInput}
@@ -223,7 +232,10 @@ export function PortionSheet({ food, lastAmount, onClose, onAdd }: PortionSheetP
                   </Text>
                 ) : null}
               </View>
+            </ScrollView>
 
+            {/* Pinned, so the number pad never covers it. */}
+            <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom - 14, spacing.md) }]}>
               <Pressable
                 onPress={handleAdd}
                 style={({ pressed }) => [styles.addBtn, !validAmount && styles.addBtnDim, pressed && styles.pressed]}
@@ -237,7 +249,7 @@ export function PortionSheet({ food, lastAmount, onClose, onAdd }: PortionSheetP
               >
                 <Text maxFontSizeMultiplier={1.3} style={styles.addBtnText}>Add</Text>
               </Pressable>
-            </ScrollView>
+            </View>
           </KeyboardAvoidingView>
         </View>
       ) : null}
@@ -260,7 +272,7 @@ const styles = StyleSheet.create({
   closeBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceSubtle },
   headerTitle: { fontSize: 17, fontWeight: '700', color: colors.ink },
   headerSpacer: { width: 40 },
-  body: { padding: spacing.lg, gap: spacing.lg },
+  body: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.md },
   foodHead: { gap: spacing.xs },
   foodName: { fontSize: 22, lineHeight: 28, fontWeight: '700', color: colors.ink, letterSpacing: -0.3 },
   foodMeta: { fontSize: 14, lineHeight: 20, color: colors.inkSecondary },
@@ -284,8 +296,8 @@ const styles = StyleSheet.create({
   stepBtn: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.surfaceSubtle, alignItems: 'center', justifyContent: 'center' },
   inputWrap: { flex: 1, flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: 6 },
   amountInput: {
-    minWidth: 72,
-    textAlign: 'center',
+    width: 124,
+    textAlign: 'right',
     fontSize: 30,
     fontWeight: '800',
     color: colors.ink,
@@ -301,13 +313,15 @@ const styles = StyleSheet.create({
     borderRadius: radii.lg,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: spacing.lg,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
   },
   previewKcal: { fontSize: 42, lineHeight: 48, fontWeight: '800', color: colors.ink, letterSpacing: -1.5, ...tabularNums },
   previewUnit: { fontSize: 18, fontWeight: '600', color: colors.inkSecondary, letterSpacing: -0.2 },
   macrosRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: spacing.lg, marginTop: spacing.xs },
   macroText: { fontSize: 15, fontWeight: '600', color: colors.ink, ...tabularNums },
   previewSub: { fontSize: 13, color: colors.inkMuted, marginTop: 2 },
+  footer: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm, backgroundColor: colors.background },
   addBtn: {
     minHeight: 54,
     borderRadius: radii.lg,

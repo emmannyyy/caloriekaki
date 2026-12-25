@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Alert,
   Modal,
   Platform,
@@ -256,7 +257,10 @@ export function AddExerciseSheet({
           </Pressable>
         </View>
 
+        {/* iOS scrolls the calorie box into view by itself; Android needs the space made for it. */}
+        <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
         <ScrollView
+          automaticallyAdjustKeyboardInsets
           contentContainerStyle={[styles.body, { paddingBottom: Math.max(insets.bottom, spacing.lg) + spacing.lg }]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
@@ -584,12 +588,14 @@ export function AddExerciseSheet({
             </View>
           </View>
         </ScrollView>
+        </KeyboardAvoidingView>
       </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
   root: {
     flex: 1,
     backgroundColor: colors.background,

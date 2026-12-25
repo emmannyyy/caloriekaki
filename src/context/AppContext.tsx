@@ -66,7 +66,7 @@ import {
   type MyFoodInput,
 } from '../services/myFoods';
 import type { PortionChoice } from '../services/portionMath';
-import { scheduleMealReminders } from '../services/notifications';
+import { getReminderPermission, scheduleMealReminders } from '../services/notifications';
 import {
   clearAllSecureKeys,
   DEFAULT_OPENROUTER_MONTHLY_SCAN_CAP,
@@ -995,6 +995,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // Keep local state even if secure storage is temporarily unavailable
     }
     try {
+      // Only rewords reminders already allowed. Changing this must not ask for notifications.
+      if (!(await getReminderPermission()).granted) return;
       const currentGoals = await ensureRepo().getGoals();
       void scheduleMealReminders(currentGoals, { byHand: enabled });
     } catch {

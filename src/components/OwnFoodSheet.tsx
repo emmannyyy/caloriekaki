@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSheetKeyboard } from './useSheetKeyboard';
 import type { SgFoodItem } from '../types';
 import {
   formatNumber,
@@ -35,6 +36,7 @@ export interface OwnFoodSheetProps {
 
 export function OwnFoodSheet({ visible, editingFood = null, onClose, onSubmit }: OwnFoodSheetProps) {
   const insets = useSafeAreaInsets();
+  const sheet = useSheetKeyboard();
   const isEditing = Boolean(editingFood);
 
   const [name, setName] = useState('');
@@ -126,8 +128,8 @@ export function OwnFoodSheet({ visible, editingFood = null, onClose, onSubmit }:
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >
-      <View style={[styles.root, { paddingTop: pageSheetTopInset(insets.top) }]}>
-        <KeyboardAvoidingView style={styles.flex} behavior={modalKeyboardBehavior}>
+      <View style={[styles.root, { paddingTop: pageSheetTopInset(insets.top) }]} onLayout={sheet.onLayout}>
+        <KeyboardAvoidingView style={styles.flex} behavior={modalKeyboardBehavior} keyboardVerticalOffset={sheet.keyboardVerticalOffset}>
           <View style={styles.header}>
             <Pressable
               onPress={onClose}
