@@ -164,8 +164,8 @@ export function KakiShopView({ journey, onOpenInvite }: { journey: Journey; onOp
                 previewing && styles.cardPreview,
                 pressed && styles.pressed,
               ]}
-              accessibilityRole="button"
-              accessibilityLabel={`${item.name}. ${unlocked ? (worn ? 'Equipped' : 'Owned') : item.source === 'shop' ? `${item.price} clams` : item.source === 'invite' ? 'Invite only' : item.streakText}`}
+              // Trying it on is only visual. As one big button, this card hid Buy from VoiceOver.
+              accessible={false}
             >
               <View style={styles.thumb}>
                 <Kaki
@@ -195,6 +195,14 @@ export function KakiShopView({ journey, onOpenInvite }: { journey: Journey; onOp
                   pressed && styles.pressed,
                 ]}
                 accessibilityRole="button"
+                accessibilityState={{ selected: worn }}
+                accessibilityLabel={
+                  unlocked
+                    ? `${worn ? 'Wearing' : 'Wear'} ${item.name}`
+                    : item.source === 'shop'
+                      ? `Buy ${item.name}, ${item.price} clams`
+                      : `${item.name}. ${item.source === 'invite' ? 'Invite a friend to unlock' : item.streakText}`
+                }
               >
                 {unlocked ? (
                   <Text maxFontSizeMultiplier={1.2} style={[styles.ctaText, worn && styles.ctaTextWorn]}>

@@ -1,7 +1,9 @@
-Otterly Fit 1.0 (28)
+Otterly Fit 1.0 (29)
 Kaki's world: clams, a shop, badges and invites.
 
-New in this build
+New in this build: the box for a friend's invite code no longer hides behind the keyboard, and VoiceOver can buy from the shop.
+
+New in build 28
 - Earn clams for logging meals, hitting protein and water, and working out. Spend them in Kaki's shop on outfits, gear, pets and Singapore spots like the hawker centre, East Coast Park and Marina Bay.
 - 25 badges to collect, from your first photo scan to a kopi siu dai week. See them all in the badge cabinet.
 - Kaki's mood follows your week: glowing, steady, cosy or rested.
