@@ -35,6 +35,7 @@ export type SecureKey =
   | 'mascot_accessory'
   | 'expense_tracking_enabled'
   | 'track_by_hand_enabled'
+  | 'health_prompt_hidden'
   | 'ai_plan_token_pass_key'
   | 'ai_plan_opencode_go_key'
   | 'ai_plan_claude_key'
@@ -85,6 +86,7 @@ export const SECURE_KEYS: readonly SecureKey[] = [
   'mascot_accessory',
   'expense_tracking_enabled',
   'track_by_hand_enabled',
+  'health_prompt_hidden',
   'ai_plan_token_pass_key',
   'ai_plan_opencode_go_key',
   'ai_plan_claude_key',
@@ -531,6 +533,15 @@ export async function setExpenseTrackingEnabled(enabled: boolean): Promise<void>
 }
 
 /* --------------------- Track food by hand preference ---------------------- */
+
+/** The Connect card on Today, once someone has closed it. */
+export async function getHealthPromptHidden(): Promise<boolean> {
+  return (await getSecureItem('health_prompt_hidden')) === 'true';
+}
+
+export async function setHealthPromptHidden(hidden: boolean): Promise<void> {
+  await setSecureItem('health_prompt_hidden', hidden ? 'true' : 'false');
+}
 
 export async function getTrackByHandEnabled(): Promise<boolean> {
   return (await getSecureItem('track_by_hand_enabled')) === 'true';

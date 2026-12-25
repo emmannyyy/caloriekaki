@@ -32,6 +32,9 @@ import {
 } from '../components/AppIcons';
 import { UpgradeSheet } from '../components/UpgradeSheet';
 import { MyKaki } from '../features/journey';
+import { useConnectHealth } from '../components/train/HealthCard';
+import { HealthIntro } from '../components/train/HealthPrompt';
+import { healthPlatformName } from '../services/platformCopy';
 import { useApp } from '../context/AppContext';
 import {
   buildFallbackOnboardingPlan,
@@ -553,14 +556,21 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
     providerState,
     aiPlans,
     pro,
+    health,
   } = useApp();
   /** Updating a plan later: keep the AI, trial or Pro already in use instead of offering it again. */
   const keepsAi =
     hasOnboarded &&
     (subscriptionPlan !== 'none' || providerState.preferredMode !== 'local_heuristic' || Boolean(aiPlans.active));
-  const totalSteps = keepsAi ? TOTAL_PROGRESS_STEPS - 1 : TOTAL_PROGRESS_STEPS;
+  /** Connecting health is its own page after the routine, left out when there's nothing to connect. */
+  const [offersHealth, setOffersHealth] = useState(false);
+  const [onHealthPage, setOnHealthPage] = useState(false);
+  const { busy: connectingHealth, connect: connectHealth } = useConnectHealth();
+  const totalSteps = (keepsAi ? TOTAL_PROGRESS_STEPS - 1 : TOTAL_PROGRESS_STEPS) + (offersHealth ? 1 : 0);
 
   const [step, setStep] = useState<OnboardingStep>(0);
+  const planIsNext = step === 4 && (onHealthPage || !offersHealth);
+  const shownStep = step + (onHealthPage || (offersHealth && step > 4) ? 1 : 0);
 
   // Step 1 — Sex & Age
   const [sex, setSex] = useState<BiologicalSex>('male');
@@ -607,6 +617,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
   useEffect(() => {
     if (visible && !wasVisibleRef.current) {
       setStep(0);
+      setOnHealthPage(false);
       setAnalysisPhase('analyzing');
       setCompletedAnalysisSteps(0);
       setAiPlan(null);
@@ -642,15 +653,20 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
     wasVisibleRef.current = visible;
   }, [biometrics, goals.reminders, visible]);
 
+  // Settled before the routine page, so the step count doesn't change under anyone afterwards.
+  useEffect(() => {
+    if (visible && step < 4) setOffersHealth(health.available && !health.connected);
+  }, [health.available, health.connected, step, visible]);
+
   useEffect(() => {
     Animated.timing(progressAnim, {
-      toValue: step / totalSteps,
+      toValue: shownStep / totalSteps,
       duration: 280,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: false,
     }).start();
     scrollRef.current?.scrollTo({ y: 0, animated: false });
-  }, [progressAnim, step, totalSteps]);
+  }, [progressAnim, shownStep, totalSteps]);
 
   const progressWidth = progressAnim.interpolate({
     inputRange: [0, 1],
@@ -918,11 +934,27 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
       return;
     }
     playTap();
+    if (step === 4 && offersHealth && !onHealthPage) {
+      setOnHealthPage(true);
+      return;
+    }
+    setOnHealthPage(false);
     setStep((prev) => Math.min(6, prev + 1) as OnboardingStep);
+  };
+
+  const handleConnectHealth = async () => {
+    playTap();
+    // On a failure it says why, and this page stays so they can try again or move on.
+    if (await connectHealth()) goNext();
   };
 
   const goBack = () => {
     playTap();
+    if (onHealthPage) {
+      setOnHealthPage(false);
+      return;
+    }
+    if (step === 5 && offersHealth) setOnHealthPage(!health.connected);
     setStep((prev) => Math.max(0, prev - 1) as OnboardingStep);
   };
 
@@ -1117,7 +1149,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
               </Pressable>
             ) : (
               <Text style={styles.stepCounter}>
-                {step}/{totalSteps}
+                {shownStep}/{totalSteps}
               </Text>
             )}
           </View>
@@ -1609,7 +1641,20 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
             {/* -------------------------------------------------------------- */}
             {/*  STEP 4 — ACTIVITY & TRAINING STYLE                            */}
             {/* -------------------------------------------------------------- */}
-            {step === 4 && (
+            {step === 4 && onHealthPage && (
+              <View style={styles.stepWrap}>
+                <View style={styles.stepHeader}>
+                  <Text style={styles.overline}>STEP {shownStep} · {healthPlatformName().toUpperCase()}</Text>
+                  <Text style={styles.title}>Bring in your steps and workouts</Text>
+                  <Text style={styles.subtitle}>
+                    Connect {healthPlatformName()} once and your day fills in by itself.
+                  </Text>
+                </View>
+                <HealthIntro />
+              </View>
+            )}
+
+            {step === 4 && !onHealthPage && (
               <View style={styles.stepWrap}>
                 <View style={styles.stepHeader}>
                   <Text style={styles.overline}>STEP 4 · YOUR ROUTINE</Text>
@@ -1952,7 +1997,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
             {step === 5 && analysisPhase === 'ready' && (
               <Animated.View style={[styles.stepWrap, { opacity: revealFadeAnim }]}>
                 <View style={styles.stepHeader}>
-                  <Text style={styles.overline}>STEP 5 · YOUR TARGETS</Text>
+                  <Text style={styles.overline}>STEP {shownStep} · YOUR TARGETS</Text>
                   <Text style={styles.title}>Your personal plan</Text>
                   <Text style={styles.subtitle}>
                     Built around your body, training week, and everyday Singapore food.
@@ -2192,7 +2237,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
             {step === 6 && (
               <View style={styles.stepWrap}>
                 <View style={styles.stepHeader}>
-                  <Text style={styles.overline}>STEP 6 · GET STARTED</Text>
+                  <Text style={styles.overline}>STEP {shownStep} · GET STARTED</Text>
                   <Text style={styles.title}>Try Kaki AI free for 3 days</Text>
                   <Text style={styles.subtitle}>
                     No payment now. Get 3 photo scans a day for 3 days, for instant calories &amp; macros on any hawker plate or local meal, plus daily coaching made for Singapore.
@@ -2261,22 +2306,44 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
 
           {step < 5 || (step === 5 && analysisPhase === 'ready') ? (
             <View style={styles.stickyFooter}>
-              <Pressable
-                onPress={goNext}
-                disabled={saving}
-                style={({ pressed }) => [styles.primaryBtn, pressed && styles.btnPressed]}
-                accessibilityRole="button"
-              >
-                <Text style={styles.primaryBtnText}>
-                  {step === 0 ? 'Build my plan' : step === 4 ? 'See my plan' : step === 5 && keepsAi ? 'Save my plan' : 'Continue'}
-                </Text>
-              </Pressable>
+              {onHealthPage && !health.connected ? (
+                <>
+                  <Pressable
+                    onPress={() => void handleConnectHealth()}
+                    disabled={connectingHealth}
+                    style={({ pressed }) => [styles.primaryBtn, pressed && styles.btnPressed]}
+                    accessibilityRole="button"
+                  >
+                    {connectingHealth ? (
+                      <ActivityIndicator size="small" color={colors.inkInverse} />
+                    ) : (
+                      <Text style={styles.primaryBtnText}>Connect {healthPlatformName()}</Text>
+                    )}
+                  </Pressable>
+                  <Pressable
+                    onPress={goNext}
+                    disabled={connectingHealth}
+                    style={({ pressed }) => [styles.notNowBtn, pressed && { opacity: 0.65 }]}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.notNowText}>Not now</Text>
+                  </Pressable>
+                </>
+              ) : (
+                <Pressable
+                  onPress={goNext}
+                  disabled={saving}
+                  style={({ pressed }) => [styles.primaryBtn, pressed && styles.btnPressed]}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.primaryBtnText}>
+                    {step === 0 ? 'Build my plan' : planIsNext ? 'See my plan' : step === 5 && keepsAi ? 'Save my plan' : 'Continue'}
+                  </Text>
+                </Pressable>
+              )}
               {step === 0 ? (
                 <Text style={styles.microFooterNote}>Under a minute. No account needed.</Text>
-              ) : step === 4 ? (
-                <Text style={styles.microFooterNote}>Kaki’s AI writes your plan from the details you gave.</Text>
-              ) : null}
-              {step === 4 ? (
+              ) : planIsNext ? (
                 <Text style={styles.microFooterNote}>
                   Next, we send your age, sex, height, weight, goal and routine to our AI to write your plan.
                 </Text>
@@ -3508,6 +3575,8 @@ const styles = StyleSheet.create({
     color: colors.inkMuted,
     textAlign: 'center',
   },
+  notNowBtn: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  notNowText: { fontSize: 15, fontWeight: '600', color: colors.inkSecondary },
   offlineLinkBtn: {
     alignItems: 'center',
     paddingVertical: 8,

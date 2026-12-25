@@ -36,6 +36,7 @@ import { BodyNote } from '../features/body';
 import { stepsForDate, formatStepsLine } from '../features/body/steps';
 import { useBodyStore } from '../features/body/store';
 import { useConnectHealth } from '../components/train/HealthCard';
+import { HealthPrompt } from '../components/train/HealthPrompt';
 import { EnergySheet, MacroRings, MealCard, WorkoutRowCard } from '../components';
 import { SessionSheet } from '../components/train/SessionSheet';
 import { useApp, round1 } from '../context/AppContext';
@@ -1034,6 +1035,8 @@ export function TodayScreen({
             for (const job of scanJobs) if (job.status === 'failed') retryScan(job.id);
           }}
         />
+
+        {isToday ? <HealthPrompt /> : null}
 
         <KakiSays
           day={dayState}

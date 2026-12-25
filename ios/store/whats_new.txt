@@ -1,15 +1,20 @@
-Otterly Fit 1.0 (26)
-Prefer exact numbers? Now you can track by hand.
+Otterly Fit 1.0 (27)
+Your steps and workouts, without typing them in.
 
 New in this build
+- Connect Apple Health right from Today. Steps, workouts and sleep come in by themselves, and you don't need a watch.
+- New here? You can connect it while setting up your plan.
+- What we read from Apple Health stays on your phone.
+Please try
+- Tap Connect on Today, then Turn On All. Do your steps match the Health app?
+
+New in build 26: prefer exact numbers? Track by hand
 - By hand: Add food > By hand. Search and type exact grams, or enter calories yourself from a label, per serving or per 100 g. Save your own foods for next time.
 - Want it always? Turn on Profile > Track food by hand. Add food then opens your food list, and AI won't guess anything. It's off unless you turn it on.
 - Tap any dish's calories to type the exact numbers, even after a photo scan.
 - F45 joins BFT and Revel. Pick Cardio, Strength or Hybrid and type the class name.
 - Your steps show on Today when Apple Health is connected.
 - Type your own calories for a workout, from your watch or the machine.
-Please try
-- Log one meal by hand. Is anything slow or confusing?
 
 New in build 25
 - Resting burn (BMR) sits right under the ring: what your body uses in a full day before any moving. Tap it to see where your energy goes and how your target compares.

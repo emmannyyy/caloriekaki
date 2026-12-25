@@ -22,7 +22,7 @@ import { ChevronRightIcon, HeartIcon, XIcon } from '../AppIcons';
 const asHours = (minutes: number) => `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 
 /** Opens the platform health permission sheet and says so plainly when it couldn't. */
-export function useConnectHealth(): { busy: boolean; connect: () => Promise<void> } {
+export function useConnectHealth(): { busy: boolean; connect: () => Promise<boolean> } {
   const { health } = useApp();
   const [busy, setBusy] = useState(false);
   const connect = async () => {
@@ -31,6 +31,7 @@ export function useConnectHealth(): { busy: boolean; connect: () => Promise<void
     setBusy(false);
     if (ok) playGoalComplete();
     else Alert.alert(`Couldn’t open ${healthPlatformName()}`, 'Please try again. If it keeps happening, restart your phone.');
+    return ok;
   };
   return { busy, connect };
 }
@@ -60,7 +61,7 @@ export function HealthCard({ compact = false }: { compact?: boolean }) {
           setOpen(true);
         }}
         accessibilityRole="button"
-        accessibilityLabel={health.connected ? `${platform}, connected` : `Connect a watch or ${platform}`}
+        accessibilityLabel={health.connected ? `${platform}, connected` : `Connect ${platform}`}
         style={({ pressed }) => [styles.card, pressed && styles.pressed]}
       >
         {health.connected && stats.length > 0 ? (
@@ -76,7 +77,7 @@ export function HealthCard({ compact = false }: { compact?: boolean }) {
           <View style={styles.row}>
             <HeartIcon size={20} color={colors.primary} />
             <View style={styles.copy}>
-              <Text style={styles.title}>{health.connected ? `${platform} connected` : 'Connect your watch'}</Text>
+              <Text style={styles.title}>{health.connected ? `${platform} connected` : `Connect ${platform}`}</Text>
               <Text style={styles.text}>
                 {health.connected
                   ? health.syncing ? 'Looking for new data…' : 'No data yet today. Tap for help.'
@@ -155,14 +156,14 @@ export function HealthSheet({ open, onClose }: { open: boolean; onClose: () => v
       <Modal visible={open} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
         <View style={[styles.sheet, { paddingTop: pageSheetTopInset(insets.top) }]}>
           <View style={styles.sheetHead}>
-            <Text style={styles.sheetTitle}>Watch and {platform}</Text>
+            <Text style={styles.sheetTitle}>{platform}</Text>
             <Pressable onPress={onClose} hitSlop={10} style={styles.close} accessibilityRole="button" accessibilityLabel="Close">
               <XIcon size={18} color={colors.ink} />
             </Pressable>
           </View>
           <ScrollView contentContainerStyle={[styles.sheetBody, { paddingBottom: insets.bottom + spacing.xxl }]}>
             <Text style={styles.lead}>
-              Most watches and bands save to {platform}. Connect it once and your workouts appear here by themselves.
+              Connect it once and your steps, workouts and sleep appear here by themselves. Most watches and bands save to {platform} too.
             </Text>
 
             {health.connected ? (
