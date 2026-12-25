@@ -1,5 +1,5 @@
 /** Today's three small goals, and how Kaki feels right now. */
-import type { KakiMood, KakiPose } from '../../components/kaki/types';
+import type { KakiMood, KakiPose, WeeklyVibe } from '../../components/kaki/types';
 import { describeDay, type DayMood, type DayState } from '../../services/dayCoach';
 import type { Habit } from '../../types';
 import { isComeback, toDay, type Journey } from './engine';
@@ -112,8 +112,10 @@ export function kakiNow(input: {
   /** Something logged in the last few seconds. */
   just: 'meal' | 'workout' | null;
   byHand?: boolean;
+  /** Optional 7-day vibe; gently softens copy on quiet weeks without shaming. */
+  weeklyVibe?: WeeklyVibe;
 }): { pose: KakiPose; mood: KakiMood; line: string } {
-  const { journey, day, just, byHand = false } = input;
+  const { journey, day, just, byHand = false, weeklyVibe } = input;
   const said = describeDay(day, { byHand });
   const look = { ...DAY_LOOK[said.mood], line: said.line };
   const hour = day.hour;
@@ -146,5 +148,26 @@ export function kakiNow(input: {
     };
   }
   if (day.hasWorkout && look.pose !== 'cheer') return { ...look, pose: 'lift', mood: 'proud' };
+  if (weeklyVibe === 'rested' && day.mealsCount === 0 && !day.hasWorkout) {
+    return {
+      pose: 'float',
+      mood: 'sleepy',
+      line: byHand
+        ? 'Quiet week, all good! Kaki’s resting here whenever you want to log.'
+        : 'Quiet week, all good! Kaki’s resting here whenever you want to snap.',
+    };
+  }
+  if (weeklyVibe === 'cozy' && day.mealsCount === 0 && !day.hasWorkout) {
+    return {
+      pose: 'idle',
+      mood: 'happy',
+      line: byHand
+        ? 'Welcome back! Log one small thing today — no rush, lah.'
+        : 'Welcome back! Snap one small meal today — no rush, lah.',
+    };
+  }
+  if (weeklyVibe === 'radiant' && day.mealsCount > 0 && look.mood !== 'proud') {
+    return { ...look, mood: 'proud' };
+  }
   return look;
 }

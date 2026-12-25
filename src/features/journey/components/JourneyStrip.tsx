@@ -59,7 +59,7 @@ export function JourneyStrip() {
 
   return (
     <Pressable
-      onPress={openJourney}
+      onPress={() => openJourney('journey')}
       style={({ pressed }) => [styles.strip, pressed && styles.pressed]}
       accessibilityRole="button"
       accessibilityLabel={label}

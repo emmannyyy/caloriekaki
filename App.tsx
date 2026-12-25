@@ -219,7 +219,7 @@ function MainShell() {
     });
     return () => sub.remove();
   }, [activeTab, collageOpen, onboardingModalOpen, physiqueOpen, scanOpen, setSelectedDateKey, todayDateKey]);
-  const { openJourney, closeJourney } = useJourney();
+  const { sheetOpen: journeyOpen, openJourney, closeJourney } = useJourney();
   const [justLogged, setJustLogged] = useState<MealLog | null>(null);
   const [justLoggedWorkout, setJustLoggedWorkout] = useState<WorkoutSession | null>(null);
   const showLogged = useCallback((meal: MealLog) => {
@@ -295,11 +295,12 @@ function MainShell() {
     if (route !== 'onboarding' && !hasOnboarded) return;
     // Someone editing a meal or recording a run keeps what they're doing. iOS can't show a
     // second page over it, and trying used to leave the + button dead until a restart.
-    if (onboardingModalOpen || openModals() > (covered ? 1 : 0)) return;
+    const ownModals = (covered ? 1 : 0) + (journeyOpen ? 1 : 0);
+    if (onboardingModalOpen || openModals() > ownModals) return;
     if (__DEV__ && params.get('demo') === '1' && todaySummary.meals.length === 0) {
       await loadSampleSgDay();
     }
-    if (route !== 'journey') closeJourney();
+    if (route !== 'journey' && route !== 'shop' && route !== 'badges' && route !== 'recap' && route !== 'invite') closeJourney();
     // Another sheet has to finish closing before iOS will show the next one.
     const present = (open: () => void) => setTimeout(open, 600);
     if (route === 'today' || route === 'train' || route === 'coach' || route === 'profile') {
@@ -308,12 +309,19 @@ function MainShell() {
       setCollageOpen(false);
       setPhysiqueOpen(false);
       setActiveTab(route);
-    } else if (route === 'journey') {
-      setScanOpen(false);
-      setExerciseOpen(false);
-      setCollageOpen(false);
-      setPhysiqueOpen(false);
-      present(openJourney);
+    } else if (route === 'journey' || route === 'shop' || route === 'badges' || route === 'recap' || route === 'invite') {
+      const fmt = params.get('format');
+      const recapFormat: '4:5' | '9:16' = fmt === '9:16' || fmt === '9x16' || fmt === 'story' ? '9:16' : '4:5';
+      const options = route === 'recap' ? { recapFormat } : undefined;
+      if (journeyOpen && !covered) {
+        openJourney(route, options);
+      } else {
+        setScanOpen(false);
+        setExerciseOpen(false);
+        setCollageOpen(false);
+        setPhysiqueOpen(false);
+        present(() => openJourney(route, options));
+      }
     } else if (route === 'physique') {
       setScanOpen(false);
       setExerciseOpen(false);

@@ -251,28 +251,69 @@ export interface Celebration {
   /** The newest outfit; `outfitNames` has all of them. */
   outfit: KakiOutfit | null;
   outfitNames: string[];
+  /** Badge unlocked in this celebration (when any). */
+  badgeId?: string;
+  badgeName?: string;
+  /** Total clams awarded by milestones/badges in this celebration. */
+  clamsAwarded?: number;
+}
+
+export interface CelebrationBadgeMeta {
+  id: string;
+  name: string;
+  description: string;
+  clams: number;
 }
 
 /** Rolls any number of new achievements into one celebration. */
-export function describeCelebration(ids: readonly string[], journey: Journey): Celebration {
+export function describeCelebration(
+  ids: readonly string[],
+  journey: Journey,
+  badgeDefs: readonly CelebrationBadgeMeta[] = [],
+  streakClams: Readonly<Record<number, number>> = {},
+): Celebration {
   const milestone = [...MILESTONES].reverse().find((days) => ids.includes(`streak-${days}`)) ?? null;
   const stage = [...STAGES].reverse().find((entry) => ids.includes(`stage-${entry.id}`)) ?? null;
   const outfits = OUTFITS.filter((entry) => ids.includes(`outfit-${entry.id}`));
   const newest = outfits[outfits.length - 1] ?? null;
+  const badges = badgeDefs.filter((entry) => ids.includes(`badge-${entry.id}`));
+  const newestBadge = badges[badges.length - 1] ?? null;
+  const clamsAwarded =
+    MILESTONES.filter((days) => ids.includes(`streak-${days}`)).reduce((sum, days) => sum + (streakClams[days] ?? 0), 0) +
+    badges.reduce((sum, entry) => sum + entry.clams, 0);
   const grown = stage ? withArticle(stage.name) : '';
   const days = `${journey.total.toLocaleString('en-SG')} active ${journey.total === 1 ? 'day' : 'days'}`;
-  return {
-    title: milestone ? `${milestone} day streak!` : stage ? `Kaki is now ${grown}!` : newest ? `${newest.name} unlocked!` : 'Well done!',
-    message: milestone && stage
+  const title = milestone
+    ? `${milestone} day streak!`
+    : stage
+      ? `Kaki is now ${grown}!`
+      : newest
+        ? `${newest.name} unlocked!`
+        : newestBadge
+          ? `${newestBadge.name}!`
+          : 'Well done!';
+  const message =
+    milestone && stage
       ? `Kaki grew into ${grown} with you. That’s ${days} so far.`
       : milestone
         ? `You kept showing up. That’s ${days} so far.`
         : stage
           ? `You’ve grown together over ${days}.`
-          : `A little something for Kaki, for ${days}.`,
+          : newest
+            ? `A little something for Kaki, for ${days}.`
+            : newestBadge
+              ? badges.length > 1
+                ? `${newestBadge.description} (+ ${badges.length - 1} more ${badges.length - 1 === 1 ? 'badge' : 'badges'})`
+                : newestBadge.description
+              : `A little something for Kaki, for ${days}.`;
+  return {
+    title,
+    message,
     milestone,
     stage: stage?.id ?? null,
     outfit: newest?.id ?? null,
     outfitNames: outfits.map((entry) => entry.name),
+    ...(newestBadge ? { badgeId: newestBadge.id, badgeName: newestBadge.name } : {}),
+    ...(clamsAwarded > 0 ? { clamsAwarded } : {}),
   };
 }

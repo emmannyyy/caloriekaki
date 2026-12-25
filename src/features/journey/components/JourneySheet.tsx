@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ChevronLeftIcon, ChevronRightIcon, XIcon } from '../../../components/AppIcons';
-import { MilestoneBadge, Kaki } from '../../../components/kaki';
+import { ChevronLeftIcon, ChevronRightIcon, ShareIcon, XIcon } from '../../../components/AppIcons';
+import { ClamIcon, MilestoneBadge, Kaki } from '../../../components/kaki';
 import { playTap } from '../../../services/feedback';
 import { pageSheetTopInset } from '../../../theme/platform';
 import { colors, radii, shadows, spacing, tabularNums } from '../../../theme/tokens';
@@ -20,9 +20,13 @@ import {
   type DayCell,
   type Journey,
 } from '../engine';
-import { useJourney } from '../look';
+import { useJourney, type JourneyTab, type RecapCardFormat } from '../look';
+import { BadgeCabinetView } from './BadgeCabinetView';
+import { InviteFriendsView } from './InviteFriendsView';
+import { KakiShopView } from './KakiShopView';
 import { RestIcon } from './RestIcon';
 import { TapKaki } from './TapKaki';
+import { WeeklyRecapView } from './WeeklyRecapView';
 
 const plural = (count: number, word: string) => `${count.toLocaleString('en-SG')} ${word}${count === 1 ? '' : 's'}`;
 
@@ -182,31 +186,87 @@ function Growth({ journey }: { journey: Journey }) {
   );
 }
 
-function Body({ journey, moving }: { journey: Journey; moving: boolean }) {
+function Body({
+  journey,
+  moving,
+  onOpenTab,
+}: {
+  journey: Journey;
+  moving: boolean;
+  onOpenTab: (tab: JourneyTab) => void;
+}) {
   const { height } = useWindowDimensions();
+  const { clams, weeklyVibe, badges, referralStatus } = useJourney();
   const [dressed, setDressed] = useState(0);
   const stage = STAGES.find((entry) => entry.id === journey.stage)!;
   const next = journey.nextStage;
   const progress = next ? (journey.total - stage.at) / (next.at - stage.at) : 1;
   const nextText = next ? `${plural(next.at - journey.total, 'more active day')} to ${next.name}` : 'Fully grown. What a journey!';
   const unlocked = OUTFITS.filter((entry) => isOutfitUnlocked(entry.id, journey)).length;
+  const earnedBadgesCount = badges.badges.filter((b) => b.earned).length + MILESTONES.filter((d) => journey.best >= d).length;
+  const totalBadgesCount = badges.badges.length + MILESTONES.length;
 
   return (
     <>
       <View style={styles.hero}>
-        <TapKaki
-          size={height < 700 ? 150 : 184}
-          pose={journey.todayDone ? 'cheer' : 'wave'}
-          mood={journey.todayDone ? 'proud' : 'happy'}
-          cue={dressed}
-          moving={moving}
-        />
+        <View style={styles.heroTopRow}>
+          <View style={styles.vibeBadge}>
+            <Text maxFontSizeMultiplier={1.2} style={styles.vibeBadgeText}>{weeklyVibe.badgeLabel} week</Text>
+          </View>
+          <Pressable
+            onPress={() => {
+              playTap();
+              onOpenTab('shop');
+            }}
+            style={styles.clamBadge}
+            accessibilityRole="button"
+            accessibilityLabel={`${clams.balance} clams, open shop`}
+          >
+            <ClamIcon size={14} />
+            <Text maxFontSizeMultiplier={1.2} style={styles.clamBadgeText}>{clams.balance.toLocaleString('en-SG')}</Text>
+          </Pressable>
+        </View>
+        <View style={styles.heroKakiBox}>
+          <TapKaki
+            size={height < 700 ? 156 : 192}
+            pose={weeklyVibe.vibe === 'rested' ? 'float' : journey.todayDone ? 'cheer' : 'wave'}
+            mood={weeklyVibe.vibe === 'rested' ? 'sleepy' : journey.todayDone ? 'proud' : 'happy'}
+            cue={dressed}
+            moving={moving}
+          />
+        </View>
         <Text maxFontSizeMultiplier={1.4} style={styles.stage}>Kaki the {stage.name}</Text>
+        <Text maxFontSizeMultiplier={1.4} style={styles.vibeLine}>{weeklyVibe.shortLine}</Text>
         <View style={styles.progress} accessible accessibilityLabel={nextText}>
           <View style={styles.track}>
             <View style={[styles.fill, { width: `${Math.round(Math.max(0.04, progress) * 100)}%` }]} />
           </View>
           <Text maxFontSizeMultiplier={1.5} style={styles.progressText}>{nextText}</Text>
+        </View>
+        <View style={styles.quickRow}>
+          <Pressable
+            onPress={() => {
+              playTap();
+              onOpenTab('recap');
+            }}
+            style={({ pressed }) => [styles.quickBtn, pressed && styles.pressed]}
+            accessibilityRole="button"
+          >
+            <ShareIcon size={15} color={colors.primaryDark} />
+            <Text maxFontSizeMultiplier={1.2} style={styles.quickBtnText}>Share recap</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              playTap();
+              onOpenTab('invite');
+            }}
+            style={({ pressed }) => [styles.quickBtn, pressed && styles.pressed]}
+            accessibilityRole="button"
+          >
+            <Text maxFontSizeMultiplier={1.2} style={styles.quickBtnText}>
+              {referralStatus?.code ? `Invite · ${referralStatus.code}` : 'Invite friends'}
+            </Text>
+          </Pressable>
         </View>
       </View>
 
@@ -221,7 +281,9 @@ function Body({ journey, moving }: { journey: Journey; moving: boolean }) {
       <View style={styles.section}>
         <View style={styles.headingRow}>
           <Text maxFontSizeMultiplier={1.6} style={styles.heading} accessibilityRole="header">Wardrobe</Text>
-          <Text maxFontSizeMultiplier={1.8} style={styles.small}>{unlocked} of {OUTFITS.length} unlocked</Text>
+          <Pressable onPress={() => onOpenTab('shop')} hitSlop={8} accessibilityRole="button">
+            <Text maxFontSizeMultiplier={1.4} style={styles.linkText}>Open shop · {unlocked}/{OUTFITS.length}</Text>
+          </Pressable>
         </View>
         <Wardrobe journey={journey} onWear={() => setDressed((count) => count + 1)} />
       </View>
@@ -232,11 +294,16 @@ function Body({ journey, moving }: { journey: Journey; moving: boolean }) {
       </View>
 
       <View style={styles.section}>
-        <Text maxFontSizeMultiplier={1.6} style={styles.heading} accessibilityRole="header">Streak badges</Text>
+        <View style={styles.headingRow}>
+          <Text maxFontSizeMultiplier={1.6} style={styles.heading} accessibilityRole="header">Badges</Text>
+          <Pressable onPress={() => onOpenTab('badges')} hitSlop={8} accessibilityRole="button">
+            <Text maxFontSizeMultiplier={1.4} style={styles.linkText}>See all · {earnedBadgesCount}/{totalBadgesCount}</Text>
+          </Pressable>
+        </View>
         <Text maxFontSizeMultiplier={1.8} style={styles.small}>
           {journey.nextMilestone
-            ? `Next up: ${journey.nextMilestone} days, ${journey.nextMilestone - journey.streak} to go`
-            : 'You’ve reached every one'}
+            ? `Next streak badge: ${journey.nextMilestone} days, ${journey.nextMilestone - journey.streak} to go`
+            : 'You’ve reached every streak badge'}
         </Text>
         <View style={styles.badges}>
           {MILESTONES.map((days) => {
@@ -267,34 +334,111 @@ function Body({ journey, moving }: { journey: Journey; moving: boolean }) {
   );
 }
 
-export function JourneySheet({ visible, journey, onClose }: { visible: boolean; journey: Journey; onClose: () => void }) {
+const MAIN_TABS: ReadonlyArray<{ id: 'journey' | 'shop' | 'badges'; label: string }> = [
+  { id: 'journey', label: 'Journey' },
+  { id: 'shop', label: 'Shop' },
+  { id: 'badges', label: 'Badges' },
+];
+
+const SHEET_TITLES: Record<JourneyTab, string> = {
+  journey: 'Kaki world',
+  shop: 'Kaki’s shop',
+  badges: 'Badge cabinet',
+  recap: 'Weekly recap',
+  invite: 'Invite friends',
+};
+
+export function JourneySheet({
+  visible,
+  journey,
+  initialTab = 'journey',
+  initialRecapFormat,
+  onClose,
+}: {
+  visible: boolean;
+  journey: Journey;
+  initialTab?: JourneyTab;
+  initialRecapFormat?: RecapCardFormat;
+  onClose: () => void;
+}) {
   const insets = useSafeAreaInsets();
   const [opened, setOpened] = useState(0);
+  const [tab, setTab] = useState<JourneyTab>(initialTab);
   // Kaki holds still once scrolled out of sight.
   const [atTop, setAtTop] = useState(true);
-  // Always opens on this month.
+  // Always opens on this month and the requested tab.
   useEffect(() => {
     if (!visible) return;
     setOpened((count) => count + 1);
+    setTab(initialTab);
     setAtTop(true);
-  }, [visible]);
+  }, [initialTab, visible]);
+
+  const isSubpage = tab === 'recap' || tab === 'invite';
+
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
       <View style={[styles.sheet, { paddingTop: pageSheetTopInset(insets.top) }]}>
         <View style={styles.top}>
-          <Text maxFontSizeMultiplier={1.4} style={styles.title} accessibilityRole="header">Your journey</Text>
+          {isSubpage ? (
+            <Pressable
+              onPress={() => {
+                playTap();
+                setTab('journey');
+              }}
+              style={({ pressed }) => [styles.close, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Back to Kaki world"
+            >
+              <ChevronLeftIcon size={20} color={colors.ink} />
+            </Pressable>
+          ) : null}
+          <Text maxFontSizeMultiplier={1.4} style={styles.title} accessibilityRole="header">
+            {SHEET_TITLES[tab]}
+          </Text>
           <Pressable onPress={onClose} style={({ pressed }) => [styles.close, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel="Close">
             <XIcon size={18} color={colors.ink} />
           </Pressable>
         </View>
+
+        {!isSubpage ? (
+          <View style={styles.tabRow}>
+            {MAIN_TABS.map((entry) => {
+              const active = tab === entry.id;
+              return (
+                <Pressable
+                  key={entry.id}
+                  onPress={() => {
+                    playTap();
+                    setTab(entry.id);
+                    setAtTop(true);
+                  }}
+                  style={[styles.tabBtn, active && styles.tabBtnActive]}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                >
+                  <Text maxFontSizeMultiplier={1.2} style={[styles.tabText, active && styles.tabTextActive]}>
+                    {entry.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
+
         <ScrollView
-          key={opened}
+          key={`${opened}-${tab}`}
           contentContainerStyle={[styles.body, { paddingBottom: insets.bottom + spacing.xxl }]}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
           scrollEventThrottle={100}
           onScroll={({ nativeEvent }) => setAtTop(nativeEvent.contentOffset.y < 240)}
         >
-          <Body journey={journey} moving={atTop} />
+          {tab === 'journey' ? <Body journey={journey} moving={atTop} onOpenTab={setTab} /> : null}
+          {tab === 'shop' ? <KakiShopView journey={journey} onOpenInvite={() => setTab('invite')} /> : null}
+          {tab === 'badges' ? <BadgeCabinetView journey={journey} /> : null}
+          {tab === 'recap' ? <WeeklyRecapView journey={journey} initialFormat={initialRecapFormat} /> : null}
+          {tab === 'invite' ? <InviteFriendsView /> : null}
         </ScrollView>
       </View>
     </Modal>
@@ -307,7 +451,33 @@ const styles = StyleSheet.create({
   title: { flex: 1, fontSize: 21, lineHeight: 26, fontWeight: '700', letterSpacing: -0.5, color: colors.ink },
   close: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceSubtle },
   body: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm, gap: spacing.lg },
-  hero: { alignItems: 'center', gap: spacing.sm, paddingTop: spacing.lg, paddingBottom: spacing.lg, borderRadius: radii.xxl, borderWidth: 1, borderColor: colors.primaryBorder, backgroundColor: colors.primarySoft },
+  tabRow: {
+    flexDirection: 'row',
+    gap: 4,
+    marginHorizontal: spacing.lg,
+    marginBottom: spacing.xs,
+    padding: 4,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceSubtle,
+  },
+  tabBtn: { flex: 1, minHeight: 36, borderRadius: radii.sm, alignItems: 'center', justifyContent: 'center' },
+  tabBtnActive: { backgroundColor: colors.surface, ...shadows.soft },
+  tabText: { fontSize: 13.5, fontWeight: '700', color: colors.inkSecondary },
+  tabTextActive: { color: colors.ink },
+  hero: { alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: spacing.md, paddingBottom: spacing.lg, borderRadius: radii.xxl, borderWidth: 1, borderColor: colors.primaryBorder, backgroundColor: colors.primarySoft },
+  heroTopRow: { alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.xs },
+  vibeBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radii.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.primaryBorder },
+  vibeBadgeText: { fontSize: 12, fontWeight: '700', color: colors.primaryDark },
+  clamBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 4, borderRadius: radii.pill, backgroundColor: colors.carbsSoft, borderWidth: 1, borderColor: colors.carbsBorder },
+  clamBadgeText: { fontSize: 12.5, fontWeight: '800', color: colors.carbsDark, ...tabularNums },
+  heroKakiBox: { borderRadius: radii.xl, overflow: 'hidden' },
+  vibeLine: { fontSize: 13.5, lineHeight: 19, color: colors.inkSecondary, textAlign: 'center', paddingHorizontal: spacing.md },
+  quickRow: { alignSelf: 'stretch', flexDirection: 'row', gap: spacing.sm, paddingHorizontal: spacing.sm, paddingTop: spacing.xs },
+  quickBtn: { flex: 1, minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: radii.md, borderWidth: 1, borderColor: colors.primaryBorder, backgroundColor: colors.surface },
+  quickBtnText: { fontSize: 13.5, fontWeight: '700', color: colors.primaryDark },
+  linkText: { fontSize: 13.5, fontWeight: '700', color: colors.primaryDark, ...tabularNums },
   stage: { fontSize: 25, lineHeight: 31, fontWeight: '800', letterSpacing: -0.6, color: colors.ink, textAlign: 'center' },
   progress: { alignSelf: 'stretch', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.xxl },
   track: { alignSelf: 'stretch', height: 12, borderRadius: 6, backgroundColor: colors.surface, overflow: 'hidden' },

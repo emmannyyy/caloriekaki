@@ -16,7 +16,7 @@ export type KakiMood = 'happy' | 'proud' | 'focused' | 'sleepy' | 'worried' | 'w
 /** Kaki grows with the person's total active days and never shrinks back. */
 export type KakiStage = 'pup' | 'paddler' | 'athlete' | 'champion' | 'legend';
 
-/** Things Kaki can wear, unlocked by milestones. */
+/** Things Kaki can wear, unlocked by milestones, the clam shop, or inviting a friend. */
 export type KakiOutfit =
   | 'headband'
   | 'cap'
@@ -26,7 +26,42 @@ export type KakiOutfit =
   | 'medal'
   | 'hoodie'
   | 'cape'
-  | 'crown';
+  | 'crown'
+  | 'singlet'
+  | 'bucket_hat'
+  | 'batik'
+  | 'hawker_tee'
+  | 'raincoat'
+  | 'buddy_scarf';
+
+/** Hand-held or wrist extras bought in Kaki's shop. */
+export type KakiAccessory =
+  | 'kopi_cup'
+  | 'water_bottle'
+  | 'kettlebell'
+  | 'ezlink'
+  | 'boba'
+  | 'smartwatch';
+
+/** Companion pets bought in Kaki's shop. */
+export type KakiPet =
+  | 'kingfisher'
+  | 'baby_otter'
+  | 'mynah'
+  | 'hornbill'
+  | 'community_cat';
+
+/** Singapore scenes behind Kaki, bought in Kaki's shop. */
+export type KakiBackground =
+  | 'void_deck'
+  | 'hawker'
+  | 'ecp'
+  | 'mrt'
+  | 'bukit_timah'
+  | 'marina_bay';
+
+/** Gentle aura based on the last 7 days — never body-shaming or calorie-deficit based. */
+export type WeeklyVibe = 'radiant' | 'steady' | 'cozy' | 'rested';
 
 export interface KakiProps {
   size: number;
@@ -34,6 +69,10 @@ export interface KakiProps {
   mood?: KakiMood;
   stage?: KakiStage;
   outfit?: KakiOutfit;
+  accessory?: KakiAccessory;
+  pet?: KakiPet;
+  background?: KakiBackground;
+  vibe?: WeeklyVibe;
   /** Head only, for avatars. The pose still sets the look, e.g. `think`. */
   face?: boolean;
   /** Gentle looping motion. Always off when the phone has Reduce Motion on. */

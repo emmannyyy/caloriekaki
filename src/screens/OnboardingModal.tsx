@@ -33,6 +33,8 @@ import {
 import { UpgradeSheet } from '../components/UpgradeSheet';
 import { MyKaki } from '../features/journey';
 import { useConnectHealth } from '../components/train/HealthCard';
+import { useJourney } from '../features/journey';
+import { normalizeInviteCode } from '../services/referrals';
 import { HealthIntro } from '../components/train/HealthPrompt';
 import { healthPlatformName } from '../services/platformCopy';
 import { useApp } from '../context/AppContext';
@@ -603,6 +605,13 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
   const [completedAnalysisSteps, setCompletedAnalysisSteps] = useState<number>(0);
   const [aiPlan, setAiPlan] = useState<PersonalizedAiPlan | null>(null);
   const [showScienceModal, setShowScienceModal] = useState<boolean>(false);
+
+  // Step 0 — Optional invite code (cosmetic rewards only)
+  const { applyInviteCode } = useJourney();
+  const [inviteExpanded, setInviteExpanded] = useState<boolean>(false);
+  const [inviteCodeInput, setInviteCodeInput] = useState<string>('');
+  const [inviteFeedback, setInviteFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [inviteBusy, setInviteBusy] = useState<boolean>(false);
 
   // Step 6 — 3-Day Free Trial
   const [saving, setSaving] = useState<boolean>(false);
@@ -1230,6 +1239,109 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                       </Text>
                     </View>
                   </View>
+                </View>
+
+                <View style={{ marginTop: spacing.md }}>
+                  <Pressable
+                    onPress={() => {
+                      playTap();
+                      setInviteExpanded((prev) => !prev);
+                    }}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    style={{ alignSelf: 'center', paddingVertical: 6, paddingHorizontal: 10 }}
+                  >
+                    <Text style={{ fontSize: 13.5, fontWeight: '700', color: colors.primaryDark }}>
+                      {inviteExpanded ? 'Hide invite code' : 'Have a friend\u2019s invite code?'}
+                    </Text>
+                  </Pressable>
+                  {inviteExpanded ? (
+                    <View
+                      style={{
+                        marginTop: spacing.xs,
+                        gap: spacing.xs,
+                        padding: spacing.md,
+                        borderRadius: radii.lg,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                        backgroundColor: colors.surface,
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+                        <TextInput
+                          value={inviteCodeInput}
+                          onChangeText={(text) => setInviteCodeInput(text.toUpperCase())}
+                          placeholder="e.g. KAKI28"
+                          placeholderTextColor={colors.inkMuted}
+                          autoCapitalize="characters"
+                          autoCorrect={false}
+                          maxLength={10}
+                          style={{
+                            flex: 1,
+                            minHeight: 42,
+                            borderRadius: radii.md,
+                            borderWidth: 1,
+                            borderColor: colors.borderStrong,
+                            backgroundColor: colors.surfaceSubtle,
+                            paddingHorizontal: spacing.md,
+                            fontSize: 15,
+                            fontWeight: '700',
+                            letterSpacing: 1.5,
+                            color: colors.ink,
+                          }}
+                          accessibilityLabel="Friend's invite code"
+                        />
+                        <Pressable
+                          disabled={inviteBusy}
+                          onPress={() => {
+                            const cleaned = normalizeInviteCode(inviteCodeInput);
+                            if (cleaned.length < 4) {
+                              setInviteFeedback({ ok: false, text: 'Enter a valid 6-letter code.' });
+                              return;
+                            }
+                            playTap();
+                            setInviteBusy(true);
+                            setInviteFeedback(null);
+                            void applyInviteCode(cleaned)
+                              .then((res) => {
+                                if (res.ok) {
+                                  setInviteFeedback({ ok: true, text: 'Code added! Log on 3 days to unlock both rewards.' });
+                                } else {
+                                  setInviteFeedback({ ok: false, text: res.message });
+                                }
+                              })
+                              .finally(() => setInviteBusy(false));
+                          }}
+                          style={{
+                            minWidth: 74,
+                            minHeight: 42,
+                            borderRadius: radii.md,
+                            backgroundColor: colors.ink,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            paddingHorizontal: spacing.md,
+                            opacity: inviteBusy ? 0.6 : 1,
+                          }}
+                          accessibilityRole="button"
+                        >
+                          <Text style={{ fontSize: 14, fontWeight: '700', color: colors.inkInverse }}>
+                            {inviteBusy ? '…' : 'Apply'}
+                          </Text>
+                        </Pressable>
+                      </View>
+                      {inviteFeedback ? (
+                        <Text
+                          style={{
+                            fontSize: 12.5,
+                            fontWeight: '600',
+                            color: inviteFeedback.ok ? colors.protein : colors.danger,
+                          }}
+                        >
+                          {inviteFeedback.text}
+                        </Text>
+                      ) : null}
+                    </View>
+                  ) : null}
                 </View>
               </View>
             )}

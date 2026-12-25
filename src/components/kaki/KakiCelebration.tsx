@@ -8,7 +8,7 @@ import { Kaki } from './Kaki';
 import { valueAt } from './motion';
 import type { KakiProps } from './types';
 
-export interface KakiCelebrationProps extends Pick<KakiProps, 'pose' | 'mood' | 'stage' | 'outfit'> {
+export interface KakiCelebrationProps extends Pick<KakiProps, 'pose' | 'mood' | 'stage' | 'outfit' | 'accessory' | 'pet' | 'background' | 'vibe'> {
   /** The whole square, confetti included. Kaki fills about three quarters of it. */
   size: number;
   /** Called once when the burst has finished (after the same wait with Reduce Motion on). */
@@ -33,7 +33,7 @@ function Piece({ p, size }: { p: Confetto; size: number }) {
 }
 
 /** A one-off burst of confetti behind and around Kaki. */
-export const KakiCelebration = memo(function KakiCelebration({ size, pose = 'cheer', mood, stage, outfit, onDone }: KakiCelebrationProps) {
+export const KakiCelebration = memo(function KakiCelebration({ size, pose = 'cheer', mood, stage, outfit, accessory, pet, background, vibe, onDone }: KakiCelebrationProps) {
   const reduce = useReduceMotion(true);
   const progress = useMemo(() => new Animated.Value(0), []);
   const done = useRef(onDone);
@@ -85,7 +85,7 @@ export const KakiCelebration = memo(function KakiCelebration({ size, pose = 'che
               </Animated.View>
             ))}
       </View>
-      <Kaki size={kaki} pose={pose} mood={mood} stage={stage} outfit={outfit} animated />
+      <Kaki size={kaki} pose={pose} mood={mood} stage={stage} outfit={outfit} accessory={accessory} pet={pet} background={background} vibe={vibe} animated />
     </View>
   );
 });

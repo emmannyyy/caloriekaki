@@ -1803,7 +1803,7 @@ export function TrainScreen({
             </Text>
           </View>
           <Pressable
-              onPress={openJourney}
+              onPress={() => openJourney('journey')}
               hitSlop={10}
               style={[styles.streakPill, unifiedStreakDays > 0 && styles.streakPillActive]}
               accessibilityRole="button"

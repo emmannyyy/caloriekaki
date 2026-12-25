@@ -13,7 +13,9 @@ export type SoundName =
   | 'log_success'
   | 'goal_complete'
   | 'streak_evolve'
-  | 'timer_done';
+  | 'timer_done'
+  | 'clam_earn'
+  | 'shop_buy';
 
 const SOUND_VOLUMES: Record<SoundName, number> = {
   tap: 0.35,
@@ -21,6 +23,8 @@ const SOUND_VOLUMES: Record<SoundName, number> = {
   goal_complete: 0.65,
   streak_evolve: 0.72,
   timer_done: 0.75,
+  clam_earn: 0.58,
+  shop_buy: 0.62,
 };
 
 /**
@@ -60,6 +64,20 @@ const SOUND_LOADERS: Record<SoundName, () => number | null> = {
   timer_done: () => {
     try {
       return require('../../assets/sounds/timer_done.wav') as number;
+    } catch {
+      return null;
+    }
+  },
+  clam_earn: () => {
+    try {
+      return require('../../assets/sounds/clam_earn.wav') as number;
+    } catch {
+      return null;
+    }
+  },
+  shop_buy: () => {
+    try {
+      return require('../../assets/sounds/shop_buy.wav') as number;
     } catch {
       return null;
     }
@@ -287,4 +305,20 @@ export function playTimerDone(): void {
     await h.impactAsync?.(h.ImpactFeedbackStyle?.Heavy ?? 'heavy');
   });
   void playSound('timer_done');
+}
+
+/** Crisp pearl-clam chime + light haptic pop. */
+export function playClamEarn(): void {
+  void runHaptic((h) => h.impactAsync?.(h.ImpactFeedbackStyle?.Light ?? 'light'));
+  void playSound('clam_earn');
+}
+
+/** Cheerful shop purchase double-pop + ascending chime. */
+export function playShopBuy(): void {
+  void runHaptic(async (h) => {
+    await h.impactAsync?.(h.ImpactFeedbackStyle?.Medium ?? 'medium');
+    await sleep(80);
+    await h.notificationAsync?.(h.NotificationFeedbackType?.Success ?? 'success');
+  });
+  void playSound('shop_buy');
 }

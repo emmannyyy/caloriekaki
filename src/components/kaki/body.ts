@@ -134,6 +134,21 @@ export function arm(s: Spine, pose: ArmPose, outfit?: KakiOutfit): Shape[] {
     );
     return out;
   }
+  if (outfit === 'raincoat') {
+    out.push(
+      path(tube(pts, widths, 0, 1.55, 3.2), 'url(#yellow)', { stroke: '#A16207', strokeWidth: 1.6, strokeOpacity: 0.45 }),
+      path(cuff(pts, widths, 1.5, 1.76, 3.6), 'url(#yellowDeep)'),
+    );
+    return out;
+  }
+  if (outfit === 'batik' || outfit === 'hawker_tee') {
+    const sleeveFill = outfit === 'batik' ? 'url(#batik)' : 'url(#cream)';
+    const sleeveEdge = outfit === 'batik' ? '#10276B' : '#8A7A66';
+    out.push(
+      path(cuff(pts, widths, 0.05, 0.72, 3.5), sleeveFill, { stroke: sleeveEdge, strokeWidth: 1.3, strokeOpacity: 0.45 }),
+    );
+    return out;
+  }
   if (b.stage === 'paddler') {
     // Swim floats, snug round the upper arm.
     out.push(
@@ -254,9 +269,10 @@ export function tail(pts: Pt[], b: Build, thick = 1): Shape[] {
 /** Behind everything: cape cloth and the hood of the hoodie. */
 export function clothesBack(s: Spine, outfit: KakiOutfit | undefined, flow: Pt, spread = 1.75): Shape[] {
   const { b } = s;
-  if (outfit === 'hoodie') {
+  if (outfit === 'hoodie' || outfit === 'raincoat') {
     if (spread < 1.5) return [];
-    return [path(`M${n(-b.shoulder * 1.05)} ${n(-b.tall * 0.78)}C${n(-b.shoulder * 1.7)} ${n(-b.tall - 34)} ${n(-b.shoulder)} ${n(-b.tall - 46)} 0 ${n(-b.tall - 46)}C${n(b.shoulder)} ${n(-b.tall - 46)} ${n(b.shoulder * 1.7)} ${n(-b.tall - 34)} ${n(b.shoulder * 1.05)} ${n(-b.tall * 0.78)}Z`, 'url(#orangeDeep)')];
+    const fill = outfit === 'raincoat' ? 'url(#yellowDeep)' : 'url(#orangeDeep)';
+    return [path(`M${n(-b.shoulder * 1.05)} ${n(-b.tall * 0.78)}C${n(-b.shoulder * 1.7)} ${n(-b.tall - 34)} ${n(-b.shoulder)} ${n(-b.tall - 46)} 0 ${n(-b.tall - 46)}C${n(b.shoulder)} ${n(-b.tall - 46)} ${n(b.shoulder * 1.7)} ${n(-b.tall - 34)} ${n(b.shoulder * 1.05)} ${n(-b.tall * 0.78)}Z`, fill)];
   }
   if (outfit !== 'cape') return [];
   const y = -b.tall * 0.94;
@@ -344,6 +360,75 @@ export function clothesFront(s: Spine, outfit?: KakiOutfit): Shape[] {
         path(`M${n(-w * 0.98)} ${n(neck + 8)}C${n(-w * 0.8)} ${n(neck - 14)} ${n(w * 0.8)} ${n(neck - 14)} ${n(w * 0.98)} ${n(neck + 8)}C${n(w * 0.6)} ${n(neck + 14)} ${n(w * 0.3)} ${n(neck + 26)} 0 ${n(neck + 27)}C${n(-w * 0.3)} ${n(neck + 26)} ${n(-w * 0.6)} ${n(neck + 14)} ${n(-w * 0.98)} ${n(neck + 8)}Z`, 'url(#orange)', { stroke: '#8E2A0C', strokeWidth: 1.5, strokeOpacity: 0.5 }),
         circle(0, neck + 23, 10.5, 'url(#gold)', { stroke: '#8A4F0A', strokeWidth: 1.4 }),
         path(star(0, neck + 23.5, 6.2, 3), '#FFFFFF'),
+      ];
+    }
+    case 'singlet': {
+      // Classic SG olive PT singlet with crisp gold chest stripe
+      const [midX, midY] = edge(s, 0.56, 0);
+      return [
+        clip('body', [
+          path(wrap(s, -0.02, 0.82, 8, 1.08), 'url(#olive)', { stroke: '#2C3B1F', strokeWidth: 1.5, strokeOpacity: 0.5 }),
+          path(wrap(s, 0.44, 0.54, 4, 1.08), '#FDE047', { opacity: 0.88 }),
+          circle(midX, midY, 8, '#2C3B1F', { opacity: 0.25 }),
+        ]),
+        line(`M${n(-b.shoulder * 0.66)} ${n(neck + 16)}Q0 ${n(neck + 42)} ${n(b.shoulder * 0.66)} ${n(neck + 16)}`, '#FDE047', 4.5, { opacity: 0.9 }),
+      ];
+    }
+    case 'batik': {
+      // Peranakan-inspired teal & indigo batik button shirt
+      const [mx, my] = edge(s, 0.48, 0);
+      return [
+        clip('body', [
+          path(wrapTop(s), 'url(#batik)', { stroke: '#10276B', strokeWidth: 1.5, strokeOpacity: 0.5 }),
+          // Floral diamond motifs
+          circle(mx - 22, my - 18, 6.5, '#FDE047', { opacity: 0.78 }),
+          circle(mx + 22, my - 14, 6.5, '#F58A4B', { opacity: 0.82 }),
+          circle(mx - 18, my + 16, 6, '#38BDF8', { opacity: 0.75 }),
+          circle(mx + 20, my + 18, 6.5, '#FDE047', { opacity: 0.78 }),
+          line(`M0 ${n(neck)}V12`, '#0B4F4A', 3, { opacity: 0.65 }),
+          circle(0, my - 12, 2.8, '#FFF6E6'),
+          circle(0, my + 8, 2.8, '#FFF6E6'),
+        ]),
+        path(`M-18 ${n(neck + 2)}L0 ${n(neck + 24)}L18 ${n(neck + 2)}L10 ${n(neck - 4)}L0 ${n(neck + 8)}L-10 ${n(neck - 4)}Z`, '#0F766E', { stroke: '#0B4F4A', strokeWidth: 1.2 }),
+      ];
+    }
+    case 'hawker_tee': {
+      // Relaxed cream kopitiam tee with warm terracotta collar & kopi cup emblem
+      const [mx, my] = edge(s, 0.5, 0);
+      return [
+        clip('body', [
+          path(wrapTop(s), 'url(#cream)', { stroke: '#8A7A66', strokeWidth: 1.4, strokeOpacity: 0.45 }),
+          path(wrap(s, 0.02, 0.14, 7, 1.07), '#E05224', { opacity: 0.85 }),
+          // Tiny green-flower kopi emblem on chest
+          path(`M${n(mx - 12)} ${n(my - 8)}H${n(mx + 12)}L${n(mx + 9)} ${n(my + 8)}Q${n(mx)} ${n(my + 12)} ${n(mx - 9)} ${n(my + 8)}Z`, '#16803C'),
+          oval(mx, my - 8, 12, 3.2, '#5A2B12'),
+        ]),
+        line(`M${n(-b.shoulder * 0.5)} ${n(neck + 6)}Q0 ${n(neck + 26)} ${n(b.shoulder * 0.5)} ${n(neck + 6)}`, '#E05224', 6),
+      ];
+    }
+    case 'raincoat': {
+      const [mx, my] = edge(s, 0.48, 0);
+      return [
+        path(wrapTop(s), 'url(#yellow)', { stroke: '#A16207', strokeWidth: 1.6, strokeOpacity: 0.48 }),
+        path(wrap(s, 0.02, 0.15, 8, 1.08), 'url(#yellowDeep)'),
+        line(`M0 ${n(neck + 4)}V10`, '#A16207', 2.8, { opacity: 0.65 }),
+        circle(mx, my - 18, 4.2, '#1D4ED8'),
+        circle(mx, my + 2, 4.2, '#1D4ED8'),
+        circle(mx, my + 22, 4.2, '#1D4ED8'),
+        oval(0, neck + 2, b.shoulder * 0.96, 18, 'url(#yellowDeep)'),
+        line(`M${n(-b.shoulder * 0.72)} ${n(neck + 22)}Q0 ${n(neck + 42)} ${n(b.shoulder * 0.72)} ${n(neck + 22)}`, '#FFFFFF', 2.6, { opacity: 0.55 }),
+      ];
+    }
+    case 'buddy_scarf': {
+      // Invite-only cosy terracotta & teal friendship scarf
+      const w = b.shoulder;
+      const [rx, ry] = edge(s, 0.34, 0.42);
+      return [
+        path(`M${n(rx - 10)} ${n(neck + 10)}L${n(rx + 14)} ${n(neck + 10)}L${n(rx + 18)} ${n(ry + 12)}Q${n(rx + 4)} ${n(ry + 18)} ${n(rx - 8)} ${n(ry + 12)}Z`, 'url(#teal)', { stroke: '#0B4F4A', strokeWidth: 1.4 }),
+        line(`M${n(rx - 6)} ${n(ry + 4)}L${n(rx + 16)} ${n(ry + 4)}`, '#FFD466', 4.5),
+        line(`M${n(rx - 5)} ${n(ry + 12)}v8M${n(rx + 3)} ${n(ry + 14)}v8M${n(rx + 11)} ${n(ry + 12)}v8`, '#FFF6E6', 2.6),
+        path(`M${n(-w * 0.95)} ${n(neck - 4)}Q0 ${n(neck + 38)} ${n(w * 0.95)} ${n(neck - 4)}L${n(w * 0.66)} ${n(neck - 20)}H${n(-w * 0.66)}Z`, 'url(#orange)', { stroke: '#8E2A0C', strokeWidth: 1.5, strokeOpacity: 0.45 }),
+        line(`M${n(-w * 0.66)} ${n(neck + 2)}Q0 ${n(neck + 28)} ${n(w * 0.66)} ${n(neck + 2)}`, '#2DD4BF', 5, { opacity: 0.9 }),
       ];
     }
     default:

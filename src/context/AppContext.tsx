@@ -132,6 +132,7 @@ import { clearAiTraces } from '../services/aiTrace';
 import { clearAllCoachMemory } from '../services/coachMemory';
 import { clearLocalRunningData, deleteRunRecording } from '../features/running/storage/runRecordings';
 import { computeStrictDaySummary } from '../services/workoutEngine';
+import { recordReferralCheckin } from '../services/referrals';
 import { useHealth, type HealthState } from './useHealth';
 import { usePro, type ProState } from './usePro';
 import type {
@@ -182,7 +183,10 @@ export interface AppContextValue {
   todaySummary: DailySummary;
   goals: DailyGoals;
   habits: Habit[];
+  allHabits: Habit[];
   habitLogs: HabitLog[];
+  allHabitLogs: HabitLog[];
+  allMeals: MealLog[];
   habitStreaks: Record<string, number>;
   streakDays: number;
   /** Null until the logs have been read. */
@@ -616,6 +620,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     useState<OpenRouterByokAnalyzerFields | null>(null);
   const [weightLogs, setWeightLogs] = useState<WeightLogEntry[]>([]);
   const [recentMeals, setRecentMeals] = useState<MealLog[]>([]);
+  const [allMeals, setAllMeals] = useState<MealLog[]>([]);
+  const [allHabits, setAllHabits] = useState<Habit[]>([]);
+  const [allHabitLogs, setAllHabitLogs] = useState<HabitLog[]>([]);
   // v3.0 Cloud session & allowance state
   const [aiPlans, setAiPlansState] = useState<AiPlanSettings>({ keys: {}, active: null });
   const [cloudSessionToken, setCloudSessionTokenState] = useState<string>('');
@@ -739,13 +746,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       const rangeStart = addDaysToDateKey(todayDateKey, -29);
       try {
-        const [summary, nextGoals, nextHabits, nextLogs, nextRecentMeals] =
+        const [summary, nextGoals, nextHabits, nextLogs, nextRecentMeals, nextAllMeals, nextAllHabitLogs] =
           await Promise.all([
             repo.getDailySummary(targetDate),
             repo.getGoals(),
             repo.listHabits(),
             repo.getHabitLogsByDate(targetDate),
             repo.getMealsRange(rangeStart, todayDateKey),
+            repo.getAllMeals(),
+            repo.getAllHabitLogs(),
           ]);
 
         const streaksEntries = await Promise.all(
@@ -757,28 +766,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         setTodaySummary(summary);
         setGoals(nextGoals);
+        setAllHabits(nextHabits);
         setHabits(nextHabits.filter((h) => !h.archived));
         setHabitLogs(nextLogs);
+        setAllHabitLogs(nextAllHabitLogs);
         setHabitStreaks(Object.fromEntries(streaksEntries));
         setRecentMeals(nextRecentMeals);
+        setAllMeals(nextAllMeals);
       } catch {
         // Fallback seamlessly to in-memory store if native SQLite is unavailable
         if (!(repo instanceof InMemoryRepository)) {
           repo = new InMemoryRepository({ seedDefaults: true });
           repoRef.current = repo;
-          const [summary, nextGoals, nextHabits, nextLogs, nextRecentMeals] = await Promise.all([
+          const [summary, nextGoals, nextHabits, nextLogs, nextRecentMeals, nextAllMeals, nextAllHabitLogs] = await Promise.all([
             repo.getDailySummary(targetDate),
             repo.getGoals(),
             repo.listHabits(),
             repo.getHabitLogsByDate(targetDate),
             repo.getMealsRange(rangeStart, todayDateKey),
+            repo.getAllMeals(),
+            repo.getAllHabitLogs(),
           ]);
           setTodaySummary(summary);
           setGoals(nextGoals);
+          setAllHabits(nextHabits);
           setHabits(nextHabits.filter((h) => !h.archived));
           setHabitLogs(nextLogs);
+          setAllHabitLogs(nextAllHabitLogs);
           setHabitStreaks({});
           setRecentMeals(nextRecentMeals);
+          setAllMeals(nextAllMeals);
         }
       }
 
@@ -1046,6 +1063,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (session.dateKey !== activeDateRef.current) {
         setSelectedDateKey(session.dateKey);
       }
+      // Fire-and-forget server-side check-in (only when user already has a cloud session).
+      void recordReferralCheckin();
       return session;
     },
     [ensureWorkoutRepo, refreshWorkouts],
@@ -1140,6 +1159,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // Meals leave the phone only while the AI agent connector is on.
       mealSync.push({ op: 'add', id: meal.id, meal });
       void foodChanged(`meal:${meal.id}`, meal.dateKey);
+      // Fire-and-forget server-side check-in (never starts a trial).
+      void recordReferralCheckin();
     },
     [ensureRepo, foodChanged, refreshData],
   );
@@ -1730,7 +1751,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       todaySummary,
       goals,
       habits,
+      allHabits,
       habitLogs,
+      allHabitLogs,
+      allMeals,
       habitStreaks,
       streakDays,
       journey,
@@ -1814,7 +1838,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       todaySummary,
       goals,
       habits,
+      allHabits,
       habitLogs,
+      allHabitLogs,
+      allMeals,
       habitStreaks,
       streakDays,
       journey,

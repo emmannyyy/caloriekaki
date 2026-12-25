@@ -34,7 +34,7 @@ export function StreakPill() {
   const turn = jump.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-14deg'] });
   return (
     <Pressable
-      onPress={openJourney}
+      onPress={() => openJourney('journey')}
       hitSlop={{ top: 10, bottom: 10, left: 3, right: 10 }}
       style={({ pressed }) => pressed && styles.pressed}
       accessibilityRole="button"
