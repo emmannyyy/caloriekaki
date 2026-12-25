@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Keyboard, Pressable, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import { CopyIcon, ShareIcon } from '../../../components/AppIcons';
 import { ClamIcon, Kaki } from '../../../components/kaki';
 import { playLogSuccess, playTap } from '../../../services/feedback';
@@ -60,6 +60,8 @@ export function InviteFriendsView() {
   };
 
   const handleApply = async () => {
+    // The answer shows under the box, where the keyboard would cover it.
+    Keyboard.dismiss();
     const cleaned = normalizeInviteCode(friendCode);
     if (cleaned.length < 4) {
       setFeedback({ kind: 'err', text: 'Type your friend’s 6-letter invite code first.' });
@@ -194,6 +196,8 @@ export function InviteFriendsView() {
                 autoCapitalize="characters"
                 autoCorrect={false}
                 maxLength={10}
+                returnKeyType="done"
+                onSubmitEditing={() => void handleApply()}
                 style={styles.input}
                 accessibilityLabel="Friend's invite code"
               />

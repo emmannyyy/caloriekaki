@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronLeftIcon, ChevronRightIcon, ShareIcon, XIcon } from '../../../components/AppIcons';
 import { ClamIcon, MilestoneBadge, Kaki } from '../../../components/kaki';
@@ -426,7 +426,10 @@ export function JourneySheet({
           </View>
         ) : null}
 
+        {/* The friend's code box sits low on the page. iOS scrolls it clear of the keyboard; Android needs the room made. */}
+        <KeyboardAvoidingView style={styles.keyboard} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
         <ScrollView
+          automaticallyAdjustKeyboardInsets
           key={`${opened}-${tab}`}
           contentContainerStyle={[styles.body, { paddingBottom: insets.bottom + spacing.xxl }]}
           showsVerticalScrollIndicator={false}
@@ -440,12 +443,14 @@ export function JourneySheet({
           {tab === 'recap' ? <WeeklyRecapView journey={journey} initialFormat={initialRecapFormat} /> : null}
           {tab === 'invite' ? <InviteFriendsView /> : null}
         </ScrollView>
+        </KeyboardAvoidingView>
       </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  keyboard: { flex: 1 },
   sheet: { flex: 1, backgroundColor: colors.background },
   top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, paddingLeft: spacing.xl, paddingRight: spacing.lg, paddingTop: spacing.lg, paddingBottom: spacing.sm },
   title: { flex: 1, fontSize: 21, lineHeight: 26, fontWeight: '700', letterSpacing: -0.5, color: colors.ink },
