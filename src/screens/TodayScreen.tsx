@@ -24,6 +24,7 @@ import {
   DropletIcon,
   DumbbellIcon,
   MinusIcon,
+  PencilIcon,
   PlusIcon,
   TargetIcon,
   TrashIcon,
@@ -32,12 +33,22 @@ import {
 } from '../components/AppIcons';
 import { JourneyStrip, KakiSays, MyKaki, StreakPill, TodaysThree, useHoldCelebrations } from '../features/journey';
 import { BodyNote } from '../features/body';
+import { stepsForDate, formatStepsLine } from '../features/body/steps';
+import { useBodyStore } from '../features/body/store';
+import { useConnectHealth } from '../components/train/HealthCard';
 import { EnergySheet, MacroRings, MealCard, WorkoutRowCard } from '../components';
 import { SessionSheet } from '../components/train/SessionSheet';
 import { useApp, round1 } from '../context/AppContext';
 import { addDaysToDateKey } from '../db/repository';
 import { buildDayEntries } from '../services/dayLog';
 import { buildEnergySummary } from '../services/energy';
+import { defaultFoodEntryMode } from '../services/manualMode';
+import {
+  applyExactNutrition,
+  isExactMeal,
+  rescaleMealItem,
+  sumItemField,
+} from '../services/portionMath';
 import { trainNav } from '../services/trainNavigation';
 import {
   playGoalComplete,
@@ -98,28 +109,18 @@ function formatCompactDate(dateKey: string): string {
 }
 
 function rescaleItem(item: MealItem, nextMultiplier: number): MealItem {
-  const prev = item.portionMultiplier > 0 ? item.portionMultiplier : 1;
-  const factor = nextMultiplier / prev;
-  return {
-    ...rescaleWhole(item, factor),
-    portionMultiplier: Math.round(nextMultiplier * 100) / 100,
-    portionLabel: Math.abs(factor - 1) < 0.02 ? item.portionLabel : 'Adjusted portion',
-    grams: Math.round(item.grams * factor),
-    calories: Math.round(item.calories * factor),
-    proteinG: round1(item.proteinG * factor),
-    carbsG: round1(item.carbsG * factor),
-    fatG: round1(item.fatG * factor),
-  };
+  return rescaleMealItem(item, nextMultiplier);
 }
 
 function recomputeMealTotals(meal: MealLog): MealLog {
-  const totalCalories = Math.round(meal.items.reduce((s, i) => s + i.calories, 0));
-  const totalProteinG = round1(meal.items.reduce((s, i) => s + i.proteinG, 0));
-  const totalCarbsG = round1(meal.items.reduce((s, i) => s + i.carbsG, 0));
-  const totalFatG = round1(meal.items.reduce((s, i) => s + i.fatG, 0));
+  const totalCalories = sumItemField(meal.items, 'calories');
+  const totalProteinG = sumItemField(meal.items, 'proteinG');
+  const totalCarbsG = sumItemField(meal.items, 'carbsG');
+  const totalFatG = sumItemField(meal.items, 'fatG');
   const weightSum = meal.items.reduce((s, i) => s + Math.max(1, i.calories), 0);
-  const uncertaintyPct =
-    weightSum > 0
+  const uncertaintyPct = isExactMeal(meal.items)
+    ? 0
+    : weightSum > 0
       ? Math.round(
           meal.items.reduce((s, i) => s + i.uncertaintyPct * Math.max(1, i.calories), 0) /
             weightSum,
@@ -327,6 +328,7 @@ export function TodayScreen({
     todayCaloriesBurned,
     health,
     expenseTrackingEnabled,
+    trackByHandEnabled,
     todaySpendSgd,
     monthSpendSgd,
     biometrics,
@@ -432,6 +434,11 @@ export function TodayScreen({
   const isFuture = selectedDateKey > todayDateKey;
   const dateLabel = formatFriendlyDate(selectedDateKey, todayDateKey);
   const caloriesEaten = Math.round(todaySummary.totalCalories);
+  const bodyState = useBodyStore();
+  const { connect: connectHealth } = useConnectHealth();
+  const daySteps = health.connected
+    ? stepsForDate(bodyState.history, selectedDateKey, health.day)
+    : null;
   const stepsText = isToday && health.day?.steps ? ` · ${health.day.steps.toLocaleString('en-SG')} steps` : '';
   const caloriesBurned = Math.round(todayCaloriesBurned);
   const effectiveGoal = biometrics?.eatBackWorkouts
@@ -775,13 +782,17 @@ export function TodayScreen({
       <Pressable
         onPress={() => {
           playTap();
-          onOpenScan('snap');
+          onOpenScan(defaultFoodEntryMode(trackByHandEnabled));
         }}
         style={({ pressed }) => [styles.addFoodBtn, pressed && styles.logFirstPrimaryBtnPressed]}
         accessibilityRole="button"
         accessibilityLabel="Add food"
       >
-        <CameraIcon size={18} color={colors.inkInverse} strokeWidth={2.1} />
+        {trackByHandEnabled ? (
+          <PencilIcon size={18} color={colors.inkInverse} strokeWidth={2.1} />
+        ) : (
+          <CameraIcon size={18} color={colors.inkInverse} strokeWidth={2.1} />
+        )}
         <Text maxFontSizeMultiplier={1.4} style={styles.logActionBtnText} numberOfLines={2}>
           Add food
         </Text>
@@ -990,6 +1001,11 @@ export function TodayScreen({
             </View>
           </Pressable>
         )}
+        {!isFuture && daySteps !== null ? (
+          <Text maxFontSizeMultiplier={1.4} style={styles.stepsLine} numberOfLines={1}>
+            {formatStepsLine(daySteps, isToday)}
+          </Text>
+        ) : null}
 
         {/* On screen the moment the app opens, food and exercise side by side. */}
         {logActionRow}
@@ -1029,7 +1045,10 @@ export function TodayScreen({
 
         {isToday ? <BodyNote onOpen={() => onOpenTrain?.()} /> : null}
 
-        <TodaysThree onLogMeal={() => onOpenScan('snap')} onMove={() => (onOpenExercise ?? onOpenTrain)?.()} />
+        <TodaysThree
+          onLogMeal={() => onOpenScan(defaultFoodEntryMode(trackByHandEnabled))}
+          onMove={() => (onOpenExercise ?? onOpenTrain)?.()}
+        />
 
         {/* Today's Meals Section */}
         <View style={styles.sectionBlock}>
@@ -1065,13 +1084,15 @@ export function TodayScreen({
               <Pressable
                 onPress={() => {
                   playTap();
-                  onOpenScan('type');
+                  onOpenScan(trackByHandEnabled ? 'search' : 'type');
                 }}
                 hitSlop={8}
                 style={styles.typeInstead}
                 accessibilityRole="button"
               >
-                <Text maxFontSizeMultiplier={1.6} style={styles.typeInsteadText}>Type a meal instead</Text>
+                <Text maxFontSizeMultiplier={1.6} style={styles.typeInsteadText}>
+                  {trackByHandEnabled ? 'Log food by hand' : 'Type a meal instead'}
+                </Text>
               </Pressable>
             </View>
           ) : (
@@ -1607,6 +1628,10 @@ export function TodayScreen({
         dateLabel={dateLabel}
         summary={energySummary}
         biometrics={biometrics}
+        steps={daySteps}
+        healthConnected={health.connected}
+        healthAvailable={health.available}
+        onConnectHealth={() => void connectHealth()}
         onClose={() => setEnergySheetOpen(false)}
         onOpenPlanEditor={openOnboardingModal}
       />
@@ -1737,14 +1762,19 @@ export function TodayScreen({
                 onGrams={(itemId, typed) => {
                   playTap();
                   const grams = Math.min(5000, typed);
-                  editItem(itemId, (item) => ({
-                    ...rescaleItem(item, (item.portionMultiplier || 1) * (grams / Math.max(1, item.grams))),
-                    grams,
-                  }));
+                  editItem(itemId, (item) =>
+                    item.grams > 0
+                      ? rescaleMealItem(item, (item.portionMultiplier || 1) * (grams / item.grams), grams)
+                      : { ...item, grams },
+                  );
                 }}
                 onScale={(itemId, factor) => {
                   playTap();
                   editItem(itemId, (item) => rescaleItem(item, (item.portionMultiplier || 1) * factor));
+                }}
+                onExactItem={(itemId, values) => {
+                  playTap();
+                  editItem(itemId, (item) => applyExactNutrition(item, values));
                 }}
                 onShares={(shares) => {
                   playTap();
@@ -1994,6 +2024,15 @@ const styles = StyleSheet.create({
     paddingRight: 4,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  stepsLine: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '500',
+    color: colors.inkMuted,
+    textAlign: 'center',
+    marginTop: -6,
+    ...tabularNums,
   },
   quickPillPressed: {
     opacity: 0.75,

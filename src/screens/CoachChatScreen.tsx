@@ -262,6 +262,7 @@ function mapActivityToTrainingStyle(activityType: string): TrainingStyle {
   if (lowered === 'hyrox') return 'hyrox';
   if (lowered === 'bft') return 'bft';
   if (lowered === 'revel') return 'revel';
+  if (lowered === 'f45') return 'f45';
   if (lowered === 'ippt') return 'ippt';
   return 'gym';
 }

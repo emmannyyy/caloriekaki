@@ -3,9 +3,17 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import type { MealDraft, MealItem, MealType } from '../types';
 import { colors, mealTypeMeta, radii, spacing, tabularNums } from '../theme/tokens';
 import { commonShare, formatShare, shareOf } from '../services/sharing';
+import {
+  formatNumber,
+  isExactMeal,
+  parseLocaleNumber,
+  roundDisplay,
+  type NutritionValues,
+} from '../services/portionMath';
+import { EditItemNutritionSheet } from './EditItemNutritionSheet';
 import { MealPhoto } from './MealPhoto';
 import { ShareSheet } from './ShareSheet';
-import { CameraIcon, CheckIcon, MinusIcon, PlusIcon, SearchIcon, SendIcon, TrashIcon } from './AppIcons';
+import { CameraIcon, CheckIcon, MinusIcon, PencilIcon, PlusIcon, SearchIcon, SendIcon, TrashIcon } from './AppIcons';
 
 const SHARES = [
   { value: 1, label: 'All of it', short: 'All', spoken: 'all of it' },
@@ -34,11 +42,14 @@ export interface MealReviewProps {
   onMealType: (type: MealType) => void;
   onGrams: (itemId: string, grams: number) => void;
   onScale: (itemId: string, factor: number) => void;
+  /** Saves exact user-entered calories and macros for a dish. */
+  onExactItem?: (itemId: string, values: NutritionValues) => void;
   onSwap?: (itemId: string, name: string) => void;
   onRemove: (itemId: string) => void;
   onTweak?: (id: string) => void;
   onAddPhoto?: () => void;
   onAddSearch?: () => void;
+  addSearchLabel?: string;
   onCorrect?: (words: string) => void;
   /** Sets how much of each dish this person ate, by item id. */
   onShares?: (shares: Record<string, number>) => void;
@@ -66,6 +77,7 @@ function ItemRow({
   removable,
   onGrams,
   onScale,
+  onEditNutrition,
   onSwap,
   onShare,
   onRemove,
@@ -74,36 +86,54 @@ function ItemRow({
   removable: boolean;
   onGrams: (grams: number) => void;
   onScale: (factor: number) => void;
+  onEditNutrition?: () => void;
   onSwap?: (name: string) => void;
   /** Left out when there's one dish, as the choice for the whole meal already covers it. */
   onShare?: (share: number) => void;
   onRemove: () => void;
 }) {
-  const [text, setText] = useState(String(Math.round(item.grams)));
+  const [text, setText] = useState(formatNumber(item.grams));
   const [editing, setEditing] = useState(false);
   useEffect(() => {
-    if (!editing) setText(String(Math.round(item.grams)));
+    if (!editing) setText(formatNumber(item.grams));
   }, [editing, item.grams]);
 
   const adjustable = shareOf(item) > 0 && item.calories >= 0 && !item.matchedFoodId?.startsWith('sg-mod-');
   const weighed = item.grams > 0;
   const step = gramStep(item.grams);
   const nudge = (direction: 1 | -1) =>
-    weighed ? onGrams(Math.max(5, Math.round(item.grams / step) * step + direction * step)) : onScale(direction > 0 ? 1.25 : 0.8);
+    weighed ? onGrams(Math.max(1, Math.round((Math.round(item.grams / step) * step + direction * step) * 100) / 100)) : onScale(direction > 0 ? 1.25 : 0.8);
   const commit = () => {
     setEditing(false);
-    const grams = Number.parseInt(text, 10);
-    if (grams > 0) onGrams(grams);
+    const grams = parseLocaleNumber(text);
+    if (grams !== null && grams > 0) onGrams(grams);
   };
+  const displayKcal = roundDisplay(item.calories);
 
   return (
     <View style={styles.item}>
       <View style={styles.itemTop}>
         <Text style={styles.itemName}>{item.name}</Text>
-        <Text maxFontSizeMultiplier={1.5} style={styles.itemKcal}>
-          {Math.round(item.calories).toLocaleString('en-SG')}
-          <Text style={styles.unit}> kcal</Text>
-        </Text>
+        {onEditNutrition && !item.matchedFoodId?.startsWith('sg-mod-') ? (
+          <Pressable
+            onPress={onEditNutrition}
+            hitSlop={8}
+            style={({ pressed }) => [styles.itemKcalBtn, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel={`${item.name}, ${displayKcal} kilocalories. Tap to edit exact calories and macros.`}
+          >
+            <Text maxFontSizeMultiplier={1.4} style={styles.itemKcal}>
+              {displayKcal.toLocaleString('en-SG')}
+              <Text style={styles.unit}> kcal</Text>
+            </Text>
+            <PencilIcon size={12} color={colors.primaryDark} strokeWidth={2.2} />
+          </Pressable>
+        ) : (
+          <Text maxFontSizeMultiplier={1.5} style={styles.itemKcal}>
+            {displayKcal.toLocaleString('en-SG')}
+            <Text style={styles.unit}> kcal</Text>
+          </Text>
+        )}
         {removable ? (
           <Pressable onPress={onRemove} hitSlop={12} style={styles.remove} accessibilityRole="button" accessibilityLabel={`Remove ${item.name}`}>
             <TrashIcon size={16} color={colors.inkMuted} />
@@ -113,12 +143,13 @@ function ItemRow({
 
       <View style={styles.itemBottom}>
         <Text style={styles.itemSub} numberOfLines={2}>
+          {item.manualOverride ? 'By hand · ' : ''}
           {item.whole
             ? shareOf(item) === 0
               ? 'Didn’t have any'
-              : `${formatShare(shareOf(item))} of ${item.whole.grams}g`
+              : `${formatShare(shareOf(item))} of ${formatNumber(item.whole.grams)}g`
             : item.portionLabel}{' '}
-          · {Math.round(item.proteinG)}g protein
+          · {formatNumber(item.proteinG, 1)}g protein
         </Text>
         {adjustable ? (
         <View style={styles.stepper}>
@@ -127,15 +158,15 @@ function ItemRow({
           </Pressable>
           {weighed ? (
             <TextInput
-              value={editing ? `${text}` : `${Math.round(item.grams)}g`}
+              value={editing ? `${text}` : `${formatNumber(item.grams)}g`}
               onFocus={() => setEditing(true)}
-              onChangeText={(value) => setText(value.replace(/\D/g, ''))}
+              onChangeText={(value) => setText(value.replace(/[^0-9.,]/g, ''))}
               onBlur={commit}
               onSubmitEditing={commit}
-              keyboardType="number-pad"
+              keyboardType="decimal-pad"
               returnKeyType="done"
               selectTextOnFocus
-              maxLength={5}
+              maxLength={7}
               style={styles.grams}
               accessibilityLabel={`${item.name} weight in grams`}
             />
@@ -191,13 +222,16 @@ function ItemRow({
 }
 
 export function MealReview(props: MealReviewProps) {
-  const { draft, photoUris, tweaks = [], onShares, onAddSearch, onTweak, onCorrect, onSwap } = props;
+  const { draft, photoUris, tweaks = [], onShares, onAddSearch, addSearchLabel = 'Add another food', onExactItem, onTweak, onCorrect, onSwap } = props;
   const [words, setWords] = useState('');
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const foods = draft.items.filter((item) => !props.isTweak(item));
   const [splitOpen, setSplitOpen] = useState(false);
   const share = commonShare(foods);
   const customShare = share === null || !SHARES.some((option) => Math.abs(option.value - share) < 0.005);
-  const range = estimateRange(draft.totalCalories, draft.uncertaintyPct);
+  const exact = isExactMeal(draft.items);
+  const range = exact ? null : estimateRange(draft.totalCalories, draft.uncertaintyPct);
+  const editingItem = editingItemId ? draft.items.find((entry) => entry.id === editingItemId) ?? null : null;
   const macros = [
     { label: 'Protein', grams: draft.totalProteinG, kcal: draft.totalProteinG * 4, color: colors.protein },
     { label: 'Carbs', grams: draft.totalCarbsG, kcal: draft.totalCarbsG * 4, color: colors.carbs },
@@ -362,6 +396,7 @@ export function MealReview(props: MealReviewProps) {
               removable={foods.length > 1}
               onGrams={(grams) => props.onGrams(item.id, grams)}
               onScale={(factor) => props.onScale(item.id, factor)}
+              onEditNutrition={onExactItem ? () => setEditingItemId(item.id) : undefined}
               onSwap={onSwap ? (name) => onSwap(item.id, name) : undefined}
               onShare={
                 onShares && foods.length > 1
@@ -375,10 +410,21 @@ export function MealReview(props: MealReviewProps) {
         {onAddSearch ? (
           <Pressable onPress={onAddSearch} style={({ pressed }) => [styles.addItem, pressed && styles.pressed]} accessibilityRole="button">
             <SearchIcon size={16} color={colors.primaryDark} />
-            <Text style={styles.addItemText}>Add something I missed</Text>
+            <Text style={styles.addItemText}>{addSearchLabel}</Text>
           </Pressable>
         ) : null}
       </View>
+
+      {onExactItem ? (
+        <EditItemNutritionSheet
+          item={editingItem}
+          onClose={() => setEditingItemId(null)}
+          onSave={(itemId, values) => {
+            setEditingItemId(null);
+            onExactItem(itemId, values);
+          }}
+        />
+      ) : null}
 
       {tweaks.length > 0 ? (
         <View style={styles.tweaks}>
@@ -421,7 +467,9 @@ export function MealReview(props: MealReviewProps) {
         </View>
       ) : null}
 
-      {draft.reasoning ? <Text style={styles.note}>{draft.reasoning}</Text> : null}
+      {draft.reasoning && !(exact && /\bai\b/i.test(draft.reasoning)) ? (
+        <Text style={styles.note}>{draft.reasoning}</Text>
+      ) : null}
     </View>
   );
 }
@@ -472,6 +520,17 @@ const styles = StyleSheet.create({
   item: { paddingVertical: spacing.lg, gap: spacing.sm },
   itemTop: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md },
   itemName: { flex: 1, fontSize: 16, lineHeight: 21, fontWeight: '600', color: colors.ink },
+  itemKcalBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radii.sm,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+  },
   itemKcal: { fontSize: 16, lineHeight: 21, fontWeight: '700', color: colors.ink, ...tabularNums },
   unit: { fontSize: 13, fontWeight: '500', color: colors.inkSecondary },
   itemBottom: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },

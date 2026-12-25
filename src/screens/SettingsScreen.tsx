@@ -21,6 +21,7 @@ import { TESTER_CODES_ENABLED, TesterCodeCard } from '../components/TesterCodeCa
 import { readGoalNumber } from '../services/goalTarget';
 import { formatWeightKg, resolveCurrentEnergy } from '../services/energy';
 import { AiPlanCard } from '../components/AiPlanCard';
+import { AI_PLANS, shouldShowDeveloperByokControls } from '../ai/aiPlans';
 import { HealthCard } from '../components/train/HealthCard';
 import { UpgradeSheet } from '../components/UpgradeSheet';
 import { manageSubscription } from '../services/purchases';
@@ -35,6 +36,7 @@ import {
   EyeIcon,
   KeyIcon,
   MinusIcon,
+  PencilIcon,
   PlusIcon,
   RefreshIcon,
   ShieldIcon,
@@ -203,6 +205,7 @@ const TRAINING_STYLE_LABELS: Record<TrainingStyle, string> = {
   hyrox: 'HYROX',
   bft: 'BFT',
   revel: 'Revel',
+  f45: 'F45',
   ippt: 'IPPT',
   other: 'Other sports',
 };
@@ -422,6 +425,7 @@ export function SettingsScreen({
     subscriptionPlan,
     pro,
     developerModeEnabled,
+    aiPlans,
     openRouterKey,
     openRouterMonthlyCap,
     openRouterScansUsed,
@@ -430,6 +434,8 @@ export function SettingsScreen({
     refreshCloudUsage,
     expenseTrackingEnabled,
     setExpenseTrackingEnabled,
+    trackByHandEnabled,
+    setTrackByHandEnabled,
     saveGoals,
     saveProviderSettings,
     saveSubscriptionPlan,
@@ -475,6 +481,11 @@ export function SettingsScreen({
   const [exportBusy, setExportBusy] = useState<'json' | 'csv' | null>(null);
   const [selectedMode, setSelectedMode] = useState<AiProviderMode>(providerState.preferredMode);
   const [devModeSwitch, setDevModeSwitch] = useState<boolean>(developerModeEnabled);
+  const ownPlanName = aiPlans.active ? AI_PLANS[aiPlans.active].name : null;
+  const showByokControls = shouldShowDeveloperByokControls({
+    developerModeEnabled: devModeSwitch,
+    activePlan: aiPlans.active,
+  });
   const [geminiInput, setGeminiInput] = useState(providerState.geminiKey);
   const [openRouterInput, setOpenRouterInput] = useState(openRouterKey);
   const [capSelection, setCapSelection] = useState<number>(openRouterMonthlyCap);
@@ -630,7 +641,7 @@ export function SettingsScreen({
       reminders: updatedReminders,
     };
     await saveGoals(next);
-    void scheduleMealReminders(updatedReminders);
+    void scheduleMealReminders(updatedReminders, { byHand: trackByHandEnabled });
   };
 
   // A switch can be on while the phone blocks every reminder; say so instead of staying quiet.
@@ -651,7 +662,7 @@ export function SettingsScreen({
       void Linking.openSettings();
       return;
     }
-    if (await askReminderPermission()) void scheduleMealReminders(goals.reminders);
+    if (await askReminderPermission()) void scheduleMealReminders(goals.reminders, { byHand: trackByHandEnabled });
     await checkNotifications();
   };
 
@@ -697,6 +708,11 @@ export function SettingsScreen({
   const handleToggleExpenseTracking = async (nextEnabled: boolean) => {
     playTap();
     await setExpenseTrackingEnabled(nextEnabled);
+  };
+
+  const handleToggleTrackByHand = async (nextEnabled: boolean) => {
+    playTap();
+    await setTrackByHandEnabled(nextEnabled);
   };
 
   const handleRefreshTraces = () => {
@@ -1502,6 +1518,29 @@ export function SettingsScreen({
               thumbColor="#FFFFFF"
             />
           </View>
+
+          <View style={styles.divider} />
+
+          <View style={styles.switchRow}>
+            <View style={styles.soundLabelWrap}>
+              <View style={styles.soundIconBadge}>
+                <PencilIcon size={15} color={colors.ink} />
+              </View>
+              <View style={styles.flex}>
+                <Text style={styles.switchTitle}>Track food by hand</Text>
+                <Text style={styles.switchSub}>
+                  Add food opens your food list instead of the camera. AI won’t guess anything.
+                </Text>
+              </View>
+            </View>
+            <Switch
+              accessibilityLabel="Track food by hand"
+              value={trackByHandEnabled}
+              onValueChange={(v) => void handleToggleTrackByHand(v)}
+              trackColor={{ false: colors.borderStrong, true: colors.primary }}
+              thumbColor="#FFFFFF"
+            />
+          </View>
         </View>
 
         {/* 6. Your Privacy & Data Card (Simple, Reassuring, Zero Jargon) */}
@@ -1607,12 +1646,15 @@ export function SettingsScreen({
                   <View style={{ flex: 1 }}>
                     <Text style={styles.switchTitle}>Developer BYOK Mode</Text>
                     <Text style={styles.switchSub}>
-                      All keys stay strictly in device {keystoreName()}
+                      {ownPlanName
+                        ? `Paused while your ${ownPlanName} plan is in use`
+                        : `All keys stay strictly in device ${keystoreName()}`}
                     </Text>
                   </View>
                   <Switch
                     accessibilityLabel="Developer mode"
                     value={devModeSwitch}
+                    disabled={Boolean(ownPlanName)}
                     onValueChange={(v) => {
                       setDevModeSwitch(v);
                       void saveDeveloperByok({ developerModeEnabled: v });
@@ -1622,6 +1664,8 @@ export function SettingsScreen({
                   />
                 </View>
 
+                {showByokControls ? (
+                <>
                 <Text style={styles.fieldLabel}>PREFERRED AI ENGINE</Text>
                 <View style={styles.engineChipsRow}>
                   {(
@@ -1809,6 +1853,8 @@ export function SettingsScreen({
                   <ShieldIcon size={14} color={colors.ink} />
                   <Text style={styles.secondaryBtnText}>Save Keys to {keystoreName()}</Text>
                 </Pressable>
+                </>
+                ) : null}
               </View>
 
               <View style={styles.divider} />

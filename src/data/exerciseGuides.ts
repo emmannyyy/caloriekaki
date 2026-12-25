@@ -425,13 +425,15 @@ function resolvePattern(name: string, id: string, muscleGroup?: string): MotionP
   if (hay.includes('spin') || hay.includes('rhythm ride') || hay.includes('cycl') || hay.includes('bike')) {
     return 'cycle';
   }
-  if (hay.includes('bft-strength') || hay.includes('bft strength') || hay.includes('bft-pump') || hay.includes('bft pump')) {
+  if (hay.includes('bft-strength') || hay.includes('bft strength') || hay.includes('bft-pump') || hay.includes('bft pump') || hay.includes('f45-strength') || hay.includes('f45 strength')) {
     return 'squat';
   }
   if (
     hay.includes('burpee') ||
     hay.includes('bft-') ||
     hay.includes('bft ') ||
+    hay.includes('f45-') ||
+    hay.includes('f45 ') ||
     hay.includes('revel hiit') ||
     hay.includes('strength & sweat') ||
     hay.includes('hyrox-full-sim') ||

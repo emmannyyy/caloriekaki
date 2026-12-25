@@ -103,4 +103,15 @@ describe('Apple Health stays on the phone', () => {
     expect(app.has('src/features/body/store.ts')).toBe(true);
     expect([...app].filter((file) => file.includes('/dev/'))).toEqual([]);
   });
+
+  it('steps stay on the phone and out of energy math, AI and connector', () => {
+    expect(READS_HEALTH.test('src/features/body/steps.ts')).toBe(true);
+    expect([...reachable('src/services/energy.ts')].filter((item) => READS_HEALTH.test(item))).toEqual([]);
+    expect([...reachable('src/components/EnergySheet.tsx')].filter((item) => READS_HEALTH.test(item))).toEqual([]);
+    expect([...reachable('src/services/connector.ts')].filter((item) => READS_HEALTH.test(item))).toEqual([]);
+    expect(read('src/services/energy.ts')).not.toMatch(/steps/i);
+    expect(read('src/services/connector.ts')).not.toMatch(/steps|useBodyStore|features\/body/i);
+    const today = read('src/screens/TodayScreen.tsx');
+    expect(today).not.toMatch(/sendTo|coachChat|connector.*steps/i);
+  });
 });

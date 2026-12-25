@@ -59,6 +59,9 @@ export const isAndroidPlatform = (): boolean => Platform.OS === 'android';
 export const healthPlatformName = (): string =>
   isAndroidPlatform() ? 'Health Connect' : 'Apple Health';
 
+export const connectHealthForStepsCopy = (): string =>
+  `Connect ${healthPlatformName()} to see your steps`;
+
 export const healthAppName = (): string =>
   isAndroidPlatform() ? 'Health Connect' : 'the Health app';
 

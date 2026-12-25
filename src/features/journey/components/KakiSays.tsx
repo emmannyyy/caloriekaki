@@ -35,9 +35,12 @@ function useJustLogged(): 'meal' | 'workout' | null {
 
 /** Kaki's read on the day, in a speech bubble. Opens the coach. */
 export function KakiSays({ day, onPress }: { day: DayState; onPress: () => void }) {
-  const { journey } = useApp();
+  const { journey, trackByHandEnabled } = useApp();
   const just = useJustLogged();
-  const kaki = useMemo(() => kakiNow({ journey, day, just }), [day, journey, just]);
+  const kaki = useMemo(
+    () => kakiNow({ journey, day, just, byHand: trackByHandEnabled }),
+    [day, journey, just, trackByHandEnabled],
+  );
   return (
     <Pressable
       onPress={() => {

@@ -189,14 +189,14 @@ export const COACH_TOOL_DEFINITIONS: OpenAiCoachTool[] = [
     function: {
       name: 'log_workout',
       description:
-        'Log a workout session (run, gym, HYROX, BFT, Revel, IPPT, walk, cycle, etc.) with duration and optional calories burned.',
+        'Log a workout session (run, gym, HYROX, BFT, Revel, F45, IPPT, walk, cycle, etc.) with duration and optional calories burned.',
       parameters: {
         type: 'object',
         properties: {
           title: { type: 'string' },
           activity_type: {
             type: 'string',
-            enum: ['run', 'gym', 'hyrox', 'bft', 'revel', 'ippt', 'walk', 'cycle', 'swim', 'other'],
+            enum: ['run', 'gym', 'hyrox', 'bft', 'revel', 'f45', 'ippt', 'walk', 'cycle', 'swim', 'other'],
           },
           duration_min: { type: 'number' },
           calories_burned: { type: 'number' },

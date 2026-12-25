@@ -54,6 +54,7 @@ export function SessionSheet({
     ...(run ? [['Distance', `${run.distanceKm} km`], ['Pace', `${formatRunTime(run.paceSecPerKm)}/km`]] : []),
     ...(avgHr ? [['Average heart rate', `${avgHr} bpm`]] : []),
     ...(session.totalVolumeKg ? [['Lifted', `${Math.round(session.totalVolumeKg).toLocaleString('en-SG')} kg`]] : []),
+    ...(session.f45Metrics ? [['Type', session.f45Metrics.classType]] : []),
     ...(session.ipptResult ? [['Score', `${session.ipptResult.totalPts}, ${session.ipptResult.award}`]] : []),
   ];
 

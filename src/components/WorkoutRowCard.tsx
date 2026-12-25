@@ -38,6 +38,7 @@ const BADGE_TONE: Record<
   hyrox: { bg: colors.primarySoft, fg: colors.primaryDark, border: colors.primaryBorder },
   bft: { bg: colors.carbsSoft, fg: colors.carbsDark, border: colors.carbsBorder },
   revel: { bg: '#F3F0FA', fg: '#5B21B6', border: '#DDD6FE' },
+  f45: { bg: '#E6F4F1', fg: '#0F766E', border: '#99F6E4' },
   ippt: { bg: colors.proteinSoft, fg: colors.protein, border: colors.proteinBorder },
   other: { bg: colors.proteinSoft, fg: colors.protein, border: colors.proteinBorder },
 };

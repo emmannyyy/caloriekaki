@@ -74,6 +74,8 @@ export function workoutBadgeLabel(category: TrainingStyle): string {
       return 'BFT';
     case 'revel':
       return 'REVEL';
+    case 'f45':
+      return 'F45';
     case 'ippt':
       return 'IPPT';
     case 'other':
@@ -107,6 +109,17 @@ export function getWorkoutRowDetail(session: WorkoutSession): string {
     ]
       .filter(Boolean)
       .join(' · ');
+  }
+  if (session.f45Metrics) {
+    const effort =
+      session.f45Metrics.effort === 'low'
+        ? 'Easy'
+        : session.f45Metrics.effort === 'high'
+          ? 'Hard'
+          : session.f45Metrics.effort === 'moderate'
+            ? 'Moderate'
+            : '';
+    return [session.f45Metrics.classType, effort].filter(Boolean).join(' · ');
   }
   if (session.totalVolumeKg && session.totalVolumeKg > 0) {
     const vol =
@@ -258,11 +271,18 @@ export function buildQuickActivitySession(input: {
   dateKey: string;
   todayDateKey: string;
   weightKg: number;
+  caloriesOverride?: number;
   now?: Date;
 }): WorkoutSession {
   const now = input.now ?? new Date();
   const safeWeightKg = input.weightKg > 0 ? input.weightKg : 70;
   const durationMin = clampQuickMinutes(input.durationMin);
+  const caloriesBurned =
+    typeof input.caloriesOverride === 'number' &&
+    Number.isFinite(input.caloriesOverride) &&
+    input.caloriesOverride > 0
+      ? Math.round(input.caloriesOverride)
+      : estimateWorkoutCalories('other', durationMin, safeWeightKg, input.effort, input.activity.met);
   return {
     id: `wo_other_${now.getTime()}_${Math.random().toString(36).slice(2, 8)}`,
     loggedAt: logTimestampForDate(input.dateKey, input.todayDateKey, now),
@@ -271,7 +291,7 @@ export function buildQuickActivitySession(input: {
     activity: input.activity.name,
     title: input.activity.name,
     durationMin,
-    caloriesBurned: estimateWorkoutCalories('other', durationMin, safeWeightKg, input.effort, input.activity.met),
+    caloriesBurned,
     xpEarned: computeWorkoutXp({ category: 'other', durationMin }),
     exercises: [],
   };

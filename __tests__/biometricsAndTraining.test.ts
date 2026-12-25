@@ -18,9 +18,11 @@ import {
 import {
   BFT_CLASSES,
   EXERCISES,
+  F45_CLASSES,
   HYROX_DIVISION_WEIGHTS,
   HYROX_STATIONS,
   REVEL_CLASSES,
+  formatF45Title,
   getExercisesByCategory,
   searchExercises,
 } from '../src/data/exercises';
@@ -181,7 +183,7 @@ describe('Biometrics: Mifflin-St Jeor BMR / TDEE / macros', () => {
     expect(runner.goals.caloriesKcal).toBe(runner.biometrics.tdeeKcal);
   });
 
-  it.each(['running', 'hyrox', 'bft', 'revel', 'ippt'] as TrainingStyle[])(
+  it.each(['running', 'hyrox', 'bft', 'revel', 'f45', 'ippt'] as TrainingStyle[])(
     'carb-heavy style %s lifts carbs versus gym only',
     (style) => {
       const gym = calculateBiometricPlan(profile({ goalType: 'maintain', weeklyRateKg: 0 }), NOW);
@@ -441,6 +443,12 @@ describe('Exercise library (120+ entries)', () => {
       ['HIIT', 'Rhythm Ride', 'Spin', 'Strength & Sweat'],
     );
     expect(getExercisesByCategory('revel')).toHaveLength(4);
+    expect(F45_CLASSES.map((c) => c.classType)).toEqual(['Cardio', 'Strength', 'Hybrid']);
+    expect(getExercisesByCategory('f45')).toHaveLength(3);
+    expect(formatF45Title('Cardio')).toBe('F45 Cardio');
+    expect(formatF45Title('Hybrid', 'Athletica')).toBe('F45 Athletica');
+    expect(formatF45Title('Strength', 'F45 Romans')).toBe('F45 Romans');
+    expect(formatF45Title('Cardio', '   ')).toBe('F45 Cardio');
     const ippt = getExercisesByCategory('ippt').map((e) => e.name);
     expect(ippt).toEqual(
       expect.arrayContaining([

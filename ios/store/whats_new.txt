@@ -1,11 +1,19 @@
-Otterly Fit 1.0 (25)
-See your resting burn on Today.
+Otterly Fit 1.0 (26)
+Prefer exact numbers? Now you can track by hand.
 
 New in this build
+- By hand: Add food > By hand. Search and type exact grams, or enter calories yourself from a label, per serving or per 100 g. Save your own foods for next time.
+- Want it always? Turn on Profile > Track food by hand. Add food then opens your food list, and AI won't guess anything. It's off unless you turn it on.
+- Tap any dish's calories to type the exact numbers, even after a photo scan.
+- F45 joins BFT and Revel. Pick Cardio, Strength or Hybrid and type the class name.
+- Your steps show on Today when Apple Health is connected.
+- Type your own calories for a workout, from your watch or the machine.
+Please try
+- Log one meal by hand. Is anything slow or confusing?
+
+New in build 25
 - Resting burn (BMR) sits right under the ring: what your body uses in a full day before any moving. Tap it to see where your energy goes and how your target compares.
 - If you use Otterly Fit from Claude: it now knows your real daily goal, and can fix or delete a meal as well as log one. Turn it on in Profile > Developer options.
-Please try
-- Tap the resting burn row. Does it make sense?
 
 New in build 24
 - Today: Add food and Add exercise sit side by side under the ring. Start a run, open a gym workout, or log badminton in two taps. Food and workouts share one list, on past days too.
@@ -24,32 +32,3 @@ New in build 21: delete a scan you don't want
 - Every scan waiting under "to check" has a bin button. Tap it and the scan is gone. Undo stays for a few seconds.
 - You can also delete it from the page where you check the meal.
 - Fixed: the camera no longer switches on for a moment when you close that page.
-
-New in build 20: Kaki grows up with you
-Your journey (tap the flame on Today)
-- Log a meal or a workout each day to keep your streak. Kaki grows from Pup to Legend.
-- Unlock 9 outfits and 8 streak badges. Tap an outfit to dress Kaki.
-- Seven active days in a row earns a rest day pass. It covers a missed day so your streak stays.
-- Today's three: three small goals for the day.
-- An optional evening reminder, only on days with nothing logged. Turn it on in Profile.
-Better all round
-- Kaki is redrawn, moves, and reacts to what you just did.
-- Coach no longer sends blank replies, and asks before saving a guess made offline.
-- The photo vault always needs Face ID or your passcode, and its photos stay out of iPhone backups.
-- A meal or run that crosses midnight stays on the day it started.
-- About 60 other fixes, including large text, keyboards covering fields and double taps.
-Please try
-- Log a meal today and tomorrow. Does the streak feel right?
-- Open the photo vault with Face ID, and record a voice note for Coach.
-
-Also new recently
-Snap now, check later
-- In the camera, choose Keep snapping. Take a photo of each meal and carry on. Results wait under "to check" on Today.
-- Any scan that's taking a while has a "Don't wait, check it later" button.
-- Closed the app halfway? It picks up where it left off.
-Running (Train > Run)
-- Fixed: Start did nothing if location wasn't allowed yet. It now asks on the spot, and the map shows where you are.
-- Start opens a full map first. Nothing records until the countdown ends.
-- Every route has a green START label, arrows for which way to go, and how far the start is from you.
-- See what a route looks like: photos pinned where they were taken, and street views you can look around in.
-- Please try it on a real run: is the start easy to find, and does the distance match?

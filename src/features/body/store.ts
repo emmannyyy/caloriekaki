@@ -19,7 +19,7 @@ const SLEEP_STEP = 60;
 const FRESH_MS = 15 * 60_000;
 /** Sooner while last night is still missing: people go and open their watch's app, then come straight back. */
 const WAITING_MS = 2 * 60_000;
-const QUICK: readonly MetricId[] = ['restingHr', 'hrv'];
+const QUICK: readonly MetricId[] = ['restingHr', 'hrv', 'steps'];
 
 interface BodyState {
   history: BodyHistory | null;

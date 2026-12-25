@@ -115,10 +115,13 @@ const OTHER_ACTIVITY_TO_EXERCISE_TYPE: Record<string, number> = {
   Stairs: 69,
 };
 
-export function sessionToExerciseType(session: Pick<WorkoutSession, 'category' | 'activity'>): number {
+export function sessionToExerciseType(session: Pick<WorkoutSession, 'category' | 'activity' | 'f45Metrics'>): number {
   if (session.category === 'running') return 56;
   if (session.category === 'gym') return 70;
   if (session.category === 'revel') return 9;
+  if (session.category === 'f45') {
+    return session.f45Metrics?.classType === 'Strength' ? 70 : 36;
+  }
   if (session.category === 'hyrox' || session.category === 'bft' || session.category === 'ippt') {
     return 36;
   }

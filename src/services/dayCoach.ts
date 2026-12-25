@@ -24,10 +24,14 @@ export interface DayState {
 
 const kcal = (value: number) => Math.round(value).toLocaleString('en-SG');
 
-export function describeDay(day: DayState): { mood: DayMood; line: string } {
+export function describeDay(
+  day: DayState,
+  options: { byHand?: boolean } = {},
+): { mood: DayMood; line: string } {
   const left = Math.round(day.caloriesGoal - day.caloriesEaten);
   const proteinLeft = Math.round(day.proteinGoalG - day.proteinG);
   const past = day.hour === undefined;
+  const byHand = Boolean(options.byHand);
 
   if (day.future) {
     return {
@@ -37,9 +41,22 @@ export function describeDay(day: DayState): { mood: DayMood; line: string } {
   }
   if (day.mealsCount === 0) {
     if (past) return { mood: 'happy', line: 'Nothing logged on this day.' };
-    if (day.hasWorkout) return { mood: 'proud', line: 'Workout done! Now refuel. Snap your next meal.' };
-    if ((day.hour ?? 12) < 11) return { mood: 'hungry', line: 'Morning! Snap your breakfast and I’ll do the counting.' };
-    return { mood: 'hungry', line: 'Nothing logged yet. Snap your meal and I’ll count it.' };
+    if (day.hasWorkout) {
+      return {
+        mood: 'proud',
+        line: byHand ? 'Workout done! Now refuel. Add your next meal.' : 'Workout done! Now refuel. Snap your next meal.',
+      };
+    }
+    if ((day.hour ?? 12) < 11) {
+      return {
+        mood: 'hungry',
+        line: byHand ? 'Morning! Log your breakfast when you’re ready.' : 'Morning! Snap your breakfast and I’ll do the counting.',
+      };
+    }
+    return {
+      mood: 'hungry',
+      line: byHand ? 'Nothing logged yet. Add a meal whenever you’re ready.' : 'Nothing logged yet. Snap your meal and I’ll count it.',
+    };
   }
 
   if (left < -day.caloriesGoal * 0.05) {

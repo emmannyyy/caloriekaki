@@ -54,7 +54,19 @@ import {
   getFrequentMeals,
   type FrequentMealSuggestion,
 } from '../services/frequentMeals';
-import { scheduleMealReminders } from '../services/notifications';
+import {
+  clearMyFoodsData,
+  deleteMyFood as removeMyFood,
+  listLastAmounts,
+  listMyFoods,
+  recordLastAmount,
+  saveMyFood as persistMyFood,
+  updateMyFood as modifyMyFood,
+  type LastAmountEntry,
+  type MyFoodInput,
+} from '../services/myFoods';
+import type { PortionChoice } from '../services/portionMath';
+import { getReminderPermission, scheduleMealReminders } from '../services/notifications';
 import {
   clearAllSecureKeys,
   DEFAULT_OPENROUTER_MONTHLY_SCAN_CAP,
@@ -63,6 +75,7 @@ import {
   getDeepseekApiKey,
   getDeveloperModeEnabled,
   getExpenseTrackingEnabled,
+  getTrackByHandEnabled,
   getGeminiApiKey,
   getAiPlanSettings,
   getMcpApiToken,
@@ -81,6 +94,7 @@ import {
   setDeepseekApiKey,
   setDeveloperModeEnabled,
   setExpenseTrackingEnabled as persistExpenseTrackingEnabled,
+  setTrackByHandEnabled as persistTrackByHandEnabled,
   setGeminiApiKey,
   saveAiPlanSettings,
   setMcpApiToken,
@@ -210,6 +224,15 @@ export interface AppContextValue {
   setExpenseTrackingEnabled: (enabled: boolean) => Promise<void>;
   todaySpendSgd: number;
   monthSpendSgd: number;
+  /* Track food by hand & My foods */
+  trackByHandEnabled: boolean;
+  setTrackByHandEnabled: (enabled: boolean) => Promise<void>;
+  myFoods: SgFoodItem[];
+  saveMyFood: (input: MyFoodInput) => Promise<SgFoodItem>;
+  updateMyFood: (id: string, input: MyFoodInput) => Promise<SgFoodItem | null>;
+  deleteMyFood: (id: string) => Promise<void>;
+  lastAmounts: Record<string, LastAmountEntry>;
+  recordFoodAmount: (foodId: string, choice: PortionChoice) => Promise<void>;
   /* Adaptive TDEE & Quick Re-Log */
   weightLogs: WeightLogEntry[];
   adaptiveTdee: AdaptiveTdeeEstimate;
@@ -599,6 +622,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [cloudUsage, setCloudUsage] = useState<CloudUsage | null>(null);
   // v5.0 Optional meal expense tracking state
   const [expenseTrackingEnabled, setExpenseTrackingEnabledState] = useState<boolean>(false);
+  const [trackByHandEnabled, setTrackByHandEnabledState] = useState<boolean>(false);
+  const [myFoods, setMyFoods] = useState<SgFoodItem[]>([]);
+  const [lastAmounts, setLastAmounts] = useState<Record<string, LastAmountEntry>>({});
 
   const activeDateRef = useRef(selectedDateKey);
   activeDateRef.current = selectedDateKey;
@@ -820,6 +846,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           openRouterQuota,
           storedCloudSessionToken,
           storedExpenseTracking,
+          storedTrackByHand,
+          storedMyFoods,
+          storedLastAmounts,
         ] = await Promise.all([
           getPreferredProvider(),
           getGeminiApiKey(),
@@ -836,6 +865,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           getOpenRouterQuotaStatus(),
           getCloudSessionToken(),
           getExpenseTrackingEnabled(),
+          getTrackByHandEnabled(),
+          listMyFoods(),
+          listLastAmounts(),
         ]);
 
         // Older versions could hand out the phone's own session token, or make one up when there was
@@ -882,6 +914,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setOpenRouterScansUsedState(openRouterQuota.used);
           setCloudSessionTokenState(storedCloudSessionToken ?? '');
           setExpenseTrackingEnabledState(storedExpenseTracking);
+          setTrackByHandEnabledState(storedTrackByHand);
+          setMyFoods(storedMyFoods);
+          setLastAmounts(storedLastAmounts);
           setHasOnboarded(storedPreferred !== null);
         }
 
@@ -950,6 +985,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Keep local state even if secure storage is temporarily unavailable
     }
+  }, []);
+
+  const setTrackByHandEnabled = useCallback(async (enabled: boolean) => {
+    setTrackByHandEnabledState(enabled);
+    try {
+      await persistTrackByHandEnabled(enabled);
+    } catch {
+      // Keep local state even if secure storage is temporarily unavailable
+    }
+    try {
+      // Only rewords reminders already allowed. Changing this must not ask for notifications.
+      if (!(await getReminderPermission()).granted) return;
+      const currentGoals = await ensureRepo().getGoals();
+      void scheduleMealReminders(currentGoals, { byHand: enabled });
+    } catch {
+      // Reminder copy refresh is best-effort.
+    }
+  }, [ensureRepo]);
+
+  const saveMyFood = useCallback(async (input: MyFoodInput) => {
+    const created = await persistMyFood(input);
+    setMyFoods((prev) => [created, ...prev.filter((food) => food.id !== created.id)]);
+    return created;
+  }, []);
+
+  const updateMyFood = useCallback(async (id: string, input: MyFoodInput) => {
+    const updated = await modifyMyFood(id, input);
+    if (updated) {
+      setMyFoods((prev) => prev.map((food) => (food.id === id ? updated : food)));
+    }
+    return updated;
+  }, []);
+
+  const deleteMyFood = useCallback(async (id: string) => {
+    const next = await removeMyFood(id);
+    setMyFoods(next);
+  }, []);
+
+  const recordFoodAmount = useCallback(async (foodId: string, choice: PortionChoice) => {
+    const next = await recordLastAmount(foodId, choice);
+    setLastAmounts(next);
   }, []);
 
   const saveWorkoutLocally = useCallback(
@@ -1124,11 +1200,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setGoals(nextGoals);
       void goalsSync.push(nextGoals);
       if (options?.syncReminders) {
-        void scheduleMealReminders(nextGoals);
+        void scheduleMealReminders(nextGoals, { byHand: trackByHandEnabled });
       }
       await refreshData(activeDateRef.current);
     },
-    [ensureRepo, refreshData],
+    [ensureRepo, refreshData, trackByHandEnabled],
   );
 
   const saveWorkout = useCallback(
@@ -1413,6 +1489,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await clearTrainStore();
     await clearLocalRunningData();
     await clearAllSecureKeys();
+    await clearMyFoodsData();
     await clearAllCoachMemory();
     clearAiTraces();
     try {
@@ -1443,6 +1520,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setCloudSessionTokenState('');
     setCloudUsage(null);
     setExpenseTrackingEnabledState(false);
+    setTrackByHandEnabledState(false);
+    setMyFoods([]);
+    setLastAmounts({});
     setWorkoutsToday([]);
     setRecentWorkouts([]);
     setTotalWorkoutXp(0);
@@ -1686,6 +1766,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setExpenseTrackingEnabled,
       todaySpendSgd,
       monthSpendSgd,
+      trackByHandEnabled,
+      setTrackByHandEnabled,
+      myFoods,
+      saveMyFood,
+      updateMyFood,
+      deleteMyFood,
+      lastAmounts,
+      recordFoodAmount,
       weightLogs,
       adaptiveTdee,
       logWeight,
@@ -1762,6 +1850,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setExpenseTrackingEnabled,
       todaySpendSgd,
       monthSpendSgd,
+      trackByHandEnabled,
+      setTrackByHandEnabled,
+      myFoods,
+      saveMyFood,
+      updateMyFood,
+      deleteMyFood,
+      lastAmounts,
+      recordFoodAmount,
       weightLogs,
       adaptiveTdee,
       logWeight,

@@ -1521,7 +1521,7 @@ async function runLocalCoachFallback(
 
   // Workout logging.
   const distanceMatch = /(\d+(?:\.\d+)?)\s*(?:km|kilomet(?:re|er)s?)\b/i.exec(lowered);
-  const activityMatch = /\b(hyrox|bft|revel|ippt|gym|workout|spin|hiit|swim|cycle|walk|run|ran|jog(?:ged)?)\b/i.exec(
+  const activityMatch = /\b(hyrox|bft|revel|f45|ippt|gym|workout|spin|hiit|swim|cycle|walk|run|ran|jog(?:ged)?)\b/i.exec(
     lowered,
   );
   const workoutVerb =
@@ -1559,11 +1559,13 @@ async function runLocalCoachFallback(
           ? 'bft'
           : rawType === 'revel'
             ? 'revel'
-            : rawType === 'ippt'
-              ? 'ippt'
-              : rawType === 'gym' || rawType === 'workout'
-                ? 'gym'
-                : rawType;
+            : rawType === 'f45'
+              ? 'f45'
+              : rawType === 'ippt'
+                ? 'ippt'
+                : rawType === 'gym' || rawType === 'workout'
+                  ? 'gym'
+                  : rawType;
     const durationMatch = /(\d+(?:\.\d+)?)\s*(?:min|mins|minutes|hr|hrs|hour|hours)/i.exec(lowered);
     let durationMin = 45;
     if (durationMatch) {

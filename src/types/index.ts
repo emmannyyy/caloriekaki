@@ -71,6 +71,8 @@ export interface MealItem {
   /** Set when the dish was shared: the full dish, and the fraction this person ate. */
   whole?: WholeDish;
   share?: number;
+  /** True when calories/macros were typed or corrected directly by hand. */
+  manualOverride?: boolean;
 }
 
 export interface MealLog {
@@ -220,7 +222,7 @@ export type FitnessGoalType =
   | 'lean_bulk'
   | 'race_performance';
 
-export type TrainingStyle = 'gym' | 'running' | 'hyrox' | 'bft' | 'revel' | 'ippt' | 'other';
+export type TrainingStyle = 'gym' | 'running' | 'hyrox' | 'bft' | 'revel' | 'f45' | 'ippt' | 'other';
 
 export interface UserBiometrics {
   sex: BiologicalSex;
@@ -331,6 +333,14 @@ export interface RevelSessionMetrics {
   rounds?: number;
 }
 
+export type F45ClassType = 'Cardio' | 'Strength' | 'Hybrid';
+
+export interface F45SessionMetrics {
+  classType: F45ClassType;
+  className?: string;
+  effort?: 'low' | 'moderate' | 'high';
+}
+
 export type IpptVocation = 'standard' | 'commando_diver_guards';
 export type IpptAward = 'Gold' | 'Silver' | 'Pass (Incentive)' | 'Pass' | 'Fail';
 
@@ -368,6 +378,7 @@ export interface WorkoutSession {
   hyroxSplits?: HyroxSplit[];
   bftMetrics?: BftSessionMetrics;
   revelMetrics?: RevelSessionMetrics;
+  f45Metrics?: F45SessionMetrics;
   ipptResult?: IpptResult;
   /** What was done when category is 'other', e.g. "Badminton". */
   activity?: string;
