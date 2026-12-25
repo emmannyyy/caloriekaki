@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { afterAll, beforeAll, describe, expect, it, jest } from '@jest/globals';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { execFileSync } from 'node:child_process';
 import { createHash, createPrivateKey, sign, X509Certificate } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readProPurchase, verifyAppleJws } from '../src/server/appleJws';
 import { buildOffers, claimOnServer, PRO_ANNUAL, PRO_MONTHLY } from '../src/services/purchases';
+import { clearAllSecureKeys, getCloudSessionToken, setCloudSessionToken, setCloudUserKey } from '../src/services/secureKeys';
 
 jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 
@@ -82,5 +83,74 @@ describe('offers', () => {
   it('treats a server problem as unknown, not as unpaid', async () => {
     const down = (async () => ({ ok: false })) as unknown as typeof fetch;
     expect(await claimOnServer(['x'], 't', down)).toBeNull();
+  });
+});
+
+describe('claimOnServer 401 refresh', () => {
+  beforeEach(async () => {
+    await clearAllSecureKeys();
+  });
+
+  it('refreshes the session on HTTP 401 and retries /billing/apple with the new token', async () => {
+    await setCloudSessionToken('stale-token');
+    await setCloudUserKey('user-1');
+
+    const calls: Array<{ url: string; auth?: string; hasSignal: boolean }> = [];
+    const fetchMock = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const auth = (init?.headers as Record<string, string> | undefined)?.Authorization;
+      calls.push({ url, auth, hasSignal: Boolean(init?.signal) });
+      if (url.endsWith('/billing/apple') && auth === 'Bearer stale-token') {
+        return { ok: false, status: 401, json: async () => ({ error: 'unauthorized' }) } as Response;
+      }
+      if (url.endsWith('/auth/device-session')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ token: 'fresh-token', userKey: 'user-1', tier: 'byok_free' }),
+        } as Response;
+      }
+      if (url.endsWith('/billing/apple') && auth === 'Bearer fresh-token') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ pro: true, expiresAt: 123456 }),
+        } as Response;
+      }
+      return { ok: false, status: 500, json: async () => ({}) } as Response;
+    }) as unknown as typeof fetch;
+
+    const result = await claimOnServer(['tx-jws-1'], 'stale-token', fetchMock);
+    expect(result).toEqual({ pro: true, expiresAt: 123456 });
+    expect(calls).toHaveLength(3);
+    expect(calls[0].url).toMatch(/\/billing\/apple$/);
+    expect(calls[0].auth).toBe('Bearer stale-token');
+    expect(calls[0].hasSignal).toBe(true);
+    expect(calls[1].url).toMatch(/\/auth\/device-session$/);
+    expect(calls[2].url).toMatch(/\/billing\/apple$/);
+    expect(calls[2].auth).toBe('Bearer fresh-token');
+    expect(await getCloudSessionToken()).toBe('fresh-token');
+  });
+
+  it('returns null when HTTP 401 refresh fails', async () => {
+    await setCloudSessionToken('stale-token');
+    await setCloudUserKey('user-1');
+
+    const calls: string[] = [];
+    const fetchMock = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.endsWith('/billing/apple')) {
+        return { ok: false, status: 401, json: async () => ({ error: 'unauthorized' }) } as Response;
+      }
+      return { ok: false, status: 500, json: async () => ({ error: 'boom' }) } as Response;
+    }) as unknown as typeof fetch;
+
+    const result = await claimOnServer(['tx-jws-1'], 'stale-token', fetchMock);
+    expect(result).toBeNull();
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toMatch(/\/billing\/apple$/);
+    expect(calls[1]).toMatch(/\/auth\/device-session$/);
+    expect(await getCloudSessionToken()).toBeNull();
   });
 });
