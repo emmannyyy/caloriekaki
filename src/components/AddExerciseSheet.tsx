@@ -7,6 +7,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -26,6 +27,7 @@ import { pageSheetTopInset } from '../theme/platform';
 import {
   estimateWorkoutCalories,
   formatDuration,
+  resolveWorkoutCalories,
   type WorkoutIntensity,
 } from '../services/workoutEngine';
 import {
@@ -99,6 +101,8 @@ export function AddExerciseSheet({
   const [activity, setActivity] = useState<ActivityDefinition>(orderedActivities[0]);
   const [minutes, setMinutes] = useState<number>(30);
   const [effort, setEffort] = useState<WorkoutIntensity>('moderate');
+  const [customKcalText, setCustomKcalText] = useState('');
+  const [editingKcal, setEditingKcal] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const [gymDraft, setGymDraft] = useState<{ title: string; count: number } | null>(null);
@@ -141,6 +145,8 @@ export function AddExerciseSheet({
     setActivity(defaults.activity);
     setMinutes(defaults.durationMin);
     setEffort(defaults.effort);
+    setCustomKcalText('');
+    setEditingKcal(false);
     setSaving(false);
 
     let cancelled = false;
@@ -181,12 +187,17 @@ export function AddExerciseSheet({
     };
   }, [recentWorkouts, safeWeightKg, visible]);
 
-  const quickKcal = estimateWorkoutCalories('other', minutes, safeWeightKg, effort, activity.met);
+  const estimatedKcal = estimateWorkoutCalories('other', minutes, safeWeightKg, effort, activity.met);
+  const { caloriesBurned: quickKcal, isCustom: isCustomKcal } = resolveWorkoutCalories(
+    estimatedKcal,
+    customKcalText,
+  );
 
   const saveQuick = async (input: {
     selectedActivity: ActivityDefinition;
     durationMin: number;
     selectedEffort: WorkoutIntensity;
+    caloriesOverride?: number;
   }) => {
     if (saving) return;
     setSaving(true);
@@ -198,6 +209,7 @@ export function AddExerciseSheet({
         dateKey,
         todayDateKey,
         weightKg: safeWeightKg,
+        caloriesOverride: input.caloriesOverride,
       });
       await onSaveWorkout(session);
       onClose();
@@ -380,6 +392,10 @@ export function AddExerciseSheet({
                       key={item.name}
                       onPress={() => {
                         playTap();
+                        if (item.name !== activity.name) {
+                          setCustomKcalText('');
+                          setEditingKcal(false);
+                        }
                         setActivity(item);
                       }}
                       accessibilityRole="button"
@@ -469,6 +485,76 @@ export function AddExerciseSheet({
                 })}
               </View>
 
+              <View style={styles.kcalRow}>
+                <View style={styles.kcalLabelCol}>
+                  <Text maxFontSizeMultiplier={1.4} style={styles.fieldLabel}>
+                    Calories
+                  </Text>
+                  <Text maxFontSizeMultiplier={1.3} style={styles.kcalHint}>
+                    {isCustomKcal ? `Estimate: ${estimatedKcal} kcal` : 'Tap to enter your own'}
+                  </Text>
+                </View>
+                <View style={styles.kcalControls}>
+                  {editingKcal ? (
+                    <View style={styles.kcalInputWrap}>
+                      <TextInput
+                        value={customKcalText}
+                        onChangeText={(text) => setCustomKcalText(text.replace(/[^\d]/g, ''))}
+                        onBlur={() => setEditingKcal(false)}
+                        onSubmitEditing={() => setEditingKcal(false)}
+                        autoFocus
+                        keyboardType="number-pad"
+                        returnKeyType="done"
+                        maxLength={4}
+                        placeholder={String(estimatedKcal)}
+                        placeholderTextColor={colors.inkMuted}
+                        accessibilityLabel="Your exercise calories"
+                        style={styles.kcalInput}
+                      />
+                      <Text maxFontSizeMultiplier={1.2} style={styles.kcalInputUnit}>kcal</Text>
+                    </View>
+                  ) : (
+                    <Pressable
+                      onPress={() => {
+                        playTap();
+                        setEditingKcal(true);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Calories, ${quickKcal} kilocalories. Tap to enter your own number.`}
+                      style={({ pressed }) => [
+                        styles.kcalValueBtn,
+                        isCustomKcal && styles.kcalValueBtnCustom,
+                        pressed && styles.pressedSubtle,
+                      ]}
+                    >
+                      <Text
+                        maxFontSizeMultiplier={1.3}
+                        style={[styles.kcalValueText, isCustomKcal && styles.kcalValueTextCustom]}
+                      >
+                        {quickKcal} kcal
+                      </Text>
+                    </Pressable>
+                  )}
+                  {isCustomKcal ? (
+                    <Pressable
+                      onPress={() => {
+                        playTap();
+                        setCustomKcalText('');
+                        setEditingKcal(false);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Use estimate"
+                      hitSlop={6}
+                      style={styles.resetEstimateBtn}
+                    >
+                      <Text maxFontSizeMultiplier={1.3} style={styles.resetEstimateText}>
+                        Use estimate
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+
               <Pressable
                 disabled={saving}
                 onPress={() => {
@@ -477,6 +563,7 @@ export function AddExerciseSheet({
                     selectedActivity: activity,
                     durationMin: minutes,
                     selectedEffort: effort,
+                    caloriesOverride: isCustomKcal ? quickKcal : undefined,
                   });
                 }}
                 accessibilityRole="button"
@@ -789,6 +876,84 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.inkInverse,
     ...tabularNums,
+  },
+  kcalRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  kcalLabelCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  kcalHint: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: colors.inkMuted,
+    ...tabularNums,
+  },
+  kcalControls: {
+    alignItems: 'flex-end',
+    gap: 4,
+  },
+  kcalValueBtn: {
+    minHeight: 40,
+    paddingHorizontal: 14,
+    borderRadius: radii.md,
+    backgroundColor: colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  kcalValueBtnCustom: {
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primaryBorder,
+  },
+  kcalValueText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.ink,
+    ...tabularNums,
+  },
+  kcalValueTextCustom: {
+    color: colors.primaryDark,
+  },
+  kcalInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 40,
+    paddingHorizontal: 12,
+    borderRadius: radii.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1.5,
+    borderColor: colors.primary,
+  },
+  kcalInput: {
+    minWidth: 52,
+    paddingVertical: 6,
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.ink,
+    textAlign: 'right',
+    ...tabularNums,
+  },
+  kcalInputUnit: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.inkMuted,
+  },
+  resetEstimateBtn: {
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+  },
+  resetEstimateText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: colors.primaryDark,
   },
   pressedSubtle: {
     opacity: 0.7,

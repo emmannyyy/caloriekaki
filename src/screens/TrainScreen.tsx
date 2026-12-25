@@ -76,6 +76,7 @@ import {
   formatDuration,
   predictRaceTimeRiegel,
   RACE_DISTANCES_KM,
+  resolveWorkoutCalories,
   type WorkoutIntensity,
 } from '../services/workoutEngine';
 import {
@@ -1592,6 +1593,8 @@ export function TrainScreen({
   const [f45ClassName, setF45ClassName] = useState('');
   const [f45DurationMin, setF45DurationMin] = useState(45);
   const [f45Effort, setF45Effort] = useState<WorkoutIntensity>('moderate');
+  const [f45CustomKcalText, setF45CustomKcalText] = useState('');
+  const [f45EditingKcal, setF45EditingKcal] = useState(false);
 
   const selectedF45Def = useMemo(
     () => F45_CLASSES.find((c) => c.classType === f45Type) ?? F45_CLASSES[0],
@@ -1599,13 +1602,14 @@ export function TrainScreen({
   );
 
   const f45Computed = useMemo(() => {
-    const caloriesBurned = estimateWorkoutCalories(
+    const estimatedKcal = estimateWorkoutCalories(
       'f45',
       f45DurationMin,
       safeWeightKg,
       f45Effort,
       selectedF45Def.metValue,
     );
+    const { caloriesBurned, isCustom } = resolveWorkoutCalories(estimatedKcal, f45CustomKcalText);
     const trimmedName = f45ClassName.trim();
     const f45Metrics: F45SessionMetrics = {
       classType: f45Type,
@@ -1617,8 +1621,16 @@ export function TrainScreen({
       durationMin: f45DurationMin,
       f45Metrics,
     });
-    return { caloriesBurned, f45Metrics, xpEarned };
-  }, [f45Type, f45ClassName, f45DurationMin, f45Effort, safeWeightKg, selectedF45Def.metValue]);
+    return { estimatedKcal, caloriesBurned, isCustom, f45Metrics, xpEarned };
+  }, [
+    f45Type,
+    f45ClassName,
+    f45DurationMin,
+    f45Effort,
+    f45CustomKcalText,
+    safeWeightKg,
+    selectedF45Def.metValue,
+  ]);
 
   const handleLogF45 = async () => {
     const session: WorkoutSession = {
@@ -2995,10 +3007,20 @@ export function TrainScreen({
                   <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>{f45DurationMin}m</Text>
                 </View>
                 <View style={styles.heroDivider} />
-                <View style={styles.heroStatCell}>
-                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>EST. KCAL</Text>
+                <Pressable
+                  onPress={() => {
+                    playTap();
+                    setF45EditingKcal(true);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Calories, ${f45Computed.caloriesBurned} kilocalories. Tap to enter your own number.`}
+                  style={styles.heroStatCell}
+                >
+                  <Text maxFontSizeMultiplier={1.15} style={styles.heroStatLabel}>
+                    {f45Computed.isCustom ? 'YOUR KCAL' : 'EST. KCAL'}
+                  </Text>
                   <Text maxFontSizeMultiplier={1.4} style={styles.heroStatValue}>{f45Computed.caloriesBurned}</Text>
-                </View>
+                </Pressable>
               </View>
               <Text style={styles.heroCaptionText}>{selectedF45Def.focus}</Text>
             </View>
@@ -3013,6 +3035,10 @@ export function TrainScreen({
                       key={cls.id}
                       onPress={() => {
                         playTap();
+                        if (cls.classType !== f45Type) {
+                          setF45CustomKcalText('');
+                          setF45EditingKcal(false);
+                        }
                         setF45Type(cls.classType);
                       }}
                       accessibilityRole="button"
@@ -3078,6 +3104,60 @@ export function TrainScreen({
                   </Pressable>
                 );
               })}
+            </View>
+
+            <View style={styles.card}>
+              <View style={styles.cardHeaderRow}>
+                <Text style={styles.cardEyebrow}>CALORIES (OPTIONAL)</Text>
+                {f45Computed.isCustom ? (
+                  <Pressable
+                    onPress={() => {
+                      playTap();
+                      setF45CustomKcalText('');
+                      setF45EditingKcal(false);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Use estimate"
+                    hitSlop={6}
+                  >
+                    <Text style={[styles.cardEyebrowSub, { color: colors.primaryDark, fontWeight: '600' }]}>
+                      Use estimate
+                    </Text>
+                  </Pressable>
+                ) : (
+                  <Text style={styles.cardEyebrowSub}>Est. {f45Computed.estimatedKcal} kcal</Text>
+                )}
+              </View>
+              {f45EditingKcal ? (
+                <TextInput
+                  value={f45CustomKcalText}
+                  onChangeText={(text) => setF45CustomKcalText(text.replace(/[^\d]/g, ''))}
+                  onBlur={() => setF45EditingKcal(false)}
+                  onSubmitEditing={() => setF45EditingKcal(false)}
+                  autoFocus
+                  keyboardType="number-pad"
+                  returnKeyType="done"
+                  maxLength={4}
+                  placeholder={String(f45Computed.estimatedKcal)}
+                  placeholderTextColor={colors.inkMuted}
+                  accessibilityLabel="Your F45 calories"
+                  style={styles.cleanInput}
+                />
+              ) : (
+                <Pressable
+                  onPress={() => {
+                    playTap();
+                    setF45EditingKcal(true);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Calories, ${f45Computed.caloriesBurned} kilocalories. Tap to enter your own number.`}
+                  style={styles.cleanInput}
+                >
+                  <Text style={{ fontSize: 15, fontWeight: '700', color: f45Computed.isCustom ? colors.primaryDark : colors.ink, ...tabularNums }}>
+                    {f45Computed.caloriesBurned} kcal
+                  </Text>
+                </Pressable>
+              )}
             </View>
 
             <Pressable

@@ -271,11 +271,18 @@ export function buildQuickActivitySession(input: {
   dateKey: string;
   todayDateKey: string;
   weightKg: number;
+  caloriesOverride?: number;
   now?: Date;
 }): WorkoutSession {
   const now = input.now ?? new Date();
   const safeWeightKg = input.weightKg > 0 ? input.weightKg : 70;
   const durationMin = clampQuickMinutes(input.durationMin);
+  const caloriesBurned =
+    typeof input.caloriesOverride === 'number' &&
+    Number.isFinite(input.caloriesOverride) &&
+    input.caloriesOverride > 0
+      ? Math.round(input.caloriesOverride)
+      : estimateWorkoutCalories('other', durationMin, safeWeightKg, input.effort, input.activity.met);
   return {
     id: `wo_other_${now.getTime()}_${Math.random().toString(36).slice(2, 8)}`,
     loggedAt: logTimestampForDate(input.dateKey, input.todayDateKey, now),
@@ -284,7 +291,7 @@ export function buildQuickActivitySession(input: {
     activity: input.activity.name,
     title: input.activity.name,
     durationMin,
-    caloriesBurned: estimateWorkoutCalories('other', durationMin, safeWeightKg, input.effort, input.activity.met),
+    caloriesBurned,
     xpEarned: computeWorkoutXp({ category: 'other', durationMin }),
     exercises: [],
   };

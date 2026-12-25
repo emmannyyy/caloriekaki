@@ -47,6 +47,25 @@ export function estimateWorkoutCalories(
   return Math.round(net * weightKg * (durationMin / 60));
 }
 
+/** Parses a typed workout calorie count; returns null for empty, zero or invalid text. */
+export function parseCustomCalories(text: string): number | null {
+  const cleaned = text.replace(/[^\d]/g, '');
+  if (!cleaned) return null;
+  const parsed = Number.parseInt(cleaned, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  return Math.min(parsed, 5000);
+}
+
+/** Uses the user's typed calorie figure when valid, otherwise falls back to the estimate. */
+export function resolveWorkoutCalories(
+  estimatedKcal: number,
+  customText: string,
+): { caloriesBurned: number; isCustom: boolean } {
+  const custom = parseCustomCalories(customText);
+  if (custom !== null) return { caloriesBurned: custom, isCustom: true };
+  return { caloriesBurned: estimatedKcal, isCustom: false };
+}
+
 /** Below this pace people walk, above it they run, in metres a minute (10:00/km and 7:28/km). */
 const WALK_M_PER_MIN = 100;
 const RUN_M_PER_MIN = 134;
