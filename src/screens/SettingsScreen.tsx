@@ -21,6 +21,7 @@ import { TESTER_CODES_ENABLED, TesterCodeCard } from '../components/TesterCodeCa
 import { readGoalNumber } from '../services/goalTarget';
 import { formatWeightKg, resolveCurrentEnergy } from '../services/energy';
 import { AiPlanCard } from '../components/AiPlanCard';
+import { AI_PLANS, shouldShowDeveloperByokControls } from '../ai/aiPlans';
 import { HealthCard } from '../components/train/HealthCard';
 import { UpgradeSheet } from '../components/UpgradeSheet';
 import { manageSubscription } from '../services/purchases';
@@ -423,6 +424,7 @@ export function SettingsScreen({
     subscriptionPlan,
     pro,
     developerModeEnabled,
+    aiPlans,
     openRouterKey,
     openRouterMonthlyCap,
     openRouterScansUsed,
@@ -476,6 +478,11 @@ export function SettingsScreen({
   const [exportBusy, setExportBusy] = useState<'json' | 'csv' | null>(null);
   const [selectedMode, setSelectedMode] = useState<AiProviderMode>(providerState.preferredMode);
   const [devModeSwitch, setDevModeSwitch] = useState<boolean>(developerModeEnabled);
+  const ownPlanName = aiPlans.active ? AI_PLANS[aiPlans.active].name : null;
+  const showByokControls = shouldShowDeveloperByokControls({
+    developerModeEnabled: devModeSwitch,
+    activePlan: aiPlans.active,
+  });
   const [geminiInput, setGeminiInput] = useState(providerState.geminiKey);
   const [openRouterInput, setOpenRouterInput] = useState(openRouterKey);
   const [capSelection, setCapSelection] = useState<number>(openRouterMonthlyCap);
@@ -1608,12 +1615,15 @@ export function SettingsScreen({
                   <View style={{ flex: 1 }}>
                     <Text style={styles.switchTitle}>Developer BYOK Mode</Text>
                     <Text style={styles.switchSub}>
-                      All keys stay strictly in device {keystoreName()}
+                      {ownPlanName
+                        ? `Paused while your ${ownPlanName} plan is in use`
+                        : `All keys stay strictly in device ${keystoreName()}`}
                     </Text>
                   </View>
                   <Switch
                     accessibilityLabel="Developer mode"
                     value={devModeSwitch}
+                    disabled={Boolean(ownPlanName)}
                     onValueChange={(v) => {
                       setDevModeSwitch(v);
                       void saveDeveloperByok({ developerModeEnabled: v });
@@ -1623,6 +1633,8 @@ export function SettingsScreen({
                   />
                 </View>
 
+                {showByokControls ? (
+                <>
                 <Text style={styles.fieldLabel}>PREFERRED AI ENGINE</Text>
                 <View style={styles.engineChipsRow}>
                   {(
@@ -1810,6 +1822,8 @@ export function SettingsScreen({
                   <ShieldIcon size={14} color={colors.ink} />
                   <Text style={styles.secondaryBtnText}>Save Keys to {keystoreName()}</Text>
                 </Pressable>
+                </>
+                ) : null}
               </View>
 
               <View style={styles.divider} />

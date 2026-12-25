@@ -1,6 +1,12 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { analyzeMealStream } from '../src/ai/analyzer';
-import { classifyPlanFailure, requestOnPlan, testPlanKey, type AiPlanKey } from '../src/ai/aiPlans';
+import {
+  classifyPlanFailure,
+  requestOnPlan,
+  shouldShowDeveloperByokControls,
+  testPlanKey,
+  type AiPlanKey,
+} from '../src/ai/aiPlans';
 import { sendCoachMessage } from '../src/ai/coachChat';
 import { createEmptyCoachMemory } from '../src/services/coachMemory';
 import { clearAllSecureKeys, getAiPlanSettings, saveAiPlanSettings } from '../src/services/secureKeys';
@@ -111,4 +117,12 @@ it('stores both keys, and forgets the choice when its key is removed', async () 
   expect(await getAiPlanSettings()).toEqual({ keys: { opencode_go: 'b' }, active: null });
   await clearAllSecureKeys();
   expect(await getAiPlanSettings()).toEqual({ keys: {}, active: null });
+});
+
+test('hides developer engine picker and keys when BYOK is off or an own plan is active', () => {
+  expect(shouldShowDeveloperByokControls({ developerModeEnabled: false, activePlan: null })).toBe(false);
+  expect(shouldShowDeveloperByokControls({ developerModeEnabled: false, activePlan: 'token_pass' })).toBe(false);
+  expect(shouldShowDeveloperByokControls({ developerModeEnabled: true, activePlan: 'token_pass' })).toBe(false);
+  expect(shouldShowDeveloperByokControls({ developerModeEnabled: true, activePlan: 'opencode_go' })).toBe(false);
+  expect(shouldShowDeveloperByokControls({ developerModeEnabled: true, activePlan: null })).toBe(true);
 });

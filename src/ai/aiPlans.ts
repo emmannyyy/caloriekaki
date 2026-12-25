@@ -84,6 +84,14 @@ export const AI_PLANS: Record<AiPlanId, AiPlan> = {
   },
 };
 export const AI_PLAN_IDS = Object.keys(AI_PLANS) as AiPlanId[];
+
+/** Engine picker and developer key fields stay hidden unless BYOK mode is on and no own AI plan is active. */
+export function shouldShowDeveloperByokControls(options: {
+  developerModeEnabled: boolean;
+  activePlan: AiPlanId | null | undefined;
+}): boolean {
+  return options.developerModeEnabled && !options.activePlan;
+}
 const GO_USAGE_URL = 'https://opencode.ai/inference/go/v1/usage';
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
