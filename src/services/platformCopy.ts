@@ -62,6 +62,9 @@ export const healthPlatformName = (): string =>
 export const connectHealthForStepsCopy = (): string =>
   `Connect ${healthPlatformName()} to see your steps`;
 
+export const healthSourcesCopy = (): string =>
+  isAndroidPlatform() ? 'Galaxy Watch, Pixel Watch, Garmin and WHOOP' : 'Apple Watch, Garmin, WHOOP and Fitbit';
+
 export const healthAppName = (): string =>
   isAndroidPlatform() ? 'Health Connect' : 'the Health app';
 
@@ -113,11 +116,11 @@ export const healthConnectHintCopy = (): string =>
 export const healthCardSubtitleCopy = (compact: boolean): string => {
   if (isAndroidPlatform()) {
     return compact
-      ? 'Galaxy Watch, Pixel Watch, Garmin, WHOOP and more'
+      ? 'Steps, workouts and sleep, with or without a watch'
       : 'Workouts, heart, sleep and steps from Health Connect watches and bands.';
   }
   return compact
-    ? 'Apple Watch, Garmin, WHOOP, Fitbit and more'
+    ? 'Steps, workouts and sleep, with or without a watch'
     : 'Workouts, heart, sleep and steps from Apple Watch, Garmin, WHOOP, Fitbit and more.';
 };
 

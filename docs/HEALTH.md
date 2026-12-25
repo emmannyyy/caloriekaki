@@ -69,3 +69,7 @@ Imported workouts and weigh-ins become part of the person's own log, which is ba
 ## Looking at it without a watch
 
 Bundle `src/features/body/dev/entry.ts` instead of `index.ts`, then open `otterlyfit://train?sample=garmin`. The people are in `dev/samples.ts`: a full Apple Watch year, a rough morning, Garmin, WHOOP, iPhone only, a four-day-old watch, a watch that hasn't synced, and nothing. The app's own entry never loads these, and the privacy test checks that.
+
+## Where people connect
+
+Onboarding has its own page after the routine (`HealthIntro`), Today shows a card until it is connected or closed (`HealthPrompt`), and Profile, Train and the energy sheet always offer it.
