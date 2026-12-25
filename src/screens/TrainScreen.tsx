@@ -1785,6 +1785,7 @@ export function TrainScreen({
 
   return (
     <View style={styles.screen}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
       <ScrollView
         ref={pageRef}
         automaticallyAdjustKeyboardInsets
@@ -3135,6 +3136,11 @@ export function TrainScreen({
                   onBlur={() => setF45EditingKcal(false)}
                   onSubmitEditing={() => setF45EditingKcal(false)}
                   autoFocus
+                  onFocus={
+                    Platform.OS === 'android'
+                      ? () => setTimeout(() => pageRef.current?.scrollToEnd({ animated: true }), 260)
+                      : undefined
+                  }
                   keyboardType="number-pad"
                   returnKeyType="done"
                   maxLength={4}
@@ -3506,6 +3512,7 @@ export function TrainScreen({
         </>
         )}
       </ScrollView>
+      </KeyboardAvoidingView>
 
       {/* Floats, because the Log buttons sit far below the top of the page. */}
       {toast ? (

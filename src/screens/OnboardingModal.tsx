@@ -1121,7 +1121,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
       <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
         <KeyboardAvoidingView
           style={styles.flex}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior="padding"
         >
           {/* Minimalist Top Navigation & Animated Progress Hairline */}
           <View style={styles.topBar}>
@@ -1245,7 +1245,11 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                   <Pressable
                     onPress={() => {
                       playTap();
-                      setInviteExpanded((prev) => !prev);
+                      setInviteExpanded((prev) => {
+                        const next = !prev;
+                        if (next) setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120);
+                        return next;
+                      });
                     }}
                     hitSlop={8}
                     accessibilityRole="button"
@@ -1276,6 +1280,11 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                           autoCapitalize="characters"
                           autoCorrect={false}
                           maxLength={10}
+                          onFocus={
+                            Platform.OS === 'android'
+                              ? () => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 260)
+                              : undefined
+                          }
                           style={{
                             flex: 1,
                             minHeight: 42,

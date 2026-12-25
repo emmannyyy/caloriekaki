@@ -794,7 +794,7 @@ export function TodayScreen({
         ) : (
           <CameraIcon size={18} color={colors.inkInverse} strokeWidth={2.1} />
         )}
-        <Text maxFontSizeMultiplier={1.4} style={styles.logActionBtnText} numberOfLines={2}>
+        <Text maxFontSizeMultiplier={1.4} style={styles.logActionBtnText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>
           Add food
         </Text>
       </Pressable>
@@ -809,7 +809,7 @@ export function TodayScreen({
         accessibilityLabel="Add exercise"
       >
         <DumbbellIcon size={18} color={colors.inkInverse} strokeWidth={2.1} />
-        <Text maxFontSizeMultiplier={1.4} style={styles.logActionBtnText} numberOfLines={2}>
+        <Text maxFontSizeMultiplier={1.4} style={styles.logActionBtnText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>
           Add exercise
         </Text>
       </Pressable>
@@ -933,7 +933,7 @@ export function TodayScreen({
             accessibilityHint="Opens your daily energy breakdown"
           >
             <View style={styles.netCell}>
-              <Text maxFontSizeMultiplier={1.3} style={styles.netLabel} numberOfLines={1}>
+              <Text maxFontSizeMultiplier={1.3} style={styles.netLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>
                 EATEN
               </Text>
               <Text
@@ -949,7 +949,7 @@ export function TodayScreen({
             </View>
             <View style={styles.netPipe} />
             <View style={styles.netCell}>
-              <Text maxFontSizeMultiplier={1.3} style={styles.netLabel} numberOfLines={1}>
+              <Text maxFontSizeMultiplier={1.3} style={styles.netLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>
                 RESTING BURN
               </Text>
               {energySummary.current ? (
@@ -981,7 +981,7 @@ export function TodayScreen({
             </View>
             <View style={styles.netPipe} />
             <View style={styles.netCell}>
-              <Text maxFontSizeMultiplier={1.3} style={styles.netLabel} numberOfLines={1}>
+              <Text maxFontSizeMultiplier={1.3} style={styles.netLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>
                 EXERCISE
               </Text>
               <Text
@@ -2610,7 +2610,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
     borderRadius: radii.md,
     paddingVertical: 12,
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: spacing.sm + 2,
     ...shadows.button,
   },
   addExerciseBtn: {
@@ -2624,7 +2624,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.ink,
     borderRadius: radii.md,
     paddingVertical: 12,
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: spacing.sm + 2,
     ...shadows.soft,
   },
   addExerciseBtnPressed: {

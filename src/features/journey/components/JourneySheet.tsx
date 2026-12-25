@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronLeftIcon, ChevronRightIcon, ShareIcon, XIcon } from '../../../components/AppIcons';
@@ -362,6 +362,7 @@ export function JourneySheet({
   onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
+  const scrollRef = useRef<import('react').ComponentRef<typeof ScrollView>>(null);
   const [opened, setOpened] = useState(0);
   const [tab, setTab] = useState<JourneyTab>(initialTab);
   // Kaki holds still once scrolled out of sight.
@@ -377,7 +378,7 @@ export function JourneySheet({
   const isSubpage = tab === 'recap' || tab === 'invite';
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => (isSubpage ? setTab('journey') : onClose())}>
       <View style={[styles.sheet, { paddingTop: pageSheetTopInset(insets.top) }]}>
         <View style={styles.top}>
           {isSubpage ? (
@@ -429,6 +430,7 @@ export function JourneySheet({
         {/* The friend's code box sits low on the page. iOS scrolls it clear of the keyboard; Android needs the room made. */}
         <KeyboardAvoidingView style={styles.keyboard} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
         <ScrollView
+          ref={scrollRef}
           automaticallyAdjustKeyboardInsets
           key={`${opened}-${tab}`}
           contentContainerStyle={[styles.body, { paddingBottom: insets.bottom + spacing.xxl }]}
@@ -441,7 +443,15 @@ export function JourneySheet({
           {tab === 'shop' ? <KakiShopView journey={journey} onOpenInvite={() => setTab('invite')} /> : null}
           {tab === 'badges' ? <BadgeCabinetView journey={journey} /> : null}
           {tab === 'recap' ? <WeeklyRecapView journey={journey} initialFormat={initialRecapFormat} /> : null}
-          {tab === 'invite' ? <InviteFriendsView /> : null}
+          {tab === 'invite' ? (
+            <InviteFriendsView
+              onInputFocus={
+                Platform.OS === 'android'
+                  ? () => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 260)
+                  : undefined
+              }
+            />
+          ) : null}
         </ScrollView>
         </KeyboardAvoidingView>
       </View>
