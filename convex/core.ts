@@ -984,10 +984,10 @@ export const countClaim = internalMutation({
   handler: async (ctx, { userKey }) => await takeFromWindow(ctx, `claim_hour:${userKey}`, 1, LIMITS.claimsPerHour, Date.now(), 60 * 60 * 1000),
 });
 
-/** Records a purchase Apple has signed. Only `purchases.ts` calls this. */
+/** Records a purchase Apple or Google has verified. Only `purchases.ts` calls this. */
 export const applyPurchase = internalMutation({
   args: {
-    /** Left out for messages from Apple, which don't know our user. */
+    /** Left out for store messages that don't know our user. */
     userKey: v.optional(v.string()),
     originalTransactionId: v.string(),
     productId: v.string(),
@@ -995,42 +995,98 @@ export const applyPurchase = internalMutation({
     revoked: v.boolean(),
     sandbox: v.boolean(),
     signedAt: v.number(),
-    /** Only Apple's messages say this; receipts don't. */
+    /** Only Apple's messages and Google's v2 grace state set this. */
     graceEndsAt: v.optional(v.number()),
+    /** Set by Google reads so moving to ON_HOLD, PAUSED or EXPIRED drops an old grace period. */
+    clearGrace: v.optional(v.boolean()),
+    store: v.optional(v.union(v.literal('apple'), v.literal('google'))),
+    storeState: v.optional(v.string()),
+    linkedTransactionId: v.optional(v.string()),
+    obfuscatedAccountId: v.optional(v.string()),
   },
-  handler: async (ctx, { userKey, graceEndsAt, ...purchase }): Promise<{ activeUntil: number; reason?: 'too_many_phones' }> => {
+  handler: async (ctx, { userKey, graceEndsAt, clearGrace, ...purchase }): Promise<{ activeUntil: number; reason?: 'too_many_phones' }> => {
     const now = Date.now();
     const known = await ctx.db
       .query('purchases')
       .withIndex('by_transaction', (q) => q.eq('originalTransactionId', purchase.originalTransactionId))
       .first();
 
-    // Messages can arrive out of order; the newest one Apple signed wins. Kept even
-    // with no owner yet, so a receipt from before a refund can't be used later.
-    const isOld = known !== null && known.signedAt > purchase.signedAt;
+    // Messages can arrive out of order; the newest verified state wins. Kept even
+    // with no owner yet, so an older receipt from before a refund can't be used later.
+    const isSuperseded = known !== null && known.store === 'google' && known.storeState === 'SUPERSEDED';
+    const isOld =
+      known !== null &&
+      (isSuperseded ||
+        known.signedAt > purchase.signedAt ||
+        (known.revoked && known.signedAt === purchase.signedAt));
+    const linked =
+      !isOld && purchase.linkedTransactionId && purchase.linkedTransactionId !== purchase.originalTransactionId
+        ? await ctx.db
+            .query('purchases')
+            .withIndex('by_transaction', (q) => q.eq('originalTransactionId', purchase.linkedTransactionId!))
+            .first()
+        : null;
+
     const id = known?._id ?? (await ctx.db.insert('purchases', purchase));
     const revoked = isOld ? known.revoked : purchase.revoked;
-    // The later grace period stays, whatever order things arrive in, until a refund.
-    const grace = revoked ? 0 : Math.max(known?.graceEndsAt ?? 0, graceEndsAt ?? 0);
+    // Apple keeps the later grace period until a refund; Google re-reads are authoritative.
+    const grace = revoked
+      ? 0
+      : !isOld && clearGrace
+        ? (graceEndsAt ?? 0)
+        : Math.max(known?.graceEndsAt ?? 0, graceEndsAt ?? 0);
     await ctx.db.patch(id, { ...(isOld ? {} : purchase), graceEndsAt: grace || undefined });
+
     const current = (await ctx.db.get(id))!;
     const endsAt = purchaseEndsAt(current);
     const activeUntil = endsAt > now ? endsAt : 0;
 
-    const before = current.userKey;
+    const linkedOwner = linked?.userKey;
+    const before = current.userKey ?? linkedOwner;
+    const recentMovesSource = current.moves?.length ? current.moves : (linked?.moves ?? []);
+    const moves = recentMovesSource.filter((move) => now - move.at < ALLOWANCE_MS);
+    const isNewPhone = Boolean(before) && Boolean(userKey) && userKey !== before && !moves.some((move) => move.from === userKey || move.to === userKey);
+    const transferBlocked = activeUntil > 0 && Boolean(userKey) && userKey !== before && isNewPhone && moves.length >= MAX_NEW_PHONES;
+
+    if (transferBlocked) {
+      // Don't revoke the rightful owner's linked plan when the transfer itself is refused.
+      if (before) await refreshPlan(ctx, before, now);
+      return { activeUntil: 0, reason: 'too_many_phones' };
+    }
+
+    if (linked) {
+      // An upgrade/downgrade replaces the old plan so two plans never stay live together.
+      await ctx.db.patch(linked._id, {
+        revoked: true,
+        storeState: 'SUPERSEDED',
+        graceEndsAt: undefined,
+        signedAt: Math.max(linked.signedAt, purchase.signedAt),
+      });
+      const inherited: Partial<Pick<Doc<'purchases'>, 'moves' | 'allowanceStartedAt' | 'aiSpendUsd'>> = {};
+      if (!current.moves?.length && moves.length > 0) inherited.moves = moves;
+      if (
+        !current.allowanceStartedAt &&
+        linked.allowanceStartedAt &&
+        now - linked.allowanceStartedAt < ALLOWANCE_MS
+      ) {
+        inherited.allowanceStartedAt = linked.allowanceStartedAt;
+        inherited.aiSpendUsd = linked.aiSpendUsd ?? 0;
+      }
+      if (Object.keys(inherited).length > 0) await ctx.db.patch(id, inherited);
+    }
+
     if (activeUntil > 0 && userKey && userKey !== before) {
       // One subscription covers one phone at a time, so it moves with a restore.
-      const moves = (current.moves ?? []).filter((move) => now - move.at < ALLOWANCE_MS);
-      const isNewPhone = Boolean(before) && !moves.some((move) => move.from === userKey || move.to === userKey);
-      if (isNewPhone && moves.length >= MAX_NEW_PHONES) {
-        await refreshPlan(ctx, before!, now);
-        return { activeUntil: 0, reason: 'too_many_phones' };
-      }
       await ctx.db.patch(id, { userKey, moves: isNewPhone ? [...moves, { from: before!, to: userKey, at: now }] : moves });
       if (before) await refreshPlan(ctx, before, now);
       await refreshPlan(ctx, userKey, now);
-    } else if (before) {
-      await refreshPlan(ctx, before, now);
+    } else if (activeUntil > 0 && !current.userKey && linkedOwner) {
+      // RTDN arrived before the phone sent the upgraded token: keep the same owner seamlessly.
+      await ctx.db.patch(id, { userKey: linkedOwner });
+      await refreshPlan(ctx, linkedOwner, now);
+    } else {
+      if (current.userKey) await refreshPlan(ctx, current.userKey, now);
+      if (linkedOwner && linkedOwner !== current.userKey) await refreshPlan(ctx, linkedOwner, now);
     }
     return { activeUntil: userKey ? activeUntil : 0 };
   },

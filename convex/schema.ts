@@ -54,8 +54,16 @@ export default defineSchema({
     revoked: v.boolean(),
     sandbox: v.boolean(),
     signedAt: v.number(),
-    /** When Apple's grace period for a failed payment ends. */
+    /** When Apple's or Google's grace period for a failed payment ends. */
     graceEndsAt: v.optional(v.number()),
+    /** Which store sold this plan. Missing on older rows, which are Apple. */
+    store: v.optional(v.union(v.literal('apple'), v.literal('google'))),
+    /** Google Play subscription state for diagnostics. */
+    storeState: v.optional(v.string()),
+    /** Earlier subscription replaced by an upgrade or downgrade. */
+    linkedTransactionId: v.optional(v.string()),
+    /** Non-raw account id sent to Google Play at purchase time. */
+    obfuscatedAccountId: v.optional(v.string()),
     /** The subscription's AI allowance, whichever phone it is on. */
     allowanceStartedAt: v.optional(v.number()),
     aiSpendUsd: v.optional(v.number()),

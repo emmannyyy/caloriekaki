@@ -128,3 +128,31 @@ export const noPasscodeMessage = (): string =>
   isAndroidPlatform()
     ? 'This phone has no screen lock, so the vault can’t be locked and stays closed. Set a PIN, pattern or password in Settings under Security & privacy (or Lock screen), then come back.'
     : 'This iPhone has no passcode, so the vault can’t be locked and stays closed. Set one in the Settings app under Face ID & Passcode (or Touch ID & Passcode), then come back.';
+
+export const subscriptionPendingCopy = (): string =>
+  isAndroidPlatform()
+    ? 'Google Play is still confirming this. Pro turns on by itself once it goes through.'
+    : 'Apple is still confirming this. Pro turns on by itself once it goes through.';
+
+export const restoreNotFoundCopy = (): string =>
+  isAndroidPlatform()
+    ? 'Check you’re signed in with the Google account you paid with, then try again.'
+    : 'Check you’re signed in with the Apple Account you paid with, then try again.';
+
+export const billingTermsCopy = (choice?: { price: string; period: 'year' | 'month' }): string => {
+  if (isAndroidPlatform()) {
+    const lead = choice
+      ? `${choice.price} is charged to your Google Play account now, then every ${choice.period}, until you cancel. `
+      : '';
+    return `${lead}Cancel any time in Google Play. Daily fair-use limits apply.`;
+  }
+  const lead = choice
+    ? `${choice.price} is charged to your Apple Account now, then every ${choice.period}, until you cancel. `
+    : '';
+  return `${lead}Cancel any time in Settings, at least a day before it renews. Daily fair-use limits apply.`;
+};
+
+export const storeTermsUrl = (): string =>
+  isAndroidPlatform()
+    ? 'https://play.google.com/about/play-terms/'
+    : 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/';

@@ -3,6 +3,12 @@ import { ActivityIndicator, Alert, Linking, Modal, Pressable, ScrollView, StyleS
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../context/AppContext';
 import { playGoalComplete, playTap } from '../services/feedback';
+import {
+  billingTermsCopy,
+  restoreNotFoundCopy,
+  storeTermsUrl,
+  subscriptionPendingCopy,
+} from '../services/platformCopy';
 import { pageSheetTopInset } from '../theme/platform';
 import { colors, radii, spacing, tabularNums } from '../theme/tokens';
 import { CheckIcon, XIcon } from './AppIcons';
@@ -36,7 +42,7 @@ export function UpgradeSheet({ visible, onClose, onBought }: { visible: boolean;
     const result = await pro.buy(choice.id);
     setBusy(false);
     if (result === 'bought') done();
-    else if (result === 'pending') Alert.alert('Almost there', 'Apple is still confirming this. Pro turns on by itself once it goes through.');
+    else if (result === 'pending') Alert.alert('Almost there', subscriptionPendingCopy());
     else if (result === 'failed') Alert.alert('That didn’t go through', 'If you were charged, tap Restore and Pro will come back.');
   };
 
@@ -46,7 +52,7 @@ export function UpgradeSheet({ visible, onClose, onBought }: { visible: boolean;
     const found = await pro.restore();
     setBusy(false);
     if (found) done();
-    else Alert.alert('No active plan found', 'Check you’re signed in with the Apple Account you paid with, then try again.');
+    else Alert.alert('No active plan found', restoreNotFoundCopy());
   };
 
   return (
@@ -107,17 +113,14 @@ export function UpgradeSheet({ visible, onClose, onBought }: { visible: boolean;
             {busy ? <ActivityIndicator color={colors.inkInverse} /> : <Text style={styles.buttonText}>Get Pro</Text>}
           </Pressable>
 
-          <Text style={styles.small}>
-            {choice ? `${choice.price} is charged to your Apple Account now, then every ${choice.period}, until you cancel. ` : ''}
-            Cancel any time in Settings, at least a day before it renews. Daily fair-use limits apply.
-          </Text>
+          <Text style={styles.small}>{billingTermsCopy(choice)}</Text>
           <Text style={styles.small}>{FREE}</Text>
 
           <View style={styles.links}>
             <Pressable onPress={() => void restore()} disabled={busy} style={styles.link} accessibilityRole="button">
               <Text style={styles.linkText}>Restore</Text>
             </Pressable>
-            <Pressable onPress={() => void Linking.openURL('https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')} style={styles.link} accessibilityRole="link">
+            <Pressable onPress={() => void Linking.openURL(storeTermsUrl())} style={styles.link} accessibilityRole="link">
               <Text style={styles.linkText}>Terms</Text>
             </Pressable>
             <Pressable onPress={() => void Linking.openURL('https://otterlyfit.emmanbuilds.com/privacy')} style={styles.link} accessibilityRole="link">

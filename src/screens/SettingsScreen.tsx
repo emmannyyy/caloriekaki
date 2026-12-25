@@ -24,7 +24,7 @@ import { AiPlanCard } from '../components/AiPlanCard';
 import { AI_PLANS, shouldShowDeveloperByokControls } from '../ai/aiPlans';
 import { HealthCard } from '../components/train/HealthCard';
 import { UpgradeSheet } from '../components/UpgradeSheet';
-import { manageSubscription } from '../services/purchases';
+import { isAndroidBillingEnabled, manageSubscription, subscriptionsManageUrl } from '../services/purchases';
 import {
   BellIcon,
   CheckIcon,
@@ -1023,11 +1023,11 @@ export function SettingsScreen({
           )}
 
           {isPaidPro ? (
-            Platform.OS === 'ios' ? (
+            Platform.OS === 'ios' || (Platform.OS === 'android' && isAndroidBillingEnabled()) ? (
               <Pressable
                 onPress={() => {
                   playTap();
-                  void manageSubscription().catch(() => Linking.openURL('https://apps.apple.com/account/subscriptions'));
+                  void manageSubscription().catch(() => Linking.openURL(subscriptionsManageUrl()));
                 }}
                 style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressedSubtle]}
                 accessibilityRole="button"

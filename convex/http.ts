@@ -21,6 +21,7 @@ import {
   type Provider,
 } from './aiRequest';
 import { COACH_TOOL_DEFINITIONS } from '../src/ai/coachTools';
+import { isGooglePlayConfigured } from '../src/server/googlePlay';
 import { isRecord, LIMITS, networkKey, readChangeCursor, readChangesLimit, readClientId, readDateKey, readGoalsFields, readHabitDelta, readJson, readMealFields, RequestError } from './limits';
 
 export { MAX_MEDIA_PARTS } from './aiRequest';
@@ -1257,6 +1258,8 @@ for (const path of [
   '/api/habits/log',
   '/api/export',
   '/api/tokens',
+  '/billing/google/status',
+  '/billing/google',
 ]) {
   http.route({
     path,
@@ -1328,6 +1331,67 @@ http.route({
     if (!isRecord(body) || typeof body.signedPayload !== 'string') return jsonResponse({ error: 'Invalid' }, 400);
     const ok = await ctx.runAction(internal.purchases.notify, { signedPayload: body.signedPayload });
     return jsonResponse({ ok }, ok ? 200 : 400);
+  }),
+});
+
+/** Lets Android hide upgrade buttons when Google Play credentials are not set yet. */
+http.route({
+  path: '/billing/google/status',
+  method: 'GET',
+  handler: open('google_status', 60, async () =>
+    jsonResponse({ enabled: isGooglePlayConfigured(process.env) }),
+  ),
+});
+
+http.route({
+  path: '/billing/google',
+  method: 'POST',
+  handler: withToken('phone', async (ctx, request, { userKey }) => {
+    if (!isGooglePlayConfigured(process.env)) {
+      return jsonResponse(
+        {
+          ok: false,
+          configured: false,
+          pro: false,
+          expiresAt: 0,
+          reason: 'not_configured',
+          error: 'Google Play billing is not configured on this server.',
+        },
+        503,
+      );
+    }
+    const body = await readJson(request, 220_000);
+    const tokens =
+      isRecord(body) && Array.isArray(body.tokens)
+        ? body.tokens.filter((item): item is string => typeof item === 'string' && item.trim().length > 0 && item.length < 20_000).slice(0, 10)
+        : [];
+    if (tokens.length === 0) return jsonResponse({ error: 'tokens is required' }, 400);
+    if (!(await mutate(ctx, internal.core.countClaim, { userKey }))) return TOO_FAST();
+    const { serverError, ...result } = await ctx.runAction(internal.purchases.claimGoogle, { userKey, tokens });
+    if (result.reason === 'not_configured' || serverError) return jsonResponse(result, 503);
+    return jsonResponse(result);
+  }),
+});
+
+/** Set this address as the Cloud Pub/Sub push endpoint for Google Play RTDN. */
+http.route({
+  path: '/billing/google-notifications',
+  method: 'POST',
+  handler: open('google', 300, async (ctx, request) => {
+    const body = await readJson(request, 70_000);
+    if (!isRecord(body)) return jsonResponse({ ok: false, error: 'Invalid' }, 400);
+    const result = await ctx.runAction(internal.purchases.notifyGoogle, {
+      authHeader: request.headers.get('authorization') ?? '',
+      bodyJson: JSON.stringify(body),
+    });
+    return jsonResponse(
+      {
+        ok: result.ok,
+        ...(result.reason ? { reason: result.reason } : {}),
+        ...(result.error ? { error: result.error } : {}),
+      },
+      result.status,
+    );
   }),
 });
 
