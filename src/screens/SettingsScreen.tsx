@@ -35,6 +35,7 @@ import {
   EyeIcon,
   KeyIcon,
   MinusIcon,
+  PencilIcon,
   PlusIcon,
   RefreshIcon,
   ShieldIcon,
@@ -430,6 +431,8 @@ export function SettingsScreen({
     refreshCloudUsage,
     expenseTrackingEnabled,
     setExpenseTrackingEnabled,
+    trackByHandEnabled,
+    setTrackByHandEnabled,
     saveGoals,
     saveProviderSettings,
     saveSubscriptionPlan,
@@ -630,7 +633,7 @@ export function SettingsScreen({
       reminders: updatedReminders,
     };
     await saveGoals(next);
-    void scheduleMealReminders(updatedReminders);
+    void scheduleMealReminders(updatedReminders, { byHand: trackByHandEnabled });
   };
 
   // A switch can be on while the phone blocks every reminder; say so instead of staying quiet.
@@ -651,7 +654,7 @@ export function SettingsScreen({
       void Linking.openSettings();
       return;
     }
-    if (await askReminderPermission()) void scheduleMealReminders(goals.reminders);
+    if (await askReminderPermission()) void scheduleMealReminders(goals.reminders, { byHand: trackByHandEnabled });
     await checkNotifications();
   };
 
@@ -697,6 +700,11 @@ export function SettingsScreen({
   const handleToggleExpenseTracking = async (nextEnabled: boolean) => {
     playTap();
     await setExpenseTrackingEnabled(nextEnabled);
+  };
+
+  const handleToggleTrackByHand = async (nextEnabled: boolean) => {
+    playTap();
+    await setTrackByHandEnabled(nextEnabled);
   };
 
   const handleRefreshTraces = () => {
@@ -1498,6 +1506,29 @@ export function SettingsScreen({
               accessibilityLabel="Track meal costs"
               value={expenseTrackingEnabled}
               onValueChange={(v) => void handleToggleExpenseTracking(v)}
+              trackColor={{ false: colors.borderStrong, true: colors.primary }}
+              thumbColor="#FFFFFF"
+            />
+          </View>
+
+          <View style={styles.divider} />
+
+          <View style={styles.switchRow}>
+            <View style={styles.soundLabelWrap}>
+              <View style={styles.soundIconBadge}>
+                <PencilIcon size={15} color={colors.ink} />
+              </View>
+              <View style={styles.flex}>
+                <Text style={styles.switchTitle}>Track food by hand</Text>
+                <Text style={styles.switchSub}>
+                  Add food opens your food list instead of the camera. AI won’t guess anything.
+                </Text>
+              </View>
+            </View>
+            <Switch
+              accessibilityLabel="Track food by hand"
+              value={trackByHandEnabled}
+              onValueChange={(v) => void handleToggleTrackByHand(v)}
               trackColor={{ false: colors.borderStrong, true: colors.primary }}
               thumbColor="#FFFFFF"
             />

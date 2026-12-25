@@ -111,9 +111,10 @@ export function kakiNow(input: {
   day: DayState;
   /** Something logged in the last few seconds. */
   just: 'meal' | 'workout' | null;
+  byHand?: boolean;
 }): { pose: KakiPose; mood: KakiMood; line: string } {
-  const { journey, day, just } = input;
-  const said = describeDay(day);
+  const { journey, day, just, byHand = false } = input;
+  const said = describeDay(day, { byHand });
   const look = { ...DAY_LOOK[said.mood], line: said.line };
   const hour = day.hour;
   if (hour === undefined) return look;
@@ -134,11 +135,15 @@ export function kakiNow(input: {
     return {
       pose: 'sleep',
       mood: 'sleepy',
-      line: day.mealsCount > 0 ? 'Zzz… It’s all saved. Sleep well!' : 'Zzz… Late night bite? Snap it and I’ll count it.',
+      line: day.mealsCount > 0 ? 'Zzz… It’s all saved. Sleep well!' : byHand ? 'Zzz… Late night bite? Log it whenever you’re ready.' : 'Zzz… Late night bite? Snap it and I’ll count it.',
     };
   }
   if (open && next > 1 && hour < 11 && day.mealsCount === 0) {
-    return { pose: 'wave', mood: 'happy', line: `Morning! Snap your breakfast and make it day ${next}.` };
+    return {
+      pose: 'wave',
+      mood: 'happy',
+      line: byHand ? `Morning! Log your breakfast and make it day ${next}.` : `Morning! Snap your breakfast and make it day ${next}.`,
+    };
   }
   if (day.hasWorkout && look.pose !== 'cheer') return { ...look, pose: 'lift', mood: 'proud' };
   return look;

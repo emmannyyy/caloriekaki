@@ -292,11 +292,11 @@ export function CaptureView({
             onPress={onSearch}
             style={({ pressed }) => [styles.searchBar, styles.searchBarFlex, pressed && styles.pressed]}
             accessibilityRole="button"
-            accessibilityLabel="Search Singapore food"
+            accessibilityLabel="Add food by hand"
           >
             <SearchIcon size={16} color="rgba(255,255,255,0.8)" />
             <Text maxFontSizeMultiplier={1.25} style={styles.searchText} numberOfLines={1}>
-              {onExercise && !adding ? 'Search local foods' : 'Search 2,900+ local and Asian foods'}
+              {onExercise && !adding ? 'Add by hand' : 'By hand · search or enter'}
             </Text>
           </Pressable>
 

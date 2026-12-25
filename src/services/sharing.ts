@@ -3,18 +3,23 @@
  * remembers the full dish so the split can be changed at any time, even later.
  */
 import type { MealItem, WholeDish } from '../types';
+import { cleanDecimal } from './portionMath';
 
 const round1 = (value: number) => Math.round(value * 10) / 10;
 
-function scale(whole: WholeDish, factor: number): WholeDish {
+function scale(whole: WholeDish, factor: number, keepDecimals = false): WholeDish {
   return {
-    grams: Math.round(whole.grams * factor),
-    calories: Math.round(whole.calories * factor),
-    proteinG: round1(whole.proteinG * factor),
-    carbsG: round1(whole.carbsG * factor),
-    fatG: round1(whole.fatG * factor),
-    ...(whole.fiberG !== undefined ? { fiberG: round1(whole.fiberG * factor) } : {}),
-    ...(whole.sodiumMg !== undefined ? { sodiumMg: Math.round(whole.sodiumMg * factor) } : {}),
+    grams: keepDecimals ? cleanDecimal(whole.grams * factor) : Math.round(whole.grams * factor),
+    calories: keepDecimals ? cleanDecimal(whole.calories * factor) : Math.round(whole.calories * factor),
+    proteinG: keepDecimals ? cleanDecimal(whole.proteinG * factor) : round1(whole.proteinG * factor),
+    carbsG: keepDecimals ? cleanDecimal(whole.carbsG * factor) : round1(whole.carbsG * factor),
+    fatG: keepDecimals ? cleanDecimal(whole.fatG * factor) : round1(whole.fatG * factor),
+    ...(whole.fiberG !== undefined
+      ? { fiberG: keepDecimals ? cleanDecimal(whole.fiberG * factor) : round1(whole.fiberG * factor) }
+      : {}),
+    ...(whole.sodiumMg !== undefined
+      ? { sodiumMg: keepDecimals ? cleanDecimal(whole.sodiumMg * factor) : Math.round(whole.sodiumMg * factor) }
+      : {}),
   };
 }
 
@@ -36,16 +41,21 @@ export function withShare(item: MealItem, share: number): MealItem {
   const next = Math.min(1, Math.max(0, share));
   const { whole: _whole, share: _share, ...rest } = item;
   if (next > 0.999) return { ...rest, ...whole };
-  return { ...rest, ...scale(whole, next), whole, share: next };
+  return { ...rest, ...scale(whole, next, Boolean(item.manualOverride)), whole, share: next };
 }
 
 /** Keeps the whole dish, fibre and sodium in step after this person's own portion was resized. */
 export function rescaleWhole(item: MealItem, factor: number): MealItem {
+  const keepDecimals = Boolean(item.manualOverride);
   return {
     ...item,
-    ...(item.fiberG !== undefined ? { fiberG: round1(item.fiberG * factor) } : {}),
-    ...(item.sodiumMg !== undefined ? { sodiumMg: Math.round(item.sodiumMg * factor) } : {}),
-    ...(item.whole ? { whole: scale(item.whole, factor) } : {}),
+    ...(item.fiberG !== undefined
+      ? { fiberG: keepDecimals ? cleanDecimal(item.fiberG * factor) : round1(item.fiberG * factor) }
+      : {}),
+    ...(item.sodiumMg !== undefined
+      ? { sodiumMg: keepDecimals ? cleanDecimal(item.sodiumMg * factor) : Math.round(item.sodiumMg * factor) }
+      : {}),
+    ...(item.whole ? { whole: scale(item.whole, factor, keepDecimals) } : {}),
   };
 }
 

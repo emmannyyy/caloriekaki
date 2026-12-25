@@ -71,6 +71,8 @@ export interface MealItem {
   /** Set when the dish was shared: the full dish, and the fraction this person ate. */
   whole?: WholeDish;
   share?: number;
+  /** True when calories/macros were typed or corrected directly by hand. */
+  manualOverride?: boolean;
 }
 
 export interface MealLog {

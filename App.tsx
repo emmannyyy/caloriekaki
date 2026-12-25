@@ -40,6 +40,7 @@ import { SettingsScreen } from './src/screens/SettingsScreen';
 import { TodayScreen, formatFriendlyDate, type ScanInitialMode } from './src/screens/TodayScreen';
 import { TrainScreen } from './src/screens/TrainScreen';
 import { playLogSuccess, playTap } from './src/services/feedback';
+import { defaultFoodEntryMode, resolveFoodEntryMode } from './src/services/manualMode';
 import { setVaultPrivacyCover } from './src/services/vaultProtection';
 import { trainNav } from './src/services/trainNavigation';
 import { androidRipple } from './src/theme/platform';
@@ -59,6 +60,7 @@ function TabBar({
   onPressScan,
   onLongPressScan,
   toCheck,
+  trackByHand,
 }: {
   activeTab: TabKey;
   onSelectTab: (tab: TabKey) => void;
@@ -66,6 +68,7 @@ function TabBar({
   onLongPressScan: () => void;
   /** Finished background scans waiting on Today. */
   toCheck: number;
+  trackByHand: boolean;
 }) {
   const insets = useSafeAreaInsets();
   const bottomOffset = Math.max(insets.bottom, 10);
@@ -128,7 +131,7 @@ function TabBar({
             }}
             delayLongPress={350}
             accessibilityRole="button"
-            accessibilityLabel="Scan or log a meal"
+            accessibilityLabel={trackByHand ? 'Add food by hand' : 'Scan or log a meal'}
             accessibilityHint="Long press for more options, including exercise"
             style={({ pressed }) => [styles.scanFab, pressed && styles.scanFabPressed]}
           >
@@ -169,6 +172,7 @@ function MainShell() {
     deleteMeal,
     deleteWorkout,
     resetCount,
+    trackByHandEnabled,
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<TabKey>('today');
@@ -235,16 +239,18 @@ function MainShell() {
   const clearJustLoggedWorkout = useCallback(() => setJustLoggedWorkout(null), []);
   const caloriesLeft = Math.round(goals.caloriesKcal - todaySummary.totalCalories);
 
-  const openScan = (mode: ScanInitialMode = 'snap') => {
+  const openScan = (mode?: ScanInitialMode) => {
     setScanJob(null);
-    setScanMode(mode);
+    setScanMode(resolveFoodEntryMode(mode, trackByHandEnabled));
     setScanOpen(true);
   };
   const openAddMenu = () => {
-    const options = ['Snap a meal', 'Type a meal', 'Add exercise', 'Cancel'];
+    const options = trackByHandEnabled
+      ? ['Add food by hand', 'Snap a meal', 'Add exercise', 'Cancel']
+      : ['Snap a meal', 'Type a meal', 'Add exercise', 'Cancel'];
     const handle = (index: number) => {
-      if (index === 0) openScan('snap');
-      else if (index === 1) openScan('type');
+      if (index === 0) openScan(trackByHandEnabled ? 'search' : 'snap');
+      else if (index === 1) openScan(trackByHandEnabled ? 'snap' : 'type');
       else if (index === 2) setExerciseOpen(true);
     };
     if (Platform.OS === 'ios') {
@@ -257,9 +263,9 @@ function MainShell() {
       );
     } else {
       Alert.alert('Add to your log', undefined, [
-        { text: 'Snap a meal', onPress: () => handle(0) },
-        { text: 'Type a meal', onPress: () => handle(1) },
-        { text: 'Add exercise', onPress: () => handle(2) },
+        { text: options[0], onPress: () => handle(0) },
+        { text: options[1], onPress: () => handle(1) },
+        { text: options[2], onPress: () => handle(2) },
         { text: 'Cancel', style: 'cancel' },
       ]);
     }
@@ -325,7 +331,8 @@ function MainShell() {
       setPhysiqueOpen(false);
       present(() => setCollageOpen(true));
     } else if (route === 'scan') {
-      const mode = SCAN_MODES.find((known) => known === params.get('mode')) ?? 'type';
+      const requested = SCAN_MODES.find((known) => known === params.get('mode'));
+      const mode = requested ?? (trackByHandEnabled ? 'search' : 'type');
       setExerciseOpen(false);
       setCollageOpen(false);
       setPhysiqueOpen(false);
@@ -334,6 +341,40 @@ function MainShell() {
       present(() => setScanOpen(true));
     }
   };
+
+  // Open the right food tab when a meal reminder notification is tapped.
+  const openMealReminderRef = useRef<() => void>(() => {});
+  openMealReminderRef.current = () => {
+    if (!hasOnboarded || onboardingModalOpen || openModals() > (covered ? 1 : 0)) return;
+    setExerciseOpen(false);
+    setCollageOpen(false);
+    setPhysiqueOpen(false);
+    setScanJob(null);
+    setScanMode(defaultFoodEntryMode(trackByHandEnabled));
+    setScanOpen(true);
+  };
+  useEffect(() => {
+    if (isLoading) return;
+    let active = true;
+    let removeSub: (() => void) | null = null;
+    void (async () => {
+      try {
+        const Notifications = await import('expo-notifications');
+        if (!active || typeof Notifications.addNotificationResponseReceivedListener !== 'function') return;
+        const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+          const kind = response?.notification?.request?.content?.data?.kind;
+          if (kind === 'meal_nudge') openMealReminderRef.current();
+        });
+        removeSub = () => sub.remove();
+      } catch {
+        // Notifications not available in this runtime.
+      }
+    })();
+    return () => {
+      active = false;
+      removeSub?.();
+    };
+  }, [isLoading]);
 
   // Once per launch: the link that opened the app must not run again after each meal.
   useEffect(() => {
@@ -406,9 +447,10 @@ function MainShell() {
           setSelectedDateKey(todayDateKey);
           setActiveTab(tab);
         }}
-        onPressScan={() => openScan('snap')}
+        onPressScan={() => openScan()}
         onLongPressScan={openAddMenu}
         toCheck={scanJobs.filter((job) => job.status === 'ready').length}
+        trackByHand={trackByHandEnabled}
       />
 
       <ScanScreen

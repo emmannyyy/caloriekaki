@@ -1,8 +1,7 @@
 import { getSgtClock } from '../db/repository';
 import type { MealDraft, MealItem, MealLog, MealType } from '../types';
+import { isExactMeal, sumItemField } from './portionMath';
 import { shareOf } from './sharing';
-
-const round1 = (value: number) => Math.round(value * 10) / 10;
 
 export function parsePositiveCost(raw: string): number | undefined {
   const cleaned = raw.trim().replace(/[^\d.,]/g, '').replace(',', '.');
@@ -83,20 +82,22 @@ export function inferDefaultMealType(): MealType {
 }
 
 export function recalcDraft(draft: MealDraft): MealDraft {
-  const totalCalories = Math.max(0, Math.round(draft.items.reduce((s, i) => s + i.calories, 0)));
-  const totalProteinG = Math.max(0, round1(draft.items.reduce((s, i) => s + i.proteinG, 0)));
-  const totalCarbsG = Math.max(0, round1(draft.items.reduce((s, i) => s + i.carbsG, 0)));
-  const totalFatG = Math.max(0, round1(draft.items.reduce((s, i) => s + i.fatG, 0)));
+  const totalCalories = Math.max(0, sumItemField(draft.items, 'calories'));
+  const totalProteinG = Math.max(0, sumItemField(draft.items, 'proteinG'));
+  const totalCarbsG = Math.max(0, sumItemField(draft.items, 'carbsG'));
+  const totalFatG = Math.max(0, sumItemField(draft.items, 'fatG'));
   const nonModItems = draft.items.filter((i) => !isHawkerModifierItem(i));
   const weightItems = nonModItems.length > 0 ? nonModItems : draft.items;
   const weightSum = weightItems.reduce((s, i) => s + Math.max(1, i.calories), 0);
   const uncertaintyPct =
-    weightSum > 0
-      ? Math.round(
-          weightItems.reduce((s, i) => s + i.uncertaintyPct * Math.max(1, i.calories), 0) /
-            weightSum,
-        )
-      : draft.uncertaintyPct;
+    isExactMeal(draft.items)
+      ? 0
+      : weightSum > 0
+        ? Math.round(
+            weightItems.reduce((s, i) => s + i.uncertaintyPct * Math.max(1, i.calories), 0) /
+              weightSum,
+          )
+        : draft.uncertaintyPct;
   return {
     ...draft,
     totalCalories,

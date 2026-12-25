@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Pressable, StyleSheet, Text, View } from 'react-native';
-import { CameraIcon, CheckIcon, DropletIcon, DumbbellIcon, TargetIcon, UtensilsIcon } from '../../../components/AppIcons';
+import { CameraIcon, CheckIcon, DropletIcon, DumbbellIcon, PencilIcon, TargetIcon, UtensilsIcon } from '../../../components/AppIcons';
 import { useApp } from '../../../context/AppContext';
 import { playGoalComplete, playTap } from '../../../services/feedback';
 import { colors, radii, shadows, spacing, tabularNums } from '../../../theme/tokens';
@@ -12,10 +12,10 @@ import { useReduceMotion } from '../useReduceMotion';
 /** The day already cheered for, so finishing again after an undo stays quiet. */
 let cheeredDay: number | null = null;
 
-function GoalIcon({ goal }: { goal: ThreeGoal }) {
+function GoalIcon({ goal, byHand }: { goal: ThreeGoal; byHand: boolean }) {
   if (goal.done) return <CheckIcon size={18} color={colors.inkInverse} strokeWidth={3} />;
   const color = colors.primaryDark;
-  if (goal.kind === 'meal') return <CameraIcon size={18} color={color} />;
+  if (goal.kind === 'meal') return byHand ? <PencilIcon size={17} color={color} /> : <CameraIcon size={18} color={color} />;
   if (goal.kind === 'second_meal') return <UtensilsIcon size={18} color={color} />;
   if (goal.kind === 'move') return <DumbbellIcon size={18} color={color} />;
   if (goal.water) return <DropletIcon size={18} color={color} />;
@@ -36,7 +36,7 @@ export function TodaysThree(props: TodaysThreeProps) {
 }
 
 function Three({ journey, onLogMeal, onMove }: TodaysThreeProps & { journey: Journey }) {
-  const { todaySummary, goals, workoutsToday, recentWorkouts, habits, habitLogs, health, toggleHabit, todayDateKey } = useApp();
+  const { todaySummary, goals, workoutsToday, recentWorkouts, habits, habitLogs, health, toggleHabit, todayDateKey, trackByHandEnabled } = useApp();
   const { celebrating } = useJourney();
   const reduce = useReduceMotion();
   const pop = useRef(new Animated.Value(1)).current;
@@ -130,7 +130,7 @@ function Three({ journey, onLogMeal, onMove }: TodaysThreeProps & { journey: Jou
             accessibilityHint={goal.done ? undefined : goal.kind === 'habit' ? 'Adds one' : 'Opens logging'}
           >
             <View style={[styles.icon, goal.done && styles.iconDone]}>
-              <GoalIcon goal={goal} />
+              <GoalIcon goal={goal} byHand={trackByHandEnabled} />
             </View>
             <Text maxFontSizeMultiplier={1.25} style={styles.tileTitle} numberOfLines={2}>{goal.title}</Text>
             <Text maxFontSizeMultiplier={1.25} style={styles.tileDetail} numberOfLines={2}>{goal.detail}</Text>
