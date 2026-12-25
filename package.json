@@ -69,7 +69,6 @@
       "android": {
         "exclude": [
           "expo-maps",
-          "expo-iap",
           "@kingstinct/react-native-healthkit"
         ]
       }

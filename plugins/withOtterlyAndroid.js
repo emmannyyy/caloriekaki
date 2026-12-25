@@ -8,7 +8,15 @@ const {
   withAppBuildGradle,
   withDangerousMod,
   withGradleProperties,
+  withSettingsGradle,
 } = require('expo/config-plugins');
+
+const BILLING_PERMISSION = 'com.android.vending.BILLING';
+const AUTOLINKING_MARKER = '// otterly-android-billing-autolinking';
+
+function isAndroidBillingEnabled() {
+  return /^(1|true)$/i.test((process.env.EXPO_PUBLIC_ANDROID_BILLING || '').trim());
+}
 
 const BACKUP_RULES_NAME = 'otterly_backup_rules';
 const DATA_EXTRACTION_RULES_NAME = 'otterly_data_extraction_rules';
@@ -136,15 +144,26 @@ function withOtterlyManifest(config) {
       });
     }
 
-    // Explicitly strip background location and Play Billing even if pulled transitively.
-    const blocked = new Set([
-      'android.permission.ACCESS_BACKGROUND_LOCATION',
-      'com.android.vending.BILLING',
-    ]);
-    if (Array.isArray(manifest.manifest['uses-permission'])) {
-      manifest.manifest['uses-permission'] = manifest.manifest['uses-permission'].filter(
-        (perm) => !blocked.has(perm.$?.['android:name']),
+    // Always strip background location; strip Play Billing unless EXPO_PUBLIC_ANDROID_BILLING is enabled.
+    const billingEnabled = isAndroidBillingEnabled();
+    const blocked = new Set(['android.permission.ACCESS_BACKGROUND_LOCATION']);
+    if (!billingEnabled) blocked.add(BILLING_PERMISSION);
+
+    if (!Array.isArray(manifest.manifest['uses-permission'])) {
+      manifest.manifest['uses-permission'] = [];
+    }
+    manifest.manifest['uses-permission'] = manifest.manifest['uses-permission'].filter(
+      (perm) => !blocked.has(perm.$?.['android:name']),
+    );
+    if (billingEnabled) {
+      const hasBilling = manifest.manifest['uses-permission'].some(
+        (perm) => perm.$?.['android:name'] === BILLING_PERMISSION,
       );
+      if (!hasBilling) {
+        manifest.manifest['uses-permission'].push({
+          $: { 'android:name': BILLING_PERMISSION },
+        });
+      }
     }
 
     return modConfig;
@@ -247,13 +266,39 @@ function withOtterlyGradleProperties(config) {
   });
 }
 
+function withOtterlySettingsGradle(config) {
+  return withSettingsGradle(config, (modConfig) => {
+    let contents = modConfig.modResults.contents;
+    // Remove any previously injected block so re-running prebuild toggles cleanly.
+    contents = contents.replace(
+      new RegExp(`\\n?\\s*${AUTOLINKING_MARKER.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n[^\\n]*\\n`, 'g'),
+      '\n',
+    );
+    if (!isAndroidBillingEnabled()) {
+      const excludeLine = `${AUTOLINKING_MARKER}\nexpoAutolinking.exclude = (expoAutolinking.exclude ?: []) + ['expo-iap']\n`;
+      if (contents.includes('expoAutolinking.useExpoModules()')) {
+        contents = contents.replace(
+          'expoAutolinking.useExpoModules()',
+          `${excludeLine}expoAutolinking.useExpoModules()`,
+        );
+      } else if (contents.includes('useExpoModules()')) {
+        contents = contents.replace('useExpoModules()', `${excludeLine}useExpoModules()`);
+      }
+    }
+    modConfig.modResults.contents = contents;
+    return modConfig;
+  });
+}
+
 function withOtterlyAndroid(config) {
   config = withBackupXml(config);
   config = withOtterlyManifest(config);
   config = withLightSystemBars(config);
   config = withPlaySigningAndVersioning(config);
   config = withOtterlyGradleProperties(config);
+  config = withOtterlySettingsGradle(config);
   return config;
 }
 
 module.exports = createRunOncePlugin(withOtterlyAndroid, 'with-otterly-android', '1.0.0');
+module.exports.isAndroidBillingEnabled = isAndroidBillingEnabled;
