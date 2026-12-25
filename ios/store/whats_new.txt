@@ -1,5 +1,17 @@
-Otterly Fit 1.0 (27)
-Your steps and workouts, without typing them in.
+Otterly Fit 1.0 (28)
+Kaki's world: clams, a shop, badges and invites.
+
+New in this build
+- Earn clams for logging meals, hitting protein and water, and working out. Spend them in Kaki's shop on outfits, gear, pets and Singapore spots like the hawker centre, East Coast Park and Marina Bay.
+- 25 badges to collect, from your first photo scan to a kopi siu dai week. See them all in the badge cabinet.
+- Kaki's mood follows your week: glowing, steady, cosy or rested.
+- Weekly recap: a picture for your Story or a post, showing Kaki and your week. Weight stays hidden unless you turn it on.
+- Invite friends with your code. When they've logged on 3 different days, you both get 40 clams and the Squad Scarf.
+Please try
+- Tap the clams on Today to open the shop. Buy something and put it on Kaki.
+- Share your weekly recap and tell me how it looks.
+
+New in build 27: Apple Health on Today
 
 New in this build
 - Connect Apple Health right from Today. Steps, workouts and sleep come in by themselves, and you don't need a watch.
