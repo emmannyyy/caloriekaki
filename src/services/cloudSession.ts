@@ -408,6 +408,10 @@ export function buildFallbackOnboardingPlan(
   const goalType = b.goalType ?? 'maintain';
   const goalLabel = GOAL_LABELS[goalType] ?? 'healthy living';
   const trainingStyles = Array.isArray(b.trainingStyles) ? b.trainingStyles : [];
+  const sessions = [
+    ...trainingStyles.map((style) => STYLE_NAMES[style] ?? style),
+    ...(Array.isArray(b.sports) ? b.sports : []).map((sport) => (/^HIIT$/.test(sport) ? sport : sport.toLowerCase())),
+  ];
   const weeklyRateKg = finiteNumber(
     b.weeklyRateKg,
     goalType === 'lose_fat'
@@ -460,9 +464,8 @@ export function buildFallbackOnboardingPlan(
       : `holding around ${formatKg(currentWeightKg)}`;
 
   const trainingLine =
-    trainingStyles.length > 0
-      ? `Anchor your week around your ${trainingStyles
-          .map((style) => STYLE_NAMES[style] ?? style)
+    sessions.length > 0
+      ? `Anchor your week around your ${sessions
           .join(', ')
           .replace(/, ([^,]*)$/, ' and $1')} sessions and keep training days fuelled.`
       : 'Add 2-3 strength sessions and 6-8k steps daily so the calorie target works with your training.';

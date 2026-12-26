@@ -61,6 +61,8 @@ export interface AddExerciseSheetProps {
   todayDateKey: string;
   dateLabel: string;
   weightKg: number;
+  /** Sports picked in their plan, offered first. */
+  sports?: readonly string[];
   recentWorkouts: readonly WorkoutSession[];
   onClose: () => void;
   onStartRun: (options: { resume: boolean }) => void;
@@ -76,6 +78,7 @@ export function AddExerciseSheet({
   todayDateKey,
   dateLabel,
   weightKg,
+  sports,
   recentWorkouts,
   onClose,
   onStartRun,
@@ -91,8 +94,8 @@ export function AddExerciseSheet({
   const isToday = dateKey === todayDateKey;
 
   const orderedActivities = useMemo(
-    () => orderActivitiesByRecent(recentWorkouts),
-    [recentWorkouts],
+    () => orderActivitiesByRecent(recentWorkouts, undefined, sports),
+    [recentWorkouts, sports],
   );
   const lastQuick = useMemo(
     () => getLastQuickWorkout(recentWorkouts, safeWeightKg),
@@ -143,7 +146,7 @@ export function AddExerciseSheet({
 
   useEffect(() => {
     if (!visible) return;
-    const defaults = getQuickLogDefaults(recentWorkouts, safeWeightKg);
+    const defaults = getQuickLogDefaults(recentWorkouts, safeWeightKg, undefined, sports);
     setActivity(defaults.activity);
     setMinutes(defaults.durationMin);
     setEffort(defaults.effort);
@@ -187,7 +190,7 @@ export function AddExerciseSheet({
     return () => {
       cancelled = true;
     };
-  }, [recentWorkouts, safeWeightKg, visible]);
+  }, [recentWorkouts, safeWeightKg, sports, visible]);
 
   const estimatedKcal = estimateWorkoutCalories('other', minutes, safeWeightKg, effort, activity.met);
   const { caloriesBurned: quickKcal, isCustom: isCustomKcal } = resolveWorkoutCalories(

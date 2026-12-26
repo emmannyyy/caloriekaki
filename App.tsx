@@ -476,6 +476,7 @@ function MainShell() {
         todayDateKey={todayDateKey}
         dateLabel={formatFriendlyDate(selectedDateKey, todayDateKey)}
         weightKg={biometrics?.currentWeightKg ?? 70}
+        sports={biometrics?.sports}
         recentWorkouts={recentWorkouts}
         onClose={() => setExerciseOpen(false)}
         onStartRun={({ resume }) => {
