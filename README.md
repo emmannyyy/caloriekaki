@@ -34,9 +34,9 @@
 4. **Private On-Device Physique Progress Vault (Security-Hardened):**
    - Face ID / Touch ID / Passcode locked (auto-locks on app background), guided Front/Side/Back monthly check-ins, and side-by-side Before/After comparison with Weight/Waist Δ.
    - **100% On-Device Only:** Random UUID filenames in private app storage + sharded Keychain (`WHEN_UNLOCKED_THIS_DEVICE_ONLY`) index; strictly excluded from cloud sync, AI vision, and JSON/CSV exports.
-5. **Retention, Daily Photo Collage & Data Portability:**
+5. **Retention, Shareable Day Card & Data Portability:**
    - Animated SVG calorie/macro rings, streaks, tailored goal modes (Cut / Maintain / Bulk), and contextual SGT meal-time nudges (`expo-notifications`).
-   - Shareable **Daily Photo Collage** (`react-native-view-shot`) in Warm Cream & Obsidian Dark themes.
+   - Shareable **day card** with every meal on it, sized for a story, TikTok or a post, in light and dark. `src/services/dayCardLayout.ts` decides where everything goes; `scripts/day_card_sheet.mjs` draws it without a phone.
    - Built-in **Habit Tracker** (water, protein target, no sugary drinks, custom habits + streaks) and a v1.1-ready `workouts` schema stub.
 4. **Data Portability:**
    - 1-tap full **JSON** (`ExportBundle` v1.0.0) and RFC-4180 **CSV** export.
@@ -56,8 +56,8 @@ caloriekaki/
 │   ├── data/               # 2,857-item SG Food Index (HPB SG FoodID + SG Chains + packaged drinks)
 │   ├── db/                 # Local-first expo-sqlite repository + InMemoryRepository
 │   ├── services/           # Fuzzy SG search, Open Food Facts barcode, Keychain BYOK, export, nudges
-│   ├── components/         # SVG MacroRings, StreakNudgeCard, UncertaintyBadge, MealCard, PhotoCollageCard
-│   ├── screens/            # Today, Scan/Stream, Collage, Habits, Settings/MCP, Onboarding
+│   ├── components/         # SVG MacroRings, StreakNudgeCard, MealCard, DayCard
+│   ├── screens/            # Today, Scan/Stream, DayCard, Habits, Settings/MCP, Onboarding
 │   └── theme/              # Warm kopitiam light-first design tokens
 ├── convex/                 # Backend: accounts, sync, AI proxy with limits, purchases, connector
 ├── scripts/                # HPB dataset builder & 18-meal SG eval corpus

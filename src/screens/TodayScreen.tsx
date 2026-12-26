@@ -1072,9 +1072,9 @@ export function TodayScreen({
             <Text maxFontSizeMultiplier={1.5} style={styles.sectionTitle}>
               {isToday ? "Today’s log" : `Log · ${dateLabel}`}
             </Text>
-            {onOpenCollage && todaySummary.meals.some((meal) => meal.photoUri) ? (
-              <Pressable onPress={onOpenCollage} hitSlop={10} accessibilityRole="button">
-                <Text maxFontSizeMultiplier={1.4} style={styles.sectionLink}>Make a collage</Text>
+            {onOpenCollage && todaySummary.meals.length > 0 ? (
+              <Pressable onPress={onOpenCollage} hitSlop={10} accessibilityRole="button" testID="share-day-link">
+                <Text maxFontSizeMultiplier={1.4} style={styles.sectionLink}>Share your day</Text>
               </Pressable>
             ) : null}
           </View>
