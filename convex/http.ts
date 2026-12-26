@@ -22,7 +22,7 @@ import {
 } from './aiRequest';
 import { COACH_TOOL_DEFINITIONS } from '../src/ai/coachTools';
 import { isGooglePlayRtdnConfigured } from '../src/server/googlePlay';
-import { isRecord, LIMITS, networkKey, readChangeCursor, readChangesLimit, readClientId, readDateKey, readGoalsFields, readHabitDelta, readJson, readMealFields, RequestError } from './limits';
+import { CONNECTOR_UNUSED_MS, isRecord, LIMITS, networkKey, readChangeCursor, readChangesLimit, readClientId, readDateKey, readGoalsFields, readHabitDelta, readJson, readMealFields, RequestError, TOKEN_TOUCH_MS } from './limits';
 
 export { MAX_MEDIA_PARTS } from './aiRequest';
 
@@ -105,7 +105,16 @@ interface Caller {
 async function callerOf(ctx: HttpCtx, request: Request): Promise<Caller | null> {
   const token = /^Bearer\s+(\S+)$/i.exec((request.headers.get('authorization') ?? '').trim())?.[1];
   if (!token || token.length > 200) return null;
-  return await ctx.runQuery(internal.core.resolveApiToken, { tokenHash: await sha256Hex(token) });
+  const found = await ctx.runQuery(internal.core.resolveApiToken, { tokenHash: await sha256Hex(token) });
+  if (!found) return null;
+  const { userKey, kind, tokenId, createdAt, lastUsedAt } = found;
+  const now = Date.now();
+  if (kind === 'connector' && now - (lastUsedAt ?? createdAt) >= CONNECTOR_UNUSED_MS) return null;
+  if (now - (lastUsedAt ?? 0) >= TOKEN_TOUCH_MS) {
+    // Only a note, so the request goes on without it.
+    await mutate(ctx, internal.core.touchToken, { tokenId }).catch(() => console.error('Could not note that a token was used'));
+  }
+  return { userKey, kind };
 }
 
 /** Turns a refusal from our own code into a response, and anything unexpected into a plain 500. */

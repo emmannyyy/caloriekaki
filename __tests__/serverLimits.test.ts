@@ -118,3 +118,100 @@ describe('server status and settings', () => {
     expect(sent[1].body.providerOptions).toEqual({ gateway: { only: ['token-pass'] } });
   });
 });
+
+describe('switching a tester off', () => {
+  const join = async () => {
+    const person = await phone();
+    if (db.rows('testers').length === 0) await db.runMutation(ref('testers', 'create'), { name: 'Mei', codeHash: 'c' });
+    expect(await db.runMutation(ref('testers', 'redeem'), { userKey: person.userKey, codeHash: 'c' })).toMatchObject({ ok: true });
+    return person;
+  };
+  const setActive = (active: boolean) => db.runMutation(ref('testers', 'setActive'), { name: 'Mei', active });
+
+  it('keeps a plan they pay for, and ends Pro for the rest', async () => {
+    const [paying, other] = [await join(), await join()];
+    const ends = clock + 365 * DAY;
+    await claim(paying.token, receipt({ expiresDate: ends }));
+    await setActive(false);
+    expect(await usage(paying.token)).toMatchObject({ tier: 'paid_pro', spendCapUsd: 20 });
+    expect((await usage(paying.token)).testerName).toBeUndefined();
+    expect(profile(paying.userKey).proExpiresAt).toBe(ends);
+    expect((await usage(other.token)).tier).toBe('byok_free');
+
+    // Switching them on again must not shorten the plan either.
+    await setActive(true);
+    expect(profile(paying.userKey).proExpiresAt).toBe(ends);
+    expect(await usage(other.token)).toMatchObject({ tier: 'paid_pro', testerName: 'Mei' });
+
+    // And the plan still ends on its own date.
+    await setActive(false);
+    clock = ends + 1;
+    expect((await usage(paying.token)).tier).toBe('byok_free');
+  });
+});
+
+describe('tokens', () => {
+  const rows = (userKey: string) => db.rows('api_tokens').filter((row) => row.userKey === userKey);
+
+  it('a phone signing in again and again keeps the connector working', async () => {
+    const first = await phone('same');
+    const agent = await connector(first.token);
+    for (let i = 0; i < 25; i += 1) {
+      clock += HOUR;
+      await phone('same');
+    }
+    expect(rows(first.userKey)).toHaveLength(10);
+    expect((await db.fetch('/api/summary', { token: agent })).status).toBe(200);
+    expect((await db.fetch('/auth/usage', { token: first.token })).status).toBe(401);
+  });
+
+  it('writes down when a token was used, at most once an hour', async () => {
+    const { token, userKey } = await phone();
+    const agent = await connector(token);
+    const used = () => rows(userKey).find((row) => row.scopes.includes('connector'))!.lastUsedAt;
+    const writes = jest.spyOn(db, 'runMutation');
+    const touches = () => writes.mock.calls.filter(([target]) => target.name === 'touchToken').length;
+    expect(used()).toBeUndefined();
+    await db.fetch('/api/summary', { token: agent });
+    expect(used()).toBe(clock);
+    const first = clock;
+    for (let i = 0; i < 20; i += 1) {
+      clock += 2 * MINUTE;
+      await db.fetch('/api/summary', { token: agent });
+    }
+    expect(used()).toBe(first);
+    expect(touches()).toBe(1);
+    clock = first + HOUR;
+    await db.fetch('/api/summary', { token: agent });
+    expect(used()).toBe(clock);
+  });
+
+  it('still answers when the time can’t be written down', async () => {
+    const { token } = await phone();
+    const real = db.runMutation;
+    db.runMutation = async (target: any, args: unknown) => {
+      if (target.name === 'touchToken') throw new Error('down');
+      return real(target, args);
+    };
+    expect((await db.fetch('/auth/usage', { token })).status).toBe(200);
+  });
+
+  it('ends a connector token after 90 days without use, but never the phone’s own', async () => {
+    const { token } = await phone();
+    const agent = await connector(token);
+    const read = async () => (await db.fetch('/api/summary', { token: agent })).status;
+    clock += 90 * DAY - 1;
+    expect(await read()).toBe(200);
+    // Counted from the last use now, not from when it was made.
+    clock += 90 * DAY - 1;
+    expect(await read()).toBe(200);
+    clock += 90 * DAY;
+    expect(await read()).toBe(401);
+    expect((await tool(agent, 'get_goals')).status).toBe(401);
+    expect((await db.fetch('/auth/usage', { token })).status).toBe(200);
+    // One that was never used counts from when it was made.
+    const unused = await connector(token);
+    clock += 90 * DAY;
+    expect((await db.fetch('/api/summary', { token: unused })).status).toBe(401);
+  });
+});

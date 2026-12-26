@@ -1,7 +1,7 @@
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from './_generated/server';
 import type { Doc, Id } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
-import { LIMITS, widerNetwork } from './limits';
+import { LIMITS, TOKEN_TOUCH_MS, widerNetwork } from './limits';
 
 const DEFAULT_GOALS = {
   caloriesKcal: 2000,
@@ -105,12 +105,12 @@ export function tokenKind(token: { scopes: string[]; label: string }): 'session'
   return token.label === SESSION_LABEL ? 'session' : 'connector';
 }
 
-/** Adds a token, dropping the oldest once someone has too many. */
+/** Adds a token, dropping the oldest once someone has too many. A phone signing in never drops the connector's. */
 async function addToken(ctx: MutationCtx, token: { userKey: string; label: string; tokenHash: string; scopes: string[]; createdAt: number }) {
   const rows = await ctx.db.query('api_tokens').withIndex('by_user_key', (q) => q.eq('userKey', token.userKey)).order('asc').take(500);
   const live = rows.filter((row) => !row.revokedAt);
-  const spare = live.length - (LIMITS.tokensPerPerson - 1);
-  const oldest = [...rows.filter((row) => row.revokedAt), ...live.slice(0, Math.max(0, spare))];
+  const spare = Math.max(0, live.length - (LIMITS.tokensPerPerson - 1));
+  const oldest = [...rows.filter((row) => row.revokedAt), ...live.filter((row) => tokenKind(row) === 'session').slice(0, spare)];
   for (const row of oldest) await ctx.db.delete(row._id);
   await ctx.db.insert('api_tokens', token);
 }
@@ -147,7 +147,20 @@ export const resolveApiToken = internalQuery({
     return {
       userKey: token.userKey,
       kind: tokenKind(token),
+      tokenId: token._id,
+      createdAt: token.createdAt,
+      lastUsedAt: token.lastUsedAt,
     };
+  },
+});
+
+/** Notes that a token was used, at most hourly so that reading stays cheap. */
+export const touchToken = internalMutation({
+  args: { tokenId: v.id('api_tokens') },
+  handler: async (ctx, { tokenId }) => {
+    const now = Date.now();
+    const token = await ctx.db.get(tokenId);
+    if (token && now - (token.lastUsedAt ?? 0) >= TOKEN_TOUCH_MS) await ctx.db.patch(tokenId, { lastUsedAt: now });
   },
 });
 
@@ -960,7 +973,7 @@ export async function accountOf(ctx: QueryCtx, profile: Doc<'profiles'>, now: nu
 }
 
 /** Sets a profile's plan from what it holds now: a purchase, else a tester code, else nothing. */
-async function refreshPlan(ctx: MutationCtx, userKey: string, now: number): Promise<void> {
+export async function refreshPlan(ctx: MutationCtx, userKey: string, now: number): Promise<void> {
   const profile = await profileOf(ctx, userKey);
   if (!profile) return;
   const testerEndsAt = profile.testerId ? (profile.testerExpiresAt ?? profile.proExpiresAt ?? 0) : 0;

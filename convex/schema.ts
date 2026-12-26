@@ -78,6 +78,7 @@ export default defineSchema({
     label: v.string(),
     tokenHash: v.string(),
     scopes: v.array(v.string()),
+    /** Within the hour. */
     lastUsedAt: v.optional(v.number()),
     createdAt: v.number(),
     revokedAt: v.optional(v.number()),

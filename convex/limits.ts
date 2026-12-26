@@ -47,6 +47,11 @@ export const LIMITS = {
   publicPerMinute: 120,
 } as const;
 
+/** How old a token's `lastUsedAt` can be before it is written again. */
+export const TOKEN_TOUCH_MS = 60 * 60 * 1000;
+/** A connector token nobody has used for this long stops working. */
+export const CONNECTOR_UNUSED_MS = 90 * 24 * 60 * 60 * 1000;
+
 /** Reads a JSON body of at most `maxChars`. An empty body reads as null. */
 export async function readJson(request: Request, maxChars: number): Promise<unknown> {
   const tooLarge = () => new RequestError(413, 'Request too large');
