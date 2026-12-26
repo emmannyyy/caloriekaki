@@ -9,6 +9,7 @@ import { COACH_TOOL_DEFINITIONS } from '../src/ai/coachTools';
 import { COACH_TOOL_NAMES, KAKI_POLICY, SCAN_POLICY } from '../src/ai/guard';
 import { COACH_SYSTEM_PROMPT, FOOD_ESTIMATION_SYSTEM_PROMPT } from '../src/ai/prompts';
 import { OPENAI_TOOL_DEFINITIONS } from '../src/ai/tools';
+import { LEFTOVERS_REPLY_SCHEMA, LEFTOVERS_SYSTEM_PROMPT } from '../src/ai/leftovers';
 import { VISION_REPLY_SCHEMA, VISION_SCAN_SYSTEM_PROMPT } from '../src/ai/visionScan';
 import { isRecord, RequestError } from './limits';
 
@@ -195,8 +196,25 @@ export function coachSystem(clientSystem: string, savedNotes = ''): string {
   return [COACH_SYSTEM_PROMPT, ...(context ? [ABOUT_THE_CALLER, context] : []), ...(savedNotes ? [savedNotes] : []), KAKI_POLICY].join('\n\n');
 }
 
-/** The two estimate prompts the app has, told apart by the reply they ask for. */
-export function scanSystem(clientSystem: string): { system: string; isVision: boolean } {
+/** True when a photo reply says there was no meal in it, or that it isn't what is left of one. */
+export function foundNoMeal(payload: unknown): boolean {
+  const choice = isRecord(payload) && Array.isArray(payload.choices) ? payload.choices[0] : undefined;
+  const content = isRecord(choice) && isRecord(choice.message) ? choice.message.content : undefined;
+  if (typeof content !== 'string') return false;
+  try {
+    const answer: unknown = JSON.parse(content.replace(/^\s*```(?:json)?|```\s*$/g, ''));
+    if (!isRecord(answer)) return false;
+    return answer.sameMeal === false || (typeof answer.title === 'string' && Array.isArray(answer.items) && answer.items.length === 0);
+  } catch {
+    return false;
+  }
+}
+
+/** The estimate prompts the app has, told apart by the reply they ask for. */
+export function scanSystem(clientSystem: string): { system: string; isVision: boolean; schema?: Json } {
+  if (clientSystem.includes('leftPercent')) {
+    return { system: `${LEFTOVERS_SYSTEM_PROMPT}\n\n${SCAN_POLICY}`, isVision: true, schema: LEFTOVERS_REPLY_SCHEMA };
+  }
   const isVision = clientSystem.includes('kcal100');
   return { system: `${isVision ? VISION_SCAN_SYSTEM_PROMPT : FOOD_ESTIMATION_SYSTEM_PROMPT}\n\n${SCAN_POLICY}`, isVision };
 }
@@ -213,9 +231,9 @@ export function toolChoice(value: unknown): 'auto' | 'none' {
   return value === 'none' ? 'none' : 'auto';
 }
 
-export function replyFormat(value: unknown, strictAllowed: boolean): { jsonMode?: true; jsonSchema?: Json } {
+export function replyFormat(value: unknown, strictAllowed: boolean, schema: Json = VISION_REPLY_SCHEMA): { jsonMode?: true; jsonSchema?: Json } {
   const type = isRecord(value) ? value.type : undefined;
-  if (type === 'json_schema' && strictAllowed) return { jsonMode: true, jsonSchema: VISION_REPLY_SCHEMA };
+  if (type === 'json_schema' && strictAllowed) return { jsonMode: true, jsonSchema: schema };
   return type === 'json_schema' || type === 'json_object' ? { jsonMode: true } : {};
 }
 

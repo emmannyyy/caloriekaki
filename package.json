@@ -37,6 +37,8 @@
     "@types/geojson": "^7946.0.16",
     "@types/jest": "^30.0.0",
     "@types/react": "~19.3.0",
+    "eslint": "^9.0.0",
+    "eslint-config-expo": "~58.0.4",
     "jest": "^30.5.2",
     "ts-jest": "^29.4.15",
     "typescript": "~6.0.3"
@@ -49,7 +51,8 @@
     "test": "jest",
     "typecheck": "tsc --noEmit",
     "build:sg-db": "npx ts-node --transpile-only scripts/build_sg_food_db.ts",
-    "deploy:backend": "convex deploy"
+    "deploy:backend": "convex deploy",
+    "lint": "expo lint"
   },
   "private": true,
   "expo": {

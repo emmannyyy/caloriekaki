@@ -39,7 +39,7 @@ export const shareOf = (item: MealItem): number => (item.whole ? item.share ?? 1
 export function withShare(item: MealItem, share: number): MealItem {
   const whole = wholeOf(item);
   const next = Math.min(1, Math.max(0, share));
-  const { whole: _whole, share: _share, ...rest } = item;
+  const { whole: _whole, share: _share, shareBeforeLeftovers: _before, ...rest } = item;
   if (next > 0.999) return { ...rest, ...whole };
   return { ...rest, ...scale(whole, next, Boolean(item.manualOverride)), whole, share: next };
 }

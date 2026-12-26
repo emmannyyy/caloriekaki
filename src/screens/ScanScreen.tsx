@@ -54,6 +54,7 @@ import {
   type PortionChoice,
   type ValidatedOwnFood,
 } from '../services/portionMath';
+import { applyLeftovers, type Leftovers } from '../ai/leftovers';
 import { commonShare, shareOf, wholeOf, withShare } from '../services/sharing';
 import { usePhotoPicks, useScanJobs, useScanQueue } from '../context/ScanQueueContext';
 import { explainScanError, friendlyScanError, NeedsTrialError, type ScanProblem } from '../services/scanErrors';
@@ -733,7 +734,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
     const share = shareOf(current);
     const whole = await swapIdentity(withShare(current, 1), name, toolDeps);
     if (!whole) return;
-    const swapped = withShare(whole, share);
+    const swapped = { ...withShare(whole, share), ...(current.shareBeforeLeftovers !== undefined ? { shareBeforeLeftovers: current.shareBeforeLeftovers } : {}) };
     void Haptics.selectionAsync().catch(() => {});
     delete itemBaseRef.current[itemId];
     setFinalDraft((prev) =>
@@ -761,6 +762,12 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
         items: prev.items.map((item) => withShare(item, shares[item.id] ?? overall ?? shareOf(item))),
       });
     });
+  };
+
+  const handleLeftovers = (left: Leftovers) => {
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    itemBaseRef.current = {};
+    setFinalDraft((prev) => (prev ? recalcDraft({ ...prev, items: applyLeftovers(prev.items, left) }) : null));
   };
 
   const handleRemoveItem = (itemId: string) => {
@@ -1129,15 +1136,6 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
   };
 
   const busy = isAnalyzing || barcodeBusy;
-  const [keyboardOpen, setKeyboardOpen] = useState(false);
-  useEffect(() => {
-    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardOpen(true));
-    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardOpen(false));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
 
   const showReview = Boolean(finalDraft) && !addingToReview && !busy;
   // The review reuses the search list's scroll view, so it would open part-way down.
@@ -1644,6 +1642,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
                   onCorrect={handleCorrect}
                   onInfo={() => setInfoOpen(true)}
                   onShares={handleShares}
+                  onLeftovers={handleLeftovers}
                   cost={expenseTrackingEnabled ? { value: costInput, onChange: setCostInput } : undefined}
                 />
 
@@ -1781,7 +1780,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
           </ScrollView>
 
           {/* Sticky Footer CTA when reviewing draft */}
-          {showReview && finalDraft && !keyboardOpen && (
+          {showReview && finalDraft && (
             <View style={[styles.stickyFooter, job && styles.footerRow]}>
               {job ? (
                 <Pressable

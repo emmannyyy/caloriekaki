@@ -1,4 +1,18 @@
-Otterly Fit 1.0 (31)
+Otterly Fit 1.0 (32)
+Didn't finish your food? Snap what's left.
+
+- Leftovers: open a meal, tap Leftovers and snap the plate. We take what you didn't eat off the meal, dish by dish. It can only go down, never up.
+- Not a photo of food? Kaki says so and logs nothing. The first 3 a day don't use up a scan.
+- Picking photos from your album is fixed, and you can pick several at once. Each one is counted on Today.
+- New share pictures for Stories and TikTok, in five styles, showing your meals.
+- 35 sports to build your plan around, including tennis and pilates.
+- Exercise calories now use your own weight, height, age and sex.
+Please try
+- Snap a finished plate with Leftovers. Do the numbers look right?
+- Pick 2 or 3 photos from your album. Do they all show up on Today?
+- Share your day to a Story. Which style do you like?
+
+New in build 31
 Safer behind the scenes.
 
 - Kaki only deletes a meal or workout, or changes your goals, when you ask. If it isn't sure, it checks with you first.
@@ -44,14 +58,3 @@ New in build 26: prefer exact numbers? Track by hand
 - F45 joins BFT and Revel. Pick Cardio, Strength or Hybrid and type the class name.
 - Your steps show on Today when Apple Health is connected.
 - Type your own calories for a workout, from your watch or the machine.
-
-New in build 25
-- Resting burn (BMR) sits right under the ring: what your body uses in a full day before any moving. Tap it to see where your energy goes and how your target compares.
-- If you use Otterly Fit from Claude: it now knows your real daily goal, and can fix or delete a meal as well as log one. Turn it on in Profile > Developer options.
-
-New in build 24
-- Today: Add food and Add exercise sit side by side under the ring. Start a run, open a gym workout, or log badminton in two taps. Food and workouts share one list, on past days too.
-- "Same as last time" logs your last activity again.
-- Shared meal? Pick All, Half or a third for each dish. Thanks to the tester who asked!
-- Kaki no longer sends blank replies when you use your own key.
-- Profile > Developer options: use your own Claude or OpenAI key, or log meals from the Claude app. Meals you tell Claude about show up here.

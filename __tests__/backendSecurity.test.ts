@@ -543,6 +543,30 @@ describe('photos', () => {
     expect(await left()).toBe(0);
   });
 
+  it('gives back the first three photos a day with no meal in them', async () => {
+    const { token } = await phone();
+    answer = () => reply('{"title":"","scale":"","items":[]}');
+    for (const photo of ['AAAA', 'AAAB', 'AAAC']) {
+      expect((await scan(token, photo)).status).toBe(200);
+      expect(counter('day:photo:')).toBe(0);
+    }
+    await scan(token, 'AAAD');
+    expect(counter('day:photo:')).toBe(1);
+    // What they cost is still counted.
+    expect(db.rows('ai_daily_spend')[0]).toMatchObject({ requests: 4 });
+    expect(db.rows('ai_daily_spend')[0].usd).toBeGreaterThan(0);
+  });
+
+  it('gives back a leftovers photo that was of something else, and counts a real one', async () => {
+    const { token } = await phone();
+    answer = () => reply('{"sameMeal":false,"items":[]}');
+    await scan(token, 'AAAA');
+    expect(counter('day:photo:')).toBe(0);
+    answer = () => reply('{"sameMeal":true,"items":[{"n":1,"leftPercent":0}]}');
+    await scan(token, 'AAAB');
+    expect(counter('day:photo:')).toBe(1);
+  });
+
   it('counts retries of one photo once, up to four tries', async () => {
     const { token } = await phone();
     for (let i = 0; i < 4; i += 1) await scan(token, 'AAAA');

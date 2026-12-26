@@ -115,7 +115,7 @@ export function explainQueuedScan(
   }
   if (error instanceof AiEngineError && error.code === 'no_food_found') {
     return {
-      problem: { title: 'No food spotted', message: 'Try a closer, brighter photo, or type what you ate.' },
+      problem: { title: 'No food spotted', message: 'Nothing was logged. Try a closer, brighter photo, or type what you ate.' },
       retryInMs: null,
     };
   }

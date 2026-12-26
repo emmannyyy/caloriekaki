@@ -8,6 +8,7 @@ import {
   cleanMessages,
   coachSystem,
   estimateUsd,
+  foundNoMeal,
   MAX_AI_BODY_CHARS,
   maxTokens,
   ownTools,
@@ -770,7 +771,7 @@ async function runAi(
   });
   if (!reserved.allowed) return { ok: false, refusal: reserved };
   const { reservationId } = reserved;
-  const settle = async (result: { usd?: number; failed: boolean }) => {
+  const settle = async (result: { usd?: number; failed: boolean; empty?: boolean }) => {
     try {
       await mutate(ctx, internal.ai.settle, { reservationId, ...result });
     } catch (error) {
@@ -796,8 +797,10 @@ async function runAi(
     });
     return { ok: true, upstream: { ...upstream, response: new Response(body as unknown as BodyInit, upstream.response) } };
   }
-  await settle({ usd: meter.usd, failed: false });
-  return { ok: true, upstream, payload: await upstream.response.json() };
+  const payload: unknown = await upstream.response.json().catch(() => undefined);
+  await settle({ usd: meter.usd, failed: payload === undefined, ...(use.kind === 'photo' && foundNoMeal(payload) ? { empty: true } : {}) });
+  if (payload === undefined) return { ok: false, refusal: null, notSetUp: false };
+  return { ok: true, upstream, payload };
 }
 
 function aiResponse(outcome: AiOutcome, limitMessage: (reason: string) => { error: string; reason: string }): Response {
@@ -2115,7 +2118,7 @@ http.route({
       const hasMessages = Array.isArray(body.messages) && body.messages.length > 0;
       const asked = cleanMessages(!hasMessages && prompt ? [{ role: 'user', content: prompt }] : body.messages, 'Description too long');
       if (asked.audio) throw new RequestError(400, 'Voice notes go to Coach, not here');
-      const { system, isVision } = scanSystem(asked.system);
+      const { system, isVision, schema } = scanSystem(asked.system);
       const hasVision = asked.images.length > 0;
       const tools = ownTools(body.tools, 'scan');
       const outcome = await runAi(
@@ -2136,7 +2139,7 @@ http.route({
           hasVision,
           maxTokens: maxTokens(body, 2500),
           temperature: temperature(body.temperature),
-          ...replyFormat(body.response_format, hasVision && isVision),
+          ...replyFormat(body.response_format, hasVision && isVision, schema),
           ...(typeof body.visionRoute === 'string' ? { visionRoute: body.visionRoute } : {}),
           deadlineMs: DEADLINE_MS.scan,
         },

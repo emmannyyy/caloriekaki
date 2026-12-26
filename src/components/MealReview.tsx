@@ -13,6 +13,8 @@ import {
 import { EditItemNutritionSheet } from './EditItemNutritionSheet';
 import { MealPhoto } from './MealPhoto';
 import { ShareSheet } from './ShareSheet';
+import { LeftoversSheet } from './LeftoversSheet';
+import { canHaveLeftovers, type Leftovers } from '../ai/leftovers';
 import { CameraIcon, CheckIcon, MinusIcon, PencilIcon, PlusIcon, SearchIcon, SendIcon, TrashIcon } from './AppIcons';
 
 const SHARES = [
@@ -54,6 +56,8 @@ export interface MealReviewProps {
   onCorrect?: (words: string) => void;
   /** Sets how much of each dish this person ate, by item id. */
   onShares?: (shares: Record<string, number>) => void;
+  /** Takes what was left on the plate off each dish, by item id. */
+  onLeftovers?: (left: Leftovers) => void;
   isTweak: (item: MealItem) => boolean;
   /** Explains how far to trust the estimate. */
   onInfo?: () => void;
@@ -243,8 +247,11 @@ export function MealReview(props: MealReviewProps) {
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const foods = draft.items.filter((item) => !props.isTweak(item));
   const [splitOpen, setSplitOpen] = useState(false);
+  const [leftoversOpen, setLeftoversOpen] = useState(false);
+  const canLeave = foods.filter(canHaveLeftovers);
+  const hasLeftovers = foods.some((item) => item.shareBeforeLeftovers !== undefined);
   const share = commonShare(foods);
-  const customShare = share === null || !SHARES.some((option) => Math.abs(option.value - share) < 0.005);
+  const customShare = !hasLeftovers && (share === null || !SHARES.some((option) => Math.abs(option.value - share) < 0.005));
   const exact = isExactMeal(draft.items);
   const range = exact ? null : estimateRange(draft.totalCalories, draft.uncertaintyPct);
   const editingItem = editingItemId ? draft.items.find((entry) => entry.id === editingItemId) ?? null : null;
@@ -367,7 +374,7 @@ export function MealReview(props: MealReviewProps) {
         <View style={styles.shareRow}>
           <Text style={styles.shareLabel}>You ate</Text>
           {SHARES.map((option) => {
-            const active = share !== null && Math.abs(share - option.value) < 0.005;
+            const active = !hasLeftovers && share !== null && Math.abs(share - option.value) < 0.005;
             return (
               <Pressable
                 key={option.label}
@@ -392,6 +399,29 @@ export function MealReview(props: MealReviewProps) {
               {customShare ? `Split · ${share === null ? 'by dish' : formatShare(share)}` : 'Split…'}
             </Text>
           </Pressable>
+          {props.onLeftovers && canLeave.length > 0 ? (
+            <Pressable
+              onPress={() => setLeftoversOpen(true)}
+              style={({ pressed }) => [styles.tweak, hasLeftovers && styles.tweakActive, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: hasLeftovers }}
+              accessibilityLabel="Take off leftovers with a photo"
+              testID="leftovers-open"
+            >
+              <CameraIcon size={15} color={hasLeftovers ? colors.primaryDark : colors.ink} />
+              <Text style={[styles.tweakText, hasLeftovers && styles.tweakTextActive]}>Leftovers</Text>
+            </Pressable>
+          ) : null}
+          <LeftoversSheet
+            visible={leftoversOpen}
+            items={canLeave}
+            photoUris={photoUris}
+            onClose={() => setLeftoversOpen(false)}
+            onApply={(left) => {
+              setLeftoversOpen(false);
+              props.onLeftovers?.(left);
+            }}
+          />
           <ShareSheet
             visible={splitOpen}
             items={foods}
