@@ -10,7 +10,7 @@ import React, {
 import { AppState, Platform } from 'react-native';
 import type { AnalyzerConfig } from '../ai/analyzer';
 import type { ToolDependencies } from '../ai/tools';
-import { scanQueue } from '../services/scanQueueStore';
+import { photoPicks, scanQueue } from '../services/scanQueueStore';
 import { deleteAllMealPhotos, initMealPhotos, keepMealPhoto } from '../services/mealPhotos';
 import { inferSgtMealType } from '../ai/prompts';
 import { AI_PLAN_IDS, type AiPlanKey } from '../ai/aiPlans';
@@ -1467,6 +1467,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     const repo = ensureRepo();
     await repo.wipeAllLocalData();
+    photoPicks.clear();
     scanQueue.clear();
     await deleteAllMealPhotos();
     await repo.saveGoals(DEFAULT_GOALS);
