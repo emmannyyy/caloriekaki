@@ -315,7 +315,7 @@ describe('real cost', () => {
     await chat(token, say('hello'));
     const cost = 10_000 * 0.13e-6 + 200 * 0.59e-6;
     expect(held).toBeGreaterThan(cost);
-    for (const total of [counter('ai:pool'), counter('ai:net'), profile(userKey).trialSpendUsd, db.rows('ai_daily_spend')[0].usd]) expect(total).toBeCloseTo(cost, 5);
+    for (const total of [counter('ai:pool'), counter('ai:unproven_net'), profile(userKey).trialSpendUsd, db.rows('ai_daily_spend')[0].usd]) expect(total).toBeCloseTo(cost, 5);
     expect((await usage(token)).spendUsedUsd).toBeCloseTo(cost, 5);
   });
 
@@ -337,7 +337,7 @@ describe('real cost', () => {
     answer = () => json({ error: { message: 'no' } }, 503);
     expect((await scan(token, 'AAAA')).status).toBe(503);
     expect((await chat(token, say('hello'))).status).toBe(503);
-    expect([counter('ai:pool'), counter('ai:net'), counter('day:'), profile(userKey).trialSpendUsd]).toEqual([0, 0, 0, 0]);
+    expect([counter('ai:pool'), counter('ai:unproven_net'), counter('day:'), profile(userKey).trialSpendUsd]).toEqual([0, 0, 0, 0]);
     expect((await usage(token)).photosLeftToday).toBe(3);
   });
 
@@ -371,8 +371,10 @@ describe('real cost', () => {
 });
 
 describe('separate daily totals', () => {
-  const reserve = (userKey: string, usd: number, network = 'n', kind = 'chat', photos?: string[]) =>
-    db.runMutation(ref('ai', 'reserve'), { userKey, kind, estimatedUsd: usd, network, ...(photos ? { photos } : {}) });
+  const reserve = (userKey: string, usd: number, network = 'n', kind = 'chat', photos?: string[]) => {
+    db.prove(userKey);
+    return db.runMutation(ref('ai', 'reserve'), { userKey, kind, estimatedUsd: usd, network, ...(photos ? { photos } : {}) });
+  };
 
   it('trials run out without stopping someone who pays', async () => {
     const paying = await phone();
@@ -380,7 +382,7 @@ describe('separate daily totals', () => {
     for (let i = 0; i < 60; i += 1) await reserve(`fake-${i}`, 0.19, `net-${i}`);
     const last = await reserve('fake-99', 0.19, 'net-99', 'photo', ['h']);
     expect(last).toMatchObject({ allowed: false, reason: 'busy_today', status: 503 });
-    expect(counter('ai:pool:2026-12-24:trial')).toBeCloseTo(4.56, 6);
+    expect(counter('ai:pool:2026-12-24:trial')).toBeCloseTo(3.8, 6);
     // A total that says no takes nothing from the person.
     expect(counter('day:photo:fake-99')).toBe(0);
     expect(profile('fake-99').trialSpendUsd).toBeUndefined();
@@ -408,7 +410,7 @@ describe('separate daily totals', () => {
 
   it('always leaves most of a small total to people who pay', () => {
     process.env.AI_DAILY_BUDGET_USD = '8';
-    expect(ai.budgets()).toEqual({ trial: 2, pro: 6, tester: 5 });
+    expect(ai.budgets()).toEqual({ trial: 1.6, unproven: 0.4, pro: 6, tester: 5 });
   });
 
   it('can switch trial AI off with 0', async () => {
@@ -435,7 +437,7 @@ describe('separate daily totals', () => {
     const { token, userKey } = await phone();
     await chat(token, say('hello'));
     const status = await db.runQuery(ref('ai', 'status'));
-    expect(status).toMatchObject({ day: '2026-12-24', newPhonesToday: 1, notYetSettled: 0, pools: { trial: { limitUsd: 5 }, pro: { limitUsd: 15 } } });
+    expect(status).toMatchObject({ day: '2026-12-24', newPhonesToday: 1, notYetSettled: 0, pools: { trial: { limitUsd: 4 }, unproven: { limitUsd: 1 }, pro: { limitUsd: 15 } } });
     expect(status.topAccounts[0]).toMatchObject({ kind: 'trial', requests: 1 });
     expect(JSON.stringify(status)).not.toContain(userKey);
     expect(JSON.stringify(status)).not.toContain(db.ip);

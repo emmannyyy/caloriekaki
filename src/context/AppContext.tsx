@@ -36,6 +36,7 @@ import {
   type AdaptiveTdeeEstimate,
   type WeightLogEntry,
 } from '../services/adaptiveTdee';
+import { proveThisPhone } from '../services/appAttest';
 import { lookupBarcode } from '../services/barcode';
 import {
   DEFAULT_CONVEX_SITE_URL,
@@ -635,6 +636,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const usage = await fetchCloudUsage(DEFAULT_CONVEX_SITE_URL);
       if (usage) {
         setCloudUsage(usage);
+        void proveThisPhone(usage);
       }
       return usage;
     } catch {
@@ -936,6 +938,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             const usage = await fetchCloudUsage(DEFAULT_CONVEX_SITE_URL);
             if (!cancelled && usage) {
               setCloudUsage(usage);
+              void proveThisPhone(usage);
             }
           })
           .catch(() => {

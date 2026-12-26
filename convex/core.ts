@@ -3,6 +3,8 @@ import type { Doc, Id } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
 import { LIMITS, networkLimits, TOKEN_TOUCH_MS, widerNetwork } from './limits';
 
+declare const process: { env: Record<string, string | undefined> };
+
 const DEFAULT_GOALS = {
   caloriesKcal: 2000,
   proteinG: 140,
@@ -915,6 +917,7 @@ export const getUsage = internalQuery({
         remainingUsd: TRIAL_SPEND_CAP_USD,
         onboardingPlansUsed: 0,
         photosLeftToday: DAILY_AI_LIMITS.photo.byok_free,
+        proven: isAttestOff(),
       };
     }
     const account = await accountOf(ctx, profile, now);
@@ -930,6 +933,7 @@ export const getUsage = internalQuery({
       remainingUsd: round6(Math.max(0, account.capUsd - account.usedUsd)),
       onboardingPlansUsed: profile.onboardingPlansUsed ?? 0,
       photosLeftToday: Math.max(0, dailyAiLimit(account, 'photo') - (await readWindow(ctx, `day:photo:${account.id}`, now))),
+      proven: isProven(profile, account),
     };
   },
 });
@@ -958,6 +962,13 @@ export interface Account {
 
 /** Trials and test purchases, which cost nothing to make. */
 export const isFreeAccount = (account: Account): boolean => account.kind === 'trial' || account.kind === 'sandbox';
+
+/** For emergencies: treats every phone as proven, as before App Attest. */
+export const isAttestOff = (): boolean => /^(1|true|yes|on)$/i.test(process.env.APP_ATTEST_OFF?.trim() ?? '');
+
+/** Whether an account is known to be a real phone: Apple vouched for it, or it has more than a free trial. */
+export const isProven = (profile: Doc<'profiles'>, account: Account): boolean =>
+  isAttestOff() || account.kind !== 'trial' || profile.attestedAt !== undefined;
 
 /** Apple keeps access on for a while when a payment fails. A refund ends it either way. */
 const purchaseEndsAt = (row: Doc<'purchases'>): number => (row.revoked ? 0 : Math.max(row.expiresAt, row.graceEndsAt ?? 0));
@@ -1279,7 +1290,8 @@ export const deleteCoachMemory = internalMutation({
 
 /**
  * Deletes what a person stored on our server. The device's usage total stays,
- * so deleting data can't restart the free trial. Call until `done`.
+ * so deleting data can't restart the free trial, and so does whether it is a
+ * proven phone. Call until `done`.
  */
 export const deleteUserData = internalMutation({
   args: { userKey: v.string() },
