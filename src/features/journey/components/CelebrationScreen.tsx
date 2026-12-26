@@ -32,7 +32,7 @@ import { useJourney, useKakiLook } from '../look';
 import { useReduceMotion } from '../useReduceMotion';
 import { Confetti } from './Confetti';
 import { Rays } from './Rays';
-import { pictureSize } from '../../../services/sharePicture';
+import { pictureSize, sharePicture } from '../../../services/sharePicture';
 
 /** Each kind of moment has its own colour. White text is readable on all of them. */
 const TONES = {
@@ -55,24 +55,27 @@ const DRAW_MS = 180;
 export function CelebrationScreen({
   celebration,
   onWear,
+  onStartMonth,
   onClose,
 }: {
   celebration: Celebration;
   onWear: (outfit: KakiOutfit) => void;
+  /** Only when a free month can be started now. */
+  onStartMonth?: () => void;
   onClose: () => void;
 }) {
-  const { title, message, milestone, stage, outfit, outfitNames, badgeId, clamsAwarded } = celebration;
+  const { title, message, milestone, stage, outfit, outfitNames, badgeId, clamsAwarded, freeMonth } = celebration;
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const look = useKakiLook();
-  const { referralStatus } = useJourney();
+  const { referralStatus, noteShared } = useJourney();
   const reduce = useReduceMotion();
   const enter = useRef(new Animated.Value(0)).current;
   const card = useRef<ViewShotRef | null>(null);
   const [sharing, setSharing] = useState(false);
   const small = height < 700;
   const hero = small ? 220 : 300;
-  const tone = milestone ? TONES.streak : stage ? TONES.stage : outfit ? TONES.outfit : badgeId ? TONES.badge : TONES.outfit;
+  const tone = freeMonth ? TONES.badge : milestone ? TONES.streak : stage ? TONES.stage : outfit ? TONES.outfit : badgeId ? TONES.badge : TONES.outfit;
 
   useEffect(() => {
     AccessibilityInfo.announceForAccessibility(`${title} ${message}`);
@@ -100,10 +103,7 @@ export function CelebrationScreen({
     setSharing(true);
     await new Promise((resolve) => setTimeout(resolve, DRAW_MS));
     try {
-      const uri = await card.current?.capture?.();
-      const Sharing = await import('expo-sharing');
-      if (!uri || !(await Sharing.isAvailableAsync())) throw new Error('Sharing unavailable');
-      await Sharing.shareAsync(uri, { mimeType: 'image/png', dialogTitle: title });
+      await sharePicture(await card.current?.capture?.(), 'Otterly-Fit.png', title, noteShared);
     } catch {
       Alert.alert('Couldn’t share that', 'Please try again in a moment.');
     } finally {
@@ -158,6 +158,9 @@ export function CelebrationScreen({
             </View>
             <Text maxFontSizeMultiplier={1.4} style={styles.title} accessibilityRole="header">{title}</Text>
             <Text maxFontSizeMultiplier={1.6} style={styles.message}>{together(message)}</Text>
+            {freeMonth && !onStartMonth ? (
+              <Text maxFontSizeMultiplier={1.6} style={styles.message}>You’re on Pro now, so we’ll save it for when your plan ends.</Text>
+            ) : null}
             {clamsAwarded && clamsAwarded > 0 ? (
               <View style={styles.clamRewardPill}>
                 <ClamIcon size={18} />
@@ -177,14 +180,15 @@ export function CelebrationScreen({
         <Pressable
           onPress={() => {
             playTap();
-            if (outfit) onWear(outfit);
+            if (onStartMonth) onStartMonth();
+            else if (outfit) onWear(outfit);
             else onClose();
           }}
           style={({ pressed }) => [styles.primary, pressed && styles.pressed]}
           accessibilityRole="button"
         >
           <Text maxFontSizeMultiplier={1.4} style={[styles.primaryText, { color: tone.ray }]}>
-            {outfit && outfitName ? `Wear the ${outfitName.toLowerCase()}` : 'Keep going'}
+            {onStartMonth ? 'Start my free month' : outfit && outfitName ? `Wear the ${outfitName.toLowerCase()}` : 'Keep going'}
           </Text>
         </Pressable>
         <View style={styles.row}>
@@ -198,7 +202,7 @@ export function CelebrationScreen({
             <ShareIcon size={18} color={colors.inkInverse} />
             <Text maxFontSizeMultiplier={1.4} style={styles.secondaryText}>Share</Text>
           </Pressable>
-          {outfit ? (
+          {outfit || onStartMonth ? (
             <Pressable
               onPress={() => {
                 playTap();

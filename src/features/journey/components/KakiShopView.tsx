@@ -21,7 +21,12 @@ export function KakiShopView({ journey, onOpenInvite }: { journey: Journey; onOp
   const [note, setNote] = useState<string | null>(null);
 
   const items = shopItemsBySlot(slot);
-  const inviteUnlocked = referralStatus?.inviteOutfitUnlocked ?? false;
+  const unlocks = {
+    journey,
+    ownedIds: ownedItemIds,
+    inviteOutfitUnlocked: referralStatus?.inviteOutfitUnlocked ?? false,
+    qualifiedFriends: referralStatus?.qualifiedCount ?? 0,
+  };
 
   const isEquipped = (item: ShopItem): boolean => {
     if (item.slot === 'outfit') return look.outfit === item.key;
@@ -40,7 +45,7 @@ export function KakiShopView({ journey, onOpenInvite }: { journey: Journey; onOp
   };
 
   const handleAction = async (item: ShopItem) => {
-    const unlocked = isItemUnlocked(item, { journey, ownedIds: ownedItemIds, inviteOutfitUnlocked: inviteUnlocked });
+    const unlocked = isItemUnlocked(item, unlocks);
     if (unlocked) {
       playTap();
       const currentlyEquipped = isEquipped(item);
@@ -48,7 +53,7 @@ export function KakiShopView({ journey, onOpenInvite }: { journey: Journey; onOp
       setNote(currentlyEquipped ? `Took off ${item.name}` : `Kaki's wearing ${item.name}!`);
       return;
     }
-    if (item.source === 'invite') {
+    if (item.source === 'invite' || item.source === 'friends') {
       playTap();
       onOpenInvite();
       return;
@@ -149,7 +154,7 @@ export function KakiShopView({ journey, onOpenInvite }: { journey: Journey; onOp
       {/* Item Grid */}
       <View style={styles.grid}>
         {items.map((item) => {
-          const unlocked = isItemUnlocked(item, { journey, ownedIds: ownedItemIds, inviteOutfitUnlocked: inviteUnlocked });
+          const unlocked = isItemUnlocked(item, unlocks);
           const worn = unlocked && isEquipped(item);
           const previewing = previewItem?.id === item.id;
           const canAfford = item.source === 'shop' && clams.balance >= item.price;
@@ -195,7 +200,7 @@ export function KakiShopView({ journey, onOpenInvite }: { journey: Journey; onOp
                   worn && styles.ctaWorn,
                   !unlocked && item.source === 'shop' && !canAfford && styles.ctaLocked,
                   !unlocked && item.source === 'streak' && styles.ctaStreak,
-                  !unlocked && item.source === 'invite' && styles.ctaInvite,
+                  !unlocked && (item.source === 'invite' || item.source === 'friends') && styles.ctaInvite,
                   pressed && styles.pressed,
                 ]}
                 accessibilityRole="button"
@@ -205,7 +210,7 @@ export function KakiShopView({ journey, onOpenInvite }: { journey: Journey; onOp
                     ? `${worn ? 'Wearing' : 'Wear'} ${item.name}`
                     : item.source === 'shop'
                       ? `Buy ${item.name}, ${item.price} clams`
-                      : `${item.name}. ${item.source === 'invite' ? 'Invite a friend to unlock' : item.streakText}`
+                      : `${item.name}. ${item.source === 'invite' ? 'Invite a friend to unlock' : item.source === 'friends' ? `Locked. Bring ${item.friends} friends to unlock` : item.streakText}`
                 }
               >
                 {unlocked ? (
@@ -222,6 +227,10 @@ export function KakiShopView({ journey, onOpenInvite }: { journey: Journey; onOp
                 ) : item.source === 'invite' ? (
                   <Text maxFontSizeMultiplier={1.2} style={[styles.ctaText, styles.ctaTextInvite]}>
                     Invite
+                  </Text>
+                ) : item.source === 'friends' ? (
+                  <Text maxFontSizeMultiplier={1.2} style={[styles.ctaText, styles.ctaTextInvite]}>
+                    {item.friends} friends
                   </Text>
                 ) : (
                   <Text maxFontSizeMultiplier={1.15} style={[styles.ctaText, styles.ctaTextStreak]} numberOfLines={1}>

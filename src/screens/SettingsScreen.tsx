@@ -61,6 +61,7 @@ import {
 } from '../services/feedback';
 import { ClamIcon } from '../components/kaki';
 import { ReminderRow, useHoldCelebrations, useJourney } from '../features/journey';
+import { isMonthRunning, shortDate } from '../features/journey/friends';
 import { askReminderPermission, getReminderPermission, scheduleMealReminders } from '../services/notifications';
 import {
   testGeminiApiKey,
@@ -567,12 +568,16 @@ export function SettingsScreen({
   }, [mcpClient, activeToken]);
 
   const trialOver = Boolean(cloudUsage && cloudUsage.tier === 'byok_free' && cloudUsage.trialExpiresAt > 0 && !cloudUsage.trialActive);
+  /** A free month from friends. It ends by itself, so there is no subscription to manage. */
+  const freeMonthEnds = cloudUsage?.tier === 'paid_pro' && isMonthRunning(cloudUsage.rewardEndsAt) ? cloudUsage.rewardEndsAt! : null;
   const isTrialActive =
-    (subscriptionPlan === 'trial' && !trialOver) || Boolean(cloudUsage?.trialActive && subscriptionPlan === 'none');
+    freeMonthEnds === null &&
+    ((subscriptionPlan === 'trial' && !trialOver) || Boolean(cloudUsage?.trialActive && subscriptionPlan === 'none'));
   const isPaidPro =
-    subscriptionPlan === 'pro_annual' || subscriptionPlan === 'pro_monthly';
+    freeMonthEnds === null &&
+    (subscriptionPlan === 'pro_annual' || subscriptionPlan === 'pro_monthly');
   const testerName = cloudUsage?.testerName;
-  const isProActive = isTrialActive || isPaidPro;
+  const isProActive = isTrialActive || isPaidPro || freeMonthEnds !== null;
 
   const allowancePct = useMemo(() => {
     if (!cloudUsage || cloudUsage.spendCapUsd <= 0) return 100;
@@ -926,6 +931,8 @@ export function SettingsScreen({
             <Text style={[styles.planBadgeText, (isProActive || cloudUsage?.trialActive) && styles.planBadgeTextActive]}>
               {testerName
                 ? 'Tester'
+                : freeMonthEnds
+                ? 'Pro'
                 : subscriptionPlan === 'none' && cloudUsage?.trialActive
                 ? 'Trial'
                 : PLAN_BADGE_LABELS[subscriptionPlan]}
@@ -946,6 +953,8 @@ export function SettingsScreen({
               <Text style={styles.cardSub}>
                 {testerName
                   ? `Thanks for testing, ${testerName}. Scans and Coach are on us.`
+                  : freeMonthEnds
+                  ? `Free month from friends, until ${shortDate(freeMonthEnds)}`
                   : isTrialActive
                   ? `${cloudUsage ? formatTrialDaysRemaining(cloudUsage.trialExpiresAt) : 'Included with your free trial'}`
                   : isPaidPro
@@ -965,7 +974,7 @@ export function SettingsScreen({
             </View>
           ) : null}
 
-          {isPaidPro && (
+          {(isPaidPro || freeMonthEnds) && (
             <View style={styles.allowanceBox}>
               <View style={styles.allowanceHeader}>
                 <Text style={styles.allowanceLabel}>Smart allowance remaining</Text>
@@ -1033,7 +1042,7 @@ export function SettingsScreen({
                 <Text style={styles.secondaryBtnText}>Manage plan</Text>
               </Pressable>
             ) : null
-          ) : pro.offers.length > 0 && !testerName ? (
+          ) : pro.offers.length > 0 && !testerName && !freeMonthEnds ? (
             <Pressable
               onPress={() => {
                 playTap();
@@ -1070,7 +1079,7 @@ export function SettingsScreen({
               style={({ pressed }) => [styles.primaryBtn, { flex: 1 }, pressed && styles.btnPressed]}
               accessibilityRole="button"
             >
-              <Text style={styles.primaryBtnText}>Invite friends</Text>
+              <Text style={styles.primaryBtnText}>Bring friends</Text>
             </Pressable>
             <Pressable
               onPress={() => openJourney('recap')}

@@ -5,7 +5,7 @@ import { CheckIcon, ShareIcon } from '../components/AppIcons';
 import { DayCard } from '../components/dayCard/DayCard';
 import { TemplatePicker, templatePickerHeight } from '../components/dayCard/TemplatePicker';
 import { useApp } from '../context/AppContext';
-import { MyKaki, useKakiLook } from '../features/journey';
+import { FriendsNote, MyKaki, useJourney, useKakiLook } from '../features/journey';
 import { DAY_CARD, dayCardHeading, drawDayCard, mealTimes, templateFrom, type DayCardInput, type DayCardNumbers, type DayCardShape, type DayCardTemplate, type DayCardTheme } from '../services/dayCard';
 import { playTap } from '../services/feedback';
 import { pictureSize, sharePicture } from '../services/sharePicture';
@@ -28,6 +28,7 @@ const NUMBERS: Array<[DayCardNumbers, string]> = [['calories', 'Calories'], ['pr
 export function DayCardScreen() {
   const { todayDateKey, selectedDateKey, todaySummary, goals } = useApp();
   const { stage, outfit } = useKakiLook();
+  const { noteShared } = useJourney();
   const look = useMemo(() => ({ stage, outfit }), [stage, outfit]);
   const { width, height } = useWindowDimensions();
   const [choices, setChoices] = useState<DayCardChoices | null>(null);
@@ -111,7 +112,7 @@ export function DayCardScreen() {
     try {
       await allDrawn;
       await new Promise((resolve) => setTimeout(resolve, DRAW_MS));
-      await sharePicture(await shot.current?.capture?.(), `Otterly-Fit-${selectedDateKey}.png`, 'Share your day');
+      await sharePicture(await shot.current?.capture?.(), `Otterly-Fit-${selectedDateKey}.png`, 'Share your day', noteShared);
     } catch {
       Alert.alert('Couldn’t share that', 'Please try again in a moment.');
     } finally {
@@ -234,6 +235,7 @@ export function DayCardScreen() {
           <ShareIcon size={19} color={colors.inkInverse} />
           <Text maxFontSizeMultiplier={1.3} style={styles.buttonText}>{sharing ? 'Making your picture…' : 'Share picture'}</Text>
         </Pressable>
+        <FriendsNote />
       </View>
 
       {sharing && card ? (
@@ -295,7 +297,7 @@ const styles = StyleSheet.create({
   mealName: { flex: 1, fontSize: 15.5, fontWeight: '600', color: colors.ink },
   mealKcal: { fontSize: 14, fontWeight: '600', color: colors.inkSecondary, ...tabularNums },
   off: { color: colors.inkMuted, textDecorationLine: 'line-through' },
-  footer: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
+  footer: { gap: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
   button: { flexDirection: 'row', gap: spacing.sm, minHeight: 54, borderRadius: radii.md, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
   buttonOff: { opacity: 0.45 },
   buttonText: { fontSize: 17, fontWeight: '700', color: colors.inkInverse },

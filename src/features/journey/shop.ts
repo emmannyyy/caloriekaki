@@ -3,7 +3,8 @@
  * Singapore backgrounds.
  *
  * Streak outfits remain unlocked purely by active days / best streak so streaks
- * keep their meaning. `buddy_scarf` unlocks exclusively through verified invites.
+ * keep their meaning. `buddy_scarf` unlocks exclusively through verified invites,
+ * and so do the two `friends` items, which need more of them.
  */
 import type {
   KakiAccessory,
@@ -15,7 +16,7 @@ import type { ClamLedgerEntry } from '../../types';
 import { isOutfitUnlocked, OUTFITS, unlockText, type Journey } from './engine';
 
 export type ShopSlot = 'outfit' | 'accessory' | 'pet' | 'background';
-export type ShopSource = 'streak' | 'shop' | 'invite';
+export type ShopSource = 'streak' | 'shop' | 'invite' | 'friends';
 
 export interface ShopItem {
   id: string;
@@ -26,6 +27,8 @@ export interface ShopItem {
   source: ShopSource;
   price: number;
   streakText?: string;
+  /** Friends who have to finish their days first. Only for `friends` items. */
+  friends?: number;
 }
 
 const STREAK_DESCS: Record<string, string> = {
@@ -61,6 +64,7 @@ export const SHOP_ITEMS: ReadonlyArray<ShopItem> = [
   { id: 'outfit:raincoat', slot: 'outfit', key: 'raincoat', name: 'Raincoat', shortDesc: 'Monsoon-proof yellow coat', source: 'shop', price: 50 },
   // Invite-only outfit
   { id: 'outfit:buddy_scarf', slot: 'outfit', key: 'buddy_scarf', name: 'Squad Scarf', shortDesc: 'Invite 1 friend (3 active days)', source: 'invite', price: 0 },
+  { id: 'outfit:captain_cap', slot: 'outfit', key: 'captain_cap', name: 'Captain’s Cap', shortDesc: 'Gold, for a crew of 15 friends', source: 'friends', price: 0, friends: 15 },
 
   // Accessories
   { id: 'accessory:kopi_cup', slot: 'accessory', key: 'kopi_cup', name: 'Kopi Cup', shortDesc: 'Morning fuel in hand', source: 'shop', price: 15 },
@@ -76,6 +80,7 @@ export const SHOP_ITEMS: ReadonlyArray<ShopItem> = [
   { id: 'pet:community_cat', slot: 'pet', key: 'community_cat', name: 'Void Deck Cat', shortDesc: 'Chill neighbourhood ginger', source: 'shop', price: 55 },
   { id: 'pet:baby_otter', slot: 'pet', key: 'baby_otter', name: 'Baby Otter', shortDesc: 'Lil river sidekick', source: 'shop', price: 60 },
   { id: 'pet:hornbill', slot: 'pet', key: 'hornbill', name: 'Hornbill', shortDesc: 'Rare treetop visitor', source: 'shop', price: 75 },
+  { id: 'pet:raft_pup', slot: 'pet', key: 'raft_pup', name: 'Raft Pup', shortDesc: 'Joins you at 5 friends', source: 'friends', price: 0, friends: 5 },
 
   // Singapore backgrounds
   { id: 'background:void_deck', slot: 'background', key: 'void_deck', name: 'Void Deck', shortDesc: 'HDB chess table & breeze', source: 'shop', price: 30 },
@@ -119,6 +124,8 @@ export function isItemUnlocked(
     journey: Journey | null;
     ownedIds: ReadonlySet<string>;
     inviteOutfitUnlocked: boolean;
+    /** From the server, like the scarf. */
+    qualifiedFriends?: number;
   },
 ): boolean {
   if (item.source === 'streak') {
@@ -126,6 +133,9 @@ export function isItemUnlocked(
   }
   if (item.source === 'invite') {
     return ctx.inviteOutfitUnlocked;
+  }
+  if (item.source === 'friends') {
+    return (ctx.qualifiedFriends ?? 0) >= (item.friends ?? Infinity);
   }
   return ctx.ownedIds.has(item.id);
 }

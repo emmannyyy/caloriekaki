@@ -30,7 +30,7 @@ import {
   UtensilsIcon,
   XIcon,
 } from '../components/AppIcons';
-import { ClamPill, JourneyStrip, KakiSays, MyKaki, StreakPill, TodaysThree, useHoldCelebrations } from '../features/journey';
+import { ClamPill, FriendCard, JourneyStrip, KakiSays, MyKaki, StreakPill, TodaysThree, useHoldCelebrations } from '../features/journey';
 import { BodyNote } from '../features/body';
 import { measuredBurn } from '../features/body/burn';
 import { stepsForDate, formatStepsLine } from '../features/body/steps';
@@ -1001,6 +1001,7 @@ export function TodayScreen({
         {logActionRow}
 
         {isToday ? <HealthPrompt /> : null}
+        {isToday ? <FriendCard /> : null}
 
         <KakiSays
           day={dayState}
