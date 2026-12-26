@@ -1,5 +1,5 @@
 /** Small Train and sharing settings and the unfinished workout, kept in one file on the phone. */
-import type { DayCardNumbers, DayCardShape, DayCardTheme } from './dayCardLayout';
+import type { DayCardNumbers, DayCardShape, DayCardTemplate, DayCardTheme } from './dayCard';
 import type { HealthDay } from './health';
 import { secureUuid } from './secureRandom';
 
@@ -19,6 +19,8 @@ export interface GymDraft {
 
 /** How the shared picture of a day looked last time. */
 export interface DayCardChoices {
+  /** Missing for anyone who chose before there were templates. */
+  template?: DayCardTemplate;
   shape: DayCardShape;
   numbers: DayCardNumbers;
   theme: DayCardTheme;
