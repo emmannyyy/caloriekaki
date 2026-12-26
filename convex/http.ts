@@ -557,6 +557,8 @@ function planAttempts(request: UpstreamLlmRequest): UpstreamAttempt[] {
         url: 'https://openrouter.ai/api/v1/chat/completions',
         provider: 'openrouter',
         model,
+        // Only companies that don't keep or train on what people send.
+        extraBody: { provider: { data_collection: 'deny' } },
         headers: {
           Authorization: `Bearer ${openRouterKey}`,
           ...common,
@@ -1276,11 +1278,8 @@ http.route({
 http.route({
   path: '/health',
   method: 'GET',
-  // Counts the whole food list each time, so it gets a small limit.
-  handler: open('health', 20, async (ctx) => {
-    const stats = await ctx.runQuery(internal.foods.getStats, {});
-    return jsonResponse({ ok: true, service: 'caloriekaki-convex', version: '3.0.0', foods: stats });
-  }),
+  // Fixed, so asking often costs next to nothing.
+  handler: httpAction(async () => jsonResponse({ ok: true, service: 'caloriekaki-convex', version: '3.0.0' })),
 });
 
 /* ------------------------------ Connector token ---------------------------- */
