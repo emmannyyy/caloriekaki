@@ -6,7 +6,7 @@ import {
   accountOf,
   addToWindow,
   createProfile,
-  DAILY_AI_LIMITS,
+  dailyAiLimit,
   getSgtDateKey,
   isFreeAccount,
   ONBOARDING_PLAN_LIFETIME_LIMIT,
@@ -30,17 +30,23 @@ declare const process: { env: Record<string, string | undefined> };
  */
 
 /** Everyone together, a day. */
-export const DAILY_BUDGET_USD = 40;
+export const DAILY_BUDGET_USD = 20;
 /** Free trials and test purchases together, or a quarter of a smaller total. Taken out of the total, so they can't stop paying users. */
-export const TRIAL_DAILY_BUDGET_USD = 10;
+export const TRIAL_DAILY_BUDGET_USD = 5;
 /** Everyone on a tester code together, inside the paying side's share. */
-export const TESTER_DAILY_BUDGET_USD = 10;
+export const TESTER_DAILY_BUDGET_USD = 5;
 /** Free trials on one network. Phones on one mobile carrier can share an address. */
-export const NETWORK_DAILY_BUDGET_USD = 3;
+export const NETWORK_DAILY_BUDGET_USD = 0.75;
 /** All the trials in one IPv6 /48, which one person can hold all of. */
-export const WIDE_NETWORK_DAILY_BUDGET_USD = 6;
+export const WIDE_NETWORK_DAILY_BUDGET_USD = 1.5;
+/** Once half of the trials' total is used, a network past this waits for tomorrow, so the rest is left for everybody else. Twice this for a /48. */
+export const FAIR_NETWORK_USD = 0.1;
+/** One account, a day. Real people use a cent or two. */
+export const ACCOUNT_DAILY_USD: Record<Account['kind'], number> = { trial: 0.5, sandbox: 0.5, pro: 1.5, tester: 1.5 };
 /** Times one photo can be sent before it counts again: automatic retries and "something off?" fixes. */
 export const TRIES_PER_PHOTO = 4;
+/** Times one voice note can be sent for one answer: Coach looks things up in between. */
+export const ROUNDS_PER_VOICE_NOTE = 8;
 /** Different photos one scan covers: a meal, then its sides and drinks. */
 export const PHOTOS_PER_SCAN = 4;
 /** How long a side or drink can still join the meal. It also has to be the same day. */
@@ -62,46 +68,81 @@ export function budgets(): { trial: number; pro: number; tester: number } {
 
 /** Each day's total is split, so people using AI at the same moment don't block each other. */
 const SHARES = 4;
+/** A total too small for four shares of this gets fewer, so the largest request (about US$0.10) still fits one. */
+export const MIN_SHARE_USD = 0.25;
+export const sharesIn = (budget: number): number => Math.min(SHARES, Math.max(1, Math.floor(budget / MIN_SHARE_USD)));
+
+type PoolName = 'trial' | 'pro' | 'tester';
+type Pool = { name: PoolName; budget: number; key: string };
+
+const poolKey = (dateKey: string, name: PoolName, share: number) => `ai:pool:${dateKey}:${name}:${share}`;
+
+/** All the shares together. */
+async function poolUsed(ctx: QueryCtx, dateKey: string, name: PoolName, now: number): Promise<number> {
+  const shares = await Promise.all(Array.from({ length: SHARES }, (_, share) => readWindow(ctx, poolKey(dateKey, name, share), now)));
+  return round6(shares.reduce((sum, usd) => sum + usd, 0));
+}
 
 /**
  * Finds room for `usd` in every total this account's use counts towards.
- * Returns the rows to add it to, or null when one of the totals is full.
+ * Returns where to add it, or null when one of the totals is full.
  */
-async function roomFor(ctx: QueryCtx, account: Account, network: string, dateKey: string, usd: number, now: number): Promise<string[] | null> {
+async function roomFor(
+  ctx: QueryCtx,
+  account: Account,
+  network: string,
+  dateKey: string,
+  usd: number,
+  now: number,
+): Promise<{ keys: string[]; pools: Pool[] } | null> {
   const limit = budgets();
   const isFree = isFreeAccount(account);
-  const pools: Array<[string, number]> = isFree
-    ? [['trial', limit.trial]]
-    : [['pro', limit.pro], ...(account.kind === 'tester' ? [['tester', limit.tester] as [string, number]] : [])];
-  const keys: string[] = [];
-  for (const [name, budget] of pools) {
-    const first = Math.floor(Math.random() * SHARES);
+  const names: PoolName[] = isFree ? ['trial'] : account.kind === 'tester' ? ['pro', 'tester'] : ['pro'];
+  const pools: Pool[] = [];
+  for (const name of names) {
+    const budget = limit[name];
+    const shares = sharesIn(budget);
+    const first = Math.floor(Math.random() * shares);
     let found: string | undefined;
-    for (let i = 0; i < SHARES && !found; i += 1) {
-      const key = poolKey(dateKey, name, (first + i) % SHARES);
-      if (round6((await readWindow(ctx, key, now)) + usd) <= budget / SHARES) found = key;
+    for (let i = 0; i < shares && !found; i += 1) {
+      const key = poolKey(dateKey, name, (first + i) % shares);
+      if (round6((await readWindow(ctx, key, now)) + usd) <= budget / shares) found = key;
     }
     if (!found) {
       console.error(`Today's AI budget is used up: ${name}`);
       return null;
     }
-    keys.push(found);
+    pools.push({ name, budget, key: found });
   }
+  const keys = pools.map((pool) => pool.key);
   if (isFree) {
     const wider = widerNetwork(network);
-    const networks: Array<[string, number]> = [
-      [`ai:net:${dateKey}:${network}`, NETWORK_DAILY_BUDGET_USD],
-      ...(wider ? [[`ai:wide:${dateKey}:${wider}`, WIDE_NETWORK_DAILY_BUDGET_USD] as [string, number]] : []),
+    const networks: Array<[key: string, budget: number, fair: number]> = [
+      [`ai:net:${dateKey}:${network}`, NETWORK_DAILY_BUDGET_USD, FAIR_NETWORK_USD],
+      ...(wider ? [[`ai:wide:${dateKey}:${wider}`, WIDE_NETWORK_DAILY_BUDGET_USD, 2 * FAIR_NETWORK_USD] as [string, number, number]] : []),
     ];
-    for (const [key, budget] of networks) {
-      if (round6((await readWindow(ctx, key, now)) + usd) > budget) return null;
+    for (const [key, budget, fair] of networks) {
+      const used = await readWindow(ctx, key, now);
+      if (round6(used + usd) > budget) return null;
+      // Reads every share, so only for networks it could apply to.
+      if (used > fair && (await poolUsed(ctx, dateKey, 'trial', now)) >= limit.trial / 2) return null;
       keys.push(key);
     }
   }
-  return keys;
+  return { keys, pools };
 }
 
-const poolKey = (dateKey: string, name: string, share: number) => `ai:pool:${dateKey}:${name}:${share}`;
+/** Logs once a day when half of a total is used, while there is still time to look. */
+async function warnAtHalf(ctx: MutationCtx, { name, budget, key }: Pool, dateKey: string, now: number): Promise<void> {
+  // Reading every share makes people wait for each other, so not while this one is nearly empty.
+  if ((await readWindow(ctx, key, now)) < budget / sharesIn(budget) / 4) return;
+  const warned = `ai:half:${dateKey}:${name}`;
+  if ((await readWindow(ctx, warned, now)) > 0) return;
+  const used = await poolUsed(ctx, dateKey, name, now);
+  if (used < budget / 2) return;
+  await addToWindow(ctx, warned, 1, now);
+  console.error(`Half of today's AI budget is used: ${name}, US$${used.toFixed(2)} of US$${budget.toFixed(2)}`);
+}
 
 /** A scan already counted, and the photos of it in this call. */
 type Join = { scan: Doc<'photo_scans'>; hashes: string[] };
@@ -156,6 +197,8 @@ export const reserve = internalMutation({
     kind: v.union(v.literal('photo'), v.literal('scan'), v.literal('chat'), v.literal('onboarding_plan')),
     /** One hash per photo in the request. */
     photos: v.optional(v.array(v.string())),
+    /** The hash of the voice note in the request. */
+    voice: v.optional(v.string()),
     /** A later round of an answer already being given. */
     isToolRound: v.optional(v.boolean()),
     /** The app's id for the meal being scanned. */
@@ -179,6 +222,8 @@ export const reserve = internalMutation({
     if (!(await takeFromWindow(ctx, `minute:${args.userKey}`, 1, RATE_LIMIT_MAX_REQUESTS, now, RATE_LIMIT_WINDOW_MS))) return refuse('rate_limited');
     if (account.kind === 'trial' && !((profile.trialExpiresAt ?? 0) > now)) return refuse('trial_expired');
     if (round6(account.usedUsd + estimatedUsd) > account.capUsd) return refuse('spend_cap_reached');
+    const today = await spendOn(ctx, account.id, dateKey);
+    if (round6((today?.usd ?? 0) + estimatedUsd) > ACCOUNT_DAILY_USD[account.kind]) return refuse('daily_limit');
     const isPlan = args.kind === 'onboarding_plan';
     if (
       isPlan &&
@@ -215,15 +260,24 @@ export const reserve = internalMutation({
       }
     }
     const dailyKey = counted ? `day:${counted}:${account.id}` : undefined;
-    if (counted && dailyKey && (await readWindow(ctx, dailyKey, now)) + 1 > DAILY_AI_LIMITS[counted][account.tier]) {
+    if (counted && dailyKey && (await readWindow(ctx, dailyKey, now)) + 1 > dailyAiLimit(account, counted)) {
       return refuse(counted === 'photo' ? 'daily_photo_limit' : 'daily_limit');
     }
-    const pools = await roomFor(ctx, account, args.network, dateKey, estimatedUsd, now);
-    if (!pools) return refuse('busy_today', 503);
+    let voiceKey: string | undefined;
+    const noteKey = args.voice && isFreeAccount(account) ? `voice:${account.id}:${args.voice}` : undefined;
+    if (noteKey) {
+      // Later rounds of the same answer send the note again. That isn't another note.
+      const rounds = await readWindow(ctx, noteKey, now);
+      if (!args.isToolRound || rounds === 0 || rounds >= ROUNDS_PER_VOICE_NOTE) voiceKey = `day:voice:${account.id}`;
+      if (voiceKey && (await readWindow(ctx, voiceKey, now)) + 1 > dailyAiLimit(account, 'voice')) return refuse('daily_limit');
+    }
+    const room = await roomFor(ctx, account, args.network, dateKey, estimatedUsd, now);
+    if (!room) return refuse('busy_today', 503);
 
     // Everything said yes. From here on it is only writing down.
-    for (const key of pools) await addToWindow(ctx, key, estimatedUsd, now);
-    if (dailyKey) await addToWindow(ctx, dailyKey, 1, now);
+    for (const key of room.keys) await addToWindow(ctx, key, estimatedUsd, now);
+    for (const pool of room.pools) await warnAtHalf(ctx, pool, dateKey, now);
+    for (const key of [dailyKey, noteKey, voiceKey]) if (key) await addToWindow(ctx, key, 1, now);
     const scans: Array<{ id: Id<'photo_scans'>; hashes: string[] }> = [];
     if (counted === 'photo' && dailyKey) {
       const id = await ctx.db.insert('photo_scans', {
@@ -265,9 +319,10 @@ export const reserve = internalMutation({
       isTrial: account.kind === 'trial',
       dateKey,
       usd: estimatedUsd,
-      pools,
+      pools: room.keys,
       // A photo's daily count is kept with its scan, because several tries share it.
       ...(dailyKey && counted !== 'photo' ? { dailyKey } : {}),
+      ...(voiceKey ? { voiceKey } : {}),
       scans,
       isPlan,
       createdAt: now,
@@ -292,11 +347,14 @@ async function setSpend(ctx: MutationCtx, account: Account, usd: number, now: nu
   else await ctx.db.patch(account.profileId, patch);
 }
 
-async function addToDay(ctx: MutationCtx, account: Pick<Account, 'id' | 'kind'>, dateKey: string, usd: number, requests: number) {
-  const row = await ctx.db
+const spendOn = (ctx: QueryCtx, accountId: string, dateKey: string) =>
+  ctx.db
     .query('ai_daily_spend')
-    .withIndex('by_account', (q) => q.eq('accountId', account.id).eq('dateKey', dateKey))
+    .withIndex('by_account', (q) => q.eq('accountId', accountId).eq('dateKey', dateKey))
     .first();
+
+async function addToDay(ctx: MutationCtx, account: Pick<Account, 'id' | 'kind'>, dateKey: string, usd: number, requests: number) {
+  const row = await spendOn(ctx, account.id, dateKey);
   if (row) await ctx.db.patch(row._id, { usd: round6(Math.max(0, row.usd + usd)), requests: row.requests + requests });
   else await ctx.db.insert('ai_daily_spend', { accountId: account.id, kind: account.kind, dateKey, usd: round6(Math.max(0, usd)), requests });
 }
@@ -334,10 +392,7 @@ export const settle = internalMutation({
         if (purchase) await ctx.db.patch(purchase._id, patch);
         else await ctx.db.patch(held.profileId, patch);
       }
-      const day = await ctx.db
-        .query('ai_daily_spend')
-        .withIndex('by_account', (q) => q.eq('accountId', held.accountId).eq('dateKey', held.dateKey))
-        .first();
+      const day = await spendOn(ctx, held.accountId, held.dateKey);
       if (day) await ctx.db.patch(day._id, { usd: round6(Math.max(0, day.usd + change)) });
     }
     if (held.isPlan) {
@@ -350,7 +405,7 @@ export const settle = internalMutation({
       }
     }
     if (failed) {
-      if (held.dailyKey) await addToWindow(ctx, held.dailyKey, -1, now, held.createdAt);
+      for (const key of [held.dailyKey, held.voiceKey]) if (key) await addToWindow(ctx, key, -1, now, held.createdAt);
       for (const { id, hashes } of held.scans ?? []) {
         const scan = await ctx.db.get(id);
         if (!scan) continue;
@@ -384,12 +439,7 @@ export const status = internalQuery({
     const dateKey = getSgtDateKey(new Date(now));
     const dayStart = Date.parse(`${dateKey}T00:00:00+08:00`);
     const limit = budgets();
-    const pool = async (name: 'trial' | 'pro' | 'tester') => ({
-      usedUsd: round6(
-        (await Promise.all(Array.from({ length: SHARES }, (_, share) => readWindow(ctx, poolKey(dateKey, name, share), now)))).reduce((sum, usd) => sum + usd, 0),
-      ),
-      limitUsd: limit[name],
-    });
+    const pool = async (name: PoolName) => ({ usedUsd: await poolUsed(ctx, dateKey, name, now), limitUsd: limit[name] });
     const top = await ctx.db.query('ai_daily_spend').withIndex('by_day_spend', (q) => q.eq('dateKey', dateKey)).order('desc').take(10);
     const networks = await ctx.db
       .query('rate_limits')

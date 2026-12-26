@@ -304,3 +304,277 @@ describe('clearing old counters', () => {
     expect(db.rows('rate_limits').map((row) => row.key)).toEqual(['new']);
   });
 });
+
+const reserve = (userKey: string, usd: number, network = 'n', extra: object = {}) =>
+  db.runMutation(ref('ai', 'reserve'), { userKey, kind: 'chat', estimatedUsd: usd, network, ...extra });
+const settle = (reservationId: string, usd: number, failed = false) => db.runMutation(ref('ai', 'settle'), { reservationId, usd, failed });
+/** Asks until refused, resting between so the per-minute limit isn't what stops it. */
+const drain = async (userKey: string, network: string, usd = 0.05) => {
+  for (;;) {
+    const result = await reserve(userKey, usd, network);
+    if (!result.allowed) return result.reason as string;
+    clock += 5_000;
+  }
+};
+
+describe('daily AI budgets', () => {
+  const trialPool = () => counter('ai:pool:2026-12-24:trial');
+
+  it('has the new totals', async () => {
+    expect(ai.budgets()).toEqual({ trial: 5, pro: 15, tester: 5 });
+    process.env.AI_DAILY_BUDGET_USD = '8';
+    expect(ai.budgets()).toEqual({ trial: 2, pro: 6, tester: 5 });
+  });
+
+  it('four busy addresses can’t shut out a new person somewhere else', async () => {
+    for (let net = 0; net < 4; net += 1) {
+      for (let account = 0; account < 3; account += 1) await drain(`fake-${net}-${account}`, `198.51.100.${net}`);
+    }
+    // They stop at half, well short of the $5.
+    expect(trialPool()).toBeLessThanOrEqual(2.6);
+    db.ip = '203.0.113.50';
+    const { token } = await phone();
+    expect((await chat(token)).status).toBe(200);
+    expect((await scan(token, 'AAAA')).status).toBe(200);
+  });
+
+  it('keeps the second half for networks that have hardly used any', async () => {
+    const half = async () => {
+      for (let net = 0; trialPool() < 2.5; net += 1) await drain(`fake-${net}`, `big-${net}`, 0.05);
+    };
+    const mine = await reserve('mine', 0.1, 'home');
+    expect(mine.allowed).toBe(true);
+    const busy = await reserve('busy', 0.11, 'office');
+    expect(busy.allowed).toBe(true);
+    await half();
+    expect(await reserve('busy-2', 0.01, 'office')).toMatchObject({ allowed: false, reason: 'busy_today', status: 503 });
+    expect((await reserve('mine-2', 0.01, 'home')).allowed).toBe(true);
+    // Now over the line itself.
+    expect((await reserve('mine-2', 0.01, 'home')).reason).toBe('busy_today');
+  });
+
+  it('counts a whole IPv6 /48 towards the same rule', async () => {
+    for (let net = 0; trialPool() < 2.5; net += 1) await drain(`fake-${net}`, `big-${net}`);
+    const taken: boolean[] = [];
+    for (let i = 0; i < 30; i += 1) taken.push((await reserve(`six-${i}`, 0.05, `2001:db8:1:${i}::/64`)).allowed);
+    expect(taken.filter(Boolean)).toHaveLength(5);
+  });
+
+  it('caps one network at $0.75 and a /48 at $1.50', async () => {
+    for (let i = 0; i < 4; i += 1) await drain(`a-${i}`, 'one');
+    expect(counter('ai:net:2026-12-24:one')).toBeCloseTo(0.75, 6);
+    for (let i = 0; i < 6; i += 1) await drain(`b-${i}`, `2001:db8:1:${i}::/64`);
+    expect(counter('ai:wide:')).toBeLessThanOrEqual(1.5);
+    expect(counter('ai:wide:')).toBeGreaterThan(1.4);
+  });
+
+  it('serves 100 ordinary people on one address for a normal day', async () => {
+    const people: Array<{ token: string }> = [];
+    for (let i = 0; i < 100; i += 1) {
+      if (i % 40 === 0) clock += HOUR;
+      people.push(await phone());
+    }
+    const bad: string[] = [];
+    const ok = async (what: string, response: Promise<Response>) => {
+      const { status } = await response;
+      if (status >= 400) bad.push(`${what} ${status}`);
+    };
+    // The dearest models we use, with the size of a real photo scan and a real Coach answer.
+    for (let round = 0; round < 3; round += 1) {
+      clock += 3 * HOUR;
+      await Promise.all(
+        people.map(async ({ token }, i) => {
+          const photo = Buffer.from(`photo ${i} ${round}`).toString('base64');
+          await ok('usage', db.fetch('/auth/usage', { token }));
+          await ok('changes', db.fetch('/api/meals/changes?limit=50', { token }));
+          if (round < 2) await ok('scan', scan(token, photo));
+          if (round < 2) await ok('chat', chat(token, 'How am I doing today?'));
+          for (let n = 0; n < 3; n += 1) await ok('meal', db.fetch('/api/meals', { token, body: { clientId: `m${round}-${n}`, title: 'Lunch', items: [egg, egg] } }));
+          await ok('summary', db.fetch('/api/summary', { token }));
+        }),
+      );
+    }
+    expect(bad).toEqual([]);
+  }, 60_000);
+
+  it('fits the largest request the server accepts into every share', () => {
+    Object.assign(process.env, { TOKEN_PASS_API_KEY: 'tp-key', OPENCODE_GO_API_KEY: 'go-key' });
+    const image = { type: 'image_url', image_url: { url: 'x' } };
+    const estimates = [
+      httpModule.estimateRequestUsd({ messages: [{ role: 'user', content: [{ type: 'text', text: '饭'.repeat(90_000) }, image, image, image, image] }], maxTokens: 2500, hasVision: true }),
+      httpModule.estimateRequestUsd({ messages: [{ role: 'user', content: [{ type: 'text', text: '饭'.repeat(90_000) }, { type: 'input_audio', input_audio: { data: 'A'.repeat(6_000_000), format: 'mp4' } }] }], maxTokens: 1024 }),
+    ];
+    const largest = Math.max(...estimates);
+    expect(largest).toBeGreaterThan(0.05);
+    expect(largest).toBeLessThan(ai.MIN_SHARE_USD);
+    for (const total of ['0.5', '1', '2', '4', '20']) {
+      process.env.AI_DAILY_BUDGET_USD = total;
+      for (const budget of Object.values(ai.budgets())) if (budget >= largest) expect([total, budget / ai.sharesIn(budget) >= largest]).toEqual([total, true]);
+    }
+  });
+
+  it('says so once when a pool is half used', async () => {
+    const alerts = () => logged.mock.calls.map(([text]) => String(text)).filter((text) => /half/i.test(text));
+    for (let i = 0; trialPool() < 2.4; i += 1) await reserve(`fake-${i}`, 0.09, `net-${i}`);
+    expect(alerts()).toEqual([]);
+    for (let i = 0; i < 16; i += 1) await reserve(`more-${i}`, 0.09, `more-${i}`);
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0]).toMatch(/trial/);
+    // Again tomorrow, if it happens again.
+    clock += DAY;
+    for (let i = 0; i < 45; i += 1) await reserve(`next-${i}`, 0.09, `next-${i}`);
+    expect(alerts()).toHaveLength(2);
+  });
+});
+
+describe('one account’s daily AI stop', () => {
+  const spent = (accountId: string) => db.rows('ai_daily_spend').find((row) => row.accountId === accountId && row.dateKey === '2026-12-24')!.usd;
+
+  it('stops a trial at $0.50 a day, and starts again the next day', async () => {
+    const { userKey } = await phone();
+    expect(await drain(userKey, 'n')).toBe('daily_limit');
+    expect(spent(userKey)).toBeCloseTo(0.5, 6);
+    clock += DAY;
+    expect((await reserve(userKey, 0.05)).allowed).toBe(true);
+  });
+
+  it('stops paid plans and testers at $1.50, and test purchases at $0.50', async () => {
+    const [paid, sandbox, tester] = [await phone(), await phone(), await phone()];
+    await claim(paid.token, receipt());
+    await claim(sandbox.token, receipt({ originalTransactionId: '2000', environment: 'Sandbox' }));
+    await db.runMutation(ref('testers', 'create'), { name: 'Mei', codeHash: 'c' });
+    await db.runMutation(ref('testers', 'redeem'), { userKey: tester.userKey, codeHash: 'c' });
+    for (const { userKey } of [paid, sandbox, tester]) expect(await drain(userKey, `n-${userKey}`)).toBe('daily_limit');
+    expect([spent('tx:1000'), spent('tx:2000'), spent(tester.userKey)].map((usd) => Math.round(usd * 100))).toEqual([150, 50, 150]);
+  });
+
+  it('can’t be passed by asking many times at once', async () => {
+    const { token, userKey } = await phone();
+    await claim(token, receipt());
+    const results: any[] = [];
+    for (let minute = 0; minute < 3; minute += 1) {
+      results.push(...(await Promise.all(Array.from({ length: 20 }, () => reserve(userKey, 0.09)))));
+      clock += MINUTE;
+    }
+    expect(results.filter((result) => result.allowed)).toHaveLength(16);
+    expect(spent('tx:1000')).toBeCloseTo(1.44, 6);
+    expect(results.at(-1)).toMatchObject({ allowed: false, reason: 'daily_limit', status: 429 });
+  });
+
+  it('counts what calls really cost, so ordinary use never gets near it', async () => {
+    const { token, userKey } = await phone();
+    for (let i = 0; i < 40; i += 1) {
+      clock += MINUTE;
+      expect((await chat(token)).status).toBe(200);
+    }
+    expect(spent(userKey)).toBeLessThan(0.05);
+  });
+
+  it('is explained by the app’s existing message', async () => {
+    const { token, userKey } = await phone();
+    await reserve(userKey, 0.5);
+    const response = await chat(token);
+    expect(response.status).toBe(429);
+    expect(await response.json()).toMatchObject({ reason: 'daily_limit' });
+    expect(await (await scan(token, 'AAAA')).json()).toMatchObject({ reason: 'daily_limit' });
+  });
+});
+
+describe('test purchases', () => {
+  it('unlock Pro with the free daily counts, and 10 photos', async () => {
+    const { token, userKey } = await phone();
+    await claim(token, receipt({ environment: 'Sandbox' }));
+    expect(await usage(token)).toMatchObject({ tier: 'paid_pro', spendCapUsd: 2, photosLeftToday: 10 });
+    for (let i = 0; i < 10; i += 1) {
+      clock += 10_000;
+      expect((await scan(token, Buffer.from(`photo ${i}`).toString('base64'))).status).toBe(200);
+    }
+    expect((await usage(token)).photosLeftToday).toBe(0);
+    expect((await scan(token, 'ZZZZ')).status).toBe(429);
+
+    const row = (key: string) => db.rows('rate_limits').find((item) => item.key === key)!;
+    const typed = (kind: string) => reserve(userKey, 0.0001, 'n', { kind });
+    await typed('scan');
+    row('day:scan:tx:1000').count = 40;
+    expect((await typed('scan')).reason).toBe('daily_limit');
+    await typed('chat');
+    row('day:chat:tx:1000').count = 150;
+    expect((await typed('chat')).reason).toBe('daily_limit');
+  });
+
+  it('have the free diary write limit', async () => {
+    const { token, userKey } = await phone();
+    await claim(token, receipt({ environment: 'Sandbox' }));
+    const write = () => db.fetch('/api/habits/log', { token, body: { habit: 'water' } });
+    expect((await write()).status).toBe(200);
+    db.rows('rate_limits').find((row) => row.key === `write_day:${userKey}`)!.count = 150;
+    expect((await write()).status).toBe(429);
+  });
+});
+
+describe('voice notes', () => {
+  const voice = (data: string, format = 'mp4') => [{ type: 'text', text: 'Listen' }, { type: 'input_audio', input_audio: { data, format } }];
+  const note = (seed: string, bytes = 20_000) => Buffer.alloc(bytes, seed).toString('base64');
+
+  it('are for Coach only', async () => {
+    const { token } = await phone();
+    const response = await db.fetch('/ai/analyze', { token, body: { stream: false, messages: [{ role: 'user', content: voice(note('a')) }] } });
+    expect(response.status).toBe(400);
+    expect(sent).toHaveLength(0);
+    expect((await chat(token, voice(note('a')))).status).toBe(200);
+  });
+
+  it('need at least 512 bytes of sound', async () => {
+    const { token } = await phone();
+    for (const data of ['AAAA', note('a', 511)]) expect((await chat(token, voice(data))).status).toBe(400);
+    expect(sent).toHaveLength(0);
+    expect((await chat(token, voice(note('a', 512)))).status).toBe(200);
+  });
+
+  it('are limited to 20 a day without a paid plan', async () => {
+    const { token } = await phone();
+    for (let i = 0; i < 20; i += 1) {
+      clock += 10_000;
+      expect((await chat(token, voice(note(`note ${i} `)))).status).toBe(200);
+    }
+    const next = await chat(token, voice(note('one more ')));
+    expect(next.status).toBe(429);
+    expect(await next.json()).toMatchObject({ reason: 'daily_limit' });
+    // Typing still works.
+    expect((await chat(token)).status).toBe(200);
+
+    clock += MINUTE;
+    await claim(token, receipt());
+    expect((await chat(token, voice(note('one more ')))).status).toBe(200);
+  });
+
+  it('count once when Coach looks things up before answering, but not without end', async () => {
+    const { token } = await phone();
+    const lookup = (data: string) =>
+      db.fetch('/ai/chat', {
+        token,
+        body: {
+          messages: [
+            { role: 'user', content: voice(data) },
+            { role: 'assistant', content: null, tool_calls: [{ id: 'a', type: 'function', function: { name: 'get_daily_summary', arguments: '{}' } }] },
+            { role: 'tool', tool_call_id: 'a', content: '{}' },
+          ],
+        },
+      });
+    await chat(token, voice(note('a')));
+    for (let i = 0; i < 5; i += 1) await lookup(note('a'));
+    expect(counter('day:voice:')).toBe(1);
+    // A look-up for a note nobody sent first is a new note.
+    await lookup(note('b'));
+    expect(counter('day:voice:')).toBe(2);
+    for (let i = 0; i < 6; i += 1) await lookup(note('a'));
+    expect(counter('day:voice:')).toBe(6);
+  });
+
+  it('are given back when the AI fails', async () => {
+    const { token } = await phone();
+    globalThis.fetch = (async () => new Response('{}', { status: 500 })) as typeof fetch;
+    expect((await chat(token, voice(note('a')))).status).toBe(503);
+    expect(counter('day:')).toBe(0);
+  });
+});

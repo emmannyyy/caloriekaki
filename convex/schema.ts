@@ -217,6 +217,8 @@ export default defineSchema({
     usd: v.number(),
     pools: v.array(v.string()),
     dailyKey: v.optional(v.string()),
+    /** The voice note count this call added to. */
+    voiceKey: v.optional(v.string()),
     /** The scans this call is a try of. */
     scans: v.optional(v.array(v.object({ id: v.id('photo_scans'), hashes: v.array(v.string()) }))),
     /** No longer written. */

@@ -38,13 +38,23 @@ export const ONBOARDING_PLAN_SPEND_CAP_USD = 0.75;
 export const RATE_LIMIT_WINDOW_MS = 60_000;
 export const RATE_LIMIT_MAX_REQUESTS = 20;
 /** AI requests one person can make in 24 hours. One Coach message can take a few. */
-export const DAILY_AI_LIMITS: Record<string, { byok_free: number; paid_pro: number }> = {
+export const DAILY_AI_LIMITS: Record<'photo' | 'scan' | 'chat' | 'voice', { byok_free: number; paid_pro: number }> = {
   /** Meals scanned by photo. */
   photo: { byok_free: 3, paid_pro: 120 },
   /** Meals typed in. */
   scan: { byok_free: 40, paid_pro: 120 },
   chat: { byok_free: 150, paid_pro: 400 },
+  /** Voice notes to Coach. Paid plans are held by the chat count. */
+  voice: { byok_free: 20, paid_pro: Infinity },
 };
+/** Enough for App Review to try Pro. */
+const SANDBOX_DAILY_PHOTOS = 10;
+
+/** Test purchases show as Pro, but get the free counts. */
+export function dailyAiLimit(account: Account, counted: 'photo' | 'scan' | 'chat' | 'voice'): number {
+  if (account.kind === 'sandbox' && counted === 'photo') return SANDBOX_DAILY_PHOTOS;
+  return DAILY_AI_LIMITS[counted][isFreeAccount(account) ? 'byok_free' : 'paid_pro'];
+}
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ALLOWANCE_MS = 30 * DAY_MS;
 export const DEVICE_SESSION_WINDOW_MS = 60 * 60 * 1000;
@@ -919,7 +929,7 @@ export const getUsage = internalQuery({
       spendUsedUsd: account.usedUsd,
       remainingUsd: round6(Math.max(0, account.capUsd - account.usedUsd)),
       onboardingPlansUsed: profile.onboardingPlansUsed ?? 0,
-      photosLeftToday: Math.max(0, DAILY_AI_LIMITS.photo[account.tier] - (await readWindow(ctx, `day:photo:${account.id}`, now))),
+      photosLeftToday: Math.max(0, dailyAiLimit(account, 'photo') - (await readWindow(ctx, `day:photo:${account.id}`, now))),
     };
   },
 });

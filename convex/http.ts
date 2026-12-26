@@ -721,13 +721,14 @@ async function runAi(
   ctx: HttpCtx,
   request: Request,
   caller: Caller,
-  use: { kind: AiKind; images?: string[]; isToolRound?: boolean; scanId?: string },
+  use: { kind: AiKind; images?: string[]; audio?: string; isToolRound?: boolean; scanId?: string },
   llm: UpstreamLlmRequest,
 ): Promise<AiOutcome> {
   const reserved = await mutate(ctx, internal.ai.reserve, {
     userKey: caller.userKey,
     kind: use.kind,
     ...(use.images?.length ? { photos: await Promise.all(use.images.map(sha256Hex)) } : {}),
+    ...(use.audio ? { voice: await sha256Hex(use.audio) } : {}),
     isToolRound: use.isToolRound === true,
     ...(use.scanId ? { scanId: use.scanId } : {}),
     estimatedUsd: estimateRequestUsd(llm),
@@ -1998,7 +1999,7 @@ http.route({
         request,
         caller,
         // A photo sent to Coach is a photo scan, wherever it is in the conversation.
-        { kind: asked.images.length > 0 ? 'photo' : 'chat', images: asked.images, isToolRound: asked.isToolRound },
+        { kind: asked.images.length > 0 ? 'photo' : 'chat', images: asked.images, audio: asked.audio, isToolRound: asked.isToolRound },
         {
           messages: [{ role: 'system', content: coachSystem(asked.system, notes) + wordsOnly }, ...asked.messages],
           // Saved notes can hold allergies and conditions.
@@ -2029,6 +2030,7 @@ http.route({
       const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
       const hasMessages = Array.isArray(body.messages) && body.messages.length > 0;
       const asked = cleanMessages(!hasMessages && prompt ? [{ role: 'user', content: prompt }] : body.messages, 'Description too long');
+      if (asked.audio) throw new RequestError(400, 'Voice notes go to Coach, not here');
       const { system, isVision } = scanSystem(asked.system);
       const hasVision = asked.images.length > 0;
       const tools = ownTools(body.tools, 'scan');
