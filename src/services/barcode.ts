@@ -4,8 +4,22 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
 }
 
+const MAX_LABEL_CHARS = 80;
+
 function readString(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
+}
+
+/** Strips control characters and line breaks from outside text and caps its length. */
+function cleanLabel(value: unknown, maxChars = MAX_LABEL_CHARS): string {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/[\r\n\t\u2028\u2029]+/g, ' ')
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxChars)
+    .trim();
 }
 
 function toNumber(value: unknown): number | undefined {
@@ -25,7 +39,7 @@ function splitBrands(raw: string): string[] {
   if (!raw) return [];
   return raw
     .split(/[,;]/)
-    .map((brand) => brand.trim())
+    .map((brand) => cleanLabel(brand))
     .filter(Boolean);
 }
 
@@ -84,10 +98,10 @@ export async function lookupBarcode(barcode: string): Promise<SgFoodItem | null>
 
     const product = asRecord(payload.product);
     const name =
-      readString(product.product_name) ||
-      readString(product.product_name_en) ||
-      readString(product.generic_name) ||
-      readString(product.product_name_fr);
+      cleanLabel(product.product_name) ||
+      cleanLabel(product.product_name_en) ||
+      cleanLabel(product.generic_name) ||
+      cleanLabel(product.product_name_fr);
     const brandRaw = readString(product.brands);
     const brands = splitBrands(brandRaw);
     if (!name && brands.length === 0) return null;
@@ -100,7 +114,7 @@ export async function lookupBarcode(barcode: string): Promise<SgFoodItem | null>
     const factor = servingGrams / 100;
     // With no serving size, a pack sold by volume ("1 L", "6 x 250 ml") is a drink.
     const soldByVolume = /\d\s*(?:ml|cl|l|lit(?:re|er)s?)\b/i.test(readString(product.quantity));
-    const servingDesc = readString(product.serving_size) || `${round1(servingGrams)} ${soldByVolume ? 'ml' : 'g'}`;
+    const servingDesc = cleanLabel(product.serving_size) || `${round1(servingGrams)} ${soldByVolume ? 'ml' : 'g'}`;
 
     const protein100 = toNumber(nutriments.proteins_100g) ?? 0;
     const carbs100 = toNumber(nutriments.carbohydrates_100g) ?? 0;
@@ -116,26 +130,26 @@ export async function lookupBarcode(barcode: string): Promise<SgFoodItem | null>
     for (const brand of brands) {
       aliases.add(brand);
       if (name && !name.toLowerCase().startsWith(brand.toLowerCase())) {
-        aliases.add(`${brand} ${name}`);
+        aliases.add(cleanLabel(`${brand} ${name}`));
       }
     }
-    const genericName = readString(product.generic_name);
+    const genericName = cleanLabel(product.generic_name);
     if (genericName && genericName.toLowerCase() !== name.toLowerCase()) aliases.add(genericName);
 
     const categoryRaw = readString(product.categories);
-    let category = categoryRaw ? categoryRaw.split(',')[0].trim() : '';
+    let category = categoryRaw ? cleanLabel(categoryRaw.split(',')[0]) : '';
     if (!category) {
       const tags = Array.isArray(product.categories_tags) ? product.categories_tags : [];
       const firstTag = tags.find((tag): tag is string => typeof tag === 'string');
       if (firstTag) {
-        category = firstTag.replace(/^[a-z]{2}:/i, '').replace(/-/g, ' ').trim();
+        category = cleanLabel(firstTag.replace(/^[a-z]{2}:/i, '').replace(/-/g, ' '));
       }
     }
     if (!category) category = 'Packaged food';
 
     const item: SgFoodItem = {
       id: `off_${code}`,
-      name: name || `${brands[0]} product`,
+      name: name || cleanLabel(`${brands[0]} product`),
       aliases: [...aliases],
       category,
       servingDesc,
