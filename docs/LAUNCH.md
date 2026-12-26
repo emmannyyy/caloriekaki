@@ -76,9 +76,9 @@ An iPhone proves itself once, quietly, after its free trial starts (`src/service
 - `APP_ATTEST_OFF=1` on production treats everyone as proven, for emergencies.
 - `APP_ATTEST_ALLOW_DEVELOPMENT=1` accepts builds run from Xcode with the development entitlement. Staging only.
 - Deploy the server before the app build that uses it.
-- [ ] Add the App Attest entitlement to `ios/CalorieKaki/CalorieKaki.entitlements` by hand (it is in `app.json` too), then run `pod install`.
+- [x] Add the App Attest entitlement to `ios/CalorieKaki/CalorieKaki.entitlements` by hand (it is in `app.json` too), then run `pod install`.
 - [ ] On a real iPhone with a TestFlight build, check that `attestedToday` in `ai:status` goes up.
-- [ ] Add to the privacy page, under Deletion, that we keep a note that the phone was checked with Apple.
+- [x] The privacy page says, under Deletion, that we keep a note that the phone was checked with Apple.
 
 ## Apple Health
 
