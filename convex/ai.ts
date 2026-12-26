@@ -42,7 +42,7 @@ export const TRIAL_DAILY_BUDGET_USD = 5;
  * proven phones have. See attest.ts.
  */
 export const UNPROVEN_DAILY_BUDGET_USD = 1;
-/** Everyone on a tester code together, inside the paying side's share. */
+/** Everyone on a tester code or a free month from friends together, inside the paying side's share. */
 export const TESTER_DAILY_BUDGET_USD = 5;
 /**
  * What free accounts on one network may use, proven and unproven apart. Phones
@@ -56,7 +56,7 @@ export const NETWORK_DAILY_USD = {
 /** Once half of a free total is used, a network past this waits for tomorrow, so the rest is left for everybody else. Twice this for a /48. */
 export const FAIR_NETWORK_USD = 0.1;
 /** One account, a day. Real people use a cent or two. */
-export const ACCOUNT_DAILY_USD: Record<Account['kind'], number> = { trial: 0.5, sandbox: 0.5, pro: 1.5, tester: 1.5 };
+export const ACCOUNT_DAILY_USD: Record<Account['kind'], number> = { trial: 0.5, sandbox: 0.5, pro: 1.5, tester: 1.5, reward: 0.5 };
 export const UNPROVEN_ACCOUNT_DAILY_USD = 0.2;
 /** Times one photo can be sent before it counts again: automatic retries and "something off?" fixes. */
 export const TRIES_PER_PHOTO = 4;
@@ -117,7 +117,7 @@ async function roomFor(
 ): Promise<{ keys: string[]; pools: Pool[] } | null> {
   const limit = budgets();
   const free = isFreeAccount(account) ? (proven ? 'trial' : 'unproven') : null;
-  const names: PoolName[] = free ? [free] : account.kind === 'tester' ? ['pro', 'tester'] : ['pro'];
+  const names: PoolName[] = free ? [free] : account.kind === 'tester' || account.kind === 'reward' ? ['pro', 'tester'] : ['pro'];
   const pools: Pool[] = [];
   for (const name of names) {
     const budget = limit[name];
@@ -331,7 +331,7 @@ export const reserve = internalMutation({
       });
     }
     await addToDay(ctx, account, dateKey, estimatedUsd, 1);
-    const tester = profile.testerId ? await ctx.db.get(profile.testerId) : null;
+    const tester = profile.testerId && account.kind !== 'reward' ? await ctx.db.get(profile.testerId) : null;
     if (tester && !isPlan) {
       const counter = args.kind === 'photo' ? 'photos' : args.kind === 'scan' ? 'typedMeals' : 'coachRequests';
       const isNew = counted === args.kind;
@@ -489,7 +489,7 @@ export const status = internalQuery({
     const running = await ctx.db.query('ai_reservations').withIndex('by_created', (q) => q.gte('createdAt', now - 5 * 60_000)).take(1000);
     return {
       day: dateKey,
-      // Testers are also counted in pro.
+      // Testers and free months from friends share `tester`, and are also counted in pro.
       // Trial is phones proven to be real. Unproven is every other free account.
       pools: { trial: await pool('trial'), unproven: await pool('unproven'), pro: await pool('pro'), tester: await pool('tester') },
       topAccounts: top.map((row) => ({ account: masked(row.accountId), kind: row.kind, usd: row.usd, requests: row.requests })),

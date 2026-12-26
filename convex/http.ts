@@ -1301,6 +1301,7 @@ for (const path of [
   '/api/referrals/status',
   '/api/referrals/redeem',
   '/api/referrals/checkin',
+  '/api/referrals/claim-month',
   '/api/foods',
   '/api/goals',
   '/api/summary',
@@ -1578,6 +1579,17 @@ http.route({
   handler: withToken('phone', async (ctx, _request, { userKey }) =>
     jsonResponse(await mutate(ctx, internal.referrals.recordActiveDay, { userKey })),
   ),
+});
+
+/** Starts a free month earned by bringing friends. */
+http.route({
+  path: '/api/referrals/claim-month',
+  method: 'POST',
+  handler: withToken('phone', async (ctx, _request, { userKey }) => {
+    const result = await mutate(ctx, internal.referrals.claimMonth, { userKey });
+    if (result.ok) return jsonResponse(result, 200);
+    return jsonResponse(result, result.reason === 'too_many_tries' ? 429 : 400);
+  }),
 });
 
 /* ----------------------------------- Diary --------------------------------- */

@@ -1,11 +1,19 @@
 import { internalMutation, type MutationCtx } from './_generated/server';
-import type { Id } from './_generated/dataModel';
+import type { Doc } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
-import { getSgtDateKey, profileOf, takeFromWindow } from './core';
+import { getSgtDateKey, hasOtherPlan, isAttestOff, isProvenFriend, profileOf, refreshPlan, takeFromWindow } from './core';
 
 export const INVITE_REWARD_CLAMS = 40;
 export const INVITE_REQUIRED_DAYS = 3;
 export const MAX_REWARDED_REFERRALS = 20;
+
+/** Free months of Pro for bringing friends. The app is sent these, so its words always match. */
+export const FREE_MONTHS = {
+  friendsPerMonth: 5,
+  monthDays: 30,
+  /** Per person, ever. */
+  maxMonths: 3,
+} as const;
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_LENGTH = 6;
@@ -13,6 +21,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** Tries a day, right or wrong. */
 const TRIES_PER_PERSON = 5;
 const TRIES_PER_NETWORK = 60;
+const MONTH_CLAIMS_PER_DAY = 10;
 /** Invites accepted on one network in 7 days. */
 const REDEEMED_PER_NETWORK = 10;
 const REDEEMED_WINDOW_MS = 7 * DAY_MS;
@@ -35,22 +44,39 @@ function randomInviteCode(): string {
   return out;
 }
 
+const friendsOf = (ctx: MutationCtx, userKey: string) =>
+  ctx.db
+    .query('referrals')
+    .withIndex('by_referrer', (q) => q.eq('referrerUserKey', userKey))
+    .take(200);
+
 /**
- * Extension hook for future referral Pro-day grants.
- *
- * Phase 2 rewards are cosmetic ONLY (+40 clams + Squad Scarf outfit after
- * 3 distinct server-verified SGT active days). Do NOT mutate `tier`,
- * `proExpiresAt`, or `trialExpiresAt` here unless the owner approves free Pro time.
+ * Free months are worked out from the friends who count, so nothing is handed
+ * out when a friend qualifies. A friend counts once they have qualified and
+ * their phone is proven, in either order.
  */
-export async function grantReferralProDaysHook(
-  _ctx: MutationCtx,
-  _input: {
-    referrerUserKey: string;
-    inviteeUserKey: string;
-    referralId: Id<'referrals'>;
-  },
-): Promise<{ proDaysGranted: number }> {
-  return { proDaysGranted: 0 };
+async function freeMonths(ctx: MutationCtx, profile: Doc<'profiles'> | null, friends: Doc<'referrals'>[], now: number) {
+  let friendsCounted = 0;
+  for (const row of friends) {
+    if (row.status !== 'qualified') continue;
+    if (row.countedAt === undefined) {
+      const friend = await profileOf(ctx, row.inviteeUserKey);
+      if (!friend || !(await isProvenFriend(ctx, friend, now))) continue;
+      if (!isAttestOff()) await ctx.db.patch(row._id, { countedAt: now });
+    }
+    friendsCounted += 1;
+  }
+  const { friendsPerMonth, maxMonths } = FREE_MONTHS;
+  const monthsUsed = profile?.rewardMonthsUsed ?? 0;
+  const monthsEarned = Math.min(maxMonths, (profile?.rewardMonthsBefore ?? 0) + Math.floor(friendsCounted / friendsPerMonth));
+  return {
+    ...FREE_MONTHS,
+    friendsCounted,
+    monthsEarned,
+    monthsUsed,
+    monthsReady: Math.max(0, monthsEarned - monthsUsed),
+    rewardEndsAt: profile?.rewardEndsAt ?? 0,
+  };
 }
 
 export const getOrCreateStatus = internalMutation({
@@ -88,11 +114,9 @@ export const getOrCreateStatus = internalMutation({
       codeRow = (await ctx.db.get(id))!;
     }
 
-    const [outgoing, redeemed] = await Promise.all([
-      ctx.db
-        .query('referrals')
-        .withIndex('by_referrer', (q) => q.eq('referrerUserKey', userKey))
-        .take(200),
+    const [profile, outgoing, redeemed] = await Promise.all([
+      profileOf(ctx, userKey),
+      friendsOf(ctx, userKey),
       ctx.db
         .query('referrals')
         .withIndex('by_invitee', (q) => q.eq('inviteeUserKey', userKey))
@@ -122,7 +146,36 @@ export const getOrCreateStatus = internalMutation({
         : null,
       requiredDays: INVITE_REQUIRED_DAYS,
       rewardClams: INVITE_REWARD_CLAMS,
+      ...(await freeMonths(ctx, profile, outgoing, Date.now())),
     };
+  },
+});
+
+/** Starts one banked month. While one is running, the next adds its days on the end. */
+export const claimMonth = internalMutation({
+  args: { userKey: v.string() },
+  handler: async (ctx, { userKey }) => {
+    const now = Date.now();
+    if (!(await takeFromWindow(ctx, `ref_month_user:${userKey}`, 1, MONTH_CLAIMS_PER_DAY, now, DAY_MS))) {
+      return { ok: false as const, reason: 'too_many_tries' as const };
+    }
+    const profile = await profileOf(ctx, userKey);
+    const months = await freeMonths(ctx, profile, await friendsOf(ctx, userKey), now);
+    if (!profile || months.monthsReady < 1) return { ok: false as const, reason: 'none_ready' as const };
+    if (await hasOtherPlan(ctx, profile, now)) return { ok: false as const, reason: 'has_plan' as const };
+
+    const runningUntil = profile.rewardEndsAt ?? 0;
+    const isRunning = runningUntil > now;
+    const rewardEndsAt = (isRunning ? runningUntil : now) + FREE_MONTHS.monthDays * DAY_MS;
+    const monthsUsed = months.monthsUsed + 1;
+    await ctx.db.patch(profile._id, {
+      rewardMonthsUsed: monthsUsed,
+      rewardEndsAt,
+      // A month added on the end waits for its own 30-day allowance.
+      ...(isRunning ? {} : { aiSpendUsd: 0, allowanceStartedAt: now }),
+    });
+    await refreshPlan(ctx, userKey, now);
+    return { ok: true as const, monthsUsed, monthsReady: months.monthsReady - 1, rewardEndsAt };
   },
 });
 
@@ -167,10 +220,7 @@ export const redeemCode = internalMutation({
     const [profile, referrerProfile, outgoing] = await Promise.all([
       profileOf(ctx, userKey),
       profileOf(ctx, codeRow.userKey),
-      ctx.db
-        .query('referrals')
-        .withIndex('by_referrer', (q) => q.eq('referrerUserKey', userKey))
-        .take(200),
+      friendsOf(ctx, userKey),
     ]);
 
     if (
@@ -268,11 +318,6 @@ export const recordActiveDay = internalMutation({
         activeDays: nextDays,
         status: 'qualified',
         qualifiedAt: now,
-      });
-      await grantReferralProDaysHook(ctx, {
-        referrerUserKey: referral.referrerUserKey,
-        inviteeUserKey: userKey,
-        referralId: referral._id,
       });
       return {
         tracked: true as const,
