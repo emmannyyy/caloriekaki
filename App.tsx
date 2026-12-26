@@ -25,8 +25,8 @@ import {
   XIcon,
 } from './src/components/AppIcons';
 import { AddExerciseSheet } from './src/components/AddExerciseSheet';
-import { KakiMotion } from './src/components/kaki';
 import { LoggedToast } from './src/components/LoggedToast';
+import { TabPane } from './src/components/TabPane';
 import { JourneyProvider, openModals, useHoldCelebrations, useJourney } from './src/features/journey';
 import { AppProvider, useApp } from './src/context/AppContext';
 import { ScanQueueProvider, useDiscardedScan, useScanJobs, useScanQueue } from './src/context/ScanQueueContext';
@@ -185,14 +185,7 @@ function MainShell() {
   visitedTabs.add(activeTab);
   const tabPane = (key: TabKey, screen: React.ReactNode) =>
     visitedTabs.has(key) ? (
-      <View
-        key={key}
-        style={[styles.content, activeTab !== key && styles.hidden]}
-        accessibilityElementsHidden={activeTab !== key}
-        importantForAccessibility={activeTab === key ? 'auto' : 'no-hide-descendants'}
-      >
-        <KakiMotion.Provider value={activeTab === key && !covered}>{screen}</KakiMotion.Provider>
-      </View>
+      <TabPane key={key} active={activeTab === key} covered={covered}>{screen}</TabPane>
     ) : null;
   const [scanJob, setScanJob] = useState<ScanJob | null>(null);
   const { undoDiscard, finishDiscard } = useScanQueue();
@@ -602,9 +595,6 @@ const styles = StyleSheet.create({
   },
   content: {
     flex: 1,
-  },
-  hidden: {
-    display: 'none',
   },
   splash: {
     flex: 1,

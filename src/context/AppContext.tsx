@@ -524,7 +524,33 @@ function buildSampleMealsForDate(dateKey: string): MealLog[] {
 
 const NO_DATES: readonly string[] = [];
 
-const AppContext = createContext<AppContextValue | null>(null);
+/** How many workouts are read for history. Fewer than this and their XP is the whole total. */
+const RECENT_WORKOUTS = 1000;
+
+/** What the logs will hold after a habit is ticked, so it can be drawn before it's saved. */
+export function bumpHabitLog(logs: HabitLog[], habitId: string, dateKey: string, delta: number): HabitLog[] {
+  const at = logs.findIndex((log) => log.habitId === habitId && log.dateKey === dateKey);
+  const count = Math.max(0, (at < 0 ? 0 : logs[at].count) + delta);
+  if (count === 0) return at < 0 ? logs : logs.filter((_, index) => index !== at);
+  const next = {
+    id: at < 0 ? `habitlog-${habitId}-${dateKey}` : logs[at].id,
+    habitId,
+    dateKey,
+    count,
+    updatedAt: new Date().toISOString(),
+  };
+  return at < 0 ? [...logs, next] : logs.map((log, index) => (index === at ? next : log));
+}
+
+/** The pieces of the screen that different reads draw. */
+type ScreenPart = 'summary' | 'habitLogs' | 'workoutsToday' | 'meals' | 'habits' | 'workouts' | 'activeDates' | 'weights';
+
+/** The same object when nothing changed, so screens don't redraw or reset for nothing. */
+function unlessSame<T>(before: T, next: T): T {
+  return JSON.stringify(before) === JSON.stringify(next) ? before : next;
+}
+
+export const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const workoutRepoRef = useRef<WorkoutRepo | null>(null);
@@ -697,112 +723,227 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const refreshWorkouts = useCallback(
-    async (dateKeyOverride?: string) => {
-      const targetDate = dateKeyOverride ?? activeDateRef.current;
-      let wRepo = ensureWorkoutRepo();
-      let workoutDays: string[] = [];
-      try {
-        const [todayList, recentList, totalXp] = await Promise.all([
-          wRepo.listWorkoutsByDate(targetDate),
-          wRepo.listRecentWorkouts(1000),
-          wRepo.getTotalWorkoutXp(),
+  /** Habit ticks on their way to the database. Reads wait for them, so a tick is never drawn back. */
+  const habitWrites = useRef({ made: 0, done: Promise.resolve() as Promise<unknown> });
+  const workoutDaysRef = useRef<string[]>([]);
+  /**
+   * Reads are numbered as they start. Some are much shorter than others, so each part of the
+   * screen remembers which read last drew it, and an older one finishing late leaves it alone.
+   */
+  const reads = useRef({ started: 0, drawn: {} as Partial<Record<ScreenPart, number>> });
+  const startRead = useCallback(() => ++reads.current.started, []);
+  /** True when nothing newer has drawn this part. Call right before drawing it. */
+  const claim = useCallback((part: ScreenPart, ticket: number) => {
+    if (ticket < (reads.current.drawn[part] ?? 0)) return false;
+    reads.current.drawn[part] = ticket;
+    return true;
+  }, []);
+
+  const readMeals = useCallback(
+    async (repo: StorageAdapter, date: string) => {
+      const [summary, goals, recent, all] = await Promise.all([
+        repo.getDailySummary(date),
+        repo.getGoals(),
+        repo.getMealsRange(addDaysToDateKey(todayDateKey, -29), todayDateKey),
+        repo.getAllMeals(),
+      ]);
+      return { summary, goals, recent, all };
+    },
+    [todayDateKey],
+  );
+
+  const showMeals = useCallback(
+    (meals: Awaited<ReturnType<typeof readMeals>>, ticket: number) => {
+      if (claim('summary', ticket)) setTodaySummary(meals.summary);
+      if (!claim('meals', ticket)) return;
+      setGoals((before) => unlessSame(before, meals.goals));
+      setRecentMeals(meals.recent);
+      setAllMeals(meals.all);
+    },
+    [claim],
+  );
+
+  /** Call last, and show the result straight away. */
+  const readHabits = useCallback(
+    async (repo: StorageAdapter, date: string) => {
+      for (;;) {
+        const made = habitWrites.current.made;
+        await habitWrites.current.done;
+        const [list, logs, allLogs] = await Promise.all([
+          repo.listHabits(),
+          repo.getHabitLogsByDate(date),
+          repo.getAllHabitLogs(),
         ]);
-        setWorkoutsToday(todayList);
-        setRecentWorkouts(recentList);
-        setTotalWorkoutXp(totalXp);
-        workoutDays = recentList.map((entry) => entry.dateKey);
-      } catch {
-        // Fallback seamlessly to in-memory workout repo if SQLite is unavailable
-        if (!(wRepo instanceof InMemoryWorkoutRepo)) {
-          wRepo = new InMemoryWorkoutRepo();
-          workoutRepoRef.current = wRepo;
-          setWorkoutsToday([]);
-          setRecentWorkouts([]);
-          setTotalWorkoutXp(0);
-        }
-      }
-      try {
-        const keys = [...new Set([...(await ensureRepo().getActiveDateKeys()), ...workoutDays])].sort();
-        // Same dates, same object: nothing that depends on the streak runs again.
-        setActiveDateKeys((before) => (before?.join() === keys.join() ? before : keys));
-      } catch {
-        // Keep the last known streak.
+        const streaks = await Promise.all(
+          list.map(async (habit) => [habit.id, await repo.getHabitStreak(habit.id, todayDateKey)] as const),
+        );
+        if (made === habitWrites.current.made) return { list, logs, allLogs, streaks: Object.fromEntries(streaks) };
       }
     },
-    [ensureRepo, ensureWorkoutRepo],
+    [todayDateKey],
+  );
+
+  const showHabits = useCallback(
+    (habits: Awaited<ReturnType<typeof readHabits>>, ticket: number) => {
+      if (claim('habitLogs', ticket)) setHabitLogs(habits.logs);
+      if (!claim('habits', ticket)) return;
+      setAllHabits(habits.list);
+      setHabits(habits.list.filter((h) => !h.archived));
+      setAllHabitLogs(habits.allLogs);
+      setHabitStreaks(habits.streaks);
+    },
+    [claim],
+  );
+
+  const readWorkouts = useCallback(
+    async (date: string) => {
+      const wRepo = ensureWorkoutRepo();
+      try {
+        const [today, recent] = await Promise.all([
+          wRepo.listWorkoutsByDate(date),
+          wRepo.listRecentWorkouts(RECENT_WORKOUTS),
+        ]);
+        const xp =
+          recent.length < RECENT_WORKOUTS
+            ? recent.reduce((sum, session) => sum + (session.xpEarned || 0), 0)
+            : await wRepo.getTotalWorkoutXp();
+        return { today, recent, xp };
+      } catch {
+        // Fallback seamlessly to in-memory workout repo if SQLite is unavailable
+        if (wRepo instanceof InMemoryWorkoutRepo) return null;
+        workoutRepoRef.current = new InMemoryWorkoutRepo();
+        return { today: [], recent: [], xp: 0 };
+      }
+    },
+    [ensureWorkoutRepo],
+  );
+
+  const showWorkouts = useCallback(
+    (workouts: Awaited<ReturnType<typeof readWorkouts>>, ticket: number) => {
+      if (!workouts) return;
+      if (claim('workoutsToday', ticket)) setWorkoutsToday(workouts.today);
+      if (!claim('workouts', ticket)) return;
+      workoutDaysRef.current = workouts.recent.map((entry) => entry.dateKey);
+      setRecentWorkouts(workouts.recent);
+      setTotalWorkoutXp(workouts.xp);
+    },
+    [claim],
+  );
+
+  /** Every day with something logged, for the streak. Null keeps the last known one. */
+  const readActiveDates = useCallback(
+    async (workoutDays: string[]) => {
+      try {
+        return [...new Set([...(await ensureRepo().getActiveDateKeys()), ...workoutDays])].sort();
+      } catch {
+        return null;
+      }
+    },
+    [ensureRepo],
+  );
+
+  const showActiveDates = useCallback(
+    (keys: string[] | null, ticket: number) => {
+      if (!keys || !claim('activeDates', ticket)) return;
+      // Same dates, same object: nothing that depends on the streak runs again.
+      setActiveDateKeys((before) => (before?.join() === keys.join() ? before : keys));
+    },
+    [claim],
+  );
+
+  const refreshWorkouts = useCallback(
+    async (dateKeyOverride?: string) => {
+      const ticket = startRead();
+      const workouts = await readWorkouts(dateKeyOverride ?? activeDateRef.current);
+      const dates = await readActiveDates(workouts?.recent.map((entry) => entry.dateKey) ?? []);
+      showWorkouts(workouts, ticket);
+      showActiveDates(dates, ticket);
+    },
+    [readActiveDates, readWorkouts, showActiveDates, showWorkouts, startRead],
   );
 
   const refreshData = useCallback(
     async (dateKeyOverride?: string) => {
       const targetDate = dateKeyOverride ?? activeDateRef.current;
-      let repo = ensureRepo();
+      const ticket = startRead();
+      const [workouts, weights] = await Promise.all([
+        readWorkouts(targetDate),
+        // Keep existing weight logs if SecureStore is temporarily unavailable
+        listWeightLogs().catch(() => null),
+      ]);
+      const workoutDays = workouts?.recent.map((entry) => entry.dateKey) ?? [];
 
-      const rangeStart = addDaysToDateKey(todayDateKey, -29);
+      const readLogs = async (repo: StorageAdapter) => ({
+        meals: await readMeals(repo, targetDate),
+        dates: await readActiveDates(workoutDays),
+        habits: await readHabits(repo, targetDate),
+      });
+      let logs: Awaited<ReturnType<typeof readLogs>> | null = null;
       try {
-        const [summary, nextGoals, nextHabits, nextLogs, nextRecentMeals, nextAllMeals, nextAllHabitLogs] =
-          await Promise.all([
-            repo.getDailySummary(targetDate),
-            repo.getGoals(),
-            repo.listHabits(),
-            repo.getHabitLogsByDate(targetDate),
-            repo.getMealsRange(rangeStart, todayDateKey),
-            repo.getAllMeals(),
-            repo.getAllHabitLogs(),
-          ]);
-
-        const streaksEntries = await Promise.all(
-          nextHabits.map(async (habit) => [
-            habit.id,
-            await repo.getHabitStreak(habit.id, todayDateKey),
-          ] as const),
-        );
-
-        setTodaySummary(summary);
-        setGoals(nextGoals);
-        setAllHabits(nextHabits);
-        setHabits(nextHabits.filter((h) => !h.archived));
-        setHabitLogs(nextLogs);
-        setAllHabitLogs(nextAllHabitLogs);
-        setHabitStreaks(Object.fromEntries(streaksEntries));
-        setRecentMeals(nextRecentMeals);
-        setAllMeals(nextAllMeals);
+        logs = await readLogs(ensureRepo());
       } catch {
         // Fallback seamlessly to in-memory store if native SQLite is unavailable
-        if (!(repo instanceof InMemoryRepository)) {
-          repo = new InMemoryRepository({ seedDefaults: true });
-          repoRef.current = repo;
-          const [summary, nextGoals, nextHabits, nextLogs, nextRecentMeals, nextAllMeals, nextAllHabitLogs] = await Promise.all([
-            repo.getDailySummary(targetDate),
-            repo.getGoals(),
-            repo.listHabits(),
-            repo.getHabitLogsByDate(targetDate),
-            repo.getMealsRange(rangeStart, todayDateKey),
-            repo.getAllMeals(),
-            repo.getAllHabitLogs(),
-          ]);
-          setTodaySummary(summary);
-          setGoals(nextGoals);
-          setAllHabits(nextHabits);
-          setHabits(nextHabits.filter((h) => !h.archived));
-          setHabitLogs(nextLogs);
-          setAllHabitLogs(nextAllHabitLogs);
-          setHabitStreaks({});
-          setRecentMeals(nextRecentMeals);
-          setAllMeals(nextAllMeals);
+        if (!(ensureRepo() instanceof InMemoryRepository)) {
+          repoRef.current = new InMemoryRepository({ seedDefaults: true });
+          logs = await readLogs(repoRef.current);
         }
       }
 
-      try {
-        const storedWeights = await listWeightLogs();
-        setWeightLogs(storedWeights);
-      } catch {
-        // Keep existing weight logs if SecureStore is temporarily unavailable
+      // All at once, so the screen changes one time and nothing shifts twice.
+      if (logs) {
+        showMeals(logs.meals, ticket);
+        showHabits(logs.habits, ticket);
+        showActiveDates(logs.dates, ticket);
       }
-
-      await refreshWorkouts(targetDate);
+      if (weights && claim('weights', ticket)) setWeightLogs(weights);
+      showWorkouts(workouts, ticket);
     },
-    [ensureRepo, refreshWorkouts, todayDateKey],
+    [claim, ensureRepo, readActiveDates, readHabits, readMeals, readWorkouts, showActiveDates, showHabits, showMeals, showWorkouts, startRead],
+  );
+
+  /** After a meal or a goal changes. Workouts, habits and weights are as they were. */
+  const refreshMeals = useCallback(
+    async (date: string) => {
+      const ticket = startRead();
+      try {
+        const meals = await readMeals(ensureRepo(), date);
+        const dates = await readActiveDates(workoutDaysRef.current);
+        showMeals(meals, ticket);
+        showActiveDates(dates, ticket);
+      } catch {
+        await refreshData(date);
+      }
+    },
+    [ensureRepo, readActiveDates, readMeals, refreshData, showActiveDates, showMeals, startRead],
+  );
+
+  /** After moving to another day. The history is the same, only the day on screen differs. */
+  const refreshDay = useCallback(
+    async (date: string) => {
+      const ticket = startRead();
+      try {
+        const repo = ensureRepo();
+        const [summary, workouts] = await Promise.all([
+          repo.getDailySummary(date),
+          ensureWorkoutRepo().listWorkoutsByDate(date),
+        ]);
+        let logs: HabitLog[];
+        let made: number;
+        do {
+          made = habitWrites.current.made;
+          await habitWrites.current.done;
+          logs = await repo.getHabitLogsByDate(date);
+        } while (made !== habitWrites.current.made);
+        // Someone tapping through days has moved on already.
+        if (activeDateRef.current !== date) return;
+        if (claim('summary', ticket)) setTodaySummary(summary);
+        if (claim('workoutsToday', ticket)) setWorkoutsToday(workouts);
+        if (claim('habitLogs', ticket)) setHabitLogs(logs);
+      } catch {
+        await refreshData(date);
+      }
+    },
+    [claim, ensureRepo, ensureWorkoutRepo, refreshData, startRead],
   );
 
   const refreshDataRef = useRef(refreshData);
@@ -829,6 +970,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const mealPuller = mealPullerRef.current;
 
   const syncConnectorMeals = useCallback(async () => mealPuller.pull(), [mealPuller]);
+
+  /** The day already read in, so it isn't read again the moment loading ends. */
+  const shownDay = useRef<{ today: string; date: string } | null>(null);
 
   // Initial load: SQLite + Keychain secure settings + v2.0 biometric & BYOK state
   useEffect(() => {
@@ -949,7 +1093,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const storedPlans = await getAiPlanSettings();
         if (!cancelled) setAiPlansState(storedPlans);
         await syncOpenRouterAnalyzerFields();
-        await refreshDataRef.current(todayRef.current);
+        const day = todayRef.current;
+        await refreshDataRef.current(day);
+        shownDay.current = { today: day, date: day };
       } finally {
         if (!cancelled) {
           setIsLoading(false);
@@ -964,10 +1110,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Refresh when date changes (after initial load)
   useEffect(() => {
-    if (!isLoading) {
-      void refreshData(selectedDateKey);
-    }
-  }, [selectedDateKey, isLoading, refreshData]);
+    if (isLoading) return;
+    const last = shownDay.current;
+    shownDay.current = { today: todayDateKey, date: selectedDateKey };
+    // A new "today" moves ranges and streaks, so everything is read again.
+    if (last?.today !== todayDateKey) void refreshData(selectedDateKey);
+    else if (last.date !== selectedDateKey) void refreshDay(selectedDateKey);
+  }, [selectedDateKey, todayDateKey, isLoading, refreshData, refreshDay]);
 
   const shiftSelectedDate = useCallback((deltaDays: number) => {
     setSelectedDateKey((prev) => addDaysToDateKey(prev, deltaDays));
@@ -1115,9 +1264,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [syncOpenRouterAnalyzerFields],
   );
 
+  /** Weights just written. A reload that started earlier must not draw over them. */
+  const showSavedWeights = useCallback(
+    (saved: WeightLogEntry[]) => {
+      claim('weights', startRead());
+      setWeightLogs(saved);
+    },
+    [claim, startRead],
+  );
   const importWeight = useCallback(async (weightKg: number, dateKey: string) => {
-    setWeightLogs(await upsertWeightLog(weightKg, dateKey, 'health'));
-  }, []);
+    showSavedWeights(await upsertWeightLog(weightKg, dateKey, 'health'));
+  }, [showSavedWeights]);
   // The in-memory stand-in is empty, which would look like every meal was deleted.
   const getMeals = useCallback(() => {
     const repo = ensureRepo();
@@ -1135,15 +1292,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const logWeight = useCallback(async (weightKg: number, dateKey?: string) => {
     const targetDate = dateKey ?? activeDateRef.current;
-    setWeightLogs(await upsertWeightLog(weightKg, targetDate));
+    showSavedWeights(await upsertWeightLog(weightKg, targetDate));
     void foodChanged(`weight:${targetDate}`, targetDate);
-  }, [foodChanged]);
+  }, [foodChanged, showSavedWeights]);
 
   const saveMeal = useCallback(
     async (meal: MealLog) => {
       const photoUri = await keepMealPhoto(meal.photoUri, meal.id);
       await ensureRepo().saveMeal(photoUri ? { ...meal, photoUri } : meal);
-      await refreshData(meal.dateKey);
+      await refreshMeals(meal.dateKey);
       if (meal.dateKey !== activeDateRef.current) {
         setSelectedDateKey(meal.dateKey);
       }
@@ -1153,7 +1310,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // Fire-and-forget server-side check-in (never starts a trial).
       void recordReferralCheckin();
     },
-    [ensureRepo, foodChanged, refreshData],
+    [ensureRepo, foodChanged, refreshMeals],
   );
 
   const updateMeal = useCallback(
@@ -1162,9 +1319,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       mealPuller.recordEdit(meal.id);
       mealSync.push({ op: 'edit', id: meal.id, meal });
       void foodChanged(`meal:${meal.id}`, meal.dateKey);
-      await refreshData(activeDateRef.current);
+      await refreshMeals(activeDateRef.current);
     },
-    [ensureRepo, foodChanged, mealPuller, refreshData],
+    [ensureRepo, foodChanged, mealPuller, refreshMeals],
   );
 
   const deleteMeal = useCallback(
@@ -1173,9 +1330,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       mealPuller.recordDelete(id);
       mealSync.push({ op: 'delete', id });
       void foodChanged(`meal:${id}`);
-      await refreshData(activeDateRef.current);
+      await refreshMeals(activeDateRef.current);
     },
-    [ensureRepo, foodChanged, mealPuller, refreshData],
+    [ensureRepo, foodChanged, mealPuller, refreshMeals],
   );
 
   const loadSampleSgDay = useCallback(
@@ -1210,13 +1367,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (nextGoals: DailyGoals, options?: { syncReminders?: boolean }) => {
       await ensureRepo().saveGoals(nextGoals);
       setGoals(nextGoals);
+      // A reload that started before the save still holds the old goals.
+      claim('meals', startRead());
       void goalsSync.push(nextGoals);
       if (options?.syncReminders) {
         void scheduleMealReminders(nextGoals, { byHand: trackByHandEnabled });
       }
-      await refreshData(activeDateRef.current);
+      await refreshMeals(activeDateRef.current);
     },
-    [ensureRepo, refreshData, trackByHandEnabled],
+    [claim, ensureRepo, refreshMeals, startRead, trackByHandEnabled],
   );
 
   const saveWorkout = useCallback(
@@ -1305,10 +1464,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const toggleHabit = useCallback(
     async (habitId: string, delta = 1) => {
-      await ensureRepo().toggleOrIncrementHabit(habitId, activeDateRef.current, delta);
-      await refreshData(activeDateRef.current);
+      const dateKey = activeDateRef.current;
+      const writes = habitWrites.current;
+      writes.made += 1;
+      // Ticked on screen now, saved just after.
+      const bump = (logs: HabitLog[]) => bumpHabitLog(logs, habitId, dateKey, delta);
+      setHabitLogs(bump);
+      setAllHabitLogs(bump);
+      // One at a time: each save adds to the count the last one left.
+      const write = writes.done.then(() => ensureRepo().toggleOrIncrementHabit(habitId, dateKey, delta));
+      writes.done = write.catch(() => undefined);
+      try {
+        await write;
+      } catch (error) {
+        // It didn't save, so go back to what the database holds.
+        const ticket = startRead();
+        const stored = await readHabits(ensureRepo(), activeDateRef.current).catch(() => null);
+        if (stored) showHabits(stored, ticket);
+        throw error;
+      }
+      const streak = await ensureRepo().getHabitStreak(habitId, todayDateKey).catch(() => null);
+      if (streak === null) return;
+      setHabitStreaks((before) => (before[habitId] === streak ? before : { ...before, [habitId]: streak }));
     },
-    [ensureRepo, refreshData],
+    [ensureRepo, readHabits, showHabits, startRead, todayDateKey],
   );
 
   const addHabit = useCallback(

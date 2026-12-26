@@ -129,6 +129,33 @@ function normalizeDishName(raw: string): string {
     .trim();
 }
 
+interface Dishes {
+  sgBreakfast: boolean;
+  caiFan: boolean;
+  kopiLight: boolean;
+  hawker: string[];
+}
+
+const dishesByName = new Map<string, Dishes>();
+
+/** What a meal's names count towards. Kept, because every change re-checks the whole history. */
+function dishesIn(texts: string[]): Dishes {
+  const key = texts.join('\n');
+  let found = dishesByName.get(key);
+  if (!found) {
+    if (dishesByName.size >= 10_000) dishesByName.clear();
+    const combined = texts.join(' | ');
+    found = {
+      sgBreakfast: SG_BREAKFAST_PATTERN.test(combined),
+      caiFan: CAI_FAN_PATTERN.test(combined),
+      kopiLight: KOPI_SIU_DAI_PATTERN.test(combined),
+      hawker: texts.filter((text) => HAWKER_PATTERN.test(text)).map(normalizeDishName).filter((name) => name.length >= 3),
+    };
+    dishesByName.set(key, found);
+  }
+  return found;
+}
+
 /** Max number of distinct day numbers falling inside any 7-day rolling window. */
 function maxInSevenDayWindow(daySet: ReadonlySet<number>): number {
   const days = [...daySet].sort((a, b) => a - b);
@@ -188,24 +215,11 @@ export function computeBadges(input: BadgeEvaluationInput): BadgeEvaluation {
     }
     types.add(meal.mealType);
 
-    const texts = [meal.title, ...(meal.items ?? []).map((item) => item.name)];
-    const combined = texts.join(' | ');
-
-    if (meal.mealType === 'breakfast' && SG_BREAKFAST_PATTERN.test(combined)) {
-      sgBreakfastCount += 1;
-    }
-    if (CAI_FAN_PATTERN.test(combined)) {
-      caiFanCount += 1;
-    }
-    if (KOPI_SIU_DAI_PATTERN.test(combined)) {
-      kopiLightDays.add(day);
-    }
-
-    for (const candidate of texts) {
-      if (!HAWKER_PATTERN.test(candidate)) continue;
-      const norm = normalizeDishName(candidate);
-      if (norm.length >= 3) hawkerDishes.add(norm);
-    }
+    const dishes = dishesIn([meal.title, ...(meal.items ?? []).map((item) => item.name)]);
+    if (meal.mealType === 'breakfast' && dishes.sgBreakfast) sgBreakfastCount += 1;
+    if (dishes.caiFan) caiFanCount += 1;
+    if (dishes.kopiLight) kopiLightDays.add(day);
+    for (const name of dishes.hawker) hawkerDishes.add(name);
   }
 
   const proteinGoal = Number.isFinite(input.goals.proteinG) ? input.goals.proteinG : 0;

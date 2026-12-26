@@ -32,8 +32,21 @@ export const OUTFITS: ReadonlyArray<{ id: KakiOutfit; name: string; by: 'active'
   { id: 'crown', name: 'Crown', by: 'streak', at: 100 },
 ];
 
+/** Thousands of logs share a few hundred dates, so each is worked out once. */
+const dayNumbers = new Map<string, number | null>();
+
 /** Day number for a YYYY-MM-DD key, or null when it isn't a real date. */
 export function toDay(dateKey: string): number | null {
+  let day = dayNumbers.get(dateKey);
+  if (day === undefined) {
+    if (dayNumbers.size >= 5000) dayNumbers.clear();
+    day = parseDay(dateKey);
+    dayNumbers.set(dateKey, day);
+  }
+  return day;
+}
+
+function parseDay(dateKey: string): number | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return null;
   const ms = Date.parse(`${dateKey}T00:00:00Z`);
   // JavaScript rolls 30 Feb over to March; that isn't the date that was written.
