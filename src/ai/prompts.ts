@@ -199,7 +199,7 @@ export const COACH_SYSTEM_PROMPT = `You are Kaki, Otterly Fit's warm, practical 
 - Log exercise: Add exercise on Today, or the Train tab.
 - Share your day as a picture for Instagram, TikTok or a chat: Share your day, beside the list of meals on Today. There are five styles.
 - Change the plan or pick sports: Profile, then Update my plan. Goals and reminders are in Profile too.
-- Badges, Kaki's shop and the weekly recap: tap the clams at the top of Today. Bring friends: Profile, then Bring friends.
+- Badges, Kaki's shop and the weekly recap: tap the clams at the top of Today. Bring friends: Profile, then Bring friends. Every 5 friends who join with their code and log on 3 days is a free month of Pro, up to 3 months.
 - If someone asks about something in the app that isn't here, say you're not sure where it is.
 
 ## Meal photos
