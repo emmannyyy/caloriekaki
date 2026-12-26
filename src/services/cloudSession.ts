@@ -63,6 +63,8 @@ export interface CloudUsage {
   proven?: boolean;
   /** Set when a tester code is active on this phone. */
   testerName?: string;
+  /** Set while a free month from friends is running: when it ends. */
+  rewardEndsAt?: number;
 }
 
 export interface CloudRequestOptions {
@@ -249,6 +251,7 @@ export async function fetchCloudUsage(
       trialActive: data.trialActive === true,
       trialExpiresAt: finiteNumber(data.trialExpiresAt, 0),
       ...(typeof data.testerName === 'string' ? { testerName: data.testerName } : {}),
+      ...(typeof data.rewardEndsAt === 'number' && data.rewardEndsAt > 0 ? { rewardEndsAt: data.rewardEndsAt } : {}),
       ...(typeof data.photosLeftToday === 'number' ? { photosLeftToday: data.photosLeftToday } : {}),
       ...(typeof data.proven === 'boolean' ? { proven: data.proven } : {}),
       spendCapUsd,

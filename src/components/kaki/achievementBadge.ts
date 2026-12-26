@@ -1,4 +1,4 @@
-import { circle, line, oval, path, rect, star, type Shape } from './core';
+import { circle, line, oval, path, place, rect, star, type Shape } from './core';
 import type { Part } from './motion';
 import { headDefs } from './head';
 import type { Scene } from './scene';
@@ -22,7 +22,31 @@ const BADGE_PALETTE: Record<NonStreakBadgeId, { rim: string; face: string; edge:
   kopi_siu_dai_week: { rim: 'url(#tealDeep)', face: 'url(#teal)', edge: '#0B4F4A' },
   kopitiam_morning: { rim: 'url(#goldFlat)', face: 'url(#paw)', edge: '#472818' },
   cai_fan_pro: { rim: 'url(#goldFlat)', face: 'url(#green)', edge: '#0A4420' },
+  raft_starter: { rim: 'url(#blueDeep)', face: 'url(#glass)', edge: '#10276B' },
+  good_company: { rim: 'url(#goldFlat)', face: 'url(#teal)', edge: '#0B4F4A' },
+  full_raft: { rim: 'url(#gold)', face: 'url(#blue)', edge: '#10276B' },
+  otter_colony: { rim: 'url(#gold)', face: 'url(#orangeDeep)', edge: '#5F1A06' },
+  show_and_tell: { rim: 'url(#goldFlat)', face: 'url(#orange)', edge: '#7A220A' },
+  storyteller: { rim: 'url(#gold)', face: 'url(#tealDeep)', edge: '#083B37' },
 };
+
+/** A little otter head floating in the water. */
+function floater(x: number, y: number, s: number, locked: boolean): Shape {
+  const fur = locked ? '#9E9589' : '#7F4E30';
+  const pale = locked ? '#CFC7BA' : '#F8E6CC';
+  const ink = locked ? '#857C70' : '#24150D';
+  return place({ x, y, s }, [
+    circle(-10, -8, 4.5, fur),
+    circle(10, -8, 4.5, fur),
+    oval(0, 0, 13.5, 12, fur, { stroke: pale, strokeWidth: 1.6 }),
+    oval(0, 4.5, 9, 6, pale),
+    circle(-5, -2, 1.9, ink),
+    circle(5, -2, 1.9, ink),
+    oval(0, 2, 2.8, 2, ink),
+  ]);
+}
+
+const waves = (y: number, colour: string) => line(`M-34 ${y}Q-25.500 ${y - 8} -17 ${y}T0 ${y}T17 ${y}T34 ${y}`, colour, 5);
 
 function glyph(id: NonStreakBadgeId, locked: boolean): Shape[] {
   const c = locked ? '#9E9589' : '#FFFFFF';
@@ -105,6 +129,33 @@ function glyph(id: NonStreakBadgeId, locked: boolean): Shape[] {
       return [
         oval(0, 6, 22, 16, c),
         circle(0, 6, 8, hi),
+      ];
+    case 'raft_starter':
+      return [floater(0, -3, 1.75, locked), waves(24, c)];
+    case 'good_company':
+      return [floater(0, -16, 1.15, locked), floater(-20, 2, 1.15, locked), floater(20, 2, 1.15, locked), waves(26, c)];
+    case 'full_raft':
+      return [floater(-15, -20, 1, locked), floater(15, -20, 1, locked), floater(-30, 2, 1, locked), floater(0, 1, 1, locked), floater(30, 2, 1, locked), waves(25, c)];
+    case 'otter_colony':
+      return [
+        path(star(0, -36, 11, 5.2), hi),
+        ...[-18, 0, 18].map((x) => floater(x, -14, 0.78, locked)),
+        ...[-28, -9.5, 9.5, 28].map((x) => floater(x, 6, 0.78, locked)),
+        waves(26, c),
+      ];
+    case 'show_and_tell':
+      return [
+        rect(-27, -24, 54, 48, 8, c),
+        rect(-20, -17, 40, 34, 4, locked ? '#CFC7BA' : '#58B4F0'),
+        circle(9, -7, 5, hi),
+        path('M-20 17V8L-8 -5L3 7L9 2L20 12V17Z', locked ? '#9E9589' : '#16803C'),
+      ];
+    case 'storyteller':
+      return [
+        path('M0 -16C-8 -23 -20 -24 -31 -21V19C-20 16 -8 17 0 24C8 17 20 16 31 19V-21C20 -24 8 -23 0 -16Z', c),
+        line('M0 -15V22', locked ? '#CFC7BA' : '#0F766E', 3),
+        line('M-23 -10Q-15 -12 -8 -8M-23 0Q-15 -2 -8 2', locked ? '#CFC7BA' : '#0F766E', 3),
+        path(star(16, 0, 10, 4.8), hi),
       ];
     case 'cai_fan_pro':
       return [

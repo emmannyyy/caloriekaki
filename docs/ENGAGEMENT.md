@@ -9,7 +9,7 @@ Last updated: 25 December 2026.
 2. **Spending uses a minimal append-only ledger.** Only clam *spending* (and any future refunds) is stored in SQLite (`clam_ledger`). Balance is `Math.max(0, earned - spent)`.
 3. **100% vector art.** All outfits, accessories, companion pets, Singapore backgrounds, badges, and clam icons are drawn in pure vector SVG (`src/components/kaki/*` + `react-native-svg`). No raster or AI-generated images.
 4. **Kind & safe for eating-disorder recovery.** Kaki never looks fat, thin, sad, or ashamed. Low calories or big deficits are **never** rewarded. Quiet weeks simply make Kaki cosy or rested — never punished.
-5. **Cosmetic referrals only.** Friend invites reward clams + an invite-only outfit (`buddy_scarf`), verified server-side on Convex after the friend logs on **3 different Singapore days**. Zero free Pro days are granted; one no-op hook (`grantReferralProDaysHook`) marks where Pro days could be added later if the owner decides.
+5. **Referrals are verified on the server.** A friend qualifies after logging on **3 different Singapore days**. That gives clams, the invite-only outfit (`buddy_scarf`), badges and two friend rewards, and every 5 friends give a free month of Pro (see Section 6).
 
 ---
 
@@ -82,6 +82,9 @@ Catalog lives in `src/features/journey/shop.ts`.
 - **Invite-Only Outfit (1):**
   - `buddy_scarf` — **Unlock by inviting 1 friend who logs 3 days** (Kaki Squad Scarf)
 
+- **Friends-Only Outfit (1):**
+  - `captain_cap` — **15 qualified friends** (Captain's Cap)
+
 ### Accessories (6 shop items)
 
 | Item ID | Name | Price |
@@ -102,6 +105,7 @@ Catalog lives in `src/features/journey/shop.ts`.
 | `community_cat` | Void Deck Cat | 55 clams |
 | `baby_otter` | Baby Otter | 60 clams |
 | `hornbill` | Hornbill | 75 clams |
+| `raft_pup` | Raft Pup | Not for sale: 5 qualified friends |
 
 ### Singapore Backgrounds (6 shop items)
 
@@ -143,7 +147,7 @@ Pure calculation lives in `src/features/journey/weeklyVibe.ts`. Window: last 7 S
 
 ---
 
-## 4. Badges (5 Groups, 25 Badges Total)
+## 4. Badges (6 Groups, 31 Badges Total)
 
 Pure calculation lives in `src/features/journey/badges.ts`.
 
@@ -175,6 +179,11 @@ Pure calculation lives in `src/features/journey/badges.ts`.
 - `kopitiam_morning` — Kopitiam Morning (5 SG breakfast logs, **+12 clams**)
 - `cai_fan_pro` — Cai Fan Pro (5 cai fan / mixed veg rice / nasi padang logs, **+12 clams**)
 
+### Friends (6 badges)
+- By qualified friends, from the server's count: `raft_starter` (1, **+10 clams**), `good_company` (3, **+15 clams**), `full_raft` (5, **+20 clams**), `otter_colony` (15, **+25 clams**)
+- By days a picture was shared, at most one a day: `show_and_tell` (1, **+8 clams**), `storyteller` (10, **+15 clams**). Counted only when the share sheet says it was shared. Android never says, so these two are left out there.
+- The first fresh reply from the server after an update marks friend badges already earned as seen, so they don't replay.
+
 ---
 
 ## 5. Share Cards
@@ -197,11 +206,16 @@ Pure calculation lives in `src/features/journey/badges.ts`.
   - Server-side qualification uses **server clock SGT dates** (`getSgtDateKey(new Date(now))`) on `POST /api/referrals/checkin`. Client-supplied dates are never trusted.
   - Prevents self-referrals, circular `A <-> B` referrals, and repeat redemptions by `userKey` OR `deviceFingerprint`.
   - Rate limits redemptions (5/day/user, 10/7d/network).
-  - Cosmetic rewards only. Future Pro-day integration hook: `grantReferralProDaysHook` (no-op returning `{ proDaysGranted: 0 }`).
+- Free months (`FREE_MONTHS` in `convex/referrals.ts`, sent to the app in the status reply):
+  - Every **5** friends who qualified and whose phone is proven give one month of **30** days, at most **3** per person, ever. Both are checked when the status is read or a month is started, so either can come first.
+  - Months are banked. The person starts one when they want, and one started while another runs adds its days on the end. They wait while someone has a purchase or tester access. A month already running keeps its end date if they buy a plan.
+  - Plan order in `refreshPlan`: purchase, tester, free month, nothing. The account kind is `reward`: Pro counts, US$3 of AI per 30 days (`REWARD_SPEND_CAP_USD`), and it shares the testers' daily AI total.
+  - Deleting data keeps `rewardMonthsUsed`, so the limit of 3 stays. New friends after that count on from there.
 - HTTP routes in `convex/http.ts` (all require `phone` session token via `withToken('phone', ...)`):
   - `GET /api/referrals/status`
   - `POST /api/referrals/redeem`
   - `POST /api/referrals/checkin`
+  - `POST /api/referrals/claim-month`
 - App client in `src/services/referrals.ts` (uses `DEFAULT_CONVEX_SITE_URL`, never reads `EXPO_PUBLIC_CONVEX_SITE_URL`; degrades cleanly offline or if prod returns 404).
 - Deployed and verified on **staging** (`cool-rabbit-290`) only — **never** deployed to prod here.
 

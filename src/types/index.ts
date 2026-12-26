@@ -205,6 +205,20 @@ export interface ReferralRedeemedStatus {
   rewardClams: number;
 }
 
+/** Free months of Pro for bringing friends, all from the server. */
+export interface FreeMonths {
+  friendsPerMonth: number;
+  monthDays: number;
+  maxMonths: number;
+  /** Friends who count towards a month. Can be fewer than `qualifiedCount`. */
+  friendsCounted: number;
+  monthsEarned: number;
+  monthsUsed: number;
+  monthsReady: number;
+  /** When the free month running now ends, or the last one ended. Zero without one. */
+  rewardEndsAt: number;
+}
+
 export interface ReferralCache {
   code: string;
   qualifiedCount: number;
@@ -213,6 +227,8 @@ export interface ReferralCache {
   inviteOutfitUnlocked: boolean;
   redeemed: ReferralRedeemedStatus | null;
   pendingCode?: string;
+  /** Missing when the server doesn't offer free months. */
+  freeMonths?: FreeMonths;
   updatedAt: number;
 }
 

@@ -9,8 +9,9 @@ import { colors, radii, shadows, spacing, tabularNums } from '../../../theme/tok
 import type { Journey } from '../engine';
 import { useJourney } from '../look';
 import { computeWeeklyRecap } from '../recap';
+import { FriendsNote } from './FriendsNote';
 import { OtterMarkBadge } from './ShareBrand';
-import { pictureSize } from '../../../services/sharePicture';
+import { pictureSize, sharePicture } from '../../../services/sharePicture';
 
 type CardFormat = '4:5' | '9:16';
 
@@ -22,7 +23,7 @@ export function WeeklyRecapView({
   initialFormat?: CardFormat;
 }) {
   const { allMeals, recentWorkouts, activeDateKeys, goals, biometrics, weightLogs, todayDateKey } = useApp();
-  const { look, badges, referralStatus } = useJourney();
+  const { look, badges, referralStatus, noteShared } = useJourney();
   const [format, setFormat] = useState<CardFormat>(initialFormat ?? '4:5');
   useEffect(() => {
     if (initialFormat) setFormat(initialFormat);
@@ -61,10 +62,7 @@ export function WeeklyRecapView({
     setSharing(true);
     await new Promise((r) => setTimeout(r, 200));
     try {
-      const uri = await shotRef.current?.capture?.();
-      const Sharing = await import('expo-sharing');
-      if (!uri || !(await Sharing.isAvailableAsync())) throw new Error('unavailable');
-      await Sharing.shareAsync(uri, { mimeType: 'image/png', dialogTitle: 'Kaki weekly recap' });
+      await sharePicture(await shotRef.current?.capture?.(), 'Otterly-Fit-week.png', 'Kaki weekly recap', noteShared);
     } catch {
       Alert.alert('Couldn’t share that', 'Please try again in a moment.');
     } finally {
@@ -210,6 +208,8 @@ export function WeeklyRecapView({
           {sharing ? 'Preparing picture…' : `Share ${format === '4:5' ? 'post' : 'story'} recap`}
         </Text>
       </Pressable>
+
+      <FriendsNote />
 
       {/* Offscreen full-resolution export */}
       {sharing ? (

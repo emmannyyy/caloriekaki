@@ -1,19 +1,21 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Keyboard, Pressable, Share, StyleSheet, Text, TextInput, View } from 'react-native';
-import { CopyIcon, ShareIcon } from '../../../components/AppIcons';
-import { ClamIcon, Kaki } from '../../../components/kaki';
+import { ShareIcon } from '../../../components/AppIcons';
+import { Kaki } from '../../../components/kaki';
 import { playLogSuccess, playTap } from '../../../services/feedback';
 import { INVITE_REQUIRED_DAYS, INVITE_REWARD_CLAMS, normalizeInviteCode } from '../../../services/referrals';
 import { colors, radii, shadows, spacing, tabularNums } from '../../../theme/tokens';
+import { afterAllMonths, CLAM_FRIENDS, inviteMessage, isMonthRunning, pendingLine, raftOf, shortDate, uncountedLine } from '../friends';
 import { useJourney } from '../look';
+import { FriendRaft } from './FriendRaft';
 
 export function InviteFriendsView({ onInputFocus }: { onInputFocus?: () => void } = {}) {
-  const { look, referralStatus, refreshReferrals, applyInviteCode } = useJourney();
+  const { look, referralStatus, refreshReferrals, applyInviteCode, startMonth, startingMonth, hasOtherPlan } = useJourney();
   const [friendCode, setFriendCode] = useState('');
   const [loadingCode, setLoadingCode] = useState(false);
   const [applying, setApplying] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [codeProblem, setCodeProblem] = useState<string | null>(null);
 
   useEffect(() => {
     void refreshReferrals(false);
@@ -22,18 +24,21 @@ export function InviteFriendsView({ onInputFocus }: { onInputFocus?: () => void 
   const code = referralStatus?.code ?? '';
   const redeemed = referralStatus?.redeemed ?? null;
   const qualified = referralStatus?.qualifiedCount ?? 0;
-  const pending = referralStatus?.pendingCount ?? 0;
-  const bonus = referralStatus?.bonusClamsEarned ?? 0;
+  const free = referralStatus?.freeMonths;
+  const raft = free ? raftOf(free) : null;
+  const allEarned = free !== undefined && free.monthsEarned >= free.maxMonths;
+  const running = isMonthRunning(free?.rewardEndsAt);
+  const ready = free?.monthsReady ?? 0;
+  const pending = pendingLine(referralStatus?.pendingCount ?? 0);
+  const uncounted = referralStatus ? uncountedLine(referralStatus) : null;
 
   const getMyCode = async () => {
     playTap();
     setLoadingCode(true);
-    setFeedback(null);
+    setCodeProblem(null);
     try {
       const next = await refreshReferrals(true);
-      if (!next?.code) {
-        setFeedback({ kind: 'err', text: 'Couldn’t load your invite code right now. Check your internet and try again.' });
-      }
+      if (!next?.code) setCodeProblem('Couldn’t load your code. Check your internet and try again.');
     } finally {
       setLoadingCode(false);
     }
@@ -43,20 +48,10 @@ export function InviteFriendsView({ onInputFocus }: { onInputFocus?: () => void 
     if (!code) return;
     playTap();
     try {
-      await Share.share({
-        message: `Come raise Kaki with me on Otterly Fit! Use my invite code ${code} and we both get ${INVITE_REWARD_CLAMS} clams + the Squad Scarf once you log on ${INVITE_REQUIRED_DAYS} days.`,
-      });
+      await Share.share({ message: inviteMessage(code, INVITE_REWARD_CLAMS, INVITE_REQUIRED_DAYS) });
     } catch {
       // Dismissed share sheet.
     }
-  };
-
-  const handleCopy = async () => {
-    if (!code) return;
-    playTap();
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
-    await handleShare();
   };
 
   const handleApply = async () => {
@@ -86,77 +81,88 @@ export function InviteFriendsView({ onInputFocus }: { onInputFocus?: () => void 
 
   return (
     <View style={styles.wrap}>
-      {/* Hero with Squad Scarf Kaki */}
       <View style={styles.hero}>
-        <Kaki size={132} pose="wave" mood="proud" stage={look.stage} outfit="buddy_scarf" />
-        <Text maxFontSizeMultiplier={1.35} style={styles.heroTitle}>Invite a friend, match scarves</Text>
-        <Text maxFontSizeMultiplier={1.3} style={styles.heroSub}>
-          Both of you unlock the Squad Scarf and {INVITE_REWARD_CLAMS} clams once your friend logs on {INVITE_REQUIRED_DAYS} different days.
-        </Text>
-        <View style={styles.rewardRow}>
-          <View style={styles.rewardPill}>
-            <ClamIcon size={15} />
-            <Text maxFontSizeMultiplier={1.2} style={styles.rewardText}>+{INVITE_REWARD_CLAMS} clams each</Text>
-          </View>
-          <View style={styles.rewardPill}>
-            <Text maxFontSizeMultiplier={1.2} style={styles.rewardText}>Squad Scarf</Text>
-          </View>
-        </View>
-      </View>
-
-      {/* Your code card */}
-      <View style={styles.card}>
-        <Text maxFontSizeMultiplier={1.35} style={styles.cardTitle}>Your invite code</Text>
-        {code ? (
+        {raft ? (
+          <FriendRaft raft={raft} />
+        ) : (
           <>
-            <View style={styles.codeBox}>
-              <Text maxFontSizeMultiplier={1.3} style={styles.codeValue} selectable>
-                {code}
-              </Text>
-            </View>
-            <View style={styles.btnRow}>
-              <Pressable onPress={() => void handleShare()} style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]} accessibilityRole="button">
-                <ShareIcon size={16} color={colors.inkInverse} />
-                <Text maxFontSizeMultiplier={1.25} style={styles.primaryBtnText}>Share code</Text>
-              </Pressable>
-              <Pressable onPress={() => void handleCopy()} style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]} accessibilityRole="button">
-                <CopyIcon size={16} color={colors.ink} />
-                <Text maxFontSizeMultiplier={1.25} style={styles.secondaryBtnText}>{copied ? 'Ready!' : 'Send'}</Text>
-              </Pressable>
-            </View>
+            <Kaki size={132} pose="wave" mood="proud" stage={look.stage} outfit="buddy_scarf" />
+            <Text maxFontSizeMultiplier={1.4} style={styles.heroTitle}>Bring your friends along</Text>
           </>
+        )}
+        <Text maxFontSizeMultiplier={1.4} style={styles.heroSub}>
+          {allEarned
+            ? afterAllMonths(qualified)
+            : `Otters that float together are called a raft. A friend joins yours after logging on ${INVITE_REQUIRED_DAYS} days with your code.`}
+        </Text>
+        {code ? (
+          <Pressable onPress={() => void handleShare()} style={({ pressed }) => [styles.bigBtn, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel="Share my code" testID="share-code">
+            <ShareIcon size={19} color={colors.inkInverse} />
+            <Text maxFontSizeMultiplier={1.3} style={styles.bigBtnText}>Share</Text>
+          </Pressable>
         ) : (
           <Pressable
             onPress={() => void getMyCode()}
             disabled={loadingCode}
-            style={({ pressed }) => [styles.primaryBtn, (pressed || loadingCode) && styles.pressed]}
+            style={({ pressed }) => [styles.bigBtn, (pressed || loadingCode) && styles.pressed]}
             accessibilityRole="button"
+            accessibilityLabel="Get my code"
+            accessibilityState={{ busy: loadingCode }}
           >
-            {loadingCode ? (
-              <ActivityIndicator size="small" color={colors.inkInverse} />
-            ) : (
-              <Text maxFontSizeMultiplier={1.25} style={styles.primaryBtnText}>Get my invite code</Text>
-            )}
+            {loadingCode ? <ActivityIndicator size="small" color={colors.inkInverse} /> : <Text maxFontSizeMultiplier={1.3} style={styles.bigBtnText}>Get my code</Text>}
           </Pressable>
         )}
-
-        <View style={styles.statsRow}>
-          <View style={styles.stat}>
-            <Text maxFontSizeMultiplier={1.2} style={styles.statVal}>{qualified}</Text>
-            <Text maxFontSizeMultiplier={1.2} style={styles.statLbl}>Unlocked</Text>
+        {codeProblem ? <Text maxFontSizeMultiplier={1.4} style={[styles.feedback, styles.feedbackErr]}>{codeProblem}</Text> : null}
+        {code ? (
+          <View style={styles.codeBox} accessible accessibilityLabel={`Your code is ${code.split('').join(' ')}`}>
+            <Text maxFontSizeMultiplier={1.3} style={styles.codeLabel}>Your code</Text>
+            <Text maxFontSizeMultiplier={1.3} style={styles.codeValue} selectable>{code}</Text>
           </View>
-          <View style={styles.statDiv} />
-          <View style={styles.stat}>
-            <Text maxFontSizeMultiplier={1.2} style={styles.statVal}>{pending}</Text>
-            <Text maxFontSizeMultiplier={1.2} style={styles.statLbl}>In progress</Text>
-          </View>
-          <View style={styles.statDiv} />
-          <View style={styles.stat}>
-            <Text maxFontSizeMultiplier={1.2} style={styles.statVal}>{bonus}</Text>
-            <Text maxFontSizeMultiplier={1.2} style={styles.statLbl}>Bonus clams</Text>
-          </View>
-        </View>
+        ) : null}
+        <Text maxFontSizeMultiplier={1.4} style={styles.heroSub}>
+          Each new friend also gets {INVITE_REWARD_CLAMS} clams and the Squad Scarf{qualified < CLAM_FRIENDS ? ', and so do you' : ''}.
+        </Text>
       </View>
+
+      {ready > 0 || running ? (
+        <View style={styles.card} testID="free-months">
+          {running && free ? (
+            <Text maxFontSizeMultiplier={1.5} style={styles.cardText}>Your free month is on, until {shortDate(free.rewardEndsAt)}.</Text>
+          ) : null}
+          {ready > 0 ? (
+            <Text maxFontSizeMultiplier={1.5} style={styles.cardTitle}>{ready === 1 ? '1 free month ready' : `${ready} free months ready`}</Text>
+          ) : null}
+          {ready > 0 && hasOtherPlan ? (
+            <Text maxFontSizeMultiplier={1.5} style={styles.cardText}>Saved for when your plan ends.</Text>
+          ) : ready > 0 ? (
+            <Pressable
+              onPress={() => {
+                playTap();
+                startMonth();
+              }}
+              disabled={startingMonth}
+              style={({ pressed }) => [styles.monthBtn, (pressed || startingMonth) && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel={running ? 'Add another free month' : 'Start my free month'}
+              accessibilityState={{ busy: startingMonth }}
+              testID="start-month"
+            >
+              {startingMonth ? (
+                <ActivityIndicator size="small" color={colors.inkInverse} />
+              ) : (
+                <Text maxFontSizeMultiplier={1.3} style={styles.bigBtnText}>{running ? 'Add another free month' : 'Start my free month'}</Text>
+              )}
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+
+      {pending || uncounted ? (
+        <View style={styles.waiting}>
+          {pending ? <Text maxFontSizeMultiplier={1.5} style={styles.cardText}>{pending}</Text> : null}
+          {uncounted ? <Text maxFontSizeMultiplier={1.5} style={styles.cardText}>{uncounted}</Text> : null}
+        </View>
+      ) : null}
 
       {/* Friend's code card */}
       <View style={styles.card}>
@@ -166,7 +172,7 @@ export function InviteFriendsView({ onInputFocus }: { onInputFocus?: () => void 
             <Text maxFontSizeMultiplier={1.3} style={styles.progressTitle}>
               {redeemed.status === 'qualified'
                 ? 'Invite unlocked! Rewards are in.'
-                : `Code applied — ${redeemed.daysLogged} of ${redeemed.daysRequired} active days`}
+                : `Code added. ${redeemed.daysLogged} of ${redeemed.daysRequired} days logged`}
             </Text>
             <View style={styles.barTrack}>
               <View
@@ -182,7 +188,7 @@ export function InviteFriendsView({ onInputFocus }: { onInputFocus?: () => void 
             <Text maxFontSizeMultiplier={1.25} style={styles.progressSub}>
               {redeemed.status === 'qualified'
                 ? `You both got +${redeemed.rewardClams} clams and the Squad Scarf.`
-                : 'Checked automatically on the server each day you log a meal or workout.'}
+                : 'Log a meal or workout on each day. You don’t have to do them in a row.'}
             </Text>
           </View>
         ) : (
@@ -223,10 +229,6 @@ export function InviteFriendsView({ onInputFocus }: { onInputFocus?: () => void 
           </>
         )}
       </View>
-
-      <Text maxFontSizeMultiplier={1.2} style={styles.note}>
-        Cosmetic rewards only — no cash or Pro subscriptions included.
-      </Text>
     </View>
   );
 }
@@ -235,7 +237,7 @@ const styles = StyleSheet.create({
   wrap: { gap: spacing.md },
   hero: {
     alignItems: 'center',
-    gap: spacing.xs,
+    gap: spacing.md,
     padding: spacing.lg,
     borderRadius: radii.xxl,
     borderWidth: 1,
@@ -243,20 +245,20 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primarySoft,
   },
   heroTitle: { fontSize: 20, fontWeight: '800', color: colors.ink, textAlign: 'center', letterSpacing: -0.4 },
-  heroSub: { fontSize: 13.5, lineHeight: 19, color: colors.inkSecondary, textAlign: 'center', maxWidth: 300 },
-  rewardRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
-  rewardPill: {
+  heroSub: { fontSize: 13.5, lineHeight: 19, color: colors.inkSecondary, textAlign: 'center', maxWidth: 320 },
+  bigBtn: {
+    alignSelf: 'stretch',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.carbsBorder,
+    justifyContent: 'center',
+    gap: spacing.sm,
+    minHeight: 56,
+    borderRadius: radii.md,
+    backgroundColor: colors.primary,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
   },
-  rewardText: { fontSize: 12.5, fontWeight: '700', color: colors.carbsDark },
+  bigBtnText: { fontSize: 17, fontWeight: '700', color: colors.inkInverse, textAlign: 'center' },
   card: {
     gap: spacing.md,
     padding: spacing.lg,
@@ -267,49 +269,24 @@ const styles = StyleSheet.create({
     ...shadows.soft,
   },
   cardTitle: { fontSize: 16, fontWeight: '800', color: colors.ink },
+  cardText: { fontSize: 14.5, lineHeight: 20, color: colors.inkSecondary },
   codeBox: {
-    paddingVertical: spacing.md,
+    alignSelf: 'stretch',
+    paddingVertical: spacing.sm,
     borderRadius: radii.md,
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    alignItems: 'center',
-  },
-  codeValue: { fontSize: 26, fontWeight: '800', letterSpacing: 4, color: colors.primaryDark, ...tabularNums },
-  btnRow: { flexDirection: 'row', gap: spacing.sm },
-  primaryBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xs,
-    minHeight: 46,
-    borderRadius: radii.md,
-    backgroundColor: colors.primary,
-    paddingHorizontal: spacing.md,
-  },
-  primaryBtnText: { fontSize: 14.5, fontWeight: '700', color: colors.inkInverse },
-  secondaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xs,
-    minHeight: 46,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
     backgroundColor: colors.surface,
-    paddingHorizontal: spacing.lg,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    alignItems: 'center',
   },
-  secondaryBtnText: { fontSize: 14.5, fontWeight: '700', color: colors.ink },
-  statsRow: { flexDirection: 'row', alignItems: 'center', paddingTop: spacing.xs, borderTopWidth: 1, borderTopColor: colors.divider },
-  stat: { flex: 1, alignItems: 'center', gap: 1 },
-  statDiv: { width: 1, height: 28, backgroundColor: colors.divider },
-  statVal: { fontSize: 20, fontWeight: '800', color: colors.ink, ...tabularNums },
-  statLbl: { fontSize: 11.5, color: colors.inkSecondary },
+  codeLabel: { fontSize: 12.5, fontWeight: '600', color: colors.inkSecondary },
+  codeValue: { fontSize: 26, fontWeight: '800', letterSpacing: 4, color: colors.primaryDark, ...tabularNums },
+  monthBtn: { minHeight: 50, borderRadius: radii.md, backgroundColor: colors.protein, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
+  waiting: { gap: spacing.xs, paddingHorizontal: spacing.sm },
   inputRow: { flexDirection: 'row', gap: spacing.sm },
   input: {
     flex: 1,
+    minWidth: 0,
     minHeight: 46,
     borderRadius: radii.md,
     borderWidth: 1,
@@ -339,6 +316,5 @@ const styles = StyleSheet.create({
   feedback: { fontSize: 13, lineHeight: 18, fontWeight: '600' },
   feedbackOk: { color: colors.protein },
   feedbackErr: { color: colors.danger },
-  note: { fontSize: 12, color: colors.inkMuted, textAlign: 'center', paddingHorizontal: spacing.md },
   pressed: { opacity: 0.8 },
 });

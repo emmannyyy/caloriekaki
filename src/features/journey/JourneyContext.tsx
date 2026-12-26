@@ -2,25 +2,29 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Alert, AppState, Keyboard, Linking } from 'react-native';
 import type { KakiAccessory, KakiBackground, KakiOutfit, KakiPet } from '../../components/kaki';
 import { useApp } from '../../context/AppContext';
-import { playClamEarn, playStreakEvolve, playTap } from '../../services/feedback';
+import { playClamEarn, playGoalComplete, playStreakEvolve, playTap } from '../../services/feedback';
 import { askReminderPermission, getReminderPermission, syncJourneyReminders } from '../../services/notifications';
-import { fetchReferralStatus, redeemInviteCode } from '../../services/referrals';
+import { fetchReferralStatus, redeemInviteCode, startFreeMonth } from '../../services/referrals';
+import { reportsShares } from '../../services/sharePicture';
 import type { ClamLedgerEntry, ReferralCache } from '../../types';
-import { BADGE_DEFS, computeBadges } from './badges';
+import { BADGE_DEFS, computeBadges, isFriendBadge } from './badges';
 import { computeClams, STREAK_CLAM_REWARDS } from './clams';
 import { CelebrationScreen } from './components/CelebrationScreen';
 import { ClamToast } from './components/ClamToast';
 import { JourneySheet } from './components/JourneySheet';
 import { describeCelebration, type Celebration } from './engine';
+import { canEarnMonths, isFriendCardDue, isMonthRunning, monthAchievements, nextMonthEnds, shortDate } from './friends';
 import { useCelebrationsHeld, useHoldCelebrations } from './hold';
 import { JourneyContext, type JourneyContextValue, type JourneyTab, type RecapCardFormat } from './look';
 import { eveningMinutes, followsMealReminders, planReminders } from './reminders';
 import { findShopItem, ownedItemIdsFromLedger, type ShopSlot } from './shop';
-import { firstState, newAchievements, wornLook, type JourneyState } from './state';
+import { firstState, newAchievements, withShare, wornLook, type JourneyState } from './state';
 import { computeWeeklyVibe } from './weeklyVibe';
 
 /** Long enough for a closing sheet to slide away and for the log's own chime. */
 const SETTLE_MS = 900;
+/** How old the count of friends may get before it is asked for again. */
+const FRIENDS_STALE_MS = 6 * 60 * 60 * 1000;
 
 export function JourneyProvider({ children }: { children: ReactNode }) {
   const {
@@ -37,6 +41,10 @@ export function JourneyProvider({ children }: { children: ReactNode }) {
     todayDateKey,
     dataVersion,
     goals,
+    cloudUsage,
+    refreshCloudUsage,
+    subscriptionPlan,
+    saveSubscriptionPlan,
   } = useApp();
   const [state, setState] = useState<JourneyState | null>(null);
   const stateRef = useRef<JourneyState | null>(null);
@@ -65,6 +73,9 @@ export function JourneyProvider({ children }: { children: ReactNode }) {
     [repo],
   );
 
+  const qualifiedFriends = referralStatus?.qualifiedCount ?? 0;
+  const shareDays = state?.sharedOn?.length ?? 0;
+
   // Compute badges, weekly vibe, clams & owned items purely from history + spend ledger.
   const badges = useMemo(
     () =>
@@ -76,8 +87,11 @@ export function JourneyProvider({ children }: { children: ReactNode }) {
         goals,
         journey: journey ?? { best: 0 },
         todayDateKey,
+        qualifiedFriends,
+        shareDays,
+        countsShares: reportsShares(),
       }),
-    [allHabitLogs, allHabits, allMeals, goals, journey, recentWorkouts, todayDateKey],
+    [allHabitLogs, allHabits, allMeals, goals, journey, qualifiedFriends, recentWorkouts, shareDays, todayDateKey],
   );
 
   const weeklyVibe = useMemo(
@@ -185,13 +199,29 @@ export function JourneyProvider({ children }: { children: ReactNode }) {
     async (ensureSession = false): Promise<ReferralCache | null> => {
       const fresh = await fetchReferralStatus({ ensureSession });
       if (fresh) {
+        const current = stateRef.current;
+        if (current && !current.friendBadgesSeeded) {
+          // Friends from before there were badges for them: earned, but not celebrated one by one.
+          const seen = BADGE_DEFS.filter((def) => def.counts === 'friends' && fresh.qualifiedCount >= def.target).map((def) => `badge-${def.id}`);
+          prevEarned.current = null;
+          update({ celebrated: [...new Set([...current.celebrated, ...seen])], friendBadgesSeeded: true });
+        }
         setReferralStatus(fresh);
         void repo.saveReferralCache(fresh).catch(() => undefined);
       }
       return fresh;
     },
-    [repo],
+    [repo, update],
   );
+
+  // Only for people who already have a code: asking the server makes one.
+  const hasCode = Boolean(referralStatus?.code);
+  const friendsAsOf = referralStatus?.freeMonths ? referralStatus.updatedAt : 0;
+  const hasState = state !== null;
+  useEffect(() => {
+    if (!hasState || !hasCode || !inFront || Date.now() - friendsAsOf < FRIENDS_STALE_MS) return;
+    void refreshReferrals(false);
+  }, [friendsAsOf, hasCode, hasState, inFront, refreshReferrals]);
 
   const applyInviteCode = useCallback(
     async (rawCode: string): Promise<{ ok: true } | { ok: false; message: string }> => {
@@ -200,6 +230,7 @@ export function JourneyProvider({ children }: { children: ReactNode }) {
       const fresh = await refreshReferrals(true);
       if (!fresh) {
         const nextCache: ReferralCache = {
+          ...referralStatus,
           code: referralStatus?.code ?? '',
           qualifiedCount: referralStatus?.qualifiedCount ?? 0,
           pendingCount: referralStatus?.pendingCount ?? 0,
@@ -216,11 +247,68 @@ export function JourneyProvider({ children }: { children: ReactNode }) {
     [referralStatus, refreshReferrals, repo],
   );
 
+  const hasOtherPlan = cloudUsage?.tier === 'paid_pro' && !cloudUsage.rewardEndsAt;
+  const [startingMonth, setStartingMonth] = useState(false);
+  const startMonth = useCallback(() => {
+    const free = referralStatus?.freeMonths;
+    if (!free || free.monthsReady < 1 || startingMonth) return;
+    const start = async () => {
+      setStartingMonth(true);
+      try {
+        const result = await startFreeMonth();
+        if (!result.ok) {
+          Alert.alert(result.reason === 'has_plan' ? 'Saved for later' : 'Not started', result.message);
+          void refreshReferrals(false);
+          return;
+        }
+        // Turns on Otterly Fit AI for someone who skipped the trial, or whose old plan has ended.
+        if (subscriptionPlan === 'none' || subscriptionPlan.startsWith('pro_')) await saveSubscriptionPlan('trial');
+        await Promise.all([refreshCloudUsage(), refreshReferrals(false)]);
+        playGoalComplete();
+        Alert.alert('Your free month is on', `You have Pro until ${shortDate(result.rewardEndsAt)}. Enjoy!`);
+      } finally {
+        setStartingMonth(false);
+      }
+    };
+    const now = Date.now();
+    const ends = shortDate(nextMonthEnds(free, now));
+    Alert.alert(
+      isMonthRunning(free.rewardEndsAt, now) ? 'Add another free month?' : 'Start your free month?',
+      `You’ll have Pro until ${ends}. Then it just ends. Nothing is charged.`,
+      [
+        { text: 'Not now', style: 'cancel' },
+        { text: 'Start', onPress: () => void start() },
+      ],
+    );
+  }, [referralStatus?.freeMonths, refreshCloudUsage, refreshReferrals, saveSubscriptionPlan, startingMonth, subscriptionPlan]);
+
+  const noteShared = useCallback(() => {
+    const sharedOn = stateRef.current ? withShare(stateRef.current, todayDateKey) : null;
+    if (sharedOn) update({ sharedOn });
+  }, [todayDateKey, update]);
+
+  const friendCardDue =
+    state !== null &&
+    journey !== null &&
+    canEarnMonths(referralStatus) &&
+    isFriendCardDue({ today: todayDateKey, loggedYesterday: journey.done.has(journey.today - 1), totalDays: journey.total, card: state.friendCard });
+  const markCardShown = useCallback(() => {
+    if (stateRef.current?.friendCard?.shownOn !== todayDateKey) update({ friendCard: { ...stateRef.current?.friendCard, shownOn: todayDateKey } });
+  }, [todayDateKey, update]);
+  const hideCard = useCallback(() => update({ friendCard: { ...stateRef.current?.friendCard, hidden: true } }), [update]);
+  const friendCard = useMemo(() => ({ due: friendCardDue, markShown: markCardShown, hide: hideCard }), [friendCardDue, hideCard, markCardShown]);
+
   /* ------------------------------ celebrations ------------------------------ */
 
   const waiting = useMemo(
-    () => (state && journey ? newAchievements(state, journey, badges.earnedIds) : []),
-    [badges.earnedIds, state, journey],
+    () =>
+      state && journey
+        ? newAchievements(state, journey, [
+            ...badges.earnedIds.filter((id) => state.friendBadgesSeeded || !isFriendBadge(id)),
+            ...monthAchievements(referralStatus?.freeMonths),
+          ])
+        : [],
+    [badges.earnedIds, referralStatus?.freeMonths, state, journey],
   );
   const canShow =
     waiting.length > 0 && !celebration && !held && !sheetOpen && inFront && hasOnboarded && !onboardingModalOpen;
@@ -327,7 +415,7 @@ export function JourneyProvider({ children }: { children: ReactNode }) {
   const closeJourney = useCallback(() => setSheetOpen(false), []);
 
   const stage = journey?.stage ?? 'pup';
-  const equipped = wornLook(state, journey, ownedItemIds, referralStatus?.inviteOutfitUnlocked ?? false);
+  const equipped = wornLook(state, journey, ownedItemIds, referralStatus?.inviteOutfitUnlocked ?? false, qualifiedFriends);
   const celebrating = celebration !== null || waiting.length > 0;
   const remindersOn = wantsReminders && permission.granted;
 
@@ -344,6 +432,11 @@ export function JourneyProvider({ children }: { children: ReactNode }) {
       referralStatus,
       refreshReferrals,
       applyInviteCode,
+      startMonth,
+      startingMonth,
+      hasOtherPlan,
+      noteShared,
+      friendCard,
       sheetOpen,
       openJourney,
       closeJourney,
@@ -364,6 +457,11 @@ export function JourneyProvider({ children }: { children: ReactNode }) {
       referralStatus,
       refreshReferrals,
       applyInviteCode,
+      startMonth,
+      startingMonth,
+      hasOtherPlan,
+      noteShared,
+      friendCard,
       sheetOpen,
       openJourney,
       closeJourney,
@@ -400,6 +498,14 @@ export function JourneyProvider({ children }: { children: ReactNode }) {
             wear(picked);
             closeCelebration();
           }}
+          onStartMonth={
+            celebration.freeMonth && !hasOtherPlan
+              ? () => {
+                  setCelebration(null);
+                  startMonth();
+                }
+              : undefined
+          }
           onClose={closeCelebration}
         />
       ) : null}

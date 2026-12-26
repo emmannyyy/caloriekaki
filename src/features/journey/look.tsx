@@ -39,6 +39,14 @@ export interface JourneyContextValue {
   referralStatus: ReferralCache | null;
   refreshReferrals: (ensureSession?: boolean) => Promise<ReferralCache | null>;
   applyInviteCode: (rawCode: string) => Promise<{ ok: true } | { ok: false; message: string }>;
+  /** Asks first, then starts a free month and refreshes the plan. */
+  startMonth: () => void;
+  startingMonth: boolean;
+  /** They have Pro some other way, so free months wait. */
+  hasOtherPlan: boolean;
+  /** Call when the phone says a picture was shared. Counts once a day. */
+  noteShared: () => void;
+  friendCard: { due: boolean; markShown: () => void; hide: () => void };
   sheetOpen: boolean;
   openJourney: (tab?: JourneyTab, options?: { recapFormat?: RecapCardFormat }) => void;
   closeJourney: () => void;
@@ -80,6 +88,11 @@ export const JourneyContext = createContext<JourneyContextValue>({
   referralStatus: null,
   refreshReferrals: async () => null,
   applyInviteCode: async () => ({ ok: false, message: 'Unavailable' }),
+  startMonth: () => undefined,
+  startingMonth: false,
+  hasOtherPlan: false,
+  noteShared: () => undefined,
+  friendCard: { due: false, markShown: () => undefined, hide: () => undefined },
   sheetOpen: false,
   openJourney: () => undefined,
   closeJourney: () => undefined,

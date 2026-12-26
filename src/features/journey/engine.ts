@@ -267,6 +267,8 @@ export interface Celebration {
   /** Badge unlocked in this celebration (when any). */
   badgeId?: string;
   badgeName?: string;
+  /** A free month of Pro from friends is ready to start. */
+  freeMonth?: boolean;
   /** Total clams awarded by milestones/badges in this celebration. */
   clamsAwarded?: number;
 }
@@ -294,9 +296,13 @@ export function describeCelebration(
   const clamsAwarded =
     MILESTONES.filter((days) => ids.includes(`streak-${days}`)).reduce((sum, days) => sum + (streakClams[days] ?? 0), 0) +
     badges.reduce((sum, entry) => sum + entry.clams, 0);
+  // A free month needs something done with it, so it leads whatever else was reached.
+  const freeMonth = ids.some((id) => id.startsWith('month-'));
   const grown = stage ? withArticle(stage.name) : '';
   const days = `${journey.total.toLocaleString('en-SG')} active ${journey.total === 1 ? 'day' : 'days'}`;
-  const title = milestone
+  const title = freeMonth
+    ? 'You earned a free month!'
+    : milestone
     ? `${milestone} day streak!`
     : stage
       ? `Kaki is now ${grown}!`
@@ -305,8 +311,9 @@ export function describeCelebration(
         : newestBadge
           ? `${newestBadge.name}!`
           : 'Well done!';
-  const message =
-    milestone && stage
+  const message = freeMonth
+    ? 'Your friends filled the raft. That’s a month of Pro, to start whenever you like.'
+    : milestone && stage
       ? `Kaki grew into ${grown} with you. That’s ${days} so far.`
       : milestone
         ? `You kept showing up. That’s ${days} so far.`
@@ -327,6 +334,7 @@ export function describeCelebration(
     outfit: newest?.id ?? null,
     outfitNames: outfits.map((entry) => entry.name),
     ...(newestBadge ? { badgeId: newestBadge.id, badgeName: newestBadge.name } : {}),
+    ...(freeMonth ? { freeMonth } : {}),
     ...(clamsAwarded > 0 ? { clamsAwarded } : {}),
   };
 }

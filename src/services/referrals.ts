@@ -1,4 +1,4 @@
-import type { ReferralCache, ReferralRedeemedStatus } from '../types';
+import type { FreeMonths, ReferralCache, ReferralRedeemedStatus } from '../types';
 import { authedRequest, ensureCloudSession, type CloudRequestOptions } from './cloudSession';
 
 export const INVITE_REWARD_CLAMS = 40;
@@ -40,6 +40,24 @@ function parseRedeemed(raw: unknown): ReferralRedeemedStatus | null {
   };
 }
 
+/** Undefined from a server that doesn't have free months yet. */
+export function parseFreeMonths(data: Record<string, unknown>): FreeMonths | undefined {
+  const friendsPerMonth = asNonNegativeInt(data.friendsPerMonth);
+  const monthDays = asNonNegativeInt(data.monthDays);
+  const maxMonths = asNonNegativeInt(data.maxMonths);
+  if (!friendsPerMonth || !monthDays || !maxMonths) return undefined;
+  return {
+    friendsPerMonth,
+    monthDays,
+    maxMonths,
+    friendsCounted: asNonNegativeInt(data.friendsCounted),
+    monthsEarned: asNonNegativeInt(data.monthsEarned),
+    monthsUsed: asNonNegativeInt(data.monthsUsed),
+    monthsReady: asNonNegativeInt(data.monthsReady),
+    rewardEndsAt: asNonNegativeInt(data.rewardEndsAt),
+  };
+}
+
 export interface FetchReferralStatusOptions extends CloudRequestOptions {
   /** Only set true from an explicit user action (e.g. tapping "Get my invite code"). */
   ensureSession?: boolean;
@@ -55,6 +73,7 @@ export async function fetchReferralStatus(options?: FetchReferralStatusOptions):
     if (!response || !response.ok) return null;
     const data: unknown = await response.json();
     if (!isObject(data) || typeof data.code !== 'string' || !data.code.trim()) return null;
+    const freeMonths = parseFreeMonths(data);
     return {
       code: data.code.trim().toUpperCase(),
       qualifiedCount: asNonNegativeInt(data.qualifiedCount, 0),
@@ -62,6 +81,7 @@ export async function fetchReferralStatus(options?: FetchReferralStatusOptions):
       bonusClamsEarned: asNonNegativeInt(data.bonusClamsEarned, 0),
       inviteOutfitUnlocked: data.inviteOutfitUnlocked === true,
       redeemed: parseRedeemed(data.redeemed),
+      ...(freeMonths ? { freeMonths } : {}),
       updatedAt: Date.now(),
     };
   } catch {
@@ -113,6 +133,30 @@ export async function redeemInviteCode(rawCode: string, options?: CloudRequestOp
     };
   } catch {
     return { ok: false, reason: 'offline', message: OFFLINE_MESSAGE };
+  }
+}
+
+const MONTH_ERRORS: Record<string, string> = {
+  has_plan: 'You’re on Pro already, so we’ve saved your free month for when your plan ends.',
+  none_ready: 'You don’t have a free month to start yet.',
+  too_many_tries: 'Too many tries for now. Try again tomorrow.',
+};
+
+export type StartMonthResult = { ok: true; rewardEndsAt: number } | { ok: false; reason: string; message: string };
+
+/** Starts a free month earned by bringing friends. */
+export async function startFreeMonth(options?: CloudRequestOptions): Promise<StartMonthResult> {
+  const offline = { ok: false as const, reason: 'offline', message: 'Couldn’t start your free month. Check your internet and try again.' };
+  try {
+    const response = await authedRequest('/api/referrals/claim-month', { method: 'POST' }, options);
+    if (!response) return offline;
+    const data: unknown = await response.json().catch(() => null);
+    if (!isObject(data)) return offline;
+    if (response.ok && data.ok === true) return { ok: true, rewardEndsAt: asNonNegativeInt(data.rewardEndsAt) };
+    const reason = typeof data.reason === 'string' ? data.reason : 'offline';
+    return { ok: false, reason, message: MONTH_ERRORS[reason] ?? offline.message };
+  } catch {
+    return offline;
   }
 }
 

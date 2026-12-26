@@ -85,7 +85,7 @@ describe('referral backend (Phase 2)', () => {
     expect(first.redeemed).toBeNull();
   });
 
-  it('unlocks cosmetic rewards for both sides only after 3 distinct SGT days, with zero Pro grant', async () => {
+  it('unlocks cosmetic rewards for both sides only after 3 distinct SGT days, and one friend changes no plan', async () => {
     const referrer = await makePhone('dev-ref');
     const invitee = await makePhone('dev-inv');
     const beforeTrial = profileOf(referrer.userKey).trialExpiresAt;
@@ -133,20 +133,13 @@ describe('referral backend (Phase 2)', () => {
     expect(invFinal.inviteOutfitUnlocked).toBe(true);
     expect(invFinal.redeemed).toEqual({ status: 'qualified', daysLogged: 3, daysRequired: 3, rewardClams: 40 });
 
-    // No free Pro days or trial extension granted.
+    // A free month takes more friends, and the trial never gets longer. See freeMonths.test.ts.
     expect(profileOf(referrer.userKey).tier).toBe('byok_free');
     expect(profileOf(referrer.userKey).proExpiresAt).toBeUndefined();
     expect(profileOf(referrer.userKey).trialExpiresAt).toBe(beforeTrial);
     expect(profileOf(invitee.userKey).tier).toBe('byok_free');
     expect(profileOf(invitee.userKey).proExpiresAt).toBeUndefined();
     expect(profileOf(invitee.userKey).trialExpiresAt).toBe(invBeforeTrial);
-
-    const hookResult = await referrals.grantReferralProDaysHook({} as any, {
-      referrerUserKey: referrer.userKey,
-      inviteeUserKey: invitee.userKey,
-      referralId: 'referrals|1' as any,
-    });
-    expect(hookResult).toEqual({ proDaysGranted: 0 });
   });
 
   it('blocks self-referral, duplicate redemption, same device fingerprint, circular invites, and bad codes', async () => {

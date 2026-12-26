@@ -6,4 +6,6 @@ export { TodaysThree } from './components/TodaysThree';
 export { ReminderRow } from './components/ReminderRow';
 export { StreakPill } from './components/StreakPill';
 export { ClamPill } from './components/ClamPill';
+export { FriendCard } from './components/FriendCard';
+export { FriendsNote } from './components/FriendsNote';
 export { KakiSays } from './components/KakiSays';

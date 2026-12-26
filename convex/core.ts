@@ -33,6 +33,8 @@ export const TRIAL_SPEND_CAP_USD = 1.0;
 export const DEFAULT_PRO_SPEND_CAP_USD = 20.0;
 /** Test purchases cost nothing to make, so they get far less. */
 export const SANDBOX_SPEND_CAP_USD = 2.0;
+/** Every 30 days of a free month from friends. Most people use about a cent or two a day. */
+export const REWARD_SPEND_CAP_USD = 3.0;
 /** New phones one subscription can move to in 30 days. Going back to one of them is free. */
 export const MAX_NEW_PHONES = 3;
 export const ONBOARDING_PLAN_LIFETIME_LIMIT = 2;
@@ -785,6 +787,7 @@ export const exportUserData = internalQuery({
         items: safeParseItems(m.itemsJson),
       })),
       habits,
+      ...(profile?.rewardMonthsUsed ? { freeMonths: { used: profile.rewardMonthsUsed, endsAt: profile.rewardEndsAt ?? null } } : {}),
     };
   },
 });
@@ -922,9 +925,10 @@ export const getUsage = internalQuery({
     }
     const account = await accountOf(ctx, profile, now);
     const trialExpiresAt = profile.trialExpiresAt ?? 0;
-    const tester = account.tier === 'paid_pro' && profile.testerId ? await ctx.db.get(profile.testerId) : null;
+    const tester = account.tier === 'paid_pro' && account.kind !== 'reward' && profile.testerId ? await ctx.db.get(profile.testerId) : null;
     return {
       ...(tester?.active ? { testerName: tester.name } : {}),
+      ...(account.kind === 'reward' ? { rewardEndsAt: profile.rewardEndsAt } : {}),
       tier: account.tier,
       trialActive: account.kind === 'trial' && trialExpiresAt > now,
       trialExpiresAt,
@@ -940,15 +944,19 @@ export const getUsage = internalQuery({
 
 type Tier = 'byok_free' | 'paid_pro';
 
-/** Paid access ends by itself, even if Apple's message about it never arrives. */
-export function tierOf(profile: { tier: Tier; proExpiresAt?: number } | null, now: number): Tier {
+/** Whether a free month from friends is running. See referrals.ts. */
+const rewardRuns = (profile: { rewardEndsAt?: number }, now: number): boolean => (profile.rewardEndsAt ?? 0) > now;
+
+/** Paid access ends by itself, even if Apple's message about it never arrives. A free month still running takes over then. */
+export function tierOf(profile: { tier: Tier; proExpiresAt?: number; rewardEndsAt?: number } | null, now: number): Tier {
+  if (profile && rewardRuns(profile, now)) return 'paid_pro';
   if (profile?.tier !== 'paid_pro') return 'byok_free';
   return profile.proExpiresAt === undefined || profile.proExpiresAt > now ? 'paid_pro' : 'byok_free';
 }
 
 /** Whose allowance a request uses. */
 export interface Account {
-  kind: 'trial' | 'pro' | 'sandbox' | 'tester';
+  kind: 'trial' | 'pro' | 'sandbox' | 'tester' | 'reward';
   tier: Tier;
   /** Daily counts and spending belong to this: the subscription if there is one, else the phone. */
   id: string;
@@ -970,6 +978,12 @@ export const isAttestOff = (): boolean => /^(1|true|yes|on)$/i.test(process.env.
 export const isProven = (profile: Doc<'profiles'>, account: Account): boolean =>
   isAttestOff() || account.kind !== 'trial' || profile.attestedAt !== undefined;
 
+/** Whether a friend counts towards a free month. Being on a free month themselves isn't proof of a phone. */
+export async function isProvenFriend(ctx: QueryCtx, friend: Doc<'profiles'>, now: number): Promise<boolean> {
+  const account = await accountOf(ctx, friend, now);
+  return isProven(friend, account) && (account.kind !== 'reward' || isAttestOff() || friend.attestedAt !== undefined);
+}
+
 /** Apple keeps access on for a while when a payment fails. A refund ends it either way. */
 const purchaseEndsAt = (row: Doc<'purchases'>): number => (row.revoked ? 0 : Math.max(row.expiresAt, row.graceEndsAt ?? 0));
 
@@ -979,6 +993,17 @@ async function activePurchase(ctx: QueryCtx, userKey: string, now: number): Prom
   return rows
     .filter((row) => purchaseEndsAt(row) > now)
     .sort((a, b) => Number(a.sandbox) - Number(b.sandbox) || purchaseEndsAt(b) - purchaseEndsAt(a))[0];
+}
+
+/** When tester access ends. Zero without a code. */
+const testerEndsAt = (profile: Doc<'profiles'>): number => (profile.testerId ? (profile.testerExpiresAt ?? profile.proExpiresAt ?? 0) : 0);
+
+/** The owner made this account Pro by hand, which doesn't end. */
+const isProByHand = (profile: Doc<'profiles'>): boolean => profile.tier === 'paid_pro' && profile.proExpiresAt === undefined;
+
+/** Whether someone has Pro from anything other than a free month. Free months wait for that to end. */
+export async function hasOtherPlan(ctx: QueryCtx, profile: Doc<'profiles'>, now: number): Promise<boolean> {
+  return isProByHand(profile) || testerEndsAt(profile) > now || (await activePurchase(ctx, profile.userKey, now)) !== undefined;
 }
 
 export async function accountOf(ctx: QueryCtx, profile: Doc<'profiles'>, now: number): Promise<Account> {
@@ -999,6 +1024,9 @@ export async function accountOf(ctx: QueryCtx, profile: Doc<'profiles'>, now: nu
       purchase,
     };
   }
+  if (rewardRuns(profile, now) && !isProByHand(profile) && testerEndsAt(profile) <= now) {
+    return { ...paid, kind: 'reward', id: profile.userKey, capUsd: REWARD_SPEND_CAP_USD };
+  }
   // Without a purchase or a code, the owner made this account Pro by hand and may have set its cap.
   return {
     ...paid,
@@ -1008,20 +1036,22 @@ export async function accountOf(ctx: QueryCtx, profile: Doc<'profiles'>, now: nu
   };
 }
 
-/** Sets a profile's plan from what it holds now: a purchase, else a tester code, else nothing. */
+/** Sets a profile's plan from what it holds now: a purchase, else a tester code, else a free month, else nothing. */
 export async function refreshPlan(ctx: MutationCtx, userKey: string, now: number): Promise<void> {
   const profile = await profileOf(ctx, userKey);
   if (!profile) return;
-  const testerEndsAt = profile.testerId ? (profile.testerExpiresAt ?? profile.proExpiresAt ?? 0) : 0;
-  const keepTester = profile.testerId && profile.testerExpiresAt === undefined ? { testerExpiresAt: testerEndsAt } : {};
+  const testerUntil = testerEndsAt(profile);
+  const keepTester = profile.testerId && profile.testerExpiresAt === undefined ? { testerExpiresAt: testerUntil } : {};
   const purchase = await activePurchase(ctx, userKey, now);
   if (purchase) {
     await ctx.db.patch(profile._id, { tier: 'paid_pro', proExpiresAt: purchaseEndsAt(purchase), ...keepTester });
     return;
   }
   const tester = profile.testerId ? await ctx.db.get(profile.testerId) : null;
-  if (tester?.active && testerEndsAt > now) {
-    await ctx.db.patch(profile._id, { tier: 'paid_pro', proExpiresAt: testerEndsAt, ...keepTester });
+  if (tester?.active && testerUntil > now) {
+    await ctx.db.patch(profile._id, { tier: 'paid_pro', proExpiresAt: testerUntil, ...keepTester });
+  } else if (rewardRuns(profile, now) && !isProByHand(profile)) {
+    await ctx.db.patch(profile._id, { tier: 'paid_pro', proExpiresAt: profile.rewardEndsAt, ...keepTester });
   } else if (profile.proExpiresAt !== undefined) {
     await ctx.db.patch(profile._id, { tier: 'byok_free', proExpiresAt: 0 });
   }
@@ -1291,7 +1321,7 @@ export const deleteCoachMemory = internalMutation({
 /**
  * Deletes what a person stored on our server. The device's usage total stays,
  * so deleting data can't restart the free trial, and so does whether it is a
- * proven phone. Call until `done`.
+ * proven phone and how many free months it has had. Call until `done`.
  */
 export const deleteUserData = internalMutation({
   args: { userKey: v.string() },
@@ -1316,7 +1346,16 @@ export const deleteUserData = internalMutation({
       ctx.db.query('referrals').withIndex('by_invitee', (q) => q.eq('inviteeUserKey', userKey)).take(LIMIT),
       ctx.db.query('referrals').withIndex('by_referrer', (q) => q.eq('referrerUserKey', userKey)).take(LIMIT),
     ]);
-    for (const row of asInvitee) await ctx.db.patch(row._id, { inviteeUserKey: `deleted:${row._id}`, activeDays: [] });
+    // The friend who invited them keeps what they have already earned.
+    const leaving = await profileOf(ctx, userKey);
+    const countedAt = leaving && !isAttestOff() && (await isProvenFriend(ctx, leaving, Date.now())) ? Date.now() : undefined;
+    for (const row of asInvitee) {
+      await ctx.db.patch(row._id, {
+        inviteeUserKey: `deleted:${row._id}`,
+        activeDays: [],
+        ...(countedAt && row.status === 'qualified' && row.countedAt === undefined ? { countedAt } : {}),
+      });
+    }
     for (const row of asReferrer) await ctx.db.patch(row._id, { referrerUserKey: `deleted:${row._id}` });
     if (codes.length === LIMIT || asInvitee.length === LIMIT || asReferrer.length === LIMIT) return { done: false };
 
@@ -1329,6 +1368,8 @@ export const deleteUserData = internalMutation({
         goalsJson: JSON.stringify(DEFAULT_GOALS),
         goalsUpdatedAt: undefined,
         rows: { meals: 0, habitLogs: 0 },
+        // Their friends are unlinked above, so new ones count on from the months already used.
+        ...(profile.rewardMonthsUsed ? { rewardMonthsBefore: profile.rewardMonthsUsed } : {}),
       });
     }
     return { done: tokens.length < LIMIT };

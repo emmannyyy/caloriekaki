@@ -24,6 +24,11 @@ export default defineSchema({
     allowanceStartedAt: v.optional(v.number()),
     testerId: v.optional(v.id('testers')),
     testerExpiresAt: v.optional(v.number()),
+    /** Free months from friends: how many were started, and when the last one ends. See referrals.ts. */
+    rewardMonthsUsed: v.optional(v.number()),
+    rewardEndsAt: v.optional(v.number()),
+    /** Months used before this person deleted their data. */
+    rewardMonthsBefore: v.optional(v.number()),
     /** Real AI cost in US$: over the whole trial, and in this 30-day Pro allowance when there is no purchase. */
     trialSpendUsd: v.optional(v.number()),
     aiSpendUsd: v.optional(v.number()),
@@ -293,6 +298,8 @@ export default defineSchema({
     rewardClams: v.number(),
     createdAt: v.number(),
     qualifiedAt: v.optional(v.number()),
+    /** When this friend first counted towards a free month. They keep counting from then on. */
+    countedAt: v.optional(v.number()),
   })
     .index('by_referrer', ['referrerUserKey'])
     .index('by_invitee', ['inviteeUserKey'])

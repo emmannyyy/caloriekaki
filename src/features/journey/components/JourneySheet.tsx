@@ -264,7 +264,7 @@ function Body({
             accessibilityRole="button"
           >
             <Text maxFontSizeMultiplier={1.2} style={styles.quickBtnText}>
-              {referralStatus?.code ? `Invite · ${referralStatus.code}` : 'Invite friends'}
+              {referralStatus?.code ? `Invite · ${referralStatus.code}` : 'Bring your friends'}
             </Text>
           </Pressable>
         </View>
@@ -345,7 +345,7 @@ const SHEET_TITLES: Record<JourneyTab, string> = {
   shop: 'Kaki’s shop',
   badges: 'Badge cabinet',
   recap: 'Weekly recap',
-  invite: 'Invite friends',
+  invite: 'Bring your friends',
 };
 
 export function JourneySheet({

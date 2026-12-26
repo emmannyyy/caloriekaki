@@ -17,12 +17,12 @@ import { BADGE_GROUPS, type BadgeGroup, type BadgeProgress } from '../badges';
 import { MILESTONES, type Journey } from '../engine';
 import { STREAK_CLAM_REWARDS } from '../clams';
 import { useJourney } from '../look';
-import { pictureSize } from '../../../services/sharePicture';
+import { pictureSize, sharePicture } from '../../../services/sharePicture';
 
 type Filter = 'all' | BadgeGroup;
 
 export function BadgeCabinetView({ journey }: { journey: Journey }) {
-  const { badges, look, referralStatus } = useJourney();
+  const { badges, look, referralStatus, noteShared } = useJourney();
   const [filter, setFilter] = useState<Filter>('all');
   const [selected, setSelected] = useState<BadgeProgress | null>(null);
   const [sharing, setSharing] = useState(false);
@@ -53,10 +53,7 @@ export function BadgeCabinetView({ journey }: { journey: Journey }) {
     setSharing(true);
     await new Promise((r) => setTimeout(r, 180));
     try {
-      const uri = await shotRef.current?.capture?.();
-      const Sharing = await import('expo-sharing');
-      if (!uri || !(await Sharing.isAvailableAsync())) throw new Error('unavailable');
-      await Sharing.shareAsync(uri, { mimeType: 'image/png', dialogTitle: badge.name });
+      await sharePicture(await shotRef.current?.capture?.(), 'Otterly-Fit-badge.png', badge.name, noteShared);
     } catch {
       Alert.alert('Couldn’t share that', 'Please try again in a moment.');
     } finally {
