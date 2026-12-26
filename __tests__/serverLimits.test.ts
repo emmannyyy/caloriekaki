@@ -55,10 +55,13 @@ afterEach(() => {
 });
 
 let phones = 0;
+/** A phone Apple has vouched for. The others are in attestServer.test.ts. */
 async function phone(deviceId = `device-${(phones += 1)}`): Promise<{ token: string; userKey: string }> {
   const response = await db.fetch('/auth/device-session', { body: { deviceId } });
   expect(response.status).toBe(200);
-  return (await response.json()) as { token: string; userKey: string };
+  const made = (await response.json()) as { token: string; userKey: string };
+  db.prove(made.userKey);
+  return made;
 }
 const profile = (userKey: string) => db.rows('profiles').find((row) => row.userKey === userKey)!;
 const counter = (prefix: string) => db.rows('rate_limits').filter((row) => row.key.startsWith(prefix)).reduce((sum, row) => sum + row.count, 0);
@@ -305,8 +308,10 @@ describe('clearing old counters', () => {
   });
 });
 
-const reserve = (userKey: string, usd: number, network = 'n', extra: object = {}) =>
-  db.runMutation(ref('ai', 'reserve'), { userKey, kind: 'chat', estimatedUsd: usd, network, ...extra });
+const reserve = (userKey: string, usd: number, network = 'n', extra: object = {}) => {
+  db.prove(userKey);
+  return db.runMutation(ref('ai', 'reserve'), { userKey, kind: 'chat', estimatedUsd: usd, network, ...extra });
+};
 const settle = (reservationId: string, usd: number, failed = false) => db.runMutation(ref('ai', 'settle'), { reservationId, usd, failed });
 /** Asks until refused, resting between so the per-minute limit isn't what stops it. */
 const drain = async (userKey: string, network: string, usd = 0.05) => {
@@ -321,17 +326,17 @@ describe('daily AI budgets', () => {
   const trialPool = () => counter('ai:pool:2026-12-24:trial');
 
   it('has the new totals', async () => {
-    expect(ai.budgets()).toEqual({ trial: 5, pro: 15, tester: 5 });
+    expect(ai.budgets()).toEqual({ trial: 4, unproven: 1, pro: 15, tester: 5 });
     process.env.AI_DAILY_BUDGET_USD = '8';
-    expect(ai.budgets()).toEqual({ trial: 2, pro: 6, tester: 5 });
+    expect(ai.budgets()).toEqual({ trial: 1.6, unproven: 0.4, pro: 6, tester: 5 });
   });
 
   it('four busy addresses can’t shut out a new person somewhere else', async () => {
     for (let net = 0; net < 4; net += 1) {
       for (let account = 0; account < 3; account += 1) await drain(`fake-${net}-${account}`, `198.51.100.${net}`);
     }
-    // They stop at half, well short of the $5.
-    expect(trialPool()).toBeLessThanOrEqual(2.6);
+    // They stop at half, well short of the $4.
+    expect(trialPool()).toBeLessThanOrEqual(2.2);
     db.ip = '203.0.113.50';
     const { token } = await phone();
     expect((await chat(token)).status).toBe(200);
@@ -363,6 +368,7 @@ describe('daily AI budgets', () => {
   it('caps one network at $0.75 and a /48 at $1.50', async () => {
     for (let i = 0; i < 4; i += 1) await drain(`a-${i}`, 'one');
     expect(counter('ai:net:2026-12-24:one')).toBeCloseTo(0.75, 6);
+    clock += DAY;
     for (let i = 0; i < 6; i += 1) await drain(`b-${i}`, `2001:db8:1:${i}::/64`);
     expect(counter('ai:wide:')).toBeLessThanOrEqual(1.5);
     expect(counter('ai:wide:')).toBeGreaterThan(1.4);
@@ -415,7 +421,7 @@ describe('daily AI budgets', () => {
 
   it('says so once when a pool is half used', async () => {
     const alerts = () => logged.mock.calls.map(([text]) => String(text)).filter((text) => /half/i.test(text));
-    for (let i = 0; trialPool() < 2.4; i += 1) await reserve(`fake-${i}`, 0.09, `net-${i}`);
+    for (let i = 0; trialPool() < 1.9; i += 1) await reserve(`fake-${i}`, 0.09, `net-${i}`);
     expect(alerts()).toEqual([]);
     for (let i = 0; i < 16; i += 1) await reserve(`more-${i}`, 0.09, `more-${i}`);
     expect(alerts()).toHaveLength(1);

@@ -10,6 +10,8 @@
 
 import type * as ai from "../ai.js";
 import type * as aiRequest from "../aiRequest.js";
+import type * as attest from "../attest.js";
+import type * as attestVerify from "../attestVerify.js";
 import type * as core from "../core.js";
 import type * as crons from "../crons.js";
 import type * as foods from "../foods.js";
@@ -29,6 +31,8 @@ import type {
 declare const fullApi: ApiFromModules<{
   ai: typeof ai;
   aiRequest: typeof aiRequest;
+  attest: typeof attest;
+  attestVerify: typeof attestVerify;
   core: typeof core;
   crons: typeof crons;
   foods: typeof foods;

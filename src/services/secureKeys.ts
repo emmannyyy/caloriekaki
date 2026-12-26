@@ -40,7 +40,9 @@ export type SecureKey =
   | 'ai_plan_claude_key'
   | 'ai_plan_openai_key'
   | 'ai_plan_active'
-  | 'keychain_access_version';
+  | 'keychain_access_version'
+  | 'app_attest_key_id'
+  | 'app_attest_tries';
 
 export type UserTier = 'byok_free' | 'paid_pro';
 
@@ -90,6 +92,8 @@ export const SECURE_KEYS: readonly SecureKey[] = [
   'ai_plan_openai_key',
   'ai_plan_active',
   'keychain_access_version',
+  'app_attest_key_id',
+  'app_attest_tries',
 ] as const;
 
 /** Keys and tokens that must never leave this phone, not even inside a backup. */
@@ -103,6 +107,8 @@ export const THIS_PHONE_ONLY_KEYS: readonly SecureKey[] = [
   'ai_plan_openai_key',
   'mcp_api_token',
   'cloud_session_token',
+  'app_attest_key_id',
+  'app_attest_tries',
 ] as const;
 
 const memoryFallback = new Map<string, string>();

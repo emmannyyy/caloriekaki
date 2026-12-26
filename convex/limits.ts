@@ -55,6 +55,7 @@ export const LIMITS = {
   smallReplyBytes: 4096,
   exportsPerDay: 10,
   claimsPerHour: 20,
+  attestChallengesPerHour: 10,
   /** Requests a minute from one network to routes that need no token. */
   publicPerMinute: 120,
 } as const;
