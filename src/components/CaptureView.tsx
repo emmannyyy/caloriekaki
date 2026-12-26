@@ -203,8 +203,8 @@ export function CaptureView({
               : scansLeft !== undefined
                 ? scansLeft === 0
                   ? 'No photo scans left today. Barcodes still work.'
-                  : `${scansLeft} photo ${scansLeft === 1 ? 'scan' : 'scans'} left today`
-                : 'Fit the whole plate in the frame'}
+                  : `Snap your food, or point at a barcode\n${scansLeft} photo ${scansLeft === 1 ? 'scan' : 'scans'} left today`
+                : 'Snap your food, or point at a barcode'}
         </Text>
 
         {keepSnapping !== undefined && onKeepSnapping ? (

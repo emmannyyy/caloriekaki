@@ -120,6 +120,27 @@ export function parseLocaleNumber(raw: string): number | null {
   return num;
 }
 
+/**
+ * Drinks are stored in the same amount field as food, with 1 ml counted as 1 g.
+ * Shows ml only when the label's own ml figure is the stored amount, so a label
+ * that merely mentions ml never relabels a weight.
+ */
+export function amountUnit(label: string | undefined, amount: number): 'g' | 'ml' {
+  const text = label ?? '';
+  const ml = text.match(/(\d+(?:[.,]\d+)?)\s*(?:ml|millilit(?:re|er)s?)\b/i);
+  if (!ml || !(amount > 0)) return 'g';
+  const times = text.match(/^\s*(\d+(?:\.\d+)?)\s*×/);
+  const labelled = (parseLocaleNumber(ml[1]) ?? 0) * (times ? Number(times[1]) : 1);
+  return Math.abs(labelled - amount) <= Math.max(1, amount * 0.03) ? 'ml' : 'g';
+}
+
+/** The unit for a logged dish. A shared dish is labelled with its full size. */
+export const itemUnit = (item: Pick<MealItem, 'portionLabel' | 'grams' | 'whole'>): 'g' | 'ml' =>
+  amountUnit(item.portionLabel, item.whole?.grams ?? item.grams);
+
+export const foodUnit = (food: Pick<SgFoodItem, 'servingDesc' | 'servingGrams'>): 'g' | 'ml' =>
+  amountUnit(food.servingDesc, food.servingGrams);
+
 export function foodHasKnownWeight(food: Pick<SgFoodItem, 'servingGrams'>): boolean {
   return Number.isFinite(food.servingGrams) && food.servingGrams > 0;
 }
@@ -137,7 +158,7 @@ export function defaultPortionChoice(
       return { mode: 'servings', amount: cleanDecimal(lastAmount.amount) };
     }
   }
-  if (hasWeight && /^100\s*g$/i.test((food.servingDesc ?? '').trim())) {
+  if (hasWeight && /^100\s*(?:g|ml)$/i.test((food.servingDesc ?? '').trim())) {
     return { mode: 'grams', amount: cleanDecimal(food.servingGrams) };
   }
   return { mode: 'servings', amount: 1 };
@@ -172,7 +193,7 @@ export function computePortionNutrition(
   const grams = useGrams ? cleanDecimal(safeAmount) : hasWeight ? cleanDecimal(food.servingGrams * factor) : 0;
   const desc = (food.servingDesc || '').trim() || '1 serving';
   const portionLabel = useGrams
-    ? `${formatNumber(safeAmount)} g`
+    ? `${formatNumber(safeAmount)} ${foodUnit(food)}`
     : safeAmount === 1
       ? desc
       : `${formatNumber(safeAmount)} × ${desc.replace(/^1\s+/, '')}`;
@@ -449,7 +470,12 @@ export function rescaleMealItem(
   return {
     ...base,
     portionMultiplier: clampedMult,
-    portionLabel: Math.abs(factor - 1) < 0.02 ? base.portionLabel : 'Adjusted portion',
+    portionLabel:
+      Math.abs(factor - 1) < 0.0001 || (Math.abs(factor - 1) < 0.02 && itemUnit(base) === 'g')
+        ? base.portionLabel
+        : itemUnit(base) === 'ml'
+          ? `${formatNumber(nextWhole?.grams ?? grams)} ml`
+          : 'Adjusted portion',
     grams,
     calories: scaleCal(base.calories),
     proteinG: scaleMacro(base.proteinG),

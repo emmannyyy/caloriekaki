@@ -4,7 +4,7 @@ import type { MealDraft, MealItem, MealType } from '../types';
 import { colors, mealTypeMeta, radii, spacing, tabularNums } from '../theme/tokens';
 import { commonShare, formatShare, shareOf } from '../services/sharing';
 import {
-  formatNumber,
+  formatNumber, itemUnit,
   isExactMeal,
   parseLocaleNumber,
   roundDisplay,
@@ -100,6 +100,7 @@ function ItemRow({
 
   const adjustable = shareOf(item) > 0 && item.calories >= 0 && !item.matchedFoodId?.startsWith('sg-mod-');
   const weighed = item.grams > 0;
+  const unit = itemUnit(item);
   const step = gramStep(item.grams);
   const nudge = (direction: 1 | -1) =>
     weighed ? onGrams(Math.max(1, Math.round((Math.round(item.grams / step) * step + direction * step) * 100) / 100)) : onScale(direction > 0 ? 1.25 : 0.8);
@@ -147,7 +148,7 @@ function ItemRow({
           {item.whole
             ? shareOf(item) === 0
               ? 'Didn’t have any'
-              : `${formatShare(shareOf(item))} of ${formatNumber(item.whole.grams)}g`
+              : `${formatShare(shareOf(item))} of ${formatNumber(item.whole.grams)}${unit}`
             : item.portionLabel}{' '}
           · {formatNumber(item.proteinG, 1)}g protein
         </Text>
@@ -158,7 +159,7 @@ function ItemRow({
           </Pressable>
           {weighed ? (
             <TextInput
-              value={editing ? `${text}` : `${formatNumber(item.grams)}g`}
+              value={editing ? `${text}` : `${formatNumber(item.grams)}${unit}`}
               onFocus={() => setEditing(true)}
               onChangeText={(value) => setText(value.replace(/[^0-9.,]/g, ''))}
               onBlur={commit}
@@ -168,7 +169,7 @@ function ItemRow({
               selectTextOnFocus
               maxLength={7}
               style={styles.grams}
-              accessibilityLabel={`${item.name} weight in grams`}
+              accessibilityLabel={`${item.name} amount in ${unit === 'ml' ? 'millilitres' : 'grams'}`}
             />
           ) : (
             <Text maxFontSizeMultiplier={1.3} style={styles.grams}>Portion</Text>

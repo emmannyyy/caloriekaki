@@ -17,6 +17,7 @@ import {
   computePortionNutrition,
   defaultPortionChoice,
   foodHasKnownWeight,
+  foodUnit,
   formatNumber,
   parseLocaleNumber,
   roundDisplay,
@@ -50,6 +51,8 @@ export function PortionSheet({ food, lastAmount, onClose, onAdd }: PortionSheetP
   }, [food, lastAmount]);
 
   const hasWeight = food ? foodHasKnownWeight(food) : false;
+  const unit = food ? foodUnit(food) : 'g';
+  const unitWord = unit === 'ml' ? 'millilitres' : 'grams';
   const effectiveMode: PortionMode = hasWeight ? mode : 'servings';
   const parsedAmount = parseLocaleNumber(amountText);
   const validAmount = parsedAmount !== null && parsedAmount > 0 && parsedAmount <= 5000;
@@ -84,7 +87,7 @@ export function PortionSheet({ food, lastAmount, onClose, onAdd }: PortionSheetP
   const handleAdd = () => {
     if (!food) return;
     if (parsedAmount === null || parsedAmount <= 0) {
-      setError(effectiveMode === 'grams' ? 'Enter grams (more than 0).' : 'Enter servings (more than 0).');
+      setError(effectiveMode === 'grams' ? `Enter ${unit === 'ml' ? 'ml' : 'grams'} (more than 0).` : 'Enter servings (more than 0).');
       return;
     }
     if (parsedAmount > 5000) {
@@ -156,7 +159,7 @@ export function PortionSheet({ food, lastAmount, onClose, onAdd }: PortionSheetP
                         accessibilityState={{ selected: active }}
                       >
                         <Text maxFontSizeMultiplier={1.25} style={[styles.modeText, active && styles.modeTextActive]}>
-                          {option === 'grams' ? 'Grams' : 'Servings'}
+                          {option === 'grams' ? (unit === 'ml' ? 'ml' : 'Grams') : 'Servings'}
                         </Text>
                       </Pressable>
                     );
@@ -174,7 +177,7 @@ export function PortionSheet({ food, lastAmount, onClose, onAdd }: PortionSheetP
                   style={styles.stepBtn}
                   android_ripple={androidRipple()}
                   accessibilityRole="button"
-                  accessibilityLabel={effectiveMode === 'grams' ? 'Less grams' : 'Fewer servings'}
+                  accessibilityLabel={effectiveMode === 'grams' ? `Less ${unitWord}` : 'Fewer servings'}
                 >
                   <MinusIcon size={18} color={colors.ink} />
                 </Pressable>
@@ -189,10 +192,10 @@ export function PortionSheet({ food, lastAmount, onClose, onAdd }: PortionSheetP
                     selectTextOnFocus
                     autoFocus
                     style={styles.amountInput}
-                    accessibilityLabel={effectiveMode === 'grams' ? 'Amount in grams' : 'Number of servings'}
+                    accessibilityLabel={effectiveMode === 'grams' ? `Amount in ${unitWord}` : 'Number of servings'}
                   />
                   <Text maxFontSizeMultiplier={1.3} style={styles.unitLabel}>
-                    {effectiveMode === 'grams' ? 'g' : parsedAmount === 1 ? 'serving' : 'servings'}
+                    {effectiveMode === 'grams' ? unit : parsedAmount === 1 ? 'serving' : 'servings'}
                   </Text>
                 </View>
                 <Pressable
@@ -200,7 +203,7 @@ export function PortionSheet({ food, lastAmount, onClose, onAdd }: PortionSheetP
                   style={styles.stepBtn}
                   android_ripple={androidRipple()}
                   accessibilityRole="button"
-                  accessibilityLabel={effectiveMode === 'grams' ? 'More grams' : 'More servings'}
+                  accessibilityLabel={effectiveMode === 'grams' ? `More ${unitWord}` : 'More servings'}
                 >
                   <PlusIcon size={18} color={colors.ink} />
                 </Pressable>
@@ -229,7 +232,7 @@ export function PortionSheet({ food, lastAmount, onClose, onAdd }: PortionSheetP
                 </View>
                 {preview && hasWeight && effectiveMode === 'servings' ? (
                   <Text maxFontSizeMultiplier={1.3} style={styles.previewSub}>
-                    About {formatNumber(preview.grams, 1)} g
+                    About {formatNumber(preview.grams, 1)} {unit}
                   </Text>
                 ) : null}
               </View>
