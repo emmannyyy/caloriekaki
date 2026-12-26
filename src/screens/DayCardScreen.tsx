@@ -136,7 +136,7 @@ export function DayCardScreen() {
   const shape = DAY_CARD[shapeKey];
   const k = 1 / PixelRatio.get();
   const real = { width: shape.width * k, height: shape.height * k };
-  const scale = Math.min((width - spacing.lg * 2) / real.width, (height * 0.6) / real.height);
+  const scale = Math.min((width - spacing.lg * 2) / real.width, (height * 0.5) / real.height);
   const card = drawing ? { drawing, theme, photos, k, look, onPhotoFailed: photoFailed } : null;
 
   return (
@@ -221,6 +221,7 @@ export function DayCardScreen() {
             );
           })}
         </View>
+        <FriendsNote />
       </ScrollView>
 
       <View style={styles.footer}>
@@ -235,7 +236,6 @@ export function DayCardScreen() {
           <ShareIcon size={19} color={colors.inkInverse} />
           <Text maxFontSizeMultiplier={1.3} style={styles.buttonText}>{sharing ? 'Making your picture…' : 'Share picture'}</Text>
         </Pressable>
-        <FriendsNote />
       </View>
 
       {sharing && card ? (

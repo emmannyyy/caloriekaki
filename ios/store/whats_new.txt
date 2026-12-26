@@ -1,4 +1,16 @@
-Otterly Fit 1.0 (32)
+Otterly Fit 1.0 (33)
+Bring your friends, earn free months.
+
+- Every 5 friends who join with your code and log on 3 days earn you a free month of Pro, up to 3 months. Start each one when you like. See Profile > Bring friends.
+- New badges for bringing friends and sharing your day.
+- Two rewards clams can't buy: a baby otter pup at 5 friends, and a gold captain's cap at 15.
+- The five share styles are easier to see, with a smaller preview.
+- Coach is clearer about how close photo estimates are and where your data goes.
+Please try
+- Share your day to a Story or a chat. Does it open and post properly?
+- Open Bring friends. Is it clear how it works?
+
+New in build 32
 Didn't finish your food? Snap what's left.
 
 - Leftovers: open a meal, tap Leftovers and snap the plate. We take what you didn't eat off the meal, dish by dish. It can only go down, never up.
@@ -31,30 +43,3 @@ Please try
 - Scan a drink or snack at home. Is it found, and are the numbers right?
 
 New in build 29: the box for a friend's invite code no longer hides behind the keyboard, and VoiceOver can buy from the shop.
-
-New in build 28
-- Earn clams for logging meals, hitting protein and water, and working out. Spend them in Kaki's shop on outfits, gear, pets and Singapore spots like the hawker centre, East Coast Park and Marina Bay.
-- 25 badges to collect, from your first photo scan to a kopi siu dai week. See them all in the badge cabinet.
-- Kaki's mood follows your week: glowing, steady, cosy or rested.
-- Weekly recap: a picture for your Story or a post, showing Kaki and your week. Weight stays hidden unless you turn it on.
-- Invite friends with your code. When they've logged on 3 different days, you both get 40 clams and the Squad Scarf.
-Please try
-- Tap the clams on Today to open the shop. Buy something and put it on Kaki.
-- Share your weekly recap and tell me how it looks.
-
-New in build 27: Apple Health on Today
-
-New in this build
-- Connect Apple Health right from Today. Steps, workouts and sleep come in by themselves, and you don't need a watch.
-- New here? You can connect it while setting up your plan.
-- What we read from Apple Health stays on your phone.
-Please try
-- Tap Connect on Today, then Turn On All. Do your steps match the Health app?
-
-New in build 26: prefer exact numbers? Track by hand
-- By hand: Add food > By hand. Search and type exact grams, or enter calories yourself from a label, per serving or per 100 g. Save your own foods for next time.
-- Want it always? Turn on Profile > Track food by hand. Add food then opens your food list, and AI won't guess anything. It's off unless you turn it on.
-- Tap any dish's calories to type the exact numbers, even after a photo scan.
-- F45 joins BFT and Revel. Pick Cardio, Strength or Hybrid and type the class name.
-- Your steps show on Today when Apple Health is connected.
-- Type your own calories for a workout, from your watch or the machine.

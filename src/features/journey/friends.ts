@@ -30,6 +30,7 @@ export function raftOf(free: FreeMonths): Raft {
   if (filled === 0 && free.friendsCounted > 0 && free.monthsReady > 0) {
     return { spots, filled: spots, line: `${spots} of ${spots} friends. You’ve earned a free month of Pro!` };
   }
+  if (free.friendsCounted === 0) return { spots, filled, line: `Bring ${spots} friends for a free month of Pro.` };
   return { spots, filled, line: `${filled} of ${spots} friends. ${spots - filled} more for a free month of Pro.` };
 }
 
