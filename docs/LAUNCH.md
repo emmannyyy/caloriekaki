@@ -60,6 +60,8 @@ The app and server are ready. Upgrade buttons stay hidden until Apple returns th
 
 - [ ] Limits per person, per device and per day are set in `convex/` and tested on staging.
 - [ ] The daily AI budget (`AI_DAILY_BUDGET_USD`) is set for the expected number of people.
+  Without it: US$20 a day in total, of which US$5 is for trials and US$5 for testers. `AI_TRIAL_DAILY_BUDGET_USD` and `AI_TESTER_DAILY_BUDGET_USD` change those two.
+- [ ] Someone gets an alert for the log line "Half of today's AI budget is used". It is written once a day for each total.
 - [ ] `src/ai/guard.ts` runs in the app and again on the server.
 - [ ] API keys exist only in Convex, not in the app or this repo.
 

@@ -89,22 +89,3 @@ export const upsertFoodsBatch = internalMutation({
     return { inserted, updated };
   },
 });
-
-export const getStats = internalQuery({
-  args: {},
-  handler: async (ctx) => {
-    const hpb = await ctx.db
-      .query('sg_foods')
-      .withIndex('by_source', (q) => q.eq('source', 'hpb_sg_foodid'))
-      .collect();
-    const chains = await ctx.db
-      .query('sg_foods')
-      .withIndex('by_source', (q) => q.eq('source', 'sg_chain'))
-      .collect();
-    return {
-      totalItems: hpb.length + chains.length,
-      hpbCount: hpb.length,
-      chainCount: chains.length,
-    };
-  },
-});

@@ -1,6 +1,6 @@
 import { internalMutation, internalQuery } from './_generated/server';
 import { v } from 'convex/values';
-import { takeFromWindow } from './core';
+import { refreshPlan, takeFromWindow } from './core';
 
 /**
  * Named codes for TestFlight testers. A code gives Pro limits and counts AI use
@@ -53,18 +53,21 @@ export const redeem = internalMutation({
 export const setActive = internalMutation({
   args: { name: v.string(), active: v.boolean() },
   handler: async (ctx, { name, active }) => {
+    const now = Date.now();
     const tester = (await ctx.db.query('testers').collect()).find((row) => row.name === name);
     if (!tester) throw new Error(`No tester called ${name}`);
     await ctx.db.patch(tester._id, { active });
     for (const userKey of tester.phones) {
       const profile = await ctx.db.query('profiles').withIndex('by_user_key', (q) => q.eq('userKey', userKey)).first();
       if (profile?.testerId !== tester._id) continue;
-      await ctx.db.patch(
-        profile._id,
-        active
-          ? { tier: 'paid_pro', proExpiresAt: Date.now() + ACCESS_MS, testerExpiresAt: Date.now() + ACCESS_MS }
-          : { tier: 'byok_free', proExpiresAt: 0, testerExpiresAt: 0 },
-      );
+      if (active) {
+        const endsAt = now + ACCESS_MS;
+        await ctx.db.patch(profile._id, { tier: 'paid_pro', proExpiresAt: Math.max(profile.proExpiresAt ?? 0, endsAt), testerExpiresAt: endsAt });
+      } else {
+        // A plan they bought stays.
+        await ctx.db.patch(profile._id, { testerExpiresAt: 0 });
+        await refreshPlan(ctx, userKey, now);
+      }
     }
   },
 });

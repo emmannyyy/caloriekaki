@@ -10,9 +10,12 @@ export const MAX_REWARDED_REFERRALS = 20;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_LENGTH = 6;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const REDEEM_USER_LIMIT = 5;
-const REDEEM_NET_LIMIT = 10;
-const REDEEM_NET_WINDOW_MS = 7 * DAY_MS;
+/** Tries a day, right or wrong. */
+const TRIES_PER_PERSON = 5;
+const TRIES_PER_NETWORK = 60;
+/** Invites accepted on one network in 7 days. */
+const REDEEMED_PER_NETWORK = 10;
+const REDEEMED_WINDOW_MS = 7 * DAY_MS;
 
 export function normalizeInviteCode(raw: string): string {
   return raw
@@ -131,18 +134,10 @@ export const redeemCode = internalMutation({
   },
   handler: async (ctx, { userKey, code, network }) => {
     const now = Date.now();
-    const userOk = await takeFromWindow(ctx, `ref_redeem_user:${userKey}`, 1, REDEEM_USER_LIMIT, now, DAY_MS);
-    const netOk = await takeFromWindow(
-      ctx,
-      `ref_redeem_net:${network}`,
-      1,
-      REDEEM_NET_LIMIT,
-      now,
-      REDEEM_NET_WINDOW_MS,
-    );
-    if (!userOk || !netOk) {
-      return { ok: false as const, reason: 'too_many_tries' as const };
-    }
+    const tooMany = { ok: false as const, reason: 'too_many_tries' as const };
+    // Someone out of tries of their own doesn't use up their network's.
+    if (!(await takeFromWindow(ctx, `ref_redeem_user:${userKey}`, 1, TRIES_PER_PERSON, now, DAY_MS))) return tooMany;
+    if (!(await takeFromWindow(ctx, `ref_try_net:${network}`, 1, TRIES_PER_NETWORK, now, DAY_MS))) return tooMany;
 
     const cleaned = normalizeInviteCode(code);
     if (cleaned.length < 4) {
@@ -199,6 +194,9 @@ export const redeemCode = internalMutation({
     if (outgoing.some((row) => row.inviteeUserKey === codeRow.userKey)) {
       return { ok: false as const, reason: 'circular_referral' as const };
     }
+
+    // Last, so only invites that work are counted.
+    if (!(await takeFromWindow(ctx, `ref_redeemed_net:${network}`, 1, REDEEMED_PER_NETWORK, now, REDEEMED_WINDOW_MS))) return tooMany;
 
     await ctx.db.insert('referrals', {
       referrerUserKey: codeRow.userKey,
