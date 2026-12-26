@@ -1136,15 +1136,6 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
   };
 
   const busy = isAnalyzing || barcodeBusy;
-  const [keyboardOpen, setKeyboardOpen] = useState(false);
-  useEffect(() => {
-    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardOpen(true));
-    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardOpen(false));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
 
   const showReview = Boolean(finalDraft) && !addingToReview && !busy;
   // The review reuses the search list's scroll view, so it would open part-way down.
@@ -1789,7 +1780,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
           </ScrollView>
 
           {/* Sticky Footer CTA when reviewing draft */}
-          {showReview && finalDraft && !keyboardOpen && (
+          {showReview && finalDraft && (
             <View style={[styles.stickyFooter, job && styles.footerRow]}>
               {job ? (
                 <Pressable

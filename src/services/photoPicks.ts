@@ -126,7 +126,10 @@ export class PhotoPicks {
     // An album that won't open can throw straight away.
     void new Promise<string[] | null>((ok) => ok(this.deps.open(record.limit))).then(
       (uris) => this.settle(record, attempt, uris === null ? 'cancelled' : uris.length > 0 ? uris : 'failed'),
-      () => this.settle(record, attempt, 'failed'),
+      (error: unknown) => {
+        console.warn('Album failed:', error instanceof Error ? error.message : error);
+        this.settle(record, attempt, 'failed');
+      },
     );
   }
 
