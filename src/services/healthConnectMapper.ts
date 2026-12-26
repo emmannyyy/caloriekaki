@@ -113,6 +113,16 @@ const OTHER_ACTIVITY_TO_EXERCISE_TYPE: Record<string, number> = {
   Rowing: 54,
   Elliptical: 25,
   Stairs: 69,
+  Volleyball: 78,
+  'Table tennis': 75,
+  Squash: 66,
+  'Martial arts': 44,
+  'Dragon boat': 46,
+  Kayaking: 46,
+  Frisbee: 31,
+  'Touch rugby': 55,
+  Skating: 60,
+  Golf: 32,
 };
 
 export function sessionToExerciseType(session: Pick<WorkoutSession, 'category' | 'activity' | 'f45Metrics'>): number {

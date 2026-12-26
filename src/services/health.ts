@@ -283,7 +283,7 @@ export async function saveToHealth(session: WorkoutSession): Promise<string | nu
   return saved.uuid;
 }
 
-const HEALTH_ACTIVITY: Record<string, 'walking' | 'cycling' | 'swimming' | 'badminton' | 'soccer' | 'basketball' | 'tennis' | 'pickleball' | 'hiking' | 'yoga' | 'pilates' | 'highIntensityIntervalTraining' | 'climbing' | 'cardioDance' | 'boxing' | 'rowing' | 'elliptical' | 'stairs' | undefined> = {
+const HEALTH_ACTIVITY: Record<string, 'walking' | 'cycling' | 'swimming' | 'badminton' | 'soccer' | 'basketball' | 'tennis' | 'pickleball' | 'hiking' | 'yoga' | 'pilates' | 'highIntensityIntervalTraining' | 'climbing' | 'cardioDance' | 'boxing' | 'rowing' | 'elliptical' | 'stairs' | 'volleyball' | 'tableTennis' | 'squash' | 'barre' | 'martialArts' | 'paddleSports' | 'discSports' | 'rugby' | 'hockey' | 'skatingSports' | 'jumpRope' | 'golf' | 'taiChi' | undefined> = {
   Walk: 'walking',
   Cycling: 'cycling',
   Swimming: 'swimming',
@@ -302,6 +302,20 @@ const HEALTH_ACTIVITY: Record<string, 'walking' | 'cycling' | 'swimming' | 'badm
   Rowing: 'rowing',
   Elliptical: 'elliptical',
   Stairs: 'stairs',
+  Volleyball: 'volleyball',
+  'Table tennis': 'tableTennis',
+  Squash: 'squash',
+  Barre: 'barre',
+  'Martial arts': 'martialArts',
+  'Dragon boat': 'paddleSports',
+  Kayaking: 'paddleSports',
+  Frisbee: 'discSports',
+  'Touch rugby': 'rugby',
+  Floorball: 'hockey',
+  Skating: 'skatingSports',
+  'Jump rope': 'jumpRope',
+  Golf: 'golf',
+  'Tai chi': 'taiChi',
 };
 
 export async function removeFromHealth(uuid: string): Promise<void> {

@@ -52,6 +52,7 @@ import { defaultTargetWeight, targetProblem } from '../services/goalTarget';
 import { scheduleMealReminders } from '../services/notifications';
 import { vaultOnboardingCopy } from '../services/platformCopy';
 import { colors, mealTypeMeta, radii, shadows, spacing, tabularNums } from '../theme/tokens';
+import { sportsToOffer } from '../data/activities';
 import type {
   ActivityLevel,
   AiProviderMode,
@@ -321,7 +322,7 @@ function stripAcronymJargon(text: string): string {
 
 function pickTopStrategies(
   strategies: string[],
-  trainingStyles: TrainingStyle[],
+  trainingStyles: readonly string[],
 ): string[] {
   if (strategies.length <= 3) return strategies;
   const keywords = trainingStyles.map((s) => s.toLowerCase());
@@ -594,7 +595,9 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
 
   // Step 4 — Activity, Training & Meal Reminder Timings
   const [activityLevel, setActivityLevel] = useState<ActivityLevel>('moderate');
-  const [trainingStyles, setTrainingStyles] = useState<TrainingStyle[]>(['gym', 'running']);
+  const [trainingStyles, setTrainingStyles] = useState<TrainingStyle[]>([]);
+  const [sports, setSports] = useState<string[]>([]);
+  const [showAllSports, setShowAllSports] = useState(false);
   const [customReminders, setCustomReminders] = useState<MealReminderConfig>(() =>
     cloneReminders(goals.reminders),
   );
@@ -654,9 +657,11 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
           const absRate = Math.abs(biometrics.weeklyRateKg);
           setPaceKgPerWeek(absRate >= 0.62 ? 0.75 : absRate >= 0.37 ? 0.5 : 0.25);
         }
-        if (Array.isArray(biometrics.trainingStyles) && biometrics.trainingStyles.length > 0) {
+        const savedSports = Array.isArray(biometrics.sports) ? biometrics.sports : [];
+        if (Array.isArray(biometrics.trainingStyles) && biometrics.trainingStyles.length + savedSports.length > 0) {
           setTrainingStyles(biometrics.trainingStyles);
         }
+        setSports(savedSports);
       }
     }
     wasVisibleRef.current = visible;
@@ -755,6 +760,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
       goalType,
       weeklyRateKg: plan.weeklyRateKg,
       trainingStyles,
+      sports,
       sgPrefs: {
         hawkerRegular: true,
         highProtein: true,
@@ -778,6 +784,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
       plan.tdeeKcal,
       plan.weeklyRateKg,
       sex,
+      sports,
       targetWeightKg,
       trainingStyles,
     ],
@@ -885,8 +892,8 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
   );
 
   const displayStrategies = useMemo(
-    () => pickTopStrategies(activePlanDetails.dailyStrategy, trainingStyles),
-    [activePlanDetails.dailyStrategy, trainingStyles],
+    () => pickTopStrategies(activePlanDetails.dailyStrategy, [...trainingStyles, ...sports]),
+    [activePlanDetails.dailyStrategy, sports, trainingStyles],
   );
 
   const commitAgeText = () => {
@@ -979,6 +986,11 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
     setTrainingStyles((prev) =>
       prev.includes(styleId) ? prev.filter((item) => item !== styleId) : [...prev, styleId],
     );
+  };
+
+  const handleToggleSport = (name: string) => {
+    playTap();
+    setSports((prev) => (prev.includes(name) ? prev.filter((item) => item !== name) : [...prev, name]));
   };
 
   const handleToggleOnboardingReminder = (meal: ReminderMealKey, enabled: boolean) => {
@@ -1823,7 +1835,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                 </View>
 
                 <View style={styles.section}>
-                  <Text style={styles.fieldLabel}>TRAINING STYLES (SELECT ANY)</Text>
+                  <Text style={styles.fieldLabel}>GYM, RUNS AND CLASSES (SELECT ANY)</Text>
                   <View style={styles.chipGrid}>
                     {TRAINING_STYLE_OPTIONS.map((styleOpt) => {
                       const active = trainingStyles.includes(styleOpt.id);
@@ -1846,6 +1858,41 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                         </Pressable>
                       );
                     })}
+                  </View>
+                </View>
+
+                <View style={styles.section}>
+                  <Text style={styles.fieldLabel}>SPORTS (SELECT ANY)</Text>
+                  <View style={styles.chipGrid}>
+                    {sportsToOffer(sports, showAllSports).map((name) => {
+                      const active = sports.includes(name);
+                      return (
+                        <Pressable
+                          key={name}
+                          onPress={() => handleToggleSport(name)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: active }}
+                          style={[styles.styleChip, active && styles.styleChipActive]}
+                          testID={`plan-sport-${name.toLowerCase().replace(/ /g, '-')}`}
+                        >
+                          {active && <CheckIcon size={13} color={colors.inkInverse} strokeWidth={2.8} />}
+                          <Text style={[styles.styleChipText, active && styles.styleChipTextActive]}>{name}</Text>
+                        </Pressable>
+                      );
+                    })}
+                    {!showAllSports && (
+                      <Pressable
+                        onPress={() => {
+                          playTap();
+                          setShowAllSports(true);
+                        }}
+                        accessibilityRole="button"
+                        style={[styles.styleChip, styles.moreChip]}
+                        testID="plan-more-sports"
+                      >
+                        <Text style={[styles.styleChipText, styles.moreChipText]}>More sports</Text>
+                      </Pressable>
+                    )}
                   </View>
                 </View>
 
@@ -2340,11 +2387,10 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
                   <Text style={styles.summaryMetaLine}>
                     {sexLabel} · {age} yrs · {heightCm} cm · {currentWeightKg.toFixed(1)} kg
                   </Text>
-                  {trainingStyles.length > 0 && (
+                  {trainingStyles.length + sports.length > 0 && (
                     <Text style={styles.summaryMetaSub}>
                       Focus:{' '}
-                      {trainingStyles
-                        .map((id) => TRAINING_STYLE_OPTIONS.find((s) => s.id === id)?.label ?? id)
+                      {[...trainingStyles.map((id) => TRAINING_STYLE_OPTIONS.find((s) => s.id === id)?.label ?? id), ...sports]
                         .join(' · ')}
                     </Text>
                   )}
@@ -2992,6 +3038,8 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 8,
   },
+  moreChip: { borderStyle: 'dashed' },
+  moreChipText: { color: colors.primaryDark },
   styleChip: {
     flexDirection: 'row',
     alignItems: 'center',

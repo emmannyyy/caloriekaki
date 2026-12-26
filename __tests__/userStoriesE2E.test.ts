@@ -637,7 +637,9 @@ test('US-01: First-time SG office worker onboarding plans fat loss + SG swaps an
       expect(init?.method).toBe('POST');
       expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer ck_live_us01');
       const body = JSON.parse(String(init?.body)) as { biometrics: UserBiometrics };
-      expect(body.biometrics).toEqual(plan.biometrics);
+      // Food habits nobody was asked about stay out of the plan.
+      const { sgPrefs: _notAsked, ...asked } = plan.biometrics;
+      expect(body.biometrics).toEqual(asked);
       return jsonResponse(serverPlan);
     }
     throw new Error(`Unexpected URL ${url}`);

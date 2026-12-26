@@ -1154,13 +1154,18 @@ export function SettingsScreen({
                 </View>
               </View>
 
-              {biometrics.trainingStyles.length > 0 && (
+              {biometrics.trainingStyles.length + (biometrics.sports?.length ?? 0) > 0 && (
                 <View style={styles.styleChipsRow}>
                   {biometrics.trainingStyles.map((styleId) => (
                     <View key={styleId} style={styles.styleChip}>
                       <Text style={styles.styleChipText}>
                         {TRAINING_STYLE_LABELS[styleId] ?? styleId}
                       </Text>
+                    </View>
+                  ))}
+                  {(biometrics.sports ?? []).map((sport) => (
+                    <View key={sport} style={styles.styleChip}>
+                      <Text style={styles.styleChipText}>{sport}</Text>
                     </View>
                   ))}
                 </View>

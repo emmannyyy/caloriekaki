@@ -171,10 +171,11 @@ function matchActivity(
   return undefined;
 }
 
-/** Orders quick-log activities with the person's most recent ones first. */
+/** Orders quick-log activities with the person's most recent ones first, then the sports in their plan. */
 export function orderActivitiesByRecent(
   recentWorkouts: readonly WorkoutSession[],
   activities: readonly ActivityDefinition[] = ACTIVITIES,
+  sports: readonly string[] = [],
 ): ActivityDefinition[] {
   const seen = new Set<string>();
   const recent: ActivityDefinition[] = [];
@@ -188,7 +189,8 @@ export function orderActivitiesByRecent(
     recent.push(match);
   }
   const rest = activities.filter((item) => !seen.has(item.name.toLowerCase()));
-  return [...recent, ...rest];
+  const planned = rest.filter((item) => sports.includes(item.name));
+  return [...recent, ...planned, ...rest.filter((item) => !planned.includes(item))];
 }
 
 export interface LastQuickWorkout {
@@ -247,6 +249,7 @@ export function getQuickLogDefaults(
   recentWorkouts: readonly WorkoutSession[],
   weightKg: number = 70,
   activities: readonly ActivityDefinition[] = ACTIVITIES,
+  sports: readonly string[] = [],
 ): { activity: ActivityDefinition; durationMin: number; effort: WorkoutIntensity } {
   const last = getLastQuickWorkout(recentWorkouts, weightKg, activities);
   if (last) {
@@ -257,7 +260,7 @@ export function getQuickLogDefaults(
     };
   }
   return {
-    activity: activities[0] ?? ACTIVITIES[0],
+    activity: activities.find((item) => sports.includes(item.name)) ?? activities[0] ?? ACTIVITIES[0],
     durationMin: DEFAULT_QUICK_MINUTES,
     effort: 'moderate',
   };

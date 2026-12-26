@@ -897,6 +897,8 @@ function buildFallbackOnboardingPlan(
   const trainingStyles = Array.isArray(biometrics.trainingStyles)
     ? biometrics.trainingStyles.filter((v): v is string => typeof v === 'string')
     : [];
+  const sports = Array.isArray(biometrics.sports) ? biometrics.sports.filter((v): v is string => typeof v === 'string') : [];
+  const sessions = [...trainingStyles, ...sports];
   const defaultRate =
     goalType === 'lose_fat'
       ? -0.5
@@ -951,8 +953,8 @@ function buildFallbackOnboardingPlan(
       ? `about ${Math.round(projectedWeeks)} week${Math.round(projectedWeeks) === 1 ? '' : 's'} to reach ${formatPlanKg(targetWeightKg)}`
       : `holding around ${formatPlanKg(currentWeightKg)}`;
   const trainingLine =
-    trainingStyles.length > 0
-      ? `Anchor your week around ${trainingStyles.join(', ')} sessions and keep training days fuelled.`
+    sessions.length > 0
+      ? `Anchor your week around ${sessions.join(', ')} sessions and keep training days fuelled.`
       : 'Add 2-3 strength sessions and 6-8k steps daily so the calorie target works with your training.';
   const milestoneWeight = (week: number) => formatPlanKg(currentWeightKg + weeklyRateKg * week);
 

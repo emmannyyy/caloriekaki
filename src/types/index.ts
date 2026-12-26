@@ -262,6 +262,8 @@ export interface UserBiometrics {
   goalType: FitnessGoalType;
   weeklyRateKg: number; // e.g. -0.5 for cut, 0 for maintain, +0.25 for lean bulk
   trainingStyles: TrainingStyle[];
+  /** Sports by name, from `data/activities.ts`. Missing on plans made before they could be picked. */
+  sports?: string[];
   sgPrefs: {
     hawkerRegular: boolean;
     highProtein: boolean;

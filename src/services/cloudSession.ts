@@ -408,6 +408,10 @@ export function buildFallbackOnboardingPlan(
   const goalType = b.goalType ?? 'maintain';
   const goalLabel = GOAL_LABELS[goalType] ?? 'healthy living';
   const trainingStyles = Array.isArray(b.trainingStyles) ? b.trainingStyles : [];
+  const sessions = [
+    ...trainingStyles.map((style) => STYLE_NAMES[style] ?? style),
+    ...(Array.isArray(b.sports) ? b.sports : []).map((sport) => (/^HIIT$/.test(sport) ? sport : sport.toLowerCase())),
+  ];
   const weeklyRateKg = finiteNumber(
     b.weeklyRateKg,
     goalType === 'lose_fat'
@@ -460,9 +464,8 @@ export function buildFallbackOnboardingPlan(
       : `holding around ${formatKg(currentWeightKg)}`;
 
   const trainingLine =
-    trainingStyles.length > 0
-      ? `Anchor your week around your ${trainingStyles
-          .map((style) => STYLE_NAMES[style] ?? style)
+    sessions.length > 0
+      ? `Anchor your week around your ${sessions
           .join(', ')
           .replace(/, ([^,]*)$/, ' and $1')} sessions and keep training days fuelled.`
       : 'Add 2-3 strength sessions and 6-8k steps daily so the calorie target works with your training.';
@@ -593,6 +596,8 @@ export async function generateAiOnboardingPlan(
   target?: PlanTarget,
 ): Promise<PersonalizedAiPlan> {
   const fallback = buildFallbackOnboardingPlan(biometrics, target);
+  // Nobody is asked about these, so the plan mustn't talk about them.
+  const { sgPrefs: _notAsked, ...asked } = biometrics;
   try {
     const session = await ensureCloudSession(siteUrl, options);
     const fetchFn = resolveFetch(options);
@@ -609,7 +614,7 @@ export async function generateAiOnboardingPlan(
               Accept: 'application/json',
               Authorization: `Bearer ${authToken}`,
             },
-            body: JSON.stringify({ biometrics: target ? { ...biometrics, dailyTarget: target } : biometrics }),
+            body: JSON.stringify({ biometrics: { ...asked, ...(target ? { dailyTarget: target } : {}) } }),
           },
           options?.timeoutMs ?? 20000,
         );

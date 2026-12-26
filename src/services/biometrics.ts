@@ -201,9 +201,11 @@ export function calculateBiometricPlan(
   );
 
   /* ---- water ---- */
-  const waterMl = calculateWaterMl(weight, input.trainingStyles.length);
+  // Sports together count once: picking three doesn't mean three times the sweat.
+  const styleCount = input.trainingStyles.length + (input.sports?.length ? 1 : 0);
+  const waterMl = calculateWaterMl(weight, styleCount);
   explanation.push(
-    `Water ${waterMl} ml/day: 35 ml/kg plus 250 ml for each of your ${input.trainingStyles.length} training style(s), clamped to ${MIN_WATER_ML}-${MAX_WATER_ML} ml. Add more on humid Singapore days.`,
+    `Water ${waterMl} ml/day: 35 ml/kg plus 250 ml for each of your ${styleCount} training style(s), clamped to ${MIN_WATER_ML}-${MAX_WATER_ML} ml. Add more on humid Singapore days.`,
   );
 
   /* ---- projection ---- */
