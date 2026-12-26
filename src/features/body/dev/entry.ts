@@ -10,7 +10,7 @@ import { createElement, useEffect, useState } from 'react';
 import { Linking, View } from 'react-native';
 import App from '../../../../App';
 import { addDaysToDateKey, ExpoSqliteRepository, getSgtDateKey } from '../../../db/repository';
-import { ExpoSqliteWorkoutRepo } from '../../../db/workoutRepo';
+import { createDefaultWorkoutRepo } from '../../../db/workoutRepo';
 import { listWeightLogs, upsertWeightLog } from '../../../services/adaptiveTdee';
 import { updateTrainStore } from '../../../services/trainStore';
 import type { MealLog, WorkoutSession } from '../../../types';
@@ -34,7 +34,7 @@ function pick(url: string | null | undefined): void {
 async function seedLog(): Promise<void> {
   const today = getSgtDateKey();
   const meals = new ExpoSqliteRepository('caloriekaki.db');
-  const workouts = new ExpoSqliteWorkoutRepo(undefined, 'caloriekaki.db');
+  const workouts = createDefaultWorkoutRepo('caloriekaki.db');
   for (let ago = 1; ago <= 34; ago += 1) {
     const day = addDaysToDateKey(today, -ago);
     const protein = 95 + ((ago * 37) % 60);

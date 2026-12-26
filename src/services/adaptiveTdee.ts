@@ -205,13 +205,18 @@ export function computeAdaptiveTdee(params: {
 /* ------------------------------ persistence ----------------------------- */
 
 const STORE_KEY = 'caloriekaki.weight_logs';
+/** Health-imported weights stay on this phone only (excluded from backups). */
+const HEALTH_STORE_KEY = 'caloriekaki.weight_logs.health';
 const CHUNK = 1800; // stay under SecureStore's ~2KB per-value guidance
 const memory = new Map<string, string>();
 
+type SecureStoreOptions = { keychainAccessible?: number };
+
 type SecureStoreModule = {
-  getItemAsync: (key: string) => Promise<string | null>;
-  setItemAsync: (key: string, value: string) => Promise<void>;
-  deleteItemAsync: (key: string) => Promise<void>;
+  getItemAsync: (key: string, options?: SecureStoreOptions) => Promise<string | null>;
+  setItemAsync: (key: string, value: string, options?: SecureStoreOptions) => Promise<void>;
+  deleteItemAsync: (key: string, options?: SecureStoreOptions) => Promise<void>;
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY?: number;
 };
 
 async function loadSecureStore(): Promise<SecureStoreModule | null> {
@@ -225,6 +230,11 @@ async function loadSecureStore(): Promise<SecureStoreModule | null> {
     // Node / Jest: no native module.
   }
   return null;
+}
+
+function storeOptions(store: SecureStoreModule, thisDeviceOnly: boolean): SecureStoreOptions | undefined {
+  if (!thisDeviceOnly || store.WHEN_UNLOCKED_THIS_DEVICE_ONLY === undefined) return undefined;
+  return { keychainAccessible: store.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 }
 
 /** "3" is three chunks saved by an older version. "3:b" is three chunks in set b. */
@@ -242,13 +252,14 @@ class DamagedLogError extends Error {
 }
 
 /** Throws when the phone won't give it up, or a piece is missing. Null only when nothing was ever saved. */
-async function readChunked(key: string, whatsLeft = false): Promise<string | null> {
+async function readChunked(key: string, whatsLeft = false, thisDeviceOnly = false): Promise<string | null> {
   const store = await loadSecureStore();
   if (!store) return memory.get(key) ?? null;
-  const { count, set } = parsePointer(await store.getItemAsync(`${key}.n`));
+  const opts = storeOptions(store, thisDeviceOnly);
+  const { count, set } = parsePointer(await store.getItemAsync(`${key}.n`, opts));
   let out = '';
   for (let i = 0; i < count; i++) {
-    const chunk = await store.getItemAsync(chunkKey(key, set, i));
+    const chunk = await store.getItemAsync(chunkKey(key, set, i), opts);
     if (chunk === null && !whatsLeft) throw new DamagedLogError();
     out += chunk ?? '';
   }
@@ -256,18 +267,19 @@ async function readChunked(key: string, whatsLeft = false): Promise<string | nul
 }
 
 /** Writes a second set beside the first and only then points to it, so stopping halfway leaves the old one whole. */
-async function writeChunked(key: string, value: string): Promise<void> {
+async function writeChunked(key: string, value: string, thisDeviceOnly = false): Promise<void> {
   const store = await loadSecureStore();
   if (!store) {
     memory.set(key, value);
     return;
   }
-  const old = parsePointer(await store.getItemAsync(`${key}.n`));
+  const opts = storeOptions(store, thisDeviceOnly);
+  const old = parsePointer(await store.getItemAsync(`${key}.n`, opts));
   const set = old.set === 'a' ? 'b' : 'a';
   const count = Math.ceil(value.length / CHUNK);
-  for (let i = 0; i < count; i++) await store.setItemAsync(chunkKey(key, set, i), value.slice(i * CHUNK, (i + 1) * CHUNK));
-  await store.setItemAsync(`${key}.n`, `${count}:${set}`);
-  for (let i = 0; i < old.count; i++) await store.deleteItemAsync(chunkKey(key, old.set, i)).catch(() => undefined);
+  for (let i = 0; i < count; i++) await store.setItemAsync(chunkKey(key, set, i), value.slice(i * CHUNK, (i + 1) * CHUNK), opts);
+  await store.setItemAsync(`${key}.n`, `${count}:${set}`, opts);
+  for (let i = 0; i < old.count; i++) await store.deleteItemAsync(chunkKey(key, old.set, i), opts).catch(() => undefined);
 }
 
 function isWeightLog(value: unknown): value is WeightLogEntry {
@@ -287,8 +299,8 @@ function inTurn<T>(job: () => Promise<T>): Promise<T> {
   return next;
 }
 
-async function readLogs(): Promise<WeightLogEntry[]> {
-  const raw = await readChunked(STORE_KEY);
+async function readStoreLogs(key: string, thisDeviceOnly: boolean): Promise<WeightLogEntry[]> {
+  const raw = await readChunked(key, false, thisDeviceOnly);
   if (!raw) return [];
   let parsed: unknown;
   try {
@@ -301,12 +313,12 @@ async function readLogs(): Promise<WeightLogEntry[]> {
 }
 
 /** Older versions could leave two saves mixed together. Every whole entry in there is still good. */
-async function readLogsToChange(): Promise<WeightLogEntry[]> {
+async function readStoreLogsToChange(key: string, thisDeviceOnly: boolean): Promise<WeightLogEntry[]> {
   try {
-    return await readLogs();
+    return await readStoreLogs(key, thisDeviceOnly);
   } catch (error) {
     if (!(error instanceof DamagedLogError)) throw error;
-    const raw = (await readChunked(STORE_KEY, true)) ?? '';
+    const raw = (await readChunked(key, true, thisDeviceOnly)) ?? '';
     const whole = (raw.match(/\{[^{}]*\}/g) ?? []).flatMap((text) => {
       try {
         const entry: unknown = JSON.parse(text);
@@ -319,9 +331,50 @@ async function readLogsToChange(): Promise<WeightLogEntry[]> {
   }
 }
 
+/** Merges hand-typed and Health-imported weigh-ins; hand-typed always wins on the same day. */
+function mergeWeightLists(typed: WeightLogEntry[], health: WeightLogEntry[]): WeightLogEntry[] {
+  const byDate = new Map<string, WeightLogEntry>();
+  for (const entry of health) byDate.set(entry.dateKey, entry);
+  for (const entry of typed) byDate.set(entry.dateKey, entry);
+  return [...byDate.values()].sort((a, b) => (a.dateKey < b.dateKey ? -1 : a.dateKey > b.dateKey ? 1 : 0));
+}
+
+/**
+ * Moves any legacy Health-imported weights out of the backed-up main store into
+ * the this-device-only health store: copy -> verify -> rewrite main.
+ * Safe to interrupt and idempotent to run twice.
+ */
+async function readSplitLogs(rescueDamaged: boolean): Promise<{ typed: WeightLogEntry[]; health: WeightLogEntry[] }> {
+  const readFn = rescueDamaged ? readStoreLogsToChange : readStoreLogs;
+  const mainAll = await readFn(STORE_KEY, false);
+  const existingHealth = await readFn(HEALTH_STORE_KEY, true);
+
+  const legacyHealth = mainAll.filter((entry) => entry.source === 'health');
+  if (legacyHealth.length === 0) {
+    return { typed: mainAll, health: existingHealth };
+  }
+
+  const typedOnly = mainAll.filter((entry) => entry.source !== 'health');
+  const nextHealth = sortedUniqueByDate([...existingHealth, ...legacyHealth]);
+  // 1. Copy to this-device-only health store.
+  await writeChunked(HEALTH_STORE_KEY, JSON.stringify(nextHealth), true);
+  // 2. Verify every migrated date is present in health store before touching main.
+  const verified = await readStoreLogs(HEALTH_STORE_KEY, true);
+  const verifiedDates = new Set(verified.map((entry) => entry.dateKey));
+  if (legacyHealth.some((entry) => !verifiedDates.has(entry.dateKey))) {
+    throw new Error('Health weight migration verification failed.');
+  }
+  // 3. Rewrite main store with hand-typed weights only.
+  await writeChunked(STORE_KEY, JSON.stringify(typedOnly), false);
+  return { typed: typedOnly, health: verified };
+}
+
 /** All weight logs, oldest first. Throws when they can't be read, which is not the same as having none. */
 export async function listWeightLogs(): Promise<WeightLogEntry[]> {
-  return inTurn(readLogs);
+  return inTurn(async () => {
+    const { typed, health } = await readSplitLogs(false);
+    return mergeWeightLists(typed, health);
+  });
 }
 
 /** Insert or replace the weigh-in for `dateKey` (default: today in SGT). One from Health never replaces a day that has one. */
@@ -329,26 +382,50 @@ export async function upsertWeightLog(weightKg: number, dateKey: string = sgtTod
   if (!Number.isFinite(weightKg) || weightKg < 20 || weightKg > 400) throw new Error('Weight must be between 20 and 400 kg.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) throw new Error('dateKey must be YYYY-MM-DD.');
   return inTurn(async () => {
-    const before = await readLogsToChange();
-    if (source === 'health' && before.some((log) => log.dateKey === dateKey)) return before;
-    const next = sortedUniqueByDate([
-      ...before.filter((log) => log.dateKey !== dateKey),
-      { dateKey, weightKg: Math.round(weightKg * 10) / 10, loggedAt: new Date().toISOString(), ...(source ? { source } : {}) },
+    const { typed, health } = await readSplitLogs(true);
+    const merged = mergeWeightLists(typed, health);
+    if (source === 'health') {
+      if (merged.some((log) => log.dateKey === dateKey)) return merged;
+      const nextHealth = sortedUniqueByDate([
+        ...health.filter((log) => log.dateKey !== dateKey),
+        { dateKey, weightKg: Math.round(weightKg * 10) / 10, loggedAt: new Date().toISOString(), source: 'health' },
+      ]);
+      await writeChunked(HEALTH_STORE_KEY, JSON.stringify(nextHealth), true);
+      return mergeWeightLists(typed, nextHealth);
+    }
+    const nextTyped = sortedUniqueByDate([
+      ...typed.filter((log) => log.dateKey !== dateKey),
+      { dateKey, weightKg: Math.round(weightKg * 10) / 10, loggedAt: new Date().toISOString() },
     ]);
-    await writeChunked(STORE_KEY, JSON.stringify(next));
-    return next;
+    await writeChunked(STORE_KEY, JSON.stringify(nextTyped), false);
+    let nextHealth = health;
+    if (health.some((log) => log.dateKey === dateKey)) {
+      nextHealth = health.filter((log) => log.dateKey !== dateKey);
+      await writeChunked(HEALTH_STORE_KEY, JSON.stringify(nextHealth), true);
+    }
+    return mergeWeightLists(nextTyped, nextHealth);
   });
 }
 
 export async function deleteWeightLog(dateKey: string): Promise<WeightLogEntry[]> {
   return inTurn(async () => {
-    const next = (await readLogsToChange()).filter((log) => log.dateKey !== dateKey);
-    await writeChunked(STORE_KEY, JSON.stringify(next));
-    return next;
+    const { typed, health } = await readSplitLogs(true);
+    const nextTyped = typed.filter((log) => log.dateKey !== dateKey);
+    const nextHealth = health.filter((log) => log.dateKey !== dateKey);
+    if (nextTyped.length !== typed.length) {
+      await writeChunked(STORE_KEY, JSON.stringify(nextTyped), false);
+    }
+    if (nextHealth.length !== health.length) {
+      await writeChunked(HEALTH_STORE_KEY, JSON.stringify(nextHealth), true);
+    }
+    return mergeWeightLists(nextTyped, nextHealth);
   });
 }
 
 /** Deletes every weigh-in, readable or not. */
 export async function clearWeightLogs(): Promise<void> {
-  return inTurn(() => writeChunked(STORE_KEY, '[]'));
+  return inTurn(async () => {
+    await writeChunked(STORE_KEY, '[]', false);
+    await writeChunked(HEALTH_STORE_KEY, '[]', true);
+  });
 }

@@ -1,5 +1,6 @@
 import { resolveMealPhoto } from '../services/mealPhotos';
 import type { SQLiteDatabase } from 'expo-sqlite';
+import type { WorkoutRepo } from './workoutRepo';
 import type {
   AiProviderMode,
   ClamLedgerEntry,
@@ -13,6 +14,7 @@ import type {
   MealType,
   ReferralCache,
   WorkoutLogStub,
+  WorkoutSession,
 } from '../types';
 import { computeJourney } from '../features/journey/engine';
 import { parseJourneyState, type JourneyState } from '../features/journey/state';
@@ -556,11 +558,29 @@ function rowToWorkout(row: WorkoutRow): WorkoutLogStub {
   };
 }
 
+function sessionToWorkoutStub(session: WorkoutSession): WorkoutLogStub {
+  const activityType: WorkoutLogStub['activityType'] =
+    session.category === 'gym' ? 'gym' : session.category === 'running' ? 'run' : 'other';
+  return {
+    id: session.id,
+    loggedAt: session.loggedAt,
+    dateKey: session.dateKey,
+    title: session.title,
+    activityType,
+    durationMin: session.durationMin,
+    caloriesBurned: session.caloriesBurned,
+    exercisesJson: JSON.stringify({ v: 2, session }),
+  };
+}
+
 export class ExpoSqliteRepository implements StorageAdapter {
   private dbPromise: Promise<SQLiteDatabase> | null = null;
   private created = false;
 
-  constructor(private readonly databaseName: string = 'caloriekaki.db') {}
+  constructor(
+    private readonly databaseName: string = 'caloriekaki.db',
+    private readonly extraWorkoutRepo?: WorkoutRepo,
+  ) {}
 
   private async openAndInit(): Promise<SQLiteDatabase> {
     const SQLite = await import('expo-sqlite');
@@ -821,7 +841,14 @@ export class ExpoSqliteRepository implements StorageAdapter {
     const rows = await db.getAllAsync<{ date_key: string }>(
       'SELECT date_key FROM meals UNION SELECT date_key FROM workouts',
     );
-    return rows.map((row) => row.date_key);
+    const keys = new Set(rows.map((row) => row.date_key));
+    if (this.extraWorkoutRepo) {
+      const extra = this.extraWorkoutRepo.listAllWorkouts
+        ? await this.extraWorkoutRepo.listAllWorkouts()
+        : await this.extraWorkoutRepo.listRecentWorkouts(100_000);
+      for (const session of extra) keys.add(session.dateKey);
+    }
+    return Array.from(keys);
   }
 
   async getStreakDays(todayDateKey: string): Promise<number> {
@@ -1020,6 +1047,24 @@ export class ExpoSqliteRepository implements StorageAdapter {
     const workoutRows = await db.getAllAsync<WorkoutRow>(
       'SELECT * FROM workouts ORDER BY date_key ASC, logged_at ASC',
     );
+    const workoutsById = new Map<string, WorkoutLogStub>();
+    for (const row of workoutRows) {
+      const stub = rowToWorkout(row);
+      workoutsById.set(stub.id, stub);
+    }
+    if (this.extraWorkoutRepo) {
+      const extra = this.extraWorkoutRepo.listAllWorkouts
+        ? await this.extraWorkoutRepo.listAllWorkouts()
+        : await this.extraWorkoutRepo.listRecentWorkouts(100_000);
+      for (const session of extra) {
+        if (!workoutsById.has(session.id)) {
+          workoutsById.set(session.id, sessionToWorkoutStub(session));
+        }
+      }
+    }
+    const allWorkouts = Array.from(workoutsById.values()).sort(
+      (a, b) => a.dateKey.localeCompare(b.dateKey) || a.loggedAt.localeCompare(b.loggedAt),
+    );
     const journey = await this.getJourneyState();
     const clamLedger = await this.listClamLedger();
     return {
@@ -1030,7 +1075,7 @@ export class ExpoSqliteRepository implements StorageAdapter {
       meals: mealRows.map(rowToMeal),
       habits: habitRows.map(rowToHabit),
       habitLogs: habitLogRows.map(rowToHabitLog),
-      workouts: workoutRows.map(rowToWorkout).flatMap(workoutForExport),
+      workouts: allWorkouts.flatMap(workoutForExport),
       ...(journey ? { journey } : {}),
       ...(clamLedger.length > 0 ? { clamLedger } : {}),
     };
@@ -1127,5 +1172,11 @@ export class ExpoSqliteRepository implements StorageAdapter {
       await db.runAsync("DELETE FROM app_meta WHERE key = 'referral_status'");
       await db.runAsync('DELETE FROM sync_queue');
     });
+    if (this.extraWorkoutRepo) {
+      const extra = this.extraWorkoutRepo.listAllWorkouts
+        ? await this.extraWorkoutRepo.listAllWorkouts()
+        : await this.extraWorkoutRepo.listRecentWorkouts(100_000);
+      await Promise.all(extra.map((session) => this.extraWorkoutRepo!.deleteWorkoutSession(session.id)));
+    }
   }
 }

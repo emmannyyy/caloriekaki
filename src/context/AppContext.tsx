@@ -24,7 +24,7 @@ import {
 } from '../db/repository';
 import { DEFAULT_GOALS, DEFAULT_HABITS } from '../db/schema';
 import {
-  ExpoSqliteWorkoutRepo,
+  createDefaultWorkoutRepo,
   InMemoryWorkoutRepo,
   type WorkoutRepo,
 } from '../db/workoutRepo';
@@ -526,20 +526,20 @@ const NO_DATES: readonly string[] = [];
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const repoRef = useRef<StorageAdapter | null>(null);
-  if (!repoRef.current) {
-    repoRef.current =
-      Platform.OS === 'web'
-        ? new InMemoryRepository({ seedDefaults: true })
-        : new ExpoSqliteRepository('caloriekaki.db');
-  }
-
   const workoutRepoRef = useRef<WorkoutRepo | null>(null);
   if (!workoutRepoRef.current) {
     workoutRepoRef.current =
       Platform.OS === 'web'
         ? new InMemoryWorkoutRepo()
-        : new ExpoSqliteWorkoutRepo(undefined, 'caloriekaki.db');
+        : createDefaultWorkoutRepo('caloriekaki.db');
+  }
+
+  const repoRef = useRef<StorageAdapter | null>(null);
+  if (!repoRef.current) {
+    repoRef.current =
+      Platform.OS === 'web'
+        ? new InMemoryRepository({ seedDefaults: true })
+        : new ExpoSqliteRepository('caloriekaki.db', workoutRepoRef.current);
   }
 
   const [todayDateKey, setTodayDateKey] = useState(() => getSgtDateKey());
