@@ -6,7 +6,7 @@ import { playGoalComplete, playTap } from '../services/feedback';
 import { colors, radii, spacing } from '../theme/tokens';
 
 /** TestFlight only. Must be false in the App Store version; see docs/LAUNCH.md. */
-export const TESTER_CODES_ENABLED = true;
+export const TESTER_CODES_ENABLED: boolean = false;
 
 export function TesterCodeCard() {
   const { ensureAndSyncCloudSession, refreshCloudUsage, saveSubscriptionPlan, subscriptionPlan } = useApp();
