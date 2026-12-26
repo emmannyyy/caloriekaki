@@ -118,6 +118,8 @@ export interface TrainScreenProps {
   totalXp?: number;
   strictStreakDays?: number;
   userWeightKg?: number;
+  /** Their resting burn a day. */
+  restingKcal?: number;
   userAge?: number;
   dateKey?: string;
   onSaveWorkout?: (session: WorkoutSession) => Promise<void>;
@@ -879,6 +881,7 @@ export function TrainScreen({
   recentWorkouts = [],
   strictStreakDays = 0,
   userWeightKg = 70,
+  restingKcal,
   userAge = 26,
   dateKey = getDefaultSgtDateKey(),
   onSaveWorkout = noopSave,
@@ -911,6 +914,7 @@ export function TrainScreen({
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const safeWeightKg = userWeightKg > 0 ? userWeightKg : 70;
+  const burner = useMemo(() => ({ weightKg: safeWeightKg, restingKcal }), [safeWeightKg, restingKcal]);
   const safeAge = userAge >= 16 && userAge <= 80 ? Math.round(userAge) : 26;
 
   /* -------------------------- Deduplicated History ------------------------- */
@@ -1251,7 +1255,7 @@ export function TrainScreen({
     const intensity: WorkoutIntensity =
       totalVolumeKg >= 6000 || prCount > 0 ? 'high' : 'moderate';
     const caloriesBurned =
-      completedSets > 0 ? estimateWorkoutCalories('gym', gymDurationMin, safeWeightKg, intensity) : 0;
+      completedSets > 0 ? estimateWorkoutCalories('gym', gymDurationMin, burner, intensity) : 0;
     const xpEarned = computeWorkoutXp({
       category: 'gym',
       durationMin: gymDurationMin,
@@ -1259,7 +1263,7 @@ export function TrainScreen({
       exercises: logs,
     });
     return { logs, totalVolumeKg, totalSets, completedSets, prCount, caloriesBurned, xpEarned, durationMin: gymDurationMin };
-  }, [clock, gymExercises, gymStartedAt, historicalBest1RmByExercise, manualMin, safeWeightKg]);
+  }, [clock, gymExercises, gymStartedAt, historicalBest1RmByExercise, manualMin, burner]);
   const gymDurationMin = gymComputed.durationMin;
 
   const toggleSet = (exKey: string, set: GymSetDraft) => {
@@ -1456,14 +1460,14 @@ export function TrainScreen({
     const stationsDone = hyroxRows.filter((r) => r.kind === 'station' && r.completed).length;
     const runsDone = hyroxRows.filter((r) => r.kind === 'run' && r.completed).length;
     const stationSplitsForXp = splits.filter((s) => !s.station.startsWith('Run '));
-    const caloriesBurned = estimateWorkoutCalories('hyrox', durationMin, safeWeightKg, 'high');
+    const caloriesBurned = estimateWorkoutCalories('hyrox', durationMin, burner, 'high');
     const xpEarned = computeWorkoutXp({
       category: 'hyrox',
       durationMin,
       hyroxSplits: stationSplitsForXp,
     });
     return { splits, totalSec, durationMin, stationsDone, runsDone, caloriesBurned, xpEarned };
-  }, [hyroxRows, hyroxDivision, safeWeightKg]);
+  }, [hyroxRows, hyroxDivision, burner]);
 
   const handleLogHyrox = async () => {
     if (!hyroxRows.some((row) => row.completed)) {
@@ -1506,7 +1510,7 @@ export function TrainScreen({
   const bftComputed = useMemo(() => {
     const intensity: WorkoutIntensity =
       bftHrPct >= 85 ? 'high' : bftHrPct <= 72 ? 'low' : 'moderate';
-    const caloriesBurned = estimateWorkoutCalories('bft', bftDurationMin, safeWeightKg, intensity);
+    const caloriesBurned = estimateWorkoutCalories('bft', bftDurationMin, burner, intensity);
     const bftMetrics: BftSessionMetrics = {
       classType: bftClass,
       avgHrPct: bftHrPct,
@@ -1518,7 +1522,7 @@ export function TrainScreen({
       bftMetrics,
     });
     return { caloriesBurned, bftMetrics, xpEarned };
-  }, [bftClass, bftMedal, bftHrPct, bftDurationMin, safeWeightKg]);
+  }, [bftClass, bftMedal, bftHrPct, bftDurationMin, burner]);
 
   const handleLogBft = async () => {
     const session: WorkoutSession = {
@@ -1556,7 +1560,7 @@ export function TrainScreen({
     const isCycle = revelClass === 'Spin' || revelClass === 'Rhythm Ride';
     const intensity: WorkoutIntensity =
       (isCycle && (avgOutputW ?? 0) >= 210) || revelClass === 'HIIT' ? 'high' : 'moderate';
-    const caloriesBurned = estimateWorkoutCalories('revel', revelDurationMin, safeWeightKg, intensity);
+    const caloriesBurned = estimateWorkoutCalories('revel', revelDurationMin, burner, intensity);
     const revelMetrics: RevelSessionMetrics = {
       classType: revelClass,
       avgOutputW: isCycle ? avgOutputW : undefined,
@@ -1569,7 +1573,7 @@ export function TrainScreen({
       revelMetrics,
     });
     return { caloriesBurned, revelMetrics, xpEarned, isCycle };
-  }, [revelClass, revelDurationMin, revelOutputText, revelCadenceText, revelRoundsText, safeWeightKg]);
+  }, [revelClass, revelDurationMin, revelOutputText, revelCadenceText, revelRoundsText, burner]);
 
   const handleLogRevel = async () => {
     const session: WorkoutSession = {
@@ -1607,7 +1611,7 @@ export function TrainScreen({
     const estimatedKcal = estimateWorkoutCalories(
       'f45',
       f45DurationMin,
-      safeWeightKg,
+      burner,
       f45Effort,
       selectedF45Def.metValue,
     );
@@ -1630,7 +1634,7 @@ export function TrainScreen({
     f45DurationMin,
     f45Effort,
     f45CustomKcalText,
-    safeWeightKg,
+    burner,
     selectedF45Def.metValue,
   ]);
 
@@ -1697,8 +1701,8 @@ export function TrainScreen({
   const ipptSplits = useMemo(() => get2400mSplits(ipptRunSec), [ipptRunSec]);
   const ipptDurationMin = Math.max(15, Math.round(ipptRunSec / 60) + 10);
   const ipptCalories = useMemo(
-    () => estimateWorkoutCalories('ippt', ipptDurationMin, safeWeightKg, 'high'),
-    [ipptDurationMin, safeWeightKg],
+    () => estimateWorkoutCalories('ippt', ipptDurationMin, burner, 'high'),
+    [ipptDurationMin, burner],
   );
   const ipptXp = useMemo(
     () =>
@@ -1731,7 +1735,7 @@ export function TrainScreen({
   const [activity, setActivity] = useState(ACTIVITIES[0]);
   const [activityMin, setActivityMin] = useState(30);
   const [effort, setEffort] = useState<WorkoutIntensity>('moderate');
-  const activityKcal = estimateWorkoutCalories('other', activityMin, safeWeightKg, effort, activity.met);
+  const activityKcal = estimateWorkoutCalories('other', activityMin, burner, effort, activity.met);
 
   const handleLogActivity = async () => {
     await persistWorkout({

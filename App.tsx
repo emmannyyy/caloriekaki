@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActionSheetIOS,
   ActivityIndicator,
@@ -30,6 +30,7 @@ import { TabPane } from './src/components/TabPane';
 import { JourneyProvider, openModals, useHoldCelebrations, useJourney } from './src/features/journey';
 import { AppProvider, useApp } from './src/context/AppContext';
 import { ScanQueueProvider, useDiscardedScan, useScanJobs, useScanQueue } from './src/context/ScanQueueContext';
+import { resolveCurrentEnergy } from './src/services/energy';
 import type { ScanJob } from './src/services/scanQueue';
 import { CoachChatScreen } from './src/screens/CoachChatScreen';
 import { DayCardScreen } from './src/screens/DayCardScreen';
@@ -163,6 +164,7 @@ function MainShell() {
     todayDateKey,
     goals,
     biometrics,
+    adaptiveTdee,
     workoutsToday,
     recentWorkouts,
     totalWorkoutXp,
@@ -173,6 +175,7 @@ function MainShell() {
     resetCount,
     trackByHandEnabled,
   } = useApp();
+  const energyNow = useMemo(() => resolveCurrentEnergy(biometrics, adaptiveTdee.latestWeightKg), [biometrics, adaptiveTdee.latestWeightKg]);
 
   const [activeTab, setActiveTab] = useState<TabKey>('today');
   const [scanOpen, setScanOpen] = useState(false);
@@ -424,7 +427,8 @@ function MainShell() {
             recentWorkouts={recentWorkouts}
             totalXp={totalWorkoutXp}
             strictStreakDays={strictDay.strictStreakDays}
-            userWeightKg={biometrics?.currentWeightKg}
+            userWeightKg={energyNow?.weightKg ?? biometrics?.currentWeightKg}
+            restingKcal={energyNow?.bmrKcal}
             userAge={biometrics?.age}
             dateKey={selectedDateKey}
             onSaveWorkout={saveWorkout}
@@ -475,7 +479,8 @@ function MainShell() {
         dateKey={selectedDateKey}
         todayDateKey={todayDateKey}
         dateLabel={formatFriendlyDate(selectedDateKey, todayDateKey)}
-        weightKg={biometrics?.currentWeightKg ?? 70}
+        weightKg={energyNow?.weightKg ?? biometrics?.currentWeightKg ?? 70}
+        restingKcal={energyNow?.bmrKcal}
         sports={biometrics?.sports}
         recentWorkouts={recentWorkouts}
         onClose={() => setExerciseOpen(false)}

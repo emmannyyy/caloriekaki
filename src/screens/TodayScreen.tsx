@@ -32,6 +32,7 @@ import {
 } from '../components/AppIcons';
 import { ClamPill, JourneyStrip, KakiSays, MyKaki, StreakPill, TodaysThree, useHoldCelebrations } from '../features/journey';
 import { BodyNote } from '../features/body';
+import { measuredBurn } from '../features/body/burn';
 import { stepsForDate, formatStepsLine } from '../features/body/steps';
 import { useBodyStore } from '../features/body/store';
 import { useConnectHealth } from '../components/train/HealthCard';
@@ -422,6 +423,10 @@ export function TodayScreen({
         adaptiveTdee,
       }),
     [adaptiveTdee, biometrics, caloriesBurned, caloriesEaten, goals.caloriesKcal],
+  );
+  const measured = useMemo(
+    () => (energySummary.current ? measuredBurn(bodyState.history, todayDateKey, energySummary.current.bmrKcal, energySummary.current.tdeeKcal) : null),
+    [bodyState.history, energySummary, todayDateKey],
   );
   const energyStripLabel = energySummary.current
     ? `Energy. Eaten ${caloriesEaten.toLocaleString('en-SG')} kilocalories. ` +
@@ -1587,6 +1592,7 @@ export function TodayScreen({
         summary={energySummary}
         biometrics={biometrics}
         steps={daySteps}
+        measured={measured}
         healthConnected={health.connected}
         healthAvailable={health.available}
         onConnectHealth={() => void connectHealth()}

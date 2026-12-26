@@ -143,7 +143,7 @@ describe('dayLog', () => {
         effort: 'high',
         dateKey: '2026-12-20',
         todayDateKey: '2026-12-24',
-        weightKg: 72,
+        burner: 72,
         now,
       });
 

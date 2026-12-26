@@ -30,21 +30,26 @@ export const INTENSITY_MULTIPLIER: Record<WorkoutIntensity, number> = {
   high: 1.2,
 };
 
+/** Who is exercising. A bare number is just their weight in kg. */
+export type Burner = number | { weightKg: number; /** Their resting burn a day, from height, age, sex and weight. */ restingKcal?: number };
+
 /**
- * Active (net) calories burned: (MET - 1) x bodyweight(kg) x hours. The resting 1 MET is
- * excluded because TDEE already counts it, so this value is safe to "eat back".
+ * Active (net) calories burned: MET x bodyweight(kg) x hours, less what this person would
+ * burn at rest in that time. Rest is left out because TDEE already counts it, so this value
+ * is safe to "eat back". Without a plan, rest is taken as 1 MET.
  */
 export function estimateWorkoutCalories(
   category: TrainingStyle,
   durationMin: number,
-  weightKg: number,
+  burner: Burner,
   intensity: WorkoutIntensity = 'moderate',
   baseMet: number = CATEGORY_BASE_MET[category],
 ): number {
+  const { weightKg, restingKcal } = typeof burner === 'number' ? { weightKg: burner, restingKcal: undefined } : burner;
   if (!(durationMin > 0) || !(weightKg > 0)) return 0;
   const met = baseMet * INTENSITY_MULTIPLIER[intensity];
-  const net = Math.max(met - 1, 0);
-  return Math.round(net * weightKg * (durationMin / 60));
+  const restingPerHour = restingKcal && restingKcal > 0 ? restingKcal / 24 : weightKg;
+  return Math.round(Math.max(met * weightKg - restingPerHour, 0) * (durationMin / 60));
 }
 
 /** Parses a typed workout calorie count; returns null for empty, zero or invalid text. */

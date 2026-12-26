@@ -36,7 +36,7 @@ describe('custom exercise calories', () => {
       effort: 'moderate',
       dateKey: '2026-12-25',
       todayDateKey: '2026-12-25',
-      weightKg: 70,
+      burner: 70,
     });
     expect(fromEstimate.caloriesBurned).toBe(estimated);
 
@@ -46,7 +46,7 @@ describe('custom exercise calories', () => {
       effort: 'moderate',
       dateKey: '2026-12-25',
       todayDateKey: '2026-12-25',
-      weightKg: 70,
+      burner: 70,
       caloriesOverride: 512,
     });
     expect(fromWatch.caloriesBurned).toBe(512);
@@ -58,7 +58,7 @@ describe('custom exercise calories', () => {
       effort: 'moderate',
       dateKey: '2026-12-25',
       todayDateKey: '2026-12-25',
-      weightKg: 70,
+      burner: 70,
       caloriesOverride: 0,
     });
     expect(invalidOverride.caloriesBurned).toBe(estimated);
