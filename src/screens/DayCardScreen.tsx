@@ -2,10 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, PixelRatio, Pressable, ScrollView, StyleSheet, Switch, Text, useWindowDimensions, View } from 'react-native';
 import ViewShot, { type ViewShotRef } from 'react-native-view-shot';
 import { CheckIcon, ShareIcon } from '../components/AppIcons';
-import { DayCard } from '../components/DayCard';
+import { DayCard } from '../components/dayCard/DayCard';
+import { TemplatePicker, templatePickerHeight } from '../components/dayCard/TemplatePicker';
 import { useApp } from '../context/AppContext';
 import { MyKaki, useKakiLook } from '../features/journey';
-import { DAY_CARD, dayCardHeading, layoutDayCard, type DayCardNumbers, type DayCardShape, type DayCardTheme } from '../services/dayCardLayout';
+import { DAY_CARD, dayCardHeading, drawDayCard, mealTimes, templateFrom, type DayCardInput, type DayCardNumbers, type DayCardShape, type DayCardTemplate, type DayCardTheme } from '../services/dayCard';
 import { playTap } from '../services/feedback';
 import { pictureSize, sharePicture } from '../services/sharePicture';
 import { loadTrainStore, updateTrainStore, type DayCardChoices } from '../services/trainStore';
@@ -16,6 +17,8 @@ const FIRST_TIME: DayCardChoices = { shape: 'story', numbers: 'calories', theme:
 const PHOTOS_MS = 15000;
 /** A drawn photo still needs a moment to reach the screen before it's captured. */
 const DRAW_MS = 120;
+/** When the small pictures stop waiting for the big one. */
+const SETTLE_MS = 1500;
 
 const SHAPES: Array<[DayCardShape, string]> = [['story', 'Story / TikTok'], ['post', 'Post']];
 const THEMES: Array<[DayCardTheme, string]> = [['light', 'Light'], ['dark', 'Dark']];
@@ -30,6 +33,8 @@ export function DayCardScreen() {
   const [choices, setChoices] = useState<DayCardChoices | null>(null);
   const [leftOut, setLeftOut] = useState<ReadonlySet<string>>(new Set());
   const [broken, setBroken] = useState<ReadonlySet<string>>(new Set());
+  /** The big picture is drawn, so there's time for the small ones. */
+  const [settled, setSettled] = useState(false);
   const [sharing, setSharing] = useState(false);
   const shot = useRef<ViewShotRef | null>(null);
   const drawn = useRef<() => void>(() => {});
@@ -37,12 +42,17 @@ export function DayCardScreen() {
   useEffect(() => {
     void loadTrainStore().then((store) => setChoices({ ...FIRST_TIME, ...store.dayCard }));
   }, []);
-  const choose = (change: Partial<DayCardChoices>) => {
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(true), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  const choose = useCallback((change: Partial<DayCardChoices>) => {
     playTap();
     const next = { ...FIRST_TIME, ...choices, ...change };
     setChoices(next);
     void updateTrainStore(() => ({ dayCard: next }));
-  };
+  }, [choices]);
+  const pickTemplate = useCallback((next: DayCardTemplate) => choose({ template: next }), [choose]);
 
   const meals = useMemo(
     () => [...todaySummary.meals].sort((a, b) => Date.parse(a.loggedAt) - Date.parse(b.loggedAt)),
@@ -51,13 +61,17 @@ export function DayCardScreen() {
   const photos = useMemo(() => Object.fromEntries(meals.map((meal) => [meal.id, meal.photoUri ?? meal.photoUris?.[0]])), [meals]);
   const shown = useMemo(() => meals.filter((meal) => !leftOut.has(meal.id)), [meals, leftOut]);
 
-  const layout = useMemo(() => {
-    if (!choices || shown.length === 0) return null;
+  const { shape: shapeKey, numbers, showTotal } = choices ?? FIRST_TIME;
+  const template = templateFrom(choices?.template);
+  const input = useMemo((): DayCardInput | null => {
+    if (shown.length === 0) return null;
     const sum = (pick: (meal: (typeof shown)[number]) => number) => shown.reduce((total, meal) => total + pick(meal), 0);
-    return layoutDayCard({
-      shape: choices.shape,
-      numbers: choices.numbers,
-      meals: shown.map((meal) => ({
+    const times = mealTimes(shown.map((meal) => meal.loggedAt));
+    return {
+      shape: shapeKey,
+      numbers,
+      meals: shown.map((meal, i) => ({
+        time: times[i],
         id: meal.id,
         title: meal.title,
         calories: meal.totalCalories,
@@ -65,7 +79,7 @@ export function DayCardScreen() {
         hasPhoto: Boolean(photos[meal.id]) && !broken.has(meal.id),
       })),
       ...dayCardHeading(selectedDateKey, todayDateKey),
-      total: choices.showTotal
+      total: showTotal
         ? {
             calories: sum((meal) => meal.totalCalories),
             proteinG: sum((meal) => meal.totalProteinG),
@@ -75,15 +89,18 @@ export function DayCardScreen() {
             goal: shown.length === meals.length ? goals.caloriesKcal : null,
           }
         : null,
-    });
-  }, [broken, choices, goals.caloriesKcal, meals.length, photos, selectedDateKey, shown, todayDateKey]);
+    };
+  }, [broken, goals.caloriesKcal, meals.length, numbers, photos, selectedDateKey, shapeKey, showTotal, shown, todayDateKey]);
+  const theme = choices?.theme ?? FIRST_TIME.theme;
+  const drawing = useMemo(() => (choices && input ? drawDayCard(template.id, input, theme) : null), [choices, input, template, theme]);
 
   // A photo whose file is gone becomes a coloured tile, never a blank one.
   const photoFailed = useCallback((id: string) => setBroken((now) => new Set(now).add(id)), []);
+  const previewReady = useCallback(() => setSettled(true), []);
   const cardReady = useCallback(() => drawn.current(), []);
 
   const share = async () => {
-    if (sharing || !layout) return;
+    if (sharing || !drawing) return;
     playTap();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const allDrawn = new Promise<void>((resolve, reject) => {
@@ -115,11 +132,11 @@ export function DayCardScreen() {
   }
 
   // Drawn at its real size and shrunk, so what you see is what gets shared.
-  const shape = DAY_CARD[choices?.shape ?? FIRST_TIME.shape];
+  const shape = DAY_CARD[shapeKey];
   const k = 1 / PixelRatio.get();
   const real = { width: shape.width * k, height: shape.height * k };
   const scale = Math.min((width - spacing.lg * 2) / real.width, (height * 0.6) / real.height);
-  const card = layout && choices ? { layout, theme: choices.theme, photos, k, look, onPhotoFailed: photoFailed } : null;
+  const card = drawing ? { drawing, theme, photos, k, look, onPhotoFailed: photoFailed } : null;
 
   return (
     <View style={styles.screen}>
@@ -133,7 +150,7 @@ export function DayCardScreen() {
         >
           {card ? (
             <View style={{ ...real, transformOrigin: 'top left', transform: [{ scale }] }}>
-              <DayCard {...card} />
+              <DayCard {...card} onReady={previewReady} />
             </View>
           ) : choices ? (
             <Text style={styles.pick}>Tap a meal below to put it back.</Text>
@@ -142,13 +159,20 @@ export function DayCardScreen() {
 
         {choices ? (
           <>
+            {input && settled ? (
+              <TemplatePicker input={input} theme={theme} photos={photos} look={look} value={template.id} onChange={pickTemplate} width={width - spacing.lg * 2} />
+            ) : (
+              <View style={{ height: templatePickerHeight(shapeKey, width - spacing.lg * 2) }} />
+            )}
             <View style={styles.row}>
               <View style={styles.wide}>
                 <Choice options={SHAPES} value={choices.shape} onChange={(shape) => choose({ shape })} label="Shape" id="day-card-shape" />
               </View>
-              <View style={styles.narrow}>
-                <Choice options={THEMES} value={choices.theme} onChange={(theme) => choose({ theme })} label="Colours" id="day-card-theme" />
-              </View>
+              {template.themes ? (
+                <View style={styles.narrow}>
+                  <Choice options={THEMES} value={choices.theme} onChange={(theme) => choose({ theme })} label="Colours" id="day-card-theme" />
+                </View>
+              ) : null}
             </View>
             <Choice options={NUMBERS} value={choices.numbers} onChange={(numbers) => choose({ numbers })} label="Numbers on each meal" id="day-card-numbers" />
             <View style={styles.option}>

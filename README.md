@@ -36,7 +36,7 @@
    - **100% On-Device Only:** Random UUID filenames in private app storage + sharded Keychain (`WHEN_UNLOCKED_THIS_DEVICE_ONLY`) index; strictly excluded from cloud sync, AI vision, and JSON/CSV exports.
 5. **Retention, Shareable Day Card & Data Portability:**
    - Animated SVG calorie/macro rings, streaks, tailored goal modes (Cut / Maintain / Bulk), and contextual SGT meal-time nudges (`expo-notifications`).
-   - Shareable **day card** with every meal on it, sized for a story, TikTok or a post, in light and dark. `src/services/dayCardLayout.ts` decides where everything goes; `scripts/day_card_sheet.mjs` draws it without a phone.
+   - Shareable **day card** with every meal on it, sized for a story, TikTok or a post, in five templates (Clean, Big number, Receipt, Film, Picnic). `src/services/dayCard/` decides where everything goes, one small file per template; `scripts/day_card_sheet.mjs` draws it without a phone.
    - Built-in **Habit Tracker** (water, protein target, no sugary drinks, custom habits + streaks) and a v1.1-ready `workouts` schema stub.
 4. **Data Portability:**
    - 1-tap full **JSON** (`ExportBundle` v1.0.0) and RFC-4180 **CSV** export.

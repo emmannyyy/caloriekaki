@@ -3,36 +3,29 @@ import { Image, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import {
   CHECK,
-  DAY_CARD_LOOKS,
+  PICNIC_LOOKS,
   DOODLES,
   PRINT_BORDER,
-  lineHeight,
-  type Box,
   type CardText,
   type CardTile,
-  type DayCardLayout,
-  type DayCardTheme,
-} from '../services/dayCardLayout';
-import { OtterMark } from './AppIcons';
-import { Kaki, type KakiOutfit, type KakiStage } from './kaki';
+  type PicnicLayout,
+} from '../../services/dayCard/picnic';
+import { lineHeight, type Box, type DayCardTheme } from '../../services/dayCard/model';
+import { OtterMark } from '../AppIcons';
+import { Kaki, type KakiOutfit, type KakiStage } from '../kaki';
+import type { CardPhotos } from './DayCard';
 
-export interface DayCardProps {
-  layout: DayCardLayout;
+export interface PicnicCardProps extends CardPhotos {
+  layout: PicnicLayout;
   theme: DayCardTheme;
-  /** Photo of each meal, by meal id. */
-  photos: Readonly<Record<string, string | undefined>>;
   /** Points per picture pixel. `1 / PixelRatio.get()` draws it at its real size. */
   k: number;
   look: { stage: KakiStage; outfit: KakiOutfit | undefined };
-  /** Every photo on the card is drawn. */
-  onReady?: () => void;
-  /** Its file is gone or broken. */
-  onPhotoFailed: (id: string) => void;
 }
 
-/** The shared picture of a day. It only draws what `layoutDayCard` decided. */
-export const DayCard = memo(function DayCard({ layout, theme, photos, k, look, onReady, onPhotoFailed }: DayCardProps) {
-  const paint = DAY_CARD_LOOKS[theme];
+/** It only draws what `layoutPicnic` decided. */
+export const PicnicCard = memo(function PicnicCard({ layout, theme, photos, k, look, onReady, onPhotoFailed }: PicnicCardProps) {
+  const paint = PICNIC_LOOKS[theme];
   const loaded = useRef(new Set<string>()).current;
   const check = () => {
     if (layout.tiles.every((tile) => !tile.hasPhoto || loaded.has(tile.id))) onReady?.();
@@ -92,8 +85,9 @@ export const DayCard = memo(function DayCard({ layout, theme, photos, k, look, o
         <View style={[at(whole), { borderRadius: 20 * k, backgroundColor: paint.print }]} />
         {tile.hasPhoto ? (
           <>
+            <View style={inside} />
             <Image
-              source={{ uri: photos[tile.id] }}
+              source={photos[tile.id] ? { uri: photos[tile.id] } : undefined}
               style={inside}
               resizeMode="cover"
               resizeMethod="resize"
@@ -102,7 +96,7 @@ export const DayCard = memo(function DayCard({ layout, theme, photos, k, look, o
                 loaded.add(tile.id);
                 check();
               }}
-              onError={() => onPhotoFailed(tile.id)}
+              onError={() => onPhotoFailed?.(tile.id)}
             />
             <View style={[at(tile.label, tile), { borderRadius: 14 * k, backgroundColor: paint.sticker }]} />
           </>

@@ -249,9 +249,9 @@ async function resizeToJpeg(
 export const KEPT_PHOTO_SIDE = 1600;
 
 /** Makes a small JPEG of a photo and says where it is. */
-export async function shrinkPhoto(uri: string): Promise<string> {
+export async function shrinkPhoto(uri: string, side = KEPT_PHOTO_SIDE): Promise<string> {
   const saved = await oneAtATime(() =>
-    resizeToJpeg(uri, { maxWidth: KEPT_PHOTO_SIDE, maxHeight: KEPT_PHOTO_SIDE, quality: 0.85, base64: false }),
+    resizeToJpeg(uri, { maxWidth: side, maxHeight: side, quality: 0.85, base64: false }),
   );
   return saved.uri;
 }
