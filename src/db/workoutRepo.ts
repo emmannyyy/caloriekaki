@@ -87,6 +87,8 @@ export interface WorkoutRepo {
   listWorkoutsByDate(dateKey: string): Promise<WorkoutSession[]>;
   listRecentWorkouts(limit?: number): Promise<WorkoutSession[]>;
   listAllWorkouts?(): Promise<WorkoutSession[]>;
+  /** Just the days with a workout, without reading every session. */
+  listWorkoutDateKeys?(): Promise<string[]>;
   deleteWorkoutSession(id: string): Promise<void>;
   getTotalWorkoutXp(): Promise<number>;
   /** False only when a backup-excluded database fell back to volatile memory. */
@@ -137,6 +139,11 @@ export async function listAllWorkouts(db: SQLiteDatabase): Promise<WorkoutSessio
     'SELECT * FROM workouts ORDER BY date_key ASC, logged_at ASC',
   );
   return rows.map(rowToWorkoutSession);
+}
+
+export async function listWorkoutDateKeys(db: SQLiteDatabase): Promise<string[]> {
+  const rows = await db.getAllAsync<{ date_key: string }>('SELECT DISTINCT date_key FROM workouts');
+  return rows.map((row) => row.date_key);
 }
 
 export async function deleteWorkoutSession(db: SQLiteDatabase, id: string): Promise<void> {
@@ -263,6 +270,11 @@ export class ExpoSqliteWorkoutRepo implements WorkoutRepo {
     const db = await this.getDb();
     if (!db) return this.memoryFallback!.listAllWorkouts();
     return listAllWorkouts(db);
+  }
+  async listWorkoutDateKeys(): Promise<string[]> {
+    const db = await this.getDb();
+    if (!db) return this.memoryFallback!.listWorkoutDateKeys();
+    return listWorkoutDateKeys(db);
   }
   async deleteWorkoutSession(id: string): Promise<void> {
     const db = await this.getDb();
@@ -408,6 +420,14 @@ export class SplitWorkoutRepo implements WorkoutRepo {
     );
   }
 
+  async listWorkoutDateKeys(): Promise<string[]> {
+    await this.ensureMigrated();
+    const read = async (repo: WorkoutRepo) =>
+      repo.listWorkoutDateKeys ? repo.listWorkoutDateKeys() : (await readAllFrom(repo)).map((session) => session.dateKey);
+    const [mainDays, healthDays] = await Promise.all([read(this.main), read(this.health).catch(() => [])]);
+    return [...new Set([...mainDays, ...healthDays])];
+  }
+
   async deleteWorkoutSession(id: string): Promise<void> {
     await this.ensureMigrated();
     await Promise.all([
@@ -462,6 +482,10 @@ export class InMemoryWorkoutRepo implements WorkoutRepo {
     return Array.from(this.sessions.values())
       .sort((a, b) => a.dateKey.localeCompare(b.dateKey) || a.loggedAt.localeCompare(b.loggedAt))
       .map(clone);
+  }
+
+  async listWorkoutDateKeys(): Promise<string[]> {
+    return [...new Set(Array.from(this.sessions.values(), (s) => s.dateKey))];
   }
 
   async deleteWorkoutSession(id: string): Promise<void> {
