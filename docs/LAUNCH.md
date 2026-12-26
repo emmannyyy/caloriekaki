@@ -21,7 +21,7 @@ Each tester gets a named code to type in Profile. Make one with `node scripts/te
 ## Must be done before submitting
 
 - [ ] Switch Otterly Fit AI to its production provider keys.
-- [ ] Set `TESTER_CODES_ENABLED` to `false` in `src/components/TesterCodeCard.tsx`, and `TESTER_CODES_DISABLED` to `true` on production.
+- [x] Done 26 December 2026: set `TESTER_CODES_ENABLED` to `false` in `src/components/TesterCodeCard.tsx`, and `TESTER_CODES_DISABLED` to `true` on production.
 - [ ] Check the provider balance and monthly limit.
 - [ ] Turn on Pro (see below), or decide what happens after the 3-day trial without it. Photo scans and Kaki's AI stop then.
 - [ ] Fill in App Privacy in App Store Connect with the answers below.
