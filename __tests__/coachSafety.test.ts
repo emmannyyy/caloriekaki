@@ -391,3 +391,34 @@ describe('Item 2: 1,200 kcal floor in Coach update_goals', () => {
     expect(voiceConfirmed.toolActions[0]).toMatchObject({ tool: 'delete_meal', ok: true });
   });
 });
+
+describe('review follow-ups', () => {
+  const offer = 'Want me to delete the kopi from your diary?';
+  it.each([
+    ["I can't", false],
+    ['cannot', false],
+    ['put it on monday', false],
+    ['can', true],
+    ['on lah', true],
+  ])('"%s" to an offer to delete -> %s', (userText, expected) => {
+    expect(isGuardedToolAllowed('delete_meal', { userText, previousCoachMessage: offer })).toBe(expected);
+  });
+
+  it('"I wanna bulk" is asking for a goal change', () => {
+    expect(isGuardedToolAllowed('update_goals', { userText: 'I wanna bulk' })).toBe(true);
+    expect(isGuardedToolAllowed('update_goals', { userText: 'should i bulk?' })).toBe(false);
+  });
+
+  it.each([
+    ["I'm allergic to prawns, what can I eat?", true],
+    ['What can I eat if I am vegetarian?', true],
+    ['How many calories in laksa?', false],
+  ])('remembering from "%s" -> %s', async (text, saved) => {
+    const result = await runChat(
+      { text },
+      [{ call: ['save_memory', { category: 'allergy', content: 'fact' }] }, { say: 'ok' }],
+      {},
+    );
+    expect(result.toolActions.some((action) => action.tool === 'save_memory' && action.ok)).toBe(saved);
+  });
+});

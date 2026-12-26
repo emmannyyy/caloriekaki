@@ -1173,6 +1173,8 @@ export class ExpoSqliteRepository implements StorageAdapter {
       await db.runAsync('DELETE FROM sync_queue');
     });
     if (this.extraWorkoutRepo) {
+      // Better to say it failed than to leave some behind quietly.
+      await this.extraWorkoutRepo.checkReadable?.();
       const extra = this.extraWorkoutRepo.listAllWorkouts
         ? await this.extraWorkoutRepo.listAllWorkouts()
         : await this.extraWorkoutRepo.listRecentWorkouts(100_000);

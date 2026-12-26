@@ -264,7 +264,8 @@ describe('Item 4: Apple Health workouts in backup-excluded second database', () 
       getTotalWorkoutXp: () => backingHealth.getTotalWorkoutXp(),
     };
     const split1 = new SplitWorkoutRepo(main, flakyCopyHealth);
-    await expect(split1.listRecentWorkouts(20)).rejects.toThrow('disk busy');
+    // Everything still shows, once each.
+    expect((await split1.listRecentWorkouts(20)).map((w) => w.id).sort()).toEqual(['health_a', 'health_b', 'manual_a']);
     // Both imported rows are STILL in main (nothing lost!)
     expect((await main.listRecentWorkouts(20)).map((w) => w.id).sort()).toEqual([
       'health_a',
@@ -286,7 +287,7 @@ describe('Item 4: Apple Health workouts in backup-excluded second database', () 
       getTotalWorkoutXp: () => main.getTotalWorkoutXp(),
     };
     const split2 = new SplitWorkoutRepo(flakyDeleteMain, backingHealth);
-    await expect(split2.listRecentWorkouts(20)).rejects.toThrow('interrupted during delete');
+    expect((await split2.listRecentWorkouts(20)).map((w) => w.id).sort()).toEqual(['health_a', 'health_b', 'manual_a']);
     // Both rows are in backingHealth, and one is still in main
     expect((await backingHealth.listRecentWorkouts(20)).map((w) => w.id).sort()).toEqual(['health_a', 'health_b']);
     expect((await main.listRecentWorkouts(20)).length).toBe(2);
@@ -310,8 +311,30 @@ describe('Item 4: Apple Health workouts in backup-excluded second database', () 
       getTotalWorkoutXp: async () => 0,
     };
     const splitVerify = new SplitWorkoutRepo(mainVerify, corruptHealth);
-    await expect(splitVerify.listRecentWorkouts(20)).rejects.toThrow(/verification failed/i);
+    expect(await splitVerify.listRecentWorkouts(20)).toHaveLength(1);
     expect((await mainVerify.listRecentWorkouts(20)).map((w) => w.id)).toEqual(['health_verify_1']);
+  });
+
+  it('a health database that will not open never hides or blocks hand-logged workouts', async () => {
+    const main = new InMemoryWorkoutRepo();
+    await main.saveWorkoutSession(makeWorkout({ id: 'manual_a', xpEarned: 60 }));
+    await main.saveWorkoutSession(makeImportedWorkout({ id: 'health_a', xpEarned: 40 }));
+    const broken = async (): Promise<never> => {
+      throw new Error('cannot open');
+    };
+    const split = new SplitWorkoutRepo(main, {
+      saveWorkoutSession: broken,
+      listWorkoutsByDate: broken,
+      listRecentWorkouts: broken,
+      deleteWorkoutSession: broken,
+      getTotalWorkoutXp: broken,
+    });
+    expect((await split.listRecentWorkouts()).map((w) => w.id).sort()).toEqual(['health_a', 'manual_a']);
+    expect(await split.getTotalWorkoutXp()).toBe(100);
+    await split.saveWorkoutSession(makeWorkout({ id: 'manual_b' }));
+    expect(await split.listAllWorkouts()).toHaveLength(3);
+    // A health sync or a wipe is told, instead of acting on half a list.
+    await expect(split.checkReadable()).rejects.toThrow('cannot open');
   });
 
   it('falls back to cacheDirectory (never backed up) when VaultGuard is unavailable', async () => {

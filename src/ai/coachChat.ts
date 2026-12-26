@@ -634,7 +634,7 @@ export function isAffirmativeReply(text: string): boolean {
   const said = normalizeUserUtterance(text);
   if (!said || /\?/.test(said)) return false;
   if (
-    /\b(no|nope|nah|not|never|don't|dont|do not|nvm|nevermind|never mind|wait|hold on|stop|keep|dun|dunno)\b/.test(
+    /\b(no|nope|nah|not|never|don't|dont|do not|nvm|nevermind|never mind|wait|hold on|stop|keep|dun|dunno|can't|cant|cannot)\b/.test(
       said,
     )
   ) {
@@ -650,7 +650,7 @@ export function isAffirmativeReply(text: string): boolean {
   }
   const words = said.replace(/[!.,]+/g, ' ').trim().split(/\s+/).filter(Boolean);
   if (words.length === 0 || words.length > 7) return false;
-  return /\b(yes|yeah|ya+|yah|yup|yep|ok|okay|kk|k|sure|can|confirm|confirmed|proceed|definitely|absolutely|bet|on)\b|\b(go ahead|do it|sounds good|sounds great|of course|please do)\b/.test(
+  return /\b(yes|yeah|ya+|yah|yup|yep|ok|okay|kk|k|sure|can|confirm|confirmed|proceed|definitely|absolutely|bet)\b|^on(?: (?:ah|lah|la|sia))?$|\b(go ahead|do it|sounds good|sounds great|of course|please do)\b/.test(
     said,
   );
 }
@@ -745,6 +745,7 @@ export function userAskedForTool(userText: string, tool: GuardedCoachTool): bool
           said,
         );
       if (hasGoalVerb && hasGoalObject) return true;
+      if (/\b(?:want to|wanna|going to|gonna|start(?:ing)?)\s+(?:cut|bulk|maintain|cutting|bulking|maintaining)\b/.test(said)) return true;
       const wantsTarget =
         /\b(want to eat|aim for|aiming for|target|new goal|want my|i want)\b/.test(said) &&
         /\b(\d{3,4}(?:\s*(?:kcal|calories?|cal|a day|per day|daily|ml))?|\d{2,3}\s*g\b|\d+(?:\.\d+)?\s*(?:l|litres?|liters?)\b)/.test(
@@ -788,6 +789,10 @@ export function isGuardedToolAllowed(
   return false;
 }
 
+/** Something about themselves worth remembering, even inside a question: "I'm allergic to prawns, what can I eat?" */
+const ABOUT_MYSELF =
+  /\b(?:i'm|im|i am|i've|i have|i got|i can't|i cant|i cannot|i don't|i dont|i dun|i hate|i dislike|i like|i love|i prefer|i avoid|i need|i take|i work|i live|my|allergic|allergy|vegetarian|vegan|halal|kosher|intolerant|diabetic|pregnant)\b/;
+
 /** True for a plain question with no sign that the user ate it or wants a diary/goal change. */
 export function isQuestionOnly(text: string): boolean {
   const said = normalizeUserUtterance(text);
@@ -826,7 +831,8 @@ async function executeCoachTool(
   ctx: CoachToolContext,
 ): Promise<CoachToolExecutionResult> {
   const args = parseArgsInput(rawArgs);
-  if (ctx.questionOnly && MUTATING_COACH_TOOLS.has(name)) {
+  const tellsAboutThemselves = name === 'save_memory' && ABOUT_MYSELF.test(normalizeUserUtterance(ctx.userText ?? ''));
+  if (ctx.questionOnly && MUTATING_COACH_TOOLS.has(name) && !tellsAboutThemselves) {
     return toolFailure(
       name,
       'Not changed: the user only asked a question. Answer it first, then offer to make the change.',

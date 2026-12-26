@@ -100,12 +100,12 @@ describe('Item 5: no plain-text localStorage fallback on iOS and Android', () =>
       await setSecureItem('gemini_api_key', 'AIza-secret');
       expect(fake.store.size).toBe(0);
 
-      // Lock the phone: reads, writes, and deletes must throw ("try later"), never touch localStorage
+      // Locked: screens that only want a setting still load, and callers that must know get an error.
       mockState.locked = true;
-      await expect(setSecureItem('gemini_api_key', 'AIza-new')).rejects.toThrow(/locked/i);
-      await expect(getSecureItem('gemini_api_key')).rejects.toThrow(/locked/i);
+      expect(await getSecureItem('gemini_api_key')).toBeNull();
       await expect(getSecureItemOrThrow('gemini_api_key')).rejects.toThrow(/locked/i);
-      await expect(removeSecureItem('gemini_api_key')).rejects.toThrow(/locked/i);
+      await setSecureItem('preferred_provider', 'openrouter_paid');
+      await removeSecureItem('preferred_provider');
 
       expect(fake.storage.setItem).not.toHaveBeenCalled();
       expect(fake.storage.getItem).not.toHaveBeenCalled();

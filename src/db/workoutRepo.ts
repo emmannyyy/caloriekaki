@@ -91,6 +91,8 @@ export interface WorkoutRepo {
   getTotalWorkoutXp(): Promise<number>;
   /** False only when a backup-excluded database fell back to volatile memory. */
   isPersistent?(): Promise<boolean>;
+  /** Throws when part of the workouts can't be read right now, so nobody acts on an incomplete list. */
+  checkReadable?(): Promise<void>;
 }
 
 /* ------------------------------ expo-sqlite ------------------------------- */
@@ -289,6 +291,10 @@ async function readAllFrom(repo: WorkoutRepo): Promise<WorkoutSession[]> {
  * On first access, safely moves any legacy imported rows from `main` to `health`:
  * copy all -> verify exact match in `health` -> delete from `main`.
  * Safe to interrupt at any step and idempotent to run more than once.
+ *
+ * Trouble with the health database never hides hand-logged workouts: a move that
+ * fails leaves its rows where they were, still shown, and is tried again on the
+ * next launch.
  */
 export class SplitWorkoutRepo implements WorkoutRepo {
   private migrationPromise: Promise<void> | null = null;
@@ -301,11 +307,19 @@ export class SplitWorkoutRepo implements WorkoutRepo {
   private ensureMigrated(): Promise<void> {
     if (!this.migrationPromise) {
       this.migrationPromise = this.migrateImportedRows().catch((error) => {
-        this.migrationPromise = null;
-        throw error;
+        console.warn('Imported workouts stay where they are for now', error instanceof Error ? error.message : error);
       });
     }
     return this.migrationPromise;
+  }
+
+  private fromHealth(read: Promise<WorkoutSession[]>): Promise<WorkoutSession[]> {
+    return read.catch(() => []);
+  }
+
+  async checkReadable(): Promise<void> {
+    await this.ensureMigrated();
+    await this.health.listRecentWorkouts(1);
   }
 
   private async migrateImportedRows(): Promise<void> {
@@ -349,7 +363,7 @@ export class SplitWorkoutRepo implements WorkoutRepo {
       await this.main.deleteWorkoutSession(session.id);
     } else {
       await this.main.saveWorkoutSession(session);
-      await this.health.deleteWorkoutSession(session.id);
+      await this.health.deleteWorkoutSession(session.id).catch(() => undefined);
     }
   }
 
@@ -357,7 +371,7 @@ export class SplitWorkoutRepo implements WorkoutRepo {
     await this.ensureMigrated();
     const [mainRows, healthRows] = await Promise.all([
       this.main.listWorkoutsByDate(dateKey),
-      this.health.listWorkoutsByDate(dateKey),
+      this.fromHealth(this.health.listWorkoutsByDate(dateKey)),
     ]);
     const byId = new Map<string, WorkoutSession>();
     for (const row of mainRows) byId.set(row.id, row);
@@ -370,7 +384,7 @@ export class SplitWorkoutRepo implements WorkoutRepo {
     const safeLimit = Math.max(0, Math.floor(limit));
     const [mainRows, healthRows] = await Promise.all([
       this.main.listRecentWorkouts(safeLimit),
-      this.health.listRecentWorkouts(safeLimit),
+      this.fromHealth(this.health.listRecentWorkouts(safeLimit)),
     ]);
     const byId = new Map<string, WorkoutSession>();
     for (const row of mainRows) byId.set(row.id, row);
@@ -384,7 +398,7 @@ export class SplitWorkoutRepo implements WorkoutRepo {
     await this.ensureMigrated();
     const [mainRows, healthRows] = await Promise.all([
       readAllFrom(this.main),
-      readAllFrom(this.health),
+      this.fromHealth(readAllFrom(this.health)),
     ]);
     const byId = new Map<string, WorkoutSession>();
     for (const row of mainRows) byId.set(row.id, row);
