@@ -29,7 +29,7 @@ import { KakiMotion } from './src/components/kaki';
 import { LoggedToast } from './src/components/LoggedToast';
 import { JourneyProvider, openModals, useHoldCelebrations, useJourney } from './src/features/journey';
 import { AppProvider, useApp } from './src/context/AppContext';
-import { ScanQueueProvider, useScanQueue } from './src/context/ScanQueueContext';
+import { ScanQueueProvider, useDiscardedScan, useScanJobs, useScanQueue } from './src/context/ScanQueueContext';
 import type { ScanJob } from './src/services/scanQueue';
 import { CoachChatScreen } from './src/screens/CoachChatScreen';
 import { CollageScreen } from './src/screens/CollageScreen';
@@ -59,18 +59,17 @@ function TabBar({
   onSelectTab,
   onPressScan,
   onLongPressScan,
-  toCheck,
   trackByHand,
 }: {
   activeTab: TabKey;
   onSelectTab: (tab: TabKey) => void;
   onPressScan: () => void;
   onLongPressScan: () => void;
-  /** Finished background scans waiting on Today. */
-  toCheck: number;
   trackByHand: boolean;
 }) {
   const insets = useSafeAreaInsets();
+  /** Photos waiting on Today for a look or an answer. */
+  const toCheck = useScanJobs((jobs) => jobs.filter((job) => job.status === 'ready' || job.status === 'asking').length);
   const bottomOffset = Math.max(insets.bottom, 10);
 
   const renderTab = (
@@ -196,7 +195,10 @@ function MainShell() {
       </View>
     ) : null;
   const [scanJob, setScanJob] = useState<ScanJob | null>(null);
-  const { jobs: scanJobs, discarded, undoDiscard, finishDiscard } = useScanQueue();
+  const { undoDiscard, finishDiscard } = useScanQueue();
+  const discarded = useDiscardedScan();
+  /** Goes up each time Today should show its top. */
+  const [todayTop, setTodayTop] = useState(0);
   const [scanMode, setScanMode] = useState<ScanInitialMode>('snap');
   useHoldCelebrations(covered);
   useEffect(() => {
@@ -419,6 +421,7 @@ function MainShell() {
             onOpenPhysique={() => setPhysiqueOpen(true)}
             onOpenCoach={() => setActiveTab('coach')}
             onLogged={showLogged}
+            toTop={todayTop}
           />,
         )}
         {tabPane(
@@ -457,7 +460,6 @@ function MainShell() {
         }}
         onPressScan={() => openScan()}
         onLongPressScan={openAddMenu}
-        toCheck={scanJobs.filter((job) => job.status === 'ready').length}
         trackByHand={trackByHandEnabled}
       />
 
@@ -468,6 +470,7 @@ function MainShell() {
         onClose={() => setScanOpen(false)}
         onCheckQueue={() => {
           setActiveTab('today');
+          setTodayTop((n) => n + 1);
           setScanOpen(false);
         }}
         onSaved={showLogged}
@@ -540,7 +543,7 @@ function MainShell() {
         <LoggedToast
           key={discarded.id}
           removed
-          title={discarded.draft?.title || discarded.text || 'Photo'}
+          title={discarded.draft?.title || discarded.text || (discarded.photoUris.length > 1 ? 'Photos' : 'Photo')}
           detail="Deleted. Not added to your log"
           onUndo={undoDiscard}
           onDone={finishDiscard}

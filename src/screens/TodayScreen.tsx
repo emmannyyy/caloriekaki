@@ -11,7 +11,6 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import * as Haptics from 'expo-haptics';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -58,10 +57,7 @@ import {
 } from '../services/feedback';
 import { rescaleWhole, shareOf, withShare } from '../services/sharing';
 import { MealReview } from '../components/MealReview';
-import { PendingScans } from '../components/PendingScans';
-import { UpgradeSheet } from '../components/UpgradeSheet';
-import { useScanQueue } from '../context/ScanQueueContext';
-import { draftToMeal } from '../services/mealDraft';
+import { CountingCard } from '../components/CountingCard';
 import type { ScanJob } from '../services/scanQueue';
 import { suggestWhatFits } from '../services/dayCoach';
 import { getSgtClock } from '../db/repository';
@@ -89,6 +85,8 @@ export interface TodayScreenProps {
   onOpenCoach?: () => void;
   /** Shows a confirmation with Undo. */
   onLogged?: (meal: MealLog) => void;
+  /** Goes up each time Today should start from the top, where photos are counted. */
+  toTop?: number;
 }
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -314,6 +312,7 @@ export function TodayScreen({
   onOpenPhysique,
   onOpenCoach,
   onLogged,
+  toTop = 0,
 }: TodayScreenProps) {
   const insets = useSafeAreaInsets();
   const {
@@ -347,46 +346,13 @@ export function TodayScreen({
     updateMeal,
     deleteMeal,
     deleteWorkout,
-    pro,
-    providerConfig,
   } = useApp();
-  const { jobs: scanJobs, retryScan, removeScan, discardScan, startTrialAndScan } = useScanQueue();
-  const [upgradeOpen, setUpgradeOpen] = useState(false);
-
-  /** Logs finished scans as they are, at the time they were snapped. */
-  const addingScans = useRef(new Set<string>()).current;
-  /** When the list of scans last got shorter by a tap. */
-  const scanAddedAt = useRef(0);
-  const addScans = async (jobs: ScanJob[]) => {
-    let last: MealLog | null = null;
-    for (const job of jobs) {
-      // A double tap must not log the same scan twice.
-      if (!job.draft || job.draft.items.length === 0 || addingScans.has(job.id)) continue;
-      addingScans.add(job.id);
-      last = draftToMeal(job.draft, { photoUris: job.photoUris, dateKey: job.dateKey, loggedAt: job.createdAt });
-      try {
-        await saveMeal(last);
-      } catch (error) {
-        addingScans.delete(job.id);
-        throw error;
-      }
-      scanAddedAt.current = Date.now();
-      removeScan(job.id, { keepPhotos: true });
-    }
-    if (last && jobs.length === 1) onLogged?.(last);
-    else if (last) playLogSuccess();
-  };
-
-  /** An uncounted photo can't be got back, so ask first. */
-  const confirmRemoveScans = (jobs: ScanJob[]) => {
-    const many = jobs.length > 1;
-    const photo = jobs.some((job) => job.photoUris.length > 0);
-    const what = photo ? (many ? `these ${jobs.length} photos` : 'this photo') : many ? 'these meals' : 'this meal';
-    Alert.alert(`Remove ${what}?`, `${many ? 'They haven’t' : 'It hasn’t'} been counted yet.`, [
-      { text: 'Keep', style: 'cancel' },
-      { text: 'Remove', style: 'destructive', onPress: () => jobs.forEach((job) => removeScan(job.id)) },
-    ]);
-  };
+  /** When a tap last changed the counting card's rows. */
+  const cardShrunkAt = useRef(0);
+  const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  useEffect(() => {
+    scroller.current?.scrollTo({ y: 0, animated: false });
+  }, [toTop]);
 
   const [refreshing, setRefreshing] = useState(false);
   const [editingMeal, setEditingMeal] = useState<MealLog | null>(null);
@@ -402,7 +368,7 @@ export function TodayScreen({
   const [smartTargetInfoOpen, setSmartTargetInfoOpen] = useState(false);
   const [energySheetOpen, setEnergySheetOpen] = useState(false);
   const [openSession, setOpenSession] = useState<WorkoutSession | null>(null);
-  useHoldCelebrations(upgradeOpen || smartTargetInfoOpen || energySheetOpen || editingMeal !== null || openSession !== null);
+  useHoldCelebrations(smartTargetInfoOpen || energySheetOpen || editingMeal !== null || openSession !== null);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -817,8 +783,14 @@ export function TodayScreen({
   );
 
   return (
-    <View style={styles.screen}>
+    <View
+      style={styles.screen}
+      // Everything slides up when a row leaves the card. The second tap of a double tap isn't for what's there now.
+      onStartShouldSetResponderCapture={() => Date.now() - cardShrunkAt.current < 400}
+    >
       <ScrollView
+        ref={scroller}
+        testID="today-scroll"
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         automaticallyAdjustKeyboardInsets
@@ -904,6 +876,16 @@ export function TodayScreen({
             <ChevronRightIcon size={16} color={colors.inkSecondary} />
           </Pressable>
         </View>
+
+        {/* First, so photos just picked are the first thing seen. */}
+        <CountingCard
+          dayName={(dateKey) => formatFriendlyDate(dateKey, todayDateKey)}
+          onReview={onReviewScan}
+          onLogged={onLogged}
+          onShrink={() => {
+            cardShrunkAt.current = Date.now();
+          }}
+        />
 
         <JourneyStrip />
 
@@ -1012,39 +994,11 @@ export function TodayScreen({
         {/* On screen the moment the app opens, food and exercise side by side. */}
         {logActionRow}
 
-        <PendingScans
-          jobs={scanJobs}
-          onReview={onReviewScan}
-          onAdd={(job) => void addScans([job])}
-          onAddAll={(jobs) => void addScans(jobs)}
-          onRetry={(jobs) => jobs.forEach((job) => retryScan(job.id))}
-          onRemove={confirmRemoveScans}
-          onDiscard={(job) => {
-            // The next meal slides up under a finger double-tapping delete; that one wasn't meant.
-            if (Date.now() - scanAddedAt.current < 500) return;
-            scanAddedAt.current = Date.now();
-            void Haptics.selectionAsync().catch(() => {});
-            discardScan(job.id);
-          }}
-          onStartTrial={() => void startTrialAndScan()}
-          onUpgrade={pro.offers.length > 0 && providerConfig.mode !== 'own_plan' ? () => setUpgradeOpen(true) : undefined}
-        />
-        <UpgradeSheet
-          visible={upgradeOpen}
-          onClose={() => setUpgradeOpen(false)}
-          onBought={() => {
-            for (const job of scanJobs) if (job.status === 'failed') retryScan(job.id);
-          }}
-        />
-
         {isToday ? <HealthPrompt /> : null}
 
         <KakiSays
           day={dayState}
-          onPress={() => {
-            // The bubble slides up under a finger double-tapping Add; that tap wasn't for Kaki.
-            if (Date.now() - scanAddedAt.current > 800) onOpenCoach?.();
-          }}
+          onPress={() => onOpenCoach?.()}
         />
 
         {isToday ? <BodyNote onOpen={() => onOpenTrain?.()} /> : null}

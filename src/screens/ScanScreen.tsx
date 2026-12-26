@@ -18,7 +18,6 @@ import {
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { StatusBar } from 'expo-status-bar';
-import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { analyzeMealStream } from '../ai/analyzer';
 import { swapIdentity } from '../ai/visionScan';
@@ -33,6 +32,7 @@ import {
 import { AccuracyInfo } from '../components/AccuracyInfo';
 import { ByHandTab } from '../components/ByHandTab';
 import { CaptureView } from '../components/CaptureView';
+import { PhotosOnTheWay } from '../components/PhotoTray';
 import { MealReview } from '../components/MealReview';
 import { OwnFoodSheet } from '../components/OwnFoodSheet';
 import { PortionSheet } from '../components/PortionSheet';
@@ -55,9 +55,12 @@ import {
   type ValidatedOwnFood,
 } from '../services/portionMath';
 import { commonShare, shareOf, wholeOf, withShare } from '../services/sharing';
-import { useScanQueue } from '../context/ScanQueueContext';
+import { usePhotoPicks, useScanJobs, useScanQueue } from '../context/ScanQueueContext';
 import { explainScanError, friendlyScanError, NeedsTrialError, type ScanProblem } from '../services/scanErrors';
+import { deleteMealPhoto } from '../services/mealPhotos';
+import { leftoverOnClose, MAX_MEAL_PHOTOS, pickLimit, splitForThem, type PickPlace } from '../services/photoPicks';
 import { newScanId, type ScanJob } from '../services/scanQueue';
+import { photoPicks } from '../services/scanQueueStore';
 import {
   draftToMeal,
   inferDefaultMealType,
@@ -84,7 +87,6 @@ import type {
   SgFoodItem,
   StreamEvent,
 } from '../types';
-import { whileOpen } from '../features/journey/hold';
 import { formatFriendlyDate, type ScanInitialMode } from './TodayScreen';
 
 export interface ScanScreenProps {
@@ -121,7 +123,6 @@ const CHAIN_FILTERS = [
 ];
 
 const SEARCH_DEBOUNCE_MS = 140;
-const MAX_SNAP_PHOTOS = 4;
 const MAX_DETECTED_DISH_PILLS = 8;
 
 type ExtendedAnalyzeMealInput = Parameters<typeof analyzeMealStream>[0] & {
@@ -238,12 +239,44 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
     subscriptionPlan,
     frequentMeals,
   } = useApp();
-  const { jobs, keepSnapping, setKeepSnapping, queueScan, removeScan, discardScan, resolveScanConfig } = useScanQueue();
+  const {
+    keepSnapping,
+    setKeepSnapping,
+    queueScan,
+    removeScan,
+    discardScan,
+    resolveScanConfig,
+    pickPhotos,
+    setPhotoTaker,
+    letGoOfAlbum,
+    answerSameMeal,
+    takePhotos,
+    updateScan,
+  } = useScanQueue();
+  const picks = usePhotoPicks();
   /** Photos queued since the camera opened. */
   const [snapped, setSnapped] = useState<string[]>([]);
   /** The scan on screen, so it can be handed to the background queue. */
   const runningRef = useRef<{ input: AnalysisRequestInput; result: Promise<MealDraft> } | null>(null);
   const jobRef = useRef<ScanJob | null>(null);
+  /** The same scan with everything around it, including fixes and extra dishes, for when the sheet is closed. */
+  const closingRef = useRef<Promise<MealDraft> | null>(null);
+  /** The meal on screen was logged or thrown away, so closing leaves nothing behind. */
+  const settledRef = useRef(false);
+  /** Photos picked together this session that still need "same meal?" answered. */
+  const [askingIds, setAskingIds] = useState<string[]>([]);
+  const asking = useScanJobs((jobs) => jobs.find((entry) => entry.status === 'asking' && askingIds.includes(entry.id)) ?? null);
+  /** Album picks made since the sheet opened. Older ones belong to Today. */
+  const [myPicks, setMyPicks] = useState<string[]>([]);
+  const sentToTodayRef = useRef(false);
+  /** How many photos were just made separate meals, shown for a moment before Today. */
+  const [splitCount, setSplitCount] = useState(0);
+  /** The photo was read and has no food in it. */
+  const noFoodRef = useRef(false);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  /** Extra photos for this meal that arrived while it was still being counted. */
+  const [heldPhotos, setHeldPhotos] = useState<string[]>([]);
 
   const [mode, setMode] = useState<ScanInitialMode>(initialMode);
   const [photoUris, setPhotoUris] = useState<string[]>([]);
@@ -278,7 +311,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
   const startedRef = useRef<Started | null>(null);
   const begun = visible && (isAnalyzing || finalDraft !== null);
   useEffect(() => {
-    startedRef.current = visible ? rememberStart(startedRef.current, selectedDateKey) : null;
+    if (visible) startedRef.current = rememberStart(startedRef.current, selectedDateKey);
     // Only opening the sheet or beginning a meal starts the clock, not the date moving on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, begun]);
@@ -318,6 +351,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
       setAnalysisError(null);
       setAddingToReview(false);
       jobRef.current = job;
+      settledRef.current = false;
       if (job?.draft) {
         itemBaseRef.current = {};
         lastAnalysisInputRef.current = {
@@ -328,11 +362,23 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
         setFinalDraft(job.draft);
       }
     } else {
+      // However the sheet was closed, a photo that isn't logged yet moves to Today.
+      keepUnfinished();
+      letGoOfAlbum();
+      startedRef.current = null;
+      sentToTodayRef.current = false;
       // Reset ephemeral draft on dismiss
       runIdRef.current += 1;
       runningRef.current = null;
+      closingRef.current = null;
       jobRef.current = null;
       setSnapped([]);
+      setAskingIds([]);
+      setMyPicks([]);
+      setSplitCount(0);
+      setHeldPhotos([]);
+      setNeedsTrial(false);
+      setAddingPhoto(false);
       setIsAnalyzing(false);
       setDetectedDishNames([]);
       setFinalDraft(null);
@@ -352,7 +398,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
       lastAnalysisInputRef.current = null;
       progressAnim.setValue(0);
     }
-    // The job is read once, when the sheet opens.
+    // The job is read once, when the sheet opens, and the leftovers once, when it closes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, initialMode, progressAnim]);
 
@@ -455,9 +501,10 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
       setAddingPhoto(false);
       setNeedsTrial(false);
       setAnalysisError(null);
+      noFoodRef.current = false;
       setDetectedDishNames([]);
 
-      const uris = (input.imageUris ?? (input.imageUri ? [input.imageUri] : [])).slice(0, MAX_SNAP_PHOTOS);
+      const uris = (input.imageUris ?? (input.imageUri ? [input.imageUri] : [])).slice(0, MAX_MEAL_PHOTOS);
       const scan = async () => {
         const config = await resolveScanConfig(uris.length > 0, trialAccepted);
         const payload: ExtendedAnalyzeMealInput = {
@@ -489,25 +536,27 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
         }
         return recalcDraft({ ...draft, items: draft.items.map((item) => withShare(item, share)) });
       };
+      const together = (draft: MealDraft): MealDraft =>
+        appendTo
+          ? recalcDraft({
+              ...appendTo,
+              items: [...appendTo.items, ...draft.items.map((item) => ({ ...item, id: `${item.id}_${runId}` }))],
+            })
+          : fallback
+            ? recalcDraft({
+                ...draft,
+                items: preserveManualItems(fallback.items, draft.items),
+              })
+            : draft;
       try {
         const result = scan();
         // Only a fresh meal can finish in the background. Fixes and extra dishes belong to what's on screen.
         runningRef.current = appendTo || fallback ? null : { input: { ...input, imageUris: uris }, result };
+        const before = appendTo ?? fallback;
+        closingRef.current = before ? result.then(together, () => before) : result;
         const draft = await result;
         if (!isCurrent()) return;
-        setFinalDraft(
-          appendTo
-            ? recalcDraft({
-                ...appendTo,
-                items: [...appendTo.items, ...draft.items.map((item) => ({ ...item, id: `${item.id}_${runId}` }))],
-              })
-            : fallback
-              ? recalcDraft({
-                  ...draft,
-                  items: preserveManualItems(fallback.items, draft.items),
-                })
-              : draft,
-        );
+        setFinalDraft(together(draft));
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       } catch (err) {
         if (!isCurrent()) return;
@@ -516,7 +565,9 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
           return;
         }
         if (fallback) setFinalDraft(fallback);
-        setAnalysisError(explainScanError(err, { hasPhotos: uris.length > 0, paid: cloudUsage?.tier === 'paid_pro' }));
+        const problem = explainScanError(err, { hasPhotos: uris.length > 0, paid: cloudUsage?.tier === 'paid_pro' });
+        noFoodRef.current = uris.length > 0 && problem.noFood === true;
+        setAnalysisError(problem);
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
       } finally {
         if (isCurrent()) setIsAnalyzing(false);
@@ -530,10 +581,10 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
     (uris: string[]) => {
       if (uris.length === 0) return;
       if (finalDraft) {
-        setPhotoUris((prev) => [...prev, ...uris].slice(0, MAX_SNAP_PHOTOS));
+        setPhotoUris((prev) => [...prev, ...uris].slice(0, MAX_MEAL_PHOTOS));
         lastAnalysisInputRef.current = {
           ...lastAnalysisInputRef.current,
-          imageUris: [...photoUris, ...uris].slice(0, MAX_SNAP_PHOTOS),
+          imageUris: [...photoUris, ...uris].slice(0, MAX_MEAL_PHOTOS),
         };
         void runAnalysis(
           // A side or drink belongs to the same meal, so it isn't a new scan.
@@ -541,6 +592,8 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
           { appendTo: finalDraft, share: commonShare(finalDraft.items.filter((item) => !isHawkerModifierItem(item))) ?? 1 },
         );
       } else {
+        // A photo picked from the barcode camera is still a photo.
+        setMode('snap');
         setPhotoUris(uris);
         // Retries, fixes and extra dishes keep this id, so one meal is one scan.
         void runAnalysis({ imageUris: uris, scanId: newScanId() });
@@ -552,7 +605,60 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
   /** Camera stays open: each photo is its own meal, counted in the background. */
   const queuePhotos = (uris: string[]) => {
     for (const uri of uris) queueScan({ photoUris: [uri], dateKey: selectedDateKey, mealType: inferDefaultMealType() });
+    if (!visibleRef.current) return;
     setSnapped((prev) => [...prev, ...uris]);
+    sentToTodayRef.current = true;
+  };
+
+  /** Closes onto Today, where anything unfinished is waiting. */
+  const goToToday = onCheckQueue ?? onClose;
+
+  /** What closing right now would leave unfinished. */
+  const leftover = () =>
+    leftoverOnClose({
+      settled: settledRef.current,
+      photos: photoUris.length,
+      queuedPhotos: jobRef.current ? jobRef.current.photoUris.length : null,
+      analysing: isAnalyzing,
+      running: closingRef.current !== null,
+      hasDraft: Boolean(finalDraft && finalDraft.items.length > 0),
+      uncounted: finalDraft === null && !noFoodRef.current,
+    });
+
+  const keepUnfinished = () => {
+    const left = leftover();
+    const about = {
+      photoUris,
+      text: lastAnalysisInputRef.current?.text,
+      scanId: lastAnalysisInputRef.current?.scanId,
+      dateKey: startedRef.current?.dateKey ?? selectedDateKey,
+      createdAt: startedRef.current ? startedEarlier(startedRef.current) : undefined,
+      mealType: finalDraft?.mealType ?? inferDefaultMealType(),
+    };
+    if (left === 'running') queueScan(about, closingRef.current!);
+    else if (left === 'draft') queueScan(about, Promise.resolve(finalDraft!));
+    else if (left === 'again') queueScan(about);
+    else if (left === 'update') updateScan(jobRef.current!.id, { photoUris, draft: finalDraft! });
+    // An extra photo that never got counted becomes a meal of its own.
+    for (const uri of heldPhotos) queueScan({ ...about, photoUris: [uri], text: undefined, scanId: undefined });
+  };
+
+  /** Closes, showing Today when something from here is waiting there. */
+  const leave = () => {
+    const waiting =
+      sentToTodayRef.current ||
+      asking !== null ||
+      picks.some((pick) => myPicks.includes(pick.id)) ||
+      heldPhotos.length > 0 ||
+      leftover() !== 'none';
+    if (waiting && !jobRef.current) goToToday();
+    else onClose();
+  };
+
+  /** Throws the meal on screen away, with any photos already kept for it. */
+  const dropMeal = () => {
+    settledRef.current = true;
+    if (!jobRef.current) for (const uri of photoUris) void deleteMealPhoto(uri);
   };
 
   /** Stop waiting: the scan carries on and lands on Today. */
@@ -572,8 +678,9 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
       running.result,
     );
     runningRef.current = null;
+    settledRef.current = true;
     void Haptics.selectionAsync().catch(() => {});
-    onClose();
+    goToToday();
   };
 
   const handleStartTrial = async () => {
@@ -666,22 +773,83 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
 
   const batching = keepSnapping && !finalDraft && mode === 'snap';
 
-  const handlePickGallery = async () => {
-    try {
-      // The system picker only shares what is chosen, so no permission prompt is needed.
-      const res = await whileOpen(ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        quality: 0.8,
-        allowsMultipleSelection: true,
-        selectionLimit: batching ? 10 : Math.max(1, MAX_SNAP_PHOTOS - photoUris.length),
-      }));
-      if (res.canceled) return;
-      const uris = res.assets.map((asset) => asset.uri).filter(Boolean);
-      if (batching) queuePhotos(uris);
-      else scanPhotos(uris);
-    } catch {
-      Alert.alert('Could not open your photos', 'Please try again.');
-    }
+  const handlePickGallery = () => {
+    const place: PickPlace = finalDraft ? 'add' : batching ? 'later' : 'now';
+    // The system picker only shares what is chosen, so no permission prompt is needed.
+    const id = pickPhotos({
+      place,
+      limit: pickLimit(place, photoUris.length),
+      dateKey: selectedDateKey,
+      mealType: inferDefaultMealType(),
+    });
+    setMyPicks((prev) => [...prev, id]);
+  };
+
+  /** The camera is open and doing nothing else. */
+  const cameraFree =
+    visible &&
+    !isAnalyzing &&
+    !barcodeBusy &&
+    !finalDraft &&
+    !analysisError &&
+    !needsTrial &&
+    (mode === 'snap' || (mode === 'barcode' && !manualBarcode));
+
+  // Set again on every render, so it always answers for what is on screen now.
+  useEffect(() => {
+    if (!visible) return;
+    let used = false;
+    setPhotoTaker({
+      live: (pick) => {
+        if (used || !myPicks.includes(pick.id)) return false;
+        return pick.place === 'add' ? finalDraft !== null || isAnalyzing : cameraFree && !asking;
+      },
+      take: (uris) => {
+        used = true;
+        if (cameraFree || (finalDraft && !isAnalyzing)) scanPhotos(uris);
+        else setHeldPhotos((prev) => [...prev, ...uris]);
+      },
+      asked: (id, pick) => {
+        if (!myPicks.includes(pick.id)) return;
+        used = true;
+        setAskingIds((prev) => [...prev, id]);
+      },
+      queued: (uris, pick) => {
+        if (!myPicks.includes(pick.id)) return;
+        sentToTodayRef.current = true;
+        setSnapped((prev) => [...prev, ...uris]);
+        // Too many for one meal: say so, then show where they are being counted.
+        if (splitForThem(uris.length, pick.place) && cameraFree && !asking && !used) setSplitCount(uris.length);
+      },
+    });
+    return () => setPhotoTaker(null);
+  });
+
+  useEffect(() => {
+    if (heldPhotos.length === 0 || !finalDraft || isAnalyzing) return;
+    setHeldPhotos([]);
+    scanPhotos(heldPhotos);
+  }, [heldPhotos, finalDraft, isAnalyzing, scanPhotos]);
+
+  // Also gives the album time to finish closing: iOS can't close the page under one that is still moving.
+  useEffect(() => {
+    if (splitCount === 0) return;
+    const timer = setTimeout(goToToday, 1200);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [splitCount]);
+
+  const answerOneMeal = () => {
+    if (!asking) return;
+    void Haptics.selectionAsync().catch(() => {});
+    scanPhotos(takePhotos(asking.id));
+  };
+
+  const answerSeparate = () => {
+    if (!asking) return;
+    void Haptics.selectionAsync().catch(() => {});
+    answerSameMeal(asking.id, 'separate');
+    goToToday();
   };
 
   const handleBarcodeLookup = async (rawCode: string) => {
@@ -937,6 +1105,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
   const handleSaveDraftToLog = async () => {
     if (!finalDraft || finalDraft.items.length === 0) return;
     setIsSaving(true);
+    settledRef.current = true;
     try {
       const parsedCost = expenseTrackingEnabled ? parsePositiveCost(costInput) : undefined;
       const fromQueue = jobRef.current;
@@ -951,6 +1120,9 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       onSaved?.(meal);
       onClose();
+    } catch (error) {
+      settledRef.current = false;
+      throw error;
     } finally {
       setIsSaving(false);
     }
@@ -1002,20 +1174,18 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
         'You haven’t logged it yet.',
         [
           { text: 'Keep editing', style: 'cancel' },
-          { text: 'Discard', style: 'destructive', onPress: onClose },
+          { text: 'Discard', style: 'destructive', onPress: () => { dropMeal(); onClose(); } },
         ],
       );
       return;
     }
-    onClose();
+    leave();
   };
 
   // Closing clears the meal while the sheet slides away. That must not start the camera.
   const capturingRef = useRef(false);
   if (visible) {
-    capturingRef.current =
-      addingPhoto ||
-      (!busy && !finalDraft && !analysisError && !needsTrial && (mode === 'snap' || (mode === 'barcode' && !manualBarcode)));
+    capturingRef.current = addingPhoto || cameraFree;
   }
   const showCapture = capturingRef.current;
 
@@ -1038,11 +1208,26 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
             keepSnapping={addingPhoto || mode === 'barcode' ? undefined : keepSnapping}
             onKeepSnapping={setKeepSnapping}
             snapped={snapped}
-            stillCounting={jobs.filter((entry) => entry.status === 'waiting' || entry.status === 'working').length}
-            notCounted={jobs.some((entry) => entry.status === 'failed')}
-            onPhoto={(uri) => (batching ? queuePhotos([uri]) : scanPhotos([uri]))}
+            splitCount={splitCount}
+            picks={picks.filter((pick) => myPicks.includes(pick.id) && (pick.place === 'add') === addingPhoto)}
+            // Android opens one album at a time, and won't open another until the photos are in.
+            albumBusy={Platform.OS === 'android' && picks.some((pick) => pick.state === 'getting' || pick.state === 'slow')}
+            onPickAgain={(id) => photoPicks.again(id)}
+            onRemovePick={(id) => photoPicks.dismiss(id)}
+            sameMeal={
+              asking && !addingPhoto
+                ? {
+                    photoUris: asking.photoUris,
+                    onOne: answerOneMeal,
+                    onSeparate: answerSeparate,
+                    onRemove: () => discardScan(asking.id),
+                  }
+                : null
+            }
+            // The sheet can be closed while the camera is still finishing a photo.
+            onPhoto={(uri) => (batching || !visibleRef.current ? queuePhotos([uri]) : scanPhotos([uri]))}
             onBarcode={(code) => void handleBarcodeLookup(code)}
-            onPickLibrary={() => void handlePickGallery()}
+            onPickLibrary={handlePickGallery}
             onType={() => {
               setAddingPhoto(false);
               if (finalDraft) addAnotherFood();
@@ -1055,8 +1240,8 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
             }}
             onEnterBarcode={() => setManualBarcode(true)}
             onInfo={() => setInfoOpen(true)}
-            onClose={addingPhoto ? () => setAddingPhoto(false) : onClose}
-            onDone={onCheckQueue ?? onClose}
+            onClose={addingPhoto ? () => setAddingPhoto(false) : leave}
+            onDone={goToToday}
             onExercise={
               onOpenExercise
                 ? () => {
@@ -1081,6 +1266,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
               style={styles.closeBtn}
               accessibilityRole="button"
               accessibilityLabel="Close scanner"
+              testID="scan-close"
             >
               <XIcon size={20} color={colors.ink} />
             </Pressable>
@@ -1096,6 +1282,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
                 onPress={() => {
                   // Redoing a queued meal throws that estimate away.
                   if (jobRef.current) removeScan(jobRef.current.id);
+                  else for (const uri of photoUris) void deleteMealPhoto(uri);
                   jobRef.current = null;
                   setFinalDraft(null);
                   setPhotoUris([]);
@@ -1105,6 +1292,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
                 hitSlop={10}
                 style={styles.redo}
                 accessibilityRole="button"
+                testID="review-redo"
               >
                 <Text maxFontSizeMultiplier={1.2} style={styles.redoText}>Redo</Text>
               </Pressable>
@@ -1124,7 +1312,13 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
                     onPress={() => {
                       void Haptics.selectionAsync().catch(() => {});
                       setMode(tab.id);
-                      setPhotoUris([]);
+                      // A photo that couldn't be counted stays with the meal typed instead, or waits on Today.
+                      if (tab.id === 'snap' && photoUris.length > 0) {
+                        if (leftover() !== 'none') sentToTodayRef.current = true;
+                        keepUnfinished();
+                        setPhotoUris([]);
+                      }
+                      setNeedsTrial(false);
                       setAnalysisError(null);
                     }}
                     accessibilityRole="tab"
@@ -1172,6 +1366,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
                   onPress={() => void handleStartTrial()}
                   style={({ pressed }) => [styles.primaryBtn, pressed && styles.primaryBtnPressed]}
                   accessibilityRole="button"
+                  testID="scan-start-trial"
                 >
                   <Text style={styles.primaryBtnText}>Start free and scan</Text>
                 </Pressable>
@@ -1180,7 +1375,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
 
             {/* Friendly Error Banner */}
             {analysisError && !isAnalyzing && !barcodeBusy && (
-              <View style={styles.errorBox}>
+              <View style={styles.errorBox} testID="scan-error">
                 <View style={styles.errorCopy}>
                   <Text style={styles.errorTitle}>{analysisError.title}</Text>
                   <Text style={styles.errorText}>{analysisError.message}</Text>
@@ -1244,6 +1439,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
                         pressed && styles.pressedSubtle,
                       ]}
                       accessibilityRole="button"
+                      testID="scan-try-again"
                     >
                       <Text style={styles.errorRetryBtnText}>Try again</Text>
                     </Pressable>
@@ -1269,7 +1465,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
 
             {/* Cal AI-style Scanning Progress Card */}
             {(isAnalyzing || barcodeBusy) && (
-              <View style={styles.scanProgressCard}>
+              <View style={styles.scanProgressCard} testID="scan-progress">
                 {/* Thumbnail preview(s) with animated terracotta scan sweep */}
                 {photoUris.length > 0 ? (
                   <View
@@ -1397,6 +1593,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
                     style={({ pressed }) => [styles.laterBtn, pressed && styles.pressedSubtle]}
                     accessibilityRole="button"
                     accessibilityHint="Closes this. The result will be waiting on Today."
+                    testID="scan-later"
                   >
                     <Text style={styles.laterText}>Don’t wait, check it later</Text>
                   </Pressable>
@@ -1406,12 +1603,22 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
 
             {/* Editable Review Sheet */}
             {showReview && finalDraft ? (
-              <View style={styles.reviewWrap}>
+              <View style={styles.reviewWrap} testID="meal-review">
+                {picks
+                  .filter((pick) => pick.place === 'add' && myPicks.includes(pick.id))
+                  .map((pick) => (
+                    <PhotosOnTheWay
+                      key={pick.id}
+                      pick={pick}
+                      onAgain={(id) => photoPicks.again(id)}
+                      onRemove={(id) => photoPicks.dismiss(id)}
+                    />
+                  ))}
                 <MealReview
                   draft={finalDraft}
                   photoUris={photoUris}
                   tweaks={tweaksFor(finalDraft.items)}
-                  canAddPhoto={photoUris.length < MAX_SNAP_PHOTOS && !isExactMeal(finalDraft.items)}
+                  canAddPhoto={photoUris.length < MAX_MEAL_PHOTOS && !isExactMeal(finalDraft.items)}
                   canCorrect={Boolean(lastAnalysisInputRef.current)}
                   isTweak={isHawkerModifierItem}
                   onTitle={(title) => setFinalDraft((prev) => (prev ? { ...prev, title } : null))}
@@ -1586,6 +1793,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
                   style={({ pressed }) => [styles.deleteBtn, pressed && styles.primaryBtnPressed]}
                   accessibilityRole="button"
                   accessibilityLabel="Delete this meal"
+                  testID="review-delete"
                 >
                   <TrashIcon size={18} color={colors.danger} />
                   <Text maxFontSizeMultiplier={1.3} style={styles.deleteBtnText}>Delete</Text>
@@ -1595,6 +1803,7 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
                 onPress={() => void handleSaveDraftToLog()}
                 disabled={isSaving}
                 style={({ pressed }) => [styles.saveBtn, job && styles.flex, pressed && styles.primaryBtnPressed]}
+                testID="review-log"
               >
                 <CheckIcon size={18} color={colors.inkInverse} />
                 <Text style={styles.saveBtnText}>
