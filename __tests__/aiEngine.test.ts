@@ -1927,8 +1927,7 @@ describe('openrouter_paid proxy engine', () => {
       },
       {
         mode: 'openrouter_paid',
-        supabaseUrl: 'https://demo.supabase.co',
-        supabaseAnonKey: 'anon-key',
+        proxyUrl: 'https://demo.convex.site/ai/analyze',
         authToken: 'user-jwt',
         fetchImpl: fetchMock,
       },
@@ -1942,11 +1941,11 @@ describe('openrouter_paid proxy engine', () => {
 
     // Request 1 contract.
     const firstUrl = fetchMock.mock.calls[0][0];
-    expect(firstUrl).toBe('https://demo.supabase.co/functions/v1/ai-analyze-proxy');
+    expect(firstUrl).toBe('https://demo.convex.site/ai/analyze');
     const firstInit = fetchMock.mock.calls[0][1];
     const firstHeaders = firstInit?.headers as Record<string, string>;
     expect(firstHeaders.Authorization).toBe('Bearer user-jwt');
-    expect(firstHeaders.apikey).toBe('anon-key');
+    expect(firstHeaders.apikey).toBeUndefined();
     const firstBody = parseRequestBody(firstInit);
     expect(firstBody.model).toBe(DEFAULT_OPENROUTER_MODEL);
     expect(firstBody.stream).toBe(true);
@@ -2076,8 +2075,8 @@ describe('openrouter_paid proxy engine', () => {
       },
       {
         mode: 'openrouter_paid',
-        supabaseUrl: 'https://demo.supabase.co',
-        supabaseAnonKey: 'anon-key',
+        proxyUrl: 'https://demo.convex.site/ai/analyze',
+        authToken: 'user-jwt',
         fetchImpl: fetchMock,
       },
       { searchSgFoodDb: async () => [HPB_ROASTED_CHICKEN_RICE] },
@@ -2191,8 +2190,8 @@ describe('openrouter_paid proxy engine', () => {
         { text: 'chicken rice', mealType: 'lunch' },
         {
           mode: 'openrouter_paid',
-          supabaseUrl: 'https://demo.supabase.co',
-          supabaseAnonKey: 'anon-key',
+          proxyUrl: 'https://demo.convex.site/ai/analyze',
+          authToken: 'user-jwt',
           fetchImpl: fetchMock,
         },
         { searchSgFoodDb: async () => [HPB_ROASTED_CHICKEN_RICE] },
@@ -2452,21 +2451,13 @@ describe('draft parsing and normalisation', () => {
     expect(resolveModelForMode({ mode: 'openrouter_paid' })).toBe(DEFAULT_OPENROUTER_MODEL);
     expect(resolveModelForMode({ mode: 'local_heuristic' })).toBe(LOCAL_HEURISTIC_MODEL);
 
-    expect(resolveProxyUrl({ mode: 'openrouter_paid', supabaseUrl: 'https://x.supabase.co/' })).toBe(
-      'https://x.supabase.co/functions/v1/ai-analyze-proxy',
-    );
-    expect(
-      resolveProxyUrl({
-        mode: 'openrouter_paid',
-        functionsBaseUrl: 'https://x.supabase.co/functions/v1/',
-      }),
-    ).toBe('https://x.supabase.co/functions/v1/ai-analyze-proxy');
     expect(
       resolveProxyUrl({
         mode: 'openrouter_paid',
         proxyUrl: 'https://custom.example/analyze',
       }),
     ).toBe('https://custom.example/analyze');
+    expect(() => resolveProxyUrl({ mode: 'openrouter_paid' })).toThrow(/Proxy URL is required/i);
   });
 });
 

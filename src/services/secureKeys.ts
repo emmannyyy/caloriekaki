@@ -14,8 +14,6 @@ export type SecureKey =
   | 'gemini_api_key'
   | 'deepseek_api_key'
   | 'preferred_provider'
-  | 'supabase_url'
-  | 'supabase_anon_key'
   | 'mcp_api_token'
   | 'user_tier'
   | 'trial_scans_used'
@@ -65,8 +63,6 @@ export const SECURE_KEYS: readonly SecureKey[] = [
   'gemini_api_key',
   'deepseek_api_key',
   'preferred_provider',
-  'supabase_url',
-  'supabase_anon_key',
   'mcp_api_token',
   'user_tier',
   'trial_scans_used',
@@ -105,7 +101,6 @@ export const THIS_PHONE_ONLY_KEYS: readonly SecureKey[] = [
   'ai_plan_opencode_go_key',
   'ai_plan_claude_key',
   'ai_plan_openai_key',
-  'supabase_anon_key',
   'mcp_api_token',
   'cloud_session_token',
 ] as const;
@@ -320,24 +315,6 @@ export async function clearPreferredProvider(): Promise<void> {
 
 export async function setPreferredProvider(provider: string): Promise<void> {
   await setSecureItem('preferred_provider', provider);
-}
-
-export async function getSupabaseConfig(): Promise<{
-  url: string | null;
-  anonKey: string | null;
-}> {
-  const [url, anonKey] = await Promise.all([
-    getSecureItem('supabase_url'),
-    getSecureItem('supabase_anon_key'),
-  ]);
-  return { url, anonKey };
-}
-
-export async function setSupabaseConfig(url: string, anonKey: string): Promise<void> {
-  await Promise.all([
-    setSecureItem('supabase_url', url.trim()),
-    setSecureItem('supabase_anon_key', anonKey.trim()),
-  ]);
 }
 
 export async function getMcpApiToken(): Promise<string | null> {

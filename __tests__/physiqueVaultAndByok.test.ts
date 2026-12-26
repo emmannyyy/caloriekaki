@@ -712,7 +712,7 @@ describe('analyzer: direct OpenRouter BYOK', () => {
     expect(onScan).toHaveBeenCalledTimes(1);
   });
 
-  it('honours a custom model and never touches the Supabase proxy', async () => {
+  it('honours a custom model and never touches the cloud proxy', async () => {
     const fetchMock = jest.fn(async () => streamResponse(textSse(FINAL_MEAL_JSON)));
     const draft = await analyzeMealStream(
       baseInput,
@@ -720,7 +720,7 @@ describe('analyzer: direct OpenRouter BYOK', () => {
         mode: 'openrouter_paid',
         openRouterByokKey: 'sk-or-v1-user',
         openRouterModel: 'anthropic/claude-haiku-5.5',
-        supabaseUrl: 'https://demo.supabase.co',
+        proxyUrl: 'https://demo.convex.site/ai/analyze',
         fetchImpl: fetchMock,
       },
       noopDeps,
@@ -829,21 +829,21 @@ describe('analyzer: direct OpenRouter BYOK', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it('still uses the Supabase proxy when no BYOK key is supplied', async () => {
+  it('still uses the cloud proxy when no BYOK key is supplied', async () => {
     const fetchMock = jest.fn(async () => streamResponse(textSse(FINAL_MEAL_JSON)));
     await analyzeMealStream(
       baseInput,
       {
         mode: 'openrouter_paid',
-        supabaseUrl: 'https://demo.supabase.co',
-        supabaseAnonKey: 'anon',
+        proxyUrl: 'https://demo.convex.site/ai/analyze',
+        authToken: 'session-token',
         fetchImpl: fetchMock,
       },
       noopDeps,
       () => undefined,
     );
     const call = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(call[0]).toBe('https://demo.supabase.co/functions/v1/ai-analyze-proxy');
+    expect(call[0]).toBe('https://demo.convex.site/ai/analyze');
   });
 
   it('end-to-end: secureKeys quota fields drive the analyzer and persist the count', async () => {
