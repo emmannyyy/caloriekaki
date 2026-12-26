@@ -64,7 +64,6 @@ export const OPENROUTER_VISION_FALLBACK_MODELS: readonly string[] = [
 export const OPENROUTER_CHAT_COMPLETIONS_URL = 'https://openrouter.ai/api/v1/chat/completions';
 export const DEFAULT_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 export const DEFAULT_DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
-export const AI_PROXY_FUNCTION_NAME = 'ai-analyze-proxy';
 export const DEFAULT_MAX_TOOL_ROUNDS = 4;
 export const MAX_MEAL_PHOTOS = 4;
 
@@ -119,7 +118,7 @@ export interface AnalyzerConfig {
   /**
    * Tucked-away developer BYOK. When `mode === 'openrouter_paid'` and this key
    * is set, the app calls OpenRouter directly with the user's own key instead
-   * of the Supabase proxy.
+   * of the cloud proxy.
    */
   openRouterByokKey?: string;
   /** Monthly BYOK scan cap (checked before any request is made). */
@@ -128,16 +127,11 @@ export interface AnalyzerConfig {
   openRouterScansUsed?: number;
   /** Called once after each successful OpenRouter BYOK scan (bump the counter). */
   onOpenRouterByokScan?: () => void | Promise<void>;
-  /** OpenRouter-via-Supabase-proxy settings (openrouter_paid). */
-  supabaseUrl?: string;
-  supabaseAnonKey?: string;
-  /** User's Supabase auth JWT (defaults to the anon key when omitted). */
+  /** Bearer auth token for the Otterly Fit cloud proxy. */
   authToken?: string;
   accessToken?: string;
-  /** Direct URL override for the `ai-analyze-proxy` Edge Function. */
+  /** Direct URL for the Otterly Fit AI proxy endpoint (e.g. Convex `/ai/analyze`). */
   proxyUrl?: string;
-  /** Base URL such as `https://<project>.supabase.co/functions/v1`. */
-  functionsBaseUrl?: string;
 
   /** Injectable fetch for tests/evals; defaults to global fetch. */
   fetchImpl?: FetchLike;
@@ -1196,10 +1190,8 @@ async function runOpenAiCompatibleLoop(
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
       };
-      const bearer =
-        base.config.authToken ?? base.config.accessToken ?? base.config.supabaseAnonKey;
+      const bearer = base.config.authToken ?? base.config.accessToken;
       if (bearer) headers.Authorization = `Bearer ${bearer}`;
-      if (base.config.supabaseAnonKey) headers.apikey = base.config.supabaseAnonKey;
       providerLabel = 'Otterly Fit AI proxy';
     }
 
@@ -1876,10 +1868,8 @@ async function runOpenAiFastVision(
       'Content-Type': 'application/json',
       Accept: 'application/json',
     };
-    const bearer =
-      base.config.authToken ?? base.config.accessToken ?? base.config.supabaseAnonKey;
+    const bearer = base.config.authToken ?? base.config.accessToken;
     if (bearer) headers.Authorization = `Bearer ${bearer}`;
-    if (base.config.supabaseAnonKey) headers.apikey = base.config.supabaseAnonKey;
     providerLabel = 'Otterly Fit AI proxy';
     providerTag = 'openrouter_proxy';
   }
@@ -2106,16 +2096,8 @@ function resolveGeminiGenerateUrl(baseUrl: string, model: string): string {
 
 export function resolveProxyUrl(config: AnalyzerConfig): string {
   if (config.proxyUrl && config.proxyUrl.trim()) return config.proxyUrl.trim();
-  if (config.supabaseUrl && config.supabaseUrl.trim()) {
-    return `${config.supabaseUrl.trim().replace(/\/+$/, '')}/functions/v1/${AI_PROXY_FUNCTION_NAME}`;
-  }
-  if (config.functionsBaseUrl && config.functionsBaseUrl.trim()) {
-    const base = config.functionsBaseUrl.trim().replace(/\/+$/, '');
-    if (base.endsWith(`/${AI_PROXY_FUNCTION_NAME}`)) return base;
-    return `${base}/${AI_PROXY_FUNCTION_NAME}`;
-  }
   throw new AiEngineError(
-    'Supabase URL is required for the Otterly Fit AI proxy. Set supabaseUrl or proxyUrl in Settings.',
+    'Proxy URL is required for the Otterly Fit AI proxy.',
     { code: 'missing_proxy_config', provider: 'openrouter_proxy' },
   );
 }

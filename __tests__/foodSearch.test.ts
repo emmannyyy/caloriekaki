@@ -435,4 +435,48 @@ describe('lookupBarcode — Open Food Facts parser (mocked fetch)', () => {
     mockFetch.mockRejectedValueOnce(new Error('network down'));
     expect(await lookupBarcode('55555555')).toBeNull();
   });
+
+  it('strips control characters and line breaks and caps product names and brands at 80 chars', async () => {
+    const longName = `Oat\nMilk\r\n\t\u0000\u001b[31m\u007f\u2028\u2029 ${'X'.repeat(120)}`;
+    const longBrand = `Brand\nOne\r\u0007 ${'B'.repeat(100)}, Second\t\u0000Brand`;
+    mockFetch.mockResolvedValueOnce(
+      okResponse({
+        status: 1,
+        product: {
+          product_name: longName,
+          generic_name: `Generic\nName\u0000 ${'G'.repeat(100)}`,
+          brands: longBrand,
+          nutriments: { 'energy-kcal_100g': 100 },
+        },
+      }),
+    );
+
+    const item = await lookupBarcode('8888123456789');
+    expect(item).not.toBeNull();
+    const controlOrBreak = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+    expect(item!.name.length).toBeLessThanOrEqual(80);
+    expect(controlOrBreak.test(item!.name)).toBe(false);
+    expect(item!.name).toMatch(/^Oat Milk \[31m X+/);
+    for (const alias of item!.aliases) {
+      expect(alias.length).toBeLessThanOrEqual(80);
+      expect(controlOrBreak.test(alias)).toBe(false);
+    }
+    expect(item!.aliases).toEqual(expect.arrayContaining(['Second Brand']));
+
+    // Brand-only fallback name also capped at 80 chars
+    mockFetch.mockResolvedValueOnce(
+      okResponse({
+        status: 1,
+        product: {
+          product_name: '\n\r\u0000\u0007   ',
+          brands: 'Z'.repeat(100),
+          nutriments: { 'energy-kcal_100g': 50 },
+        },
+      }),
+    );
+    const brandOnly = await lookupBarcode('8888123456780');
+    expect(brandOnly).not.toBeNull();
+    expect(brandOnly!.name.length).toBeLessThanOrEqual(80);
+    expect(controlOrBreak.test(brandOnly!.name)).toBe(false);
+  });
 });

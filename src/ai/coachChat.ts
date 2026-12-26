@@ -464,8 +464,16 @@ interface CoachToolContext {
   deps: CoachToolDependencies;
   now: Date;
   cloudSync?: CoachCloudSyncConfig | null;
-  /** The user only asked something, so nothing may be added to the diary. */
+  /** The user only asked something, so nothing may be changed in the diary or memory. */
   questionOnly?: boolean;
+  /** The user's own latest typed message (never photo/food/tool/memory text). */
+  userText?: string;
+  /** Coach's immediately preceding assistant reply, if any. */
+  previousCoachMessage?: string;
+  /** True when the user sent a raw voice audio clip on this turn. */
+  hasVoiceAudio?: boolean;
+  /** True when the user attached one or more images on this turn. */
+  hasImages?: boolean;
   /** When set, anything that would change the diary is kept here instead of being done. */
   held?: Array<{ name: string; args: Record<string, unknown> }>;
 }
@@ -590,12 +598,223 @@ function slimMeal(meal: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
-/** True for a plain question with no sign that the user ate it or wants it logged. */
-export function isQuestionOnly(text: string): boolean {
-  const said = text.trim().toLowerCase();
+export type GuardedCoachTool =
+  | 'delete_meal'
+  | 'delete_workout'
+  | 'update_goals'
+  | 'forget_memory';
+
+export const COACH_MIN_CALORIE_GOAL = 1200;
+
+const MUTATING_COACH_TOOLS = new Set([
+  'log_meal',
+  'log_workout',
+  'log_habit',
+  'update_meal',
+  'delete_meal',
+  'delete_workout',
+  'update_goals',
+  'save_memory',
+  'forget_memory',
+]);
+
+const GUARDED_COACH_TOOLS = new Set<string>([
+  'delete_meal',
+  'delete_workout',
+  'update_goals',
+  'forget_memory',
+]);
+
+function normalizeUserUtterance(text: string): string {
+  return text.trim().toLowerCase().replace(/[’']/g, "'");
+}
+
+/** True for a concise affirmative reply (including Singlish like "can", "ya lah", "ok pls"). */
+export function isAffirmativeReply(text: string): boolean {
+  const said = normalizeUserUtterance(text);
+  if (!said || /\?/.test(said)) return false;
+  if (
+    /\b(no|nope|nah|not|never|don't|dont|do not|nvm|nevermind|never mind|wait|hold on|stop|keep|dun|dunno|can't|cant|cannot)\b/.test(
+      said,
+    )
+  ) {
+    return false;
+  }
+  if (
+    /^(how|what|whats|what's|which|why|when|where|who|should|would|could|can i|can you|do i|did i|is it|are there)\b/.test(
+      said,
+    ) ||
+    /\b(how|what|why|when|where|which)\b/.test(said)
+  ) {
+    return false;
+  }
+  const words = said.replace(/[!.,]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0 || words.length > 7) return false;
+  return /\b(yes|yeah|ya+|yah|yup|yep|ok|okay|kk|k|sure|can|confirm|confirmed|proceed|definitely|absolutely|bet)\b|^on(?: (?:ah|lah|la|sia))?$|\b(go ahead|do it|sounds good|sounds great|of course|please do)\b/.test(
+    said,
+  );
+}
+
+const ADVICE_QUESTION_RE =
+  /^(should i|how do i|how to|is it okay|would it be|what if i|what is|what's|whats|do you|what do you|how many|how much)\b/;
+const WORKOUT_NOUN_RE =
+  /\b(workout|workouts|run|runs|jog|gym|session|sessions|exercise|training|walk|swim|cycle|ride|hiit|f45|bft|hyrox|ippt|cardio|lift|weights)\b/;
+const MEAL_NOUN_RE =
+  /\b(meal|meals|food|drink|breakfast|lunch|dinner|supper|snack|kopi|teh|rice|noodle|noodles|prata|toast|fries|coffee|tea|latte|milo|entry|entries|diary|kcal|calories)\b/;
+const MEMORY_NOUN_RE =
+  /\b(memory|memories|note|notes|fact|facts|allergy|allergies|allergic|preference|preferences|remember|remembering)\b/;
+const REMOVE_INTENT_RE =
+  /\b(delete|remove|undo|unlog|erase|clear|scrap|wipe|take off|take it off|take out|get rid of|dont log|don't log|do not log|wrongly logged|logged wrongly|accidentally logged|logged by mistake)\b|\bdrop\s+(?:that|it|the|my\s+(?:meal|lunch|dinner|breakfast|snack|workout|run|gym))\b|\bcancel\s+(?:that|it|the\s+(?:meal|log|entry|workout))\b/;
+
+/** True when Coach's immediately preceding reply explicitly offered this exact guarded action. */
+export function coachOfferedAction(previousCoachMessage: string, tool: GuardedCoachTool): boolean {
+  const prev = normalizeUserUtterance(previousCoachMessage);
+  if (!prev) return false;
+  const isOffer =
+    /\?/.test(prev) ||
+    /\b(want me to|would you like|shall i|should i|let me know if|say yes|confirm|go ahead and)\b/.test(
+      prev,
+    );
+  if (!isOffer) return false;
+
+  const hasDeleteVerb = /\b(delete|remove|undo|clear|erase|drop|take off|cancel)\b/.test(prev);
+  const hasWorkout = WORKOUT_NOUN_RE.test(prev);
+  const hasMemory = MEMORY_NOUN_RE.test(prev);
+  const hasMeal = MEAL_NOUN_RE.test(prev);
+
+  switch (tool) {
+    case 'delete_meal':
+      return hasDeleteVerb && !hasWorkout && !hasMemory && (hasMeal || /\b(that|it|last|entry|log)\b/.test(prev));
+    case 'delete_workout':
+      return hasDeleteVerb && hasWorkout;
+    case 'update_goals':
+      return (
+        /\b(update|change|set|adjust|raise|lower|increase|decrease|switch|bump|make)\b/.test(prev) &&
+        /\b(goal|goals|target|targets|calorie|calories|kcal|protein|carb|carbs|fat|water|macro|macros|cut|bulk|maintain|maintenance)\b/.test(
+          prev,
+        )
+      );
+    case 'forget_memory':
+      return /\b(forget|stop remembering|unremember)\b/.test(prev) || (hasDeleteVerb && hasMemory);
+  }
+}
+
+/** True when the user's own latest utterance directly asks for this guarded tool. */
+export function userAskedForTool(userText: string, tool: GuardedCoachTool): boolean {
+  const said = normalizeUserUtterance(userText);
   if (!said) return false;
-  if (/\b(log|add|track|record|save|ate|eaten|eating|had|having|drank|drinking|finished|ordered|did|ran|trained|yes|yeah|ok|okay|sure)\b/.test(said)) return false;
-  return /\?/.test(said) || /^(how|what|whats|what's|which|is|are|does|do|can|could|should|would|will|why|when|any)\b/.test(said);
+  if (ADVICE_QUESTION_RE.test(said)) return false;
+
+  const hasWorkout = WORKOUT_NOUN_RE.test(said);
+  const hasMeal = MEAL_NOUN_RE.test(said);
+  const hasMemory = MEMORY_NOUN_RE.test(said);
+  const negatesDelete =
+    /\b(don't|dont|do not|never|no)\s+(?:delete|remove|undo|clear|erase)\b|\bkeep it\b/.test(said);
+
+  switch (tool) {
+    case 'delete_meal': {
+      if (negatesDelete) return false;
+      if (/\b(belly fat|body fat|weight)\b/.test(said) && !hasMeal) return false;
+      if (!REMOVE_INTENT_RE.test(said)) return false;
+      if (hasWorkout && !hasMeal) return false;
+      if (hasMemory && !hasMeal) return false;
+      return true;
+    }
+    case 'delete_workout': {
+      if (negatesDelete) return false;
+      if (!REMOVE_INTENT_RE.test(said)) return false;
+      if (hasMeal && !hasWorkout) return false;
+      if (hasMemory && !hasWorkout) return false;
+      return (
+        hasWorkout ||
+        /\b(undo|remove|delete|erase|clear|cancel|dont log|don't log)\s+(?:that|it|the last|last one|this)\b/.test(
+          said,
+        ) ||
+        /^(?:ya+|yah|yeah|yes|ok|okay|pls|please|can)?\s*(?:delete|remove|undo)(?:\s+(?:that|it|lah|la|pls|please))?$/.test(
+          said,
+        )
+      );
+    }
+    case 'update_goals': {
+      const hasGoalVerb =
+        /\b(change|update|set|adjust|raise|lower|increase|decrease|switch|bump|put|make|move)\b/.test(
+          said,
+        );
+      const hasGoalObject =
+        /\b(goal|goals|target|targets|limit|calorie|calories|kcal|protein|carb|carbs|fat|water|macro|macros|cut|cutting|bulk|bulking|maintain|maintenance)\b/.test(
+          said,
+        );
+      if (hasGoalVerb && hasGoalObject) return true;
+      if (/\b(?:want to|wanna|going to|gonna|start(?:ing)?)\s+(?:cut|bulk|maintain|cutting|bulking|maintaining)\b/.test(said)) return true;
+      const wantsTarget =
+        /\b(want to eat|aim for|aiming for|target|new goal|want my|i want)\b/.test(said) &&
+        /\b(\d{3,4}(?:\s*(?:kcal|calories?|cal|a day|per day|daily|ml))?|\d{2,3}\s*g\b|\d+(?:\.\d+)?\s*(?:l|litres?|liters?)\b)/.test(
+          said,
+        );
+      return wantsTarget;
+    }
+    case 'forget_memory': {
+      if (/\b(don't|dont|do not|never)\s+forget\b/.test(said)) return false;
+      if (/\b(forget|unremember|stop remembering|don't remember|dont remember|do not remember)\b/.test(said)) {
+        return true;
+      }
+      return /\b(delete|remove|clear|erase|drop|wipe)\b/.test(said) && hasMemory;
+    }
+  }
+}
+
+/**
+ * Guarded tools only run when the user's own latest message asks for them, or
+ * clearly says yes to Coach's immediately preceding message offering exactly that.
+ * Text from photos, foods, notes, memories or tool results never counts.
+ */
+export function isGuardedToolAllowed(
+  tool: GuardedCoachTool,
+  params: {
+    userText: string;
+    previousCoachMessage?: string;
+    hasVoiceAudio?: boolean;
+    hasImages?: boolean;
+  },
+): boolean {
+  const typed = params.userText.trim();
+  if (typed) {
+    if (userAskedForTool(typed, tool)) return true;
+    return isAffirmativeReply(typed) && coachOfferedAction(params.previousCoachMessage ?? '', tool);
+  }
+  if (params.hasImages) return false;
+  if (params.hasVoiceAudio) {
+    return coachOfferedAction(params.previousCoachMessage ?? '', tool);
+  }
+  return false;
+}
+
+/** Something about themselves worth remembering, even inside a question: "I'm allergic to prawns, what can I eat?" */
+const ABOUT_MYSELF =
+  /\b(?:i'm|im|i am|i've|i have|i got|i can't|i cant|i cannot|i don't|i dont|i dun|i hate|i dislike|i like|i love|i prefer|i avoid|i need|i take|i work|i live|my|allergic|allergy|vegetarian|vegan|halal|kosher|intolerant|diabetic|pregnant)\b/;
+
+/** True for a plain question with no sign that the user ate it or wants a diary/goal change. */
+export function isQuestionOnly(text: string): boolean {
+  const said = normalizeUserUtterance(text);
+  if (!said) return false;
+  if (isAffirmativeReply(said)) return false;
+  if (
+    /\b(log|add|track|record|save|ate|eaten|eating|had|having|drank|drinking|finished|ordered|ran|trained|yes|yeah|ya+|yah|yup|yep|ok|okay|sure|delete|remove|undo|unlog|erase|clear|update|change|edit|set|adjust|raise|lower|increase|decrease|bump|switch|fix|rename|move|remember|forget|stop remembering)\b/.test(
+      said,
+    ) ||
+    /\bdid\s+(?:a|an|\d+|some|my|leg|arm|chest|back|push|pull|upper|lower|hiit|cardio|gym|workout|run|f45|bft|hyrox|ippt)\b/.test(
+      said,
+    )
+  ) {
+    if (/^(should i|how do i|how to|is it okay|would it be|what if i|how many|how much)\b/.test(said)) {
+      return true;
+    }
+    return false;
+  }
+  return (
+    /\?/.test(said) ||
+    /^(how|what|whats|what's|which|is|are|does|do|did|can|could|should|would|will|why|when|any)\b/.test(said)
+  );
 }
 
 const CLAIMS_CHANGE = /\b(?:i|i've|i’ve|i have|kaki)\s+(?:have\s+|has\s+|just\s+|already\s+|now\s+|also\s+)*(?:removed|deleted|erased|cleared|undone|undid|updated|changed|edited|corrected|fixed|moved|renamed)\b|\b(?:is|has been|it's|it’s)\s+(?:now\s+)?(?:removed|deleted|gone from your diary)\b/i;
@@ -612,8 +831,26 @@ async function executeCoachTool(
   ctx: CoachToolContext,
 ): Promise<CoachToolExecutionResult> {
   const args = parseArgsInput(rawArgs);
-  if (ctx.questionOnly && (name === 'log_meal' || name === 'log_workout' || name === 'log_habit')) {
-    return toolFailure(name, 'Not logged: the user only asked a question. Answer it, then offer to log it.');
+  const tellsAboutThemselves = name === 'save_memory' && ABOUT_MYSELF.test(normalizeUserUtterance(ctx.userText ?? ''));
+  if (ctx.questionOnly && MUTATING_COACH_TOOLS.has(name) && !tellsAboutThemselves) {
+    return toolFailure(
+      name,
+      'Not changed: the user only asked a question. Answer it first, then offer to make the change.',
+    );
+  }
+  if (GUARDED_COACH_TOOLS.has(name)) {
+    const allowed = isGuardedToolAllowed(name as GuardedCoachTool, {
+      userText: ctx.userText ?? '',
+      previousCoachMessage: ctx.previousCoachMessage,
+      hasVoiceAudio: ctx.hasVoiceAudio,
+      hasImages: ctx.hasImages,
+    });
+    if (!allowed) {
+      return toolFailure(
+        name,
+        `Not done: the user did not ask for ${name} in their latest message. Ask the user to confirm first.`,
+      );
+    }
   }
   try {
     switch (name) {
@@ -888,8 +1125,14 @@ async function executeCoachTool(
       case 'update_goals': {
         const updates: Record<string, unknown> = {};
         const calories = readNumber(args, ['calories_kcal', 'caloriesKcal', 'calories', 'kcal']);
-        if (calories !== undefined && calories > 0) {
-          updates.caloriesKcal = Math.round(clamp(calories, 800, 10000));
+        if (calories !== undefined) {
+          if (calories < COACH_MIN_CALORIE_GOAL) {
+            return toolFailure(
+              name,
+              `Coach cannot set a daily calorie goal below ${COACH_MIN_CALORIE_GOAL.toLocaleString('en-US')} kcal. Tell the user that under 1,200 kcal a day is unsafe and offer a safer option.`,
+            );
+          }
+          updates.caloriesKcal = Math.round(clamp(calories, COACH_MIN_CALORIE_GOAL, 10000));
         }
         const protein = readNumber(args, ['protein_g', 'proteinG', 'protein']);
         if (protein !== undefined && protein > 0) {
@@ -1615,6 +1858,9 @@ async function runLocalCoachFallback(
           : 'maintain';
     }
     if (Object.keys(updates).length > 0) {
+      if (typeof updates.calories_kcal === 'number' && updates.calories_kcal < COACH_MIN_CALORIE_GOAL) {
+        return "I can't set a daily calorie goal below 1,200 kcal — that's too low to be safe. Try a target of at least 1,200 kcal.";
+      }
       const result = await runTool('update_goals', updates);
       if (!result.ok) {
         return "I couldn't update your goals right now — try again from Settings or Today.";
@@ -2322,18 +2568,6 @@ async function runOpenRouterByokMode(ctx: ModeRunContext): Promise<{ reply: stri
 /* Error -> spend warning mapping                                             */
 /* -------------------------------------------------------------------------- */
 
-const MUTATING_COACH_TOOLS = new Set<string>([
-  'update_meal',
-  'delete_meal',
-  'delete_workout',
-  'log_meal',
-  'log_habit',
-  'log_workout',
-  'update_goals',
-  'save_memory',
-  'forget_memory',
-]);
-
 function summarizeExecutedMutations(actions: CoachToolAction[]): string {
   const completed = actions.filter(
     (action) => action.ok && MUTATING_COACH_TOOLS.has(action.tool),
@@ -2511,12 +2745,20 @@ export async function sendCoachMessage(
       : null
     : null;
 
+  const lastHistory = history[history.length - 1];
+  const previousCoachMessage =
+    lastHistory?.role === 'assistant' ? lastHistory.content : undefined;
+
   const toolCtx: CoachToolContext = {
     memory: memoryState,
     deps,
     now,
     cloudSync,
     questionOnly: !audioBase64 && isQuestionOnly(text),
+    userText: text,
+    previousCoachMessage,
+    hasVoiceAudio: Boolean(audioBase64),
+    hasImages,
   };
 
   const mode: CoachMode =

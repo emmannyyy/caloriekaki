@@ -763,11 +763,15 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
   useEffect(() => {
     let active = true;
     (async () => {
-      const stored = await loadCoachMemory();
-      const loaded = newChatReason(stored) === 'idle' ? await startNewChat() : stored;
-      if (active) {
-        setMemory(loaded);
-        setMemoryLoaded(true);
+      try {
+        const stored = await loadCoachMemory();
+        const loaded = newChatReason(stored) === 'idle' ? await startNewChat() : stored;
+        if (active) {
+          setMemory(loaded);
+          setMemoryLoaded(true);
+        }
+      } catch {
+        // Keychain unavailable while locked; keep current state and retry on next open.
       }
     })();
     return () => {

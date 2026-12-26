@@ -33,6 +33,8 @@ export async function syncHealth(deps: HealthSyncDeps): Promise<{ lastSync: numb
   // Reading can take a while. Someone may have disconnected, or deleted everything, in the meantime.
   if (!(await loadTrainStore()).health.connected) return null;
 
+  // An incomplete list would look like workouts to bring in again.
+  await repo.checkReadable?.();
   const recent = await repo.listRecentWorkouts(1000);
   const merge = mergeHealthWorkouts({
     existing: recent.filter((session) => Date.parse(session.loggedAt) >= +since),

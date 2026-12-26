@@ -27,6 +27,11 @@ const BACKUP_RULES_XML = `<?xml version="1.0" encoding="utf-8"?>
   <exclude domain="file" path="physique_vault/" />
   <exclude domain="file" path="health-private" />
   <exclude domain="file" path="health-private/" />
+  <exclude domain="file" path="health-private/workouts" />
+  <exclude domain="file" path="health-private/workouts/" />
+  <exclude domain="file" path="health-private/workouts/health-workouts.db" />
+  <exclude domain="file" path="health-private/workouts/health-workouts.db-wal" />
+  <exclude domain="file" path="health-private/workouts/health-workouts.db-shm" />
   <exclude domain="file" path="health-written.json" />
   <exclude domain="sharedpref" path="SecureStore" />
   <exclude domain="sharedpref" path="SecureStore.xml" />
@@ -40,6 +45,11 @@ const DATA_EXTRACTION_RULES_XML = `<?xml version="1.0" encoding="utf-8"?>
     <exclude domain="file" path="physique_vault/" />
     <exclude domain="file" path="health-private" />
     <exclude domain="file" path="health-private/" />
+    <exclude domain="file" path="health-private/workouts" />
+    <exclude domain="file" path="health-private/workouts/" />
+    <exclude domain="file" path="health-private/workouts/health-workouts.db" />
+    <exclude domain="file" path="health-private/workouts/health-workouts.db-wal" />
+    <exclude domain="file" path="health-private/workouts/health-workouts.db-shm" />
     <exclude domain="file" path="health-written.json" />
     <exclude domain="sharedpref" path="SecureStore" />
     <exclude domain="sharedpref" path="SecureStore.xml" />
@@ -49,6 +59,11 @@ const DATA_EXTRACTION_RULES_XML = `<?xml version="1.0" encoding="utf-8"?>
     <exclude domain="file" path="physique_vault/" />
     <exclude domain="file" path="health-private" />
     <exclude domain="file" path="health-private/" />
+    <exclude domain="file" path="health-private/workouts" />
+    <exclude domain="file" path="health-private/workouts/" />
+    <exclude domain="file" path="health-private/workouts/health-workouts.db" />
+    <exclude domain="file" path="health-private/workouts/health-workouts.db-wal" />
+    <exclude domain="file" path="health-private/workouts/health-workouts.db-shm" />
     <exclude domain="file" path="health-written.json" />
     <exclude domain="sharedpref" path="SecureStore" />
     <exclude domain="sharedpref" path="SecureStore.xml" />

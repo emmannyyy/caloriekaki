@@ -6,6 +6,7 @@
  * available, then an in-memory map so the app never crashes on import.
  */
 
+import { Platform } from 'react-native';
 import type { AiPlanId } from '../ai/aiPlans';
 import type { UserBiometrics } from '../types';
 
@@ -13,8 +14,6 @@ export type SecureKey =
   | 'gemini_api_key'
   | 'deepseek_api_key'
   | 'preferred_provider'
-  | 'supabase_url'
-  | 'supabase_anon_key'
   | 'mcp_api_token'
   | 'user_tier'
   | 'trial_scans_used'
@@ -64,8 +63,6 @@ export const SECURE_KEYS: readonly SecureKey[] = [
   'gemini_api_key',
   'deepseek_api_key',
   'preferred_provider',
-  'supabase_url',
-  'supabase_anon_key',
   'mcp_api_token',
   'user_tier',
   'trial_scans_used',
@@ -104,7 +101,6 @@ export const THIS_PHONE_ONLY_KEYS: readonly SecureKey[] = [
   'ai_plan_opencode_go_key',
   'ai_plan_claude_key',
   'ai_plan_openai_key',
-  'supabase_anon_key',
   'mcp_api_token',
   'cloud_session_token',
 ] as const;
@@ -155,6 +151,8 @@ async function loadSecureStore(): Promise<SecureStoreModule | null> {
 }
 
 function getWebStorage(): Storage | null {
+  // Never plain text on a phone, even if something there provides localStorage.
+  if (isNativeMobile()) return null;
   try {
     const candidate = (globalThis as { localStorage?: Storage }).localStorage;
     if (
@@ -172,6 +170,11 @@ function getWebStorage(): Storage | null {
 }
 
 const WEB_PREFIX = 'caloriekaki.secure.';
+
+function isNativeMobile(): boolean {
+  const os = (Platform as { OS?: string } | undefined)?.OS;
+  return os === 'ios' || os === 'android';
+}
 
 export async function getSecureItem(key: SecureKey): Promise<string | null> {
   const secureStore = await loadSecureStore();
@@ -298,24 +301,6 @@ export async function clearPreferredProvider(): Promise<void> {
 
 export async function setPreferredProvider(provider: string): Promise<void> {
   await setSecureItem('preferred_provider', provider);
-}
-
-export async function getSupabaseConfig(): Promise<{
-  url: string | null;
-  anonKey: string | null;
-}> {
-  const [url, anonKey] = await Promise.all([
-    getSecureItem('supabase_url'),
-    getSecureItem('supabase_anon_key'),
-  ]);
-  return { url, anonKey };
-}
-
-export async function setSupabaseConfig(url: string, anonKey: string): Promise<void> {
-  await Promise.all([
-    setSecureItem('supabase_url', url.trim()),
-    setSecureItem('supabase_anon_key', anonKey.trim()),
-  ]);
 }
 
 export async function getMcpApiToken(): Promise<string | null> {

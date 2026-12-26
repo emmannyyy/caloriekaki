@@ -532,9 +532,7 @@ export function SettingsScreen({
   const activeToken = providerState.mcpToken || 'ck_live_GENERATE_TOKEN_ABOVE';
 
   const mcpSnippet = useMemo(() => {
-    const endpoint = providerState.supabaseUrl
-      ? `${providerState.supabaseUrl.replace(/\/$/, '')}/mcp`
-      : HOSTED_CONVEX_MCP_URL;
+    const endpoint = HOSTED_CONVEX_MCP_URL;
 
     if (mcpClient === 'hermes') {
       return JSON.stringify(
@@ -566,7 +564,7 @@ export function SettingsScreen({
       null,
       2,
     );
-  }, [mcpClient, activeToken, providerState.supabaseUrl]);
+  }, [mcpClient, activeToken]);
 
   const trialOver = Boolean(cloudUsage && cloudUsage.tier === 'byok_free' && cloudUsage.trialExpiresAt > 0 && !cloudUsage.trialActive);
   const isTrialActive =

@@ -60,7 +60,7 @@ Body history lives in memory only and is read again each time. A year is read as
 
 What a watch measured during a run (`running-health.json`) sits in `Documents/health-private/`, a folder marked to stay out of iCloud and computer backups, or in the cache if iOS won't confirm the mark. The run itself, with its route and splits, is backed up. Today's Health numbers are never written to disk.
 
-Imported workouts and weigh-ins become part of the person's own log, which is backed up like the rest of it.
+Imported workouts live in a separate database (`Documents/health-private/workouts/health-workouts.db`, excluded from iCloud and Android backups along with its `-wal` and `-shm` files). Health-imported weigh-ins live in Keychain with `THIS_DEVICE_ONLY`. Hand-logged workouts and hand-typed weigh-ins stay backed up like the rest of the diary.
 
 ## Privacy test
 

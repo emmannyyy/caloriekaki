@@ -24,7 +24,7 @@ import {
 } from '../db/repository';
 import { DEFAULT_GOALS, DEFAULT_HABITS } from '../db/schema';
 import {
-  ExpoSqliteWorkoutRepo,
+  createDefaultWorkoutRepo,
   InMemoryWorkoutRepo,
   type WorkoutRepo,
 } from '../db/workoutRepo';
@@ -86,7 +86,6 @@ import {
   clearPreferredProvider,
   getPreferredProvider,
   getSubscriptionPlan,
-  getSupabaseConfig,
   getTrialScansUsed,
   getUserBiometrics,
   getUserTier,
@@ -105,7 +104,6 @@ import {
   setOpenRouterMonthlyScanCap,
   setPreferredProvider,
   setSubscriptionPlan,
-  setSupabaseConfig,
   setTrialScansUsed,
   setUserBiometrics,
   setUserTier,
@@ -154,8 +152,6 @@ export interface ProviderSettingsState {
   preferredMode: AiProviderMode;
   geminiKey: string;
   deepseekKey: string;
-  supabaseUrl: string;
-  supabaseAnonKey: string;
   mcpToken: string;
   userTier: UserTier;
   trialScansUsed: number;
@@ -263,8 +259,6 @@ export interface AppContextValue {
     preferredMode?: AiProviderMode;
     geminiKey?: string;
     deepseekKey?: string;
-    supabaseUrl?: string;
-    supabaseAnonKey?: string;
     userTier?: UserTier;
   }) => Promise<void>;
   /** Turns the AI connector on, or replaces its token. Throws with what to tell the person. */
@@ -532,20 +526,20 @@ const NO_DATES: readonly string[] = [];
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const repoRef = useRef<StorageAdapter | null>(null);
-  if (!repoRef.current) {
-    repoRef.current =
-      Platform.OS === 'web'
-        ? new InMemoryRepository({ seedDefaults: true })
-        : new ExpoSqliteRepository('caloriekaki.db');
-  }
-
   const workoutRepoRef = useRef<WorkoutRepo | null>(null);
   if (!workoutRepoRef.current) {
     workoutRepoRef.current =
       Platform.OS === 'web'
         ? new InMemoryWorkoutRepo()
-        : new ExpoSqliteWorkoutRepo(undefined, 'caloriekaki.db');
+        : createDefaultWorkoutRepo('caloriekaki.db');
+  }
+
+  const repoRef = useRef<StorageAdapter | null>(null);
+  if (!repoRef.current) {
+    repoRef.current =
+      Platform.OS === 'web'
+        ? new InMemoryRepository({ seedDefaults: true })
+        : new ExpoSqliteRepository('caloriekaki.db', workoutRepoRef.current);
   }
 
   const [todayDateKey, setTodayDateKey] = useState(() => getSgtDateKey());
@@ -597,8 +591,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     preferredMode: 'local_heuristic',
     geminiKey: '',
     deepseekKey: '',
-    supabaseUrl: '',
-    supabaseAnonKey: '',
     mcpToken: '',
     userTier: 'byok_free',
     trialScansUsed: 0,
@@ -851,7 +843,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           storedPreferred,
           geminiKey,
           deepseekKey,
-          supabaseCfg,
           savedMcpToken,
           userTier,
           trialScansUsed,
@@ -870,7 +861,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           getPreferredProvider(),
           getGeminiApiKey(),
           getDeepseekApiKey(),
-          getSupabaseConfig(),
           getMcpApiToken(),
           getUserTier(),
           getTrialScansUsed(),
@@ -917,8 +907,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             preferredMode: resolvedMode,
             geminiKey: geminiKey ?? '',
             deepseekKey: deepseekKey ?? '',
-            supabaseUrl: supabaseCfg.url ?? '',
-            supabaseAnonKey: supabaseCfg.anonKey ?? '',
             mcpToken: mcpToken ?? '',
             userTier,
             trialScansUsed,
@@ -1350,8 +1338,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       preferredMode?: AiProviderMode;
       geminiKey?: string;
       deepseekKey?: string;
-      supabaseUrl?: string;
-      supabaseAnonKey?: string;
       userTier?: UserTier;
     }) => {
       const tasks: Promise<void>[] = [];
@@ -1364,11 +1350,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (updates.deepseekKey !== undefined) {
         tasks.push(setDeepseekApiKey(updates.deepseekKey));
       }
-      if (updates.supabaseUrl !== undefined || updates.supabaseAnonKey !== undefined) {
-        const nextUrl = updates.supabaseUrl ?? providerState.supabaseUrl;
-        const nextAnon = updates.supabaseAnonKey ?? providerState.supabaseAnonKey;
-        tasks.push(setSupabaseConfig(nextUrl, nextAnon));
-      }
       if (updates.userTier !== undefined) {
         tasks.push(setUserTier(updates.userTier));
       }
@@ -1378,14 +1359,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...(updates.preferredMode !== undefined ? { preferredMode: updates.preferredMode } : {}),
         ...(updates.geminiKey !== undefined ? { geminiKey: updates.geminiKey.trim() } : {}),
         ...(updates.deepseekKey !== undefined ? { deepseekKey: updates.deepseekKey.trim() } : {}),
-        ...(updates.supabaseUrl !== undefined ? { supabaseUrl: updates.supabaseUrl.trim() } : {}),
-        ...(updates.supabaseAnonKey !== undefined
-          ? { supabaseAnonKey: updates.supabaseAnonKey.trim() }
-          : {}),
         ...(updates.userTier !== undefined ? { userTier: updates.userTier } : {}),
       }));
     },
-    [providerState.supabaseAnonKey, providerState.supabaseUrl],
+    [],
   );
 
   // Send what was logged offline and pull meals added by the AI agent when the app comes back.
@@ -1524,8 +1501,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       preferredMode: 'local_heuristic',
       geminiKey: '',
       deepseekKey: '',
-      supabaseUrl: '',
-      supabaseAnonKey: '',
       mcpToken: '',
       userTier: 'byok_free',
       trialScansUsed: 0,
@@ -1596,15 +1571,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const useConvexCloudProxy =
       Boolean(cloudSessionToken.trim()) &&
       !hasExplicitDevByokOverride &&
-      (isCloudPlan || (mode === 'openrouter_paid' && !providerState.supabaseUrl.trim()));
+      (isCloudPlan || mode === 'openrouter_paid');
 
     if (useConvexCloudProxy) {
       return {
         mode: 'openrouter_paid',
         geminiApiKey: providerState.geminiKey.trim() || undefined,
         deepseekApiKey: providerState.deepseekKey.trim() || undefined,
-        supabaseUrl: providerState.supabaseUrl.trim() || DEFAULT_CONVEX_SITE_URL,
-        supabaseAnonKey: providerState.supabaseAnonKey.trim() || undefined,
         proxyUrl: `${DEFAULT_CONVEX_SITE_URL}/ai/analyze`,
         authToken: cloudSessionToken.trim(),
         fastVisionMode: true,
@@ -1618,7 +1591,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ? 'local_heuristic'
         : mode === 'deepseek_byok' && !hasDeepseekByok
           ? 'local_heuristic'
-          : mode === 'openrouter_paid' && !providerState.supabaseUrl.trim() && !hasOpenRouterByok
+          : mode === 'openrouter_paid' && !hasOpenRouterByok
             ? 'local_heuristic'
             : mode;
 
@@ -1626,8 +1599,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       mode: effectiveMode,
       geminiApiKey: providerState.geminiKey.trim() || undefined,
       deepseekApiKey: providerState.deepseekKey.trim() || undefined,
-      supabaseUrl: providerState.supabaseUrl.trim() || undefined,
-      supabaseAnonKey: providerState.supabaseAnonKey.trim() || undefined,
       fastVisionMode: true,
       ...(openRouterAnalyzerFields ?? {}),
     };
