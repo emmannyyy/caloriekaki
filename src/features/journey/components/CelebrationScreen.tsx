@@ -4,7 +4,6 @@ import {
   Alert,
   Animated,
   BackHandler,
-  PixelRatio,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -33,6 +32,7 @@ import { useJourney, useKakiLook } from '../look';
 import { useReduceMotion } from '../useReduceMotion';
 import { Confetti } from './Confetti';
 import { Rays } from './Rays';
+import { pictureSize } from '../../../services/sharePicture';
 
 /** Each kind of moment has its own colour. White text is readable on all of them. */
 const TONES = {
@@ -215,7 +215,7 @@ export function CelebrationScreen({
       <Confetti />
       {sharing ? (
         <View style={styles.offscreen} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          <ViewShot ref={card} options={{ format: 'png', quality: 1, width: 1080 / PixelRatio.get(), height: 1350 / PixelRatio.get() }} style={[styles.picture, { backgroundColor: tone.back }]}>
+          <ViewShot ref={card} options={{ format: 'png', quality: 1, ...pictureSize(1080, 1350) }} style={[styles.picture, { backgroundColor: tone.back }]}>
             <View style={styles.pictureHero}>
               <Rays size={760} color={tone.ray} />
               <View style={[styles.glow, styles.pictureGlow]} />

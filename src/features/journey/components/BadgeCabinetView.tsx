@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, PixelRatio, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import ViewShot, { type ViewShotRef } from 'react-native-view-shot';
 import { useRef } from 'react';
 import { ShareIcon, XIcon } from '../../../components/AppIcons';
@@ -17,6 +17,7 @@ import { BADGE_GROUPS, type BadgeGroup, type BadgeProgress } from '../badges';
 import { MILESTONES, type Journey } from '../engine';
 import { STREAK_CLAM_REWARDS } from '../clams';
 import { useJourney } from '../look';
+import { pictureSize } from '../../../services/sharePicture';
 
 type Filter = 'all' | BadgeGroup;
 
@@ -193,7 +194,7 @@ export function BadgeCabinetView({ journey }: { journey: Journey }) {
         <View style={styles.offscreen} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <ViewShot
             ref={shotRef}
-            options={{ format: 'png', quality: 1, width: 1080 / PixelRatio.get(), height: 1350 / PixelRatio.get() }}
+            options={{ format: 'png', quality: 1, ...pictureSize(1080, 1350) }}
             style={styles.shareCard}
           >
             <View style={styles.shareBadgeRow}>

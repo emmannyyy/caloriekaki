@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, PixelRatio, Pressable, ScrollView, StyleSheet, Switch, Text, useWindowDimensions, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ViewShot, { type ViewShotRef } from 'react-native-view-shot';
 import { ChevronLeftIcon } from '../../../components/AppIcons';
 import { colors, radii, spacing } from '../../../theme/tokens';
-import { sharePicture } from '../../../services/sharePicture';
+import { pictureSize, sharePicture } from '../../../services/sharePicture';
 import { shareSecret } from '../../../services/trainStore';
 import { useKakiLook } from '../../journey';
 import type { LatLng, RecordedRun } from '../types';
@@ -86,7 +86,7 @@ export function RunShareView({ run, path, best, onBack }: { run: RecordedRun; pa
         <View style={styles.offscreen} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <ViewShot
             ref={shot}
-            options={{ format: 'png', quality: 1, width: 1080 / PixelRatio.get(), height: 1920 / PixelRatio.get() }}
+            options={{ format: 'png', quality: 1, ...pictureSize(1080, 1920) }}
             style={SHARE_CARD}
           >
             {card}
