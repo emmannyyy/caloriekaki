@@ -105,7 +105,8 @@
         ]
       },
       "entitlements": {
-        "com.apple.developer.healthkit": true
+        "com.apple.developer.healthkit": true,
+        "com.apple.developer.devicecheck.appattest-environment": "production"
       }
     },
     "android": {
