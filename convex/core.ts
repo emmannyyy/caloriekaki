@@ -1,7 +1,7 @@
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from './_generated/server';
 import type { Doc, Id } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
-import { LIMITS, TOKEN_TOUCH_MS, widerNetwork } from './limits';
+import { LIMITS, networkLimits, TOKEN_TOUCH_MS, widerNetwork } from './limits';
 
 const DEFAULT_GOALS = {
   caloriesKcal: 2000,
@@ -1162,10 +1162,50 @@ export async function readWindow(ctx: QueryCtx, key: string, now: number, window
   return row && now - row.windowStartMs < windowMs ? row.count : 0;
 }
 
-/** Counts a request outside AI. False when there have been too many this minute. */
+/** Counts a request towards each limit in turn. False when one of them has had too many this minute. */
 export const countRequest = internalMutation({
-  args: { key: v.string(), limit: v.number() },
-  handler: async (ctx, { key, limit }) => await takeFromWindow(ctx, `req_min:${key}`, 1, limit, Date.now(), RATE_LIMIT_WINDOW_MS),
+  args: { counts: v.array(v.object({ key: v.string(), limit: v.number() })) },
+  handler: async (ctx, { counts }) => {
+    const now = Date.now();
+    for (const { key, limit } of counts) {
+      if (!(await takeFromWindow(ctx, `req_min:${key}`, 1, limit, now, RATE_LIMIT_WINDOW_MS))) return false;
+    }
+    return true;
+  },
+});
+
+const readNetworks = (network: string) => networkLimits('read_net', network, LIMITS.networkReadBytesPerDay);
+
+/** Whether someone may read more today. Asked before the large queries run. `now` keeps the answer out of the query cache. */
+export const canRead = internalQuery({
+  args: { userKey: v.string(), network: v.string(), now: v.number() },
+  handler: async (ctx, { userKey, network, now }) => {
+    const used = await readWindow(ctx, `read_day:${userKey}`, now);
+    let isOver = used >= LIMITS.freeReadBytesPerDay;
+    for (const { key, limit } of readNetworks(network)) isOver ||= (await readWindow(ctx, key, now)) >= limit;
+    if (!isOver) return true;
+    // Only now does it matter what plan they have.
+    const profile = await profileOf(ctx, userKey);
+    const isFree = !profile || isFreeAccount(await accountOf(ctx, profile, now));
+    return !isFree && used < LIMITS.paidReadBytesPerDay;
+  },
+});
+
+export const addRead = internalMutation({
+  args: { userKey: v.string(), network: v.string(), bytes: v.number() },
+  handler: async (ctx, { userKey, network, bytes }) => {
+    const now = Date.now();
+    await addToWindow(ctx, `read_day:${userKey}`, bytes, now);
+    const profile = await profileOf(ctx, userKey);
+    if (profile && !isFreeAccount(await accountOf(ctx, profile, now))) return;
+    for (const { key } of readNetworks(network)) await addToWindow(ctx, key, bytes, now);
+  },
+});
+
+/** An export reads the whole diary. False when someone has had enough of them today. */
+export const countExport = internalMutation({
+  args: { userKey: v.string() },
+  handler: async (ctx, { userKey }) => await takeFromWindow(ctx, `export_day:${userKey}`, 1, LIMITS.exportsPerDay, Date.now()),
 });
 
 /* --------------------------- Shared Coach memory --------------------------- */

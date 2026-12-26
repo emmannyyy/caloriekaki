@@ -578,3 +578,235 @@ describe('voice notes', () => {
     expect(counter('day:')).toBe(0);
   });
 });
+
+describe('reading limits', () => {
+  const MB = 1_000_000;
+  const row = (key: string) => db.rows('rate_limits').find((item) => item.key === key);
+  const fill = (key: string, count: number) => db.rows('rate_limits').push({ _id: `rate_limits|${key}`, _creationTime: 1, key, windowStartMs: clock, count, expiresAt: clock + DAY });
+  /** 100 meals, each as large as one can be. */
+  const fullDiary = async (token: string) => {
+    const wordy = { ...egg, name: 'x'.repeat(200) };
+    for (let i = 0; i < 100; i += 1) {
+      if (i % 50 === 0) clock += MINUTE;
+      expect((await db.fetch('/api/meals', { token, body: { title: 'Feast', notes: 'y'.repeat(2000), date_key: '2026-12-24', items: Array(40).fill(wordy) } })).status).toBe(201);
+    }
+  };
+
+  it('one free account stops at about 20 MB a day, however it asks', async () => {
+    const { token } = await phone();
+    const agent = await connector(token);
+    await fullDiary(token);
+    let served = 0;
+    let refused: Response | undefined;
+    for (let i = 0; i < 400 && !refused; i += 1) {
+      clock += 1_000;
+      const response = await db.fetch(`/api/meals/changes?limit=100&since=l:1:random-${i}`, { token });
+      if (response.status === 200) served += (await response.text()).length;
+      else refused = response;
+    }
+    expect(served).toBeGreaterThan(19 * MB);
+    expect(served).toBeLessThan(23 * MB);
+    expect(refused!.status).toBe(429);
+    expect(await refused!.json()).toMatchObject({ error: expect.any(String), reason: 'rate_limited' });
+
+    // The same allowance everywhere, and the big query doesn't run.
+    const query = jest.spyOn(db, 'runQuery');
+    for (const response of [
+      await db.fetch('/api/summary?date=2026-12-24', { token }),
+      await db.fetch('/api/export', { token }),
+      await tool(agent, 'get_daily_summary', { date_key: '2026-12-24' }),
+      await tool(token, 'export_data'),
+    ]) {
+      expect(response.status).toBe(429);
+      expect(await response.json()).toMatchObject({ reason: 'rate_limited' });
+    }
+    expect(query.mock.calls.map(([target]) => target.name).filter((name) => /getDailySummary|exportUserData/.test(name))).toEqual([]);
+    // Logging still works, from the phone and from the agent.
+    clock += MINUTE;
+    expect((await db.fetch('/api/meals', { token, body: { title: 'Snack', date_key: '2026-12-23', items: [egg] } })).status).toBe(201);
+    expect((await tool(agent, 'log_meal', { title: 'Snack', meal_type: 'snack', date_key: '2026-12-23', items: [egg] })).status).toBe(200);
+    clock += DAY;
+    expect((await db.fetch('/api/meals/changes', { token })).status).toBe(200);
+  }, 60_000);
+
+  it('counts what each kind of large reply adds, and leaves small ones alone', async () => {
+    const { token, userKey } = await phone();
+    const agent = await connector(token);
+    const read = () => row(`read_day:${userKey}`)?.count ?? 0;
+    await db.fetch('/api/meals', { token, body: { title: 'Egg', items: [egg] } });
+    for (const path of ['/api/meals/changes', '/api/summary', '/api/goals']) await db.fetch(path, { token });
+    await tool(agent, 'get_daily_summary');
+    expect(read()).toBe(0);
+
+    await fullDiary(token);
+    clock += MINUTE;
+    let total = 0;
+    for (const ask of [
+      () => db.fetch('/api/meals/changes?limit=100', { token }),
+      () => db.fetch('/api/summary?date=2026-12-24', { token }),
+      () => db.fetch('/api/export', { token }),
+      () => db.fetch('/api/export?format=csv', { token }),
+      () => tool(agent, 'get_daily_summary', { date_key: '2026-12-24' }),
+    ]) {
+      const response = await ask();
+      expect(response.status).toBe(200);
+      const { length } = await response.text();
+      expect(length).toBeGreaterThan(4096);
+      total += length;
+      expect(read()).toBe(total);
+    }
+    expect(row(`read_net:${db.ip}`)!.count).toBe(total);
+  });
+
+  it('keeps every reply as it was', async () => {
+    const { token } = await phone();
+    for (let i = 0; i < 30; i += 1) await db.fetch('/api/meals', { token, body: { title: `Meal ${i} 饭`, notes: 'z'.repeat(200), items: [egg] } });
+    const json = await db.fetch('/api/meals/changes', { token });
+    expect(json.headers.get('content-type')).toBe('application/json');
+    expect(json.headers.get('access-control-allow-origin')).toBe('*');
+    const page = (await json.json()) as any;
+    expect(Object.keys(page)).toEqual(['meals', 'nextCursor', 'hasMore']);
+    expect(page.meals).toHaveLength(30);
+    expect(page.meals[0].title).toBe('Meal 0 饭');
+    const csv = await db.fetch('/api/export?format=csv', { token });
+    expect(csv.headers.get('content-type')).toBe('text/csv; charset=utf-8');
+    expect((await csv.text()).split('\n')).toHaveLength(31);
+  });
+
+  it('gives paid plans 200 MB, whatever their network has used', async () => {
+    const { token, userKey } = await phone();
+    await claim(token, receipt());
+    fill(`read_day:${userKey}`, 199 * MB);
+    fill(`read_net:${db.ip}`, 900 * MB);
+    expect((await db.fetch('/api/summary', { token })).status).toBe(200);
+    row(`read_day:${userKey}`)!.count = 200 * MB;
+    expect((await db.fetch('/api/summary', { token })).status).toBe(429);
+  });
+
+  it('treats a test purchase as free here', async () => {
+    const { token, userKey } = await phone();
+    await claim(token, receipt({ environment: 'Sandbox' }));
+    fill(`read_day:${userKey}`, 20 * MB);
+    expect((await db.fetch('/api/summary', { token })).status).toBe(429);
+  });
+
+  it('stops free accounts together at 500 MB on one network, and 1 GB in one /48', async () => {
+    const { token } = await phone();
+    fill(`read_net:${db.ip}`, 500 * MB);
+    expect((await db.fetch('/api/summary', { token })).status).toBe(429);
+    db.ip = '2001:db8:1:1::5';
+    expect((await db.fetch('/api/summary', { token })).status).toBe(200);
+    fill('read_net:2001:db8:1::/48', 999 * MB);
+    expect((await db.fetch('/api/summary', { token })).status).toBe(200);
+    row('read_net:2001:db8:1::/48')!.count = 1000 * MB;
+    expect((await db.fetch('/api/summary', { token })).status).toBe(429);
+    db.ip = '2001:db8:2:1::5';
+    expect((await db.fetch('/api/summary', { token })).status).toBe(200);
+  });
+
+  it('allows 10 exports a day per person, from the app and an agent together', async () => {
+    const { token } = await phone();
+    for (let i = 0; i < 5; i += 1) {
+      expect((await db.fetch('/api/export', { token })).status).toBe(200);
+      expect((await tool(token, 'export_data')).status).toBe(200);
+    }
+    for (const response of [await db.fetch('/api/export?format=csv', { token }), await tool(token, 'export_data')]) {
+      expect(response.status).toBe(429);
+      expect(await response.json()).toMatchObject({ reason: 'rate_limited' });
+    }
+    expect((await db.fetch('/api/export', { token: (await phone()).token })).status).toBe(200);
+    clock += DAY;
+    expect((await db.fetch('/api/export', { token })).status).toBe(200);
+  });
+
+  it('limits requests from one network to 1,200 a minute, and a /48 to twice that', async () => {
+    const busy = async (ip: string, people: number) => {
+      db.ip = ip;
+      let served = 0;
+      for (let i = 0; i < people; i += 1) {
+        const { token } = await phone();
+        for (let n = 0; n < 120; n += 1) if ((await db.fetch('/api/goals', { token })).status === 200) served += 1;
+      }
+      return served;
+    };
+    expect(await busy('203.0.113.7', 11)).toBe(1200);
+    expect(await busy('2001:db8:1:1::1', 11)).toBe(1200);
+    expect(await busy('2001:db8:1:2::1', 11)).toBe(1200);
+    expect(await busy('2001:db8:1:3::1', 1)).toBe(0);
+    expect(await busy('2001:db8:9:1::1', 1)).toBe(120);
+    clock += MINUTE;
+    expect(await busy('203.0.113.7', 1)).toBe(120);
+  }, 60_000);
+
+  it('someone over their own limit doesn’t use up the network’s', async () => {
+    const { token } = await phone();
+    for (let i = 0; i < 300; i += 1) await db.fetch('/api/goals', { token });
+    expect(row(`req_min:net:${db.ip}`)!.count).toBe(120);
+  });
+
+  it('doesn’t put people together when their network isn’t known', async () => {
+    db.ip = '';
+    const { token } = await phone();
+    fill('req_min:net:unknown', 99_999);
+    fill('read_net:unknown', 999 * MB);
+    expect((await db.fetch('/api/summary', { token })).status).toBe(200);
+  });
+});
+
+describe('requests that can’t work', () => {
+  const statuses = async (times: number, ask: () => Promise<Response>) => {
+    const seen: Record<number, number> = {};
+    for (let i = 0; i < times; i += 1) {
+      const { status } = await ask();
+      seen[status] = (seen[status] ?? 0) + 1;
+    }
+    return seen;
+  };
+
+  it('wrong tokens get 429 after 300 a minute, and real people there still get in', async () => {
+    const { token } = await phone();
+    let n = 0;
+    expect(await statuses(320, () => db.fetch('/api/summary', { token: `wrong-${(n += 1)}` }))).toEqual({ 401: 300, 429: 20 });
+    expect((await db.fetch('/mcp', { body: {} })).status).toBe(429);
+    expect((await db.fetch('/ai/chat', { token: 'wrong', body: {} })).status).toBe(429);
+    expect((await db.fetch('/api/summary', { token })).status).toBe(200);
+    expect((await chat(token)).status).toBe(200);
+    // A phone whose token was replaced elsewhere is still told to sign in again.
+    db.ip = '198.51.100.4';
+    expect((await db.fetch('/api/summary', { token: 'wrong' })).status).toBe(401);
+    db.ip = '203.0.113.7';
+    clock += MINUTE;
+    expect((await db.fetch('/api/summary', { token: 'wrong' })).status).toBe(401);
+  });
+
+  it('malformed AI requests are counted too, however they are wrong', async () => {
+    const people = await Promise.all(Array.from({ length: 4 }, () => phone()));
+    const bodies: Array<[string, unknown]> = [
+      ['/ai/chat', '{oops'],
+      ['/ai/chat', { messages: [] }],
+      ['/ai/analyze', [1]],
+      ['/ai/analyze', { messages: [{ role: 'boss', content: 'x' }] }],
+      ['/ai/onboarding-plan', { biometrics: { note: 'x'.repeat(5000) } }],
+    ];
+    let n = 0;
+    const seen = await statuses(320, () => {
+      const [path, body] = bodies[n % bodies.length];
+      n += 1;
+      return db.fetch(path, { token: people[n % 4].token, body });
+    });
+    expect(seen[429]).toBe(20);
+    expect(sent).toHaveLength(0);
+    clock += MINUTE;
+    expect((await chat(people[0].token)).status).toBe(200);
+  });
+
+  it('counts an AI caller before reading what they sent', async () => {
+    const { token } = await phone();
+    for (let i = 0; i < 120; i += 1) await chat(token, []);
+    const read = jest.spyOn(Request.prototype, 'text');
+    const response = await chat(token, 'x'.repeat(1000));
+    expect(response.status).toBe(429);
+    expect(await response.json()).toMatchObject({ reason: 'rate_limited' });
+    expect(read).not.toHaveBeenCalled();
+  });
+});

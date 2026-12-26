@@ -34,14 +34,26 @@ export const LIMITS = {
   habitLogsPerPerson: 8000,
   habitsPerDate: 50,
   tokensPerPerson: 10,
-  /** Requests a minute from one person, outside AI. */
+  /** Requests a minute from one person. AI has a tighter limit of its own as well. */
   requestsPerMinute: 120,
+  /** The same from everyone on one network, outside AI. A hundred people opening the app together make about 700. */
+  networkRequestsPerMinute: 1200,
+  /** Requests a minute from one network that have no valid token, or ask AI for something malformed. */
+  badRequestsPerMinute: 300,
   writesPerMinute: 60,
   writesPerDay: 1000,
   /** Without a paid plan. A busy day of logging is about 30. */
   freeWritesPerDay: 150,
   /** Everyone without a paid plan on one network. */
   networkWritesPerDay: 3000,
+  /** Bytes one person can read a day. Syncing a year of meals takes about 1 MB. */
+  freeReadBytesPerDay: 20_000_000,
+  paidReadBytesPerDay: 200_000_000,
+  /** Everyone without a paid plan on one network. */
+  networkReadBytesPerDay: 500_000_000,
+  /** Replies up to this size aren't added up, so ordinary requests don't gain a write. */
+  smallReplyBytes: 4096,
+  exportsPerDay: 10,
   claimsPerHour: 20,
   /** Requests a minute from one network to routes that need no token. */
   publicPerMinute: 120,
@@ -92,6 +104,16 @@ export function networkKey(ip: string | null | undefined): string {
 /** The /48 an IPv6 network sits in, which one customer can hold all of. Null for IPv4. */
 export function widerNetwork(network: string): string | null {
   return network.endsWith('::/64') ? `${network.slice(0, -5).split(':').slice(0, 3).join(':')}::/48` : null;
+}
+
+/**
+ * One limit for a network, and twice that for the /48 around it. None when the
+ * network isn't known, so the people there don't end up sharing one limit.
+ */
+export function networkLimits(name: string, network: string, limit: number): Array<{ key: string; limit: number }> {
+  if (network === 'unknown') return [];
+  const wider = widerNetwork(network);
+  return [{ key: `${name}:${network}`, limit }, ...(wider ? [{ key: `${name}:${wider}`, limit: 2 * limit }] : [])];
 }
 
 export function readDateKey(value: unknown): string | undefined {
