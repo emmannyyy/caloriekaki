@@ -59,6 +59,8 @@ export interface CloudUsage {
   remainingUsd: number;
   onboardingPlansUsed: number;
   photosLeftToday?: number;
+  /** Whether the server knows this is a real phone. Missing from older servers. */
+  proven?: boolean;
   /** Set when a tester code is active on this phone. */
   testerName?: string;
 }
@@ -248,6 +250,7 @@ export async function fetchCloudUsage(
       trialExpiresAt: finiteNumber(data.trialExpiresAt, 0),
       ...(typeof data.testerName === 'string' ? { testerName: data.testerName } : {}),
       ...(typeof data.photosLeftToday === 'number' ? { photosLeftToday: data.photosLeftToday } : {}),
+      ...(typeof data.proven === 'boolean' ? { proven: data.proven } : {}),
       spendCapUsd,
       spendUsedUsd,
       remainingUsd,
@@ -263,11 +266,12 @@ export async function fetchCloudUsage(
 
 /**
  * Calls our server as this person. A session the server no longer knows is
- * renewed once. Null when there is no session or the server can't be reached.
+ * renewed once, unless `renew` is false. Null when there is no session or the
+ * server can't be reached.
  */
 export async function authedRequest(
   path: string,
-  init: { method: string; body?: unknown },
+  init: { method: string; body?: unknown; renew?: boolean },
   options?: CloudRequestOptions,
 ): Promise<Response | null> {
   const fetchFn = resolveFetch(options);
@@ -290,6 +294,10 @@ export async function authedRequest(
       options?.timeoutMs,
     );
   try {
+    if (init.renew === false) {
+      const token = await getCloudSessionToken();
+      return token ? await send(token) : null;
+    }
     const session = await ensureCloudSession(undefined, options);
     if (!session) return null;
     const response = await send(session.token);

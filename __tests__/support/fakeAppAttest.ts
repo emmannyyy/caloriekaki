@@ -79,8 +79,9 @@ export function cbor(value: unknown): Buffer {
 /* -------------------------------- Attestation ------------------------------ */
 
 export interface AttestOptions {
-  /** What the app hashed: the challenge the server gave it. */
-  challenge: string;
+  /** What the app hashed: the challenge the server gave it. Or the hash itself. */
+  challenge?: string;
+  challengeHash?: Buffer;
   keys?: Keys;
   now?: number;
   appId?: string;
@@ -136,7 +137,7 @@ export class FakeApple {
       cbor(new Map<number, unknown>([[1, 2], [3, -7], [-1, 1], [-2, point[1]], [-3, point[2]]])),
       ...(options.category === undefined ? [] : [cbor({ apple_bundle_version_01: '32', apple_validation_category_01: category })]),
     ]);
-    const nonce = options.nonce === undefined ? sha256(authData, sha256(options.challenge)) : options.nonce;
+    const nonce = options.nonce === undefined ? sha256(authData, options.challengeHash ?? sha256(options.challenge ?? '')) : options.nonce;
     const leaf = makeCert({
       subject: 'phone',
       issuer: 'CA 1',
