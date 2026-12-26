@@ -1,7 +1,13 @@
-Otterly Fit 1.0 (29)
-Kaki's world: clams, a shop, badges and invites.
+Otterly Fit 1.0 (30)
+Scan a barcode, and type exactly how much you had.
 
-New in this build: the box for a friend's invite code no longer hides behind the keyboard, and VoiceOver can buy from the shop.
+- The camera reads barcodes too. Tap + and point it at the packet. No need to snap, and it doesn't use up a photo scan.
+- Drinks now show in ml instead of g.
+- Fixed: if you typed an amount and tapped Log straight away, the old amount was saved. The calories now change as you type.
+Please try
+- Scan a drink or snack at home. Is it found, and are the numbers right?
+
+New in build 29: the box for a friend's invite code no longer hides behind the keyboard, and VoiceOver can buy from the shop.
 
 New in build 28
 - Earn clams for logging meals, hitting protein and water, and working out. Spend them in Kaki's shop on outfits, gear, pets and Singapore spots like the hawker centre, East Coast Park and Marina Bay.

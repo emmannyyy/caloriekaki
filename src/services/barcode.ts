@@ -98,7 +98,9 @@ export async function lookupBarcode(barcode: string): Promise<SgFoodItem | null>
 
     const servingGrams = parseServingGrams(product);
     const factor = servingGrams / 100;
-    const servingDesc = readString(product.serving_size) || `${round1(servingGrams)} g`;
+    // With no serving size, a pack sold by volume ("1 L", "6 x 250 ml") is a drink.
+    const soldByVolume = /\d\s*(?:ml|cl|l|lit(?:re|er)s?)\b/i.test(readString(product.quantity));
+    const servingDesc = readString(product.serving_size) || `${round1(servingGrams)} ${soldByVolume ? 'ml' : 'g'}`;
 
     const protein100 = toNumber(nutriments.proteins_100g) ?? 0;
     const carbs100 = toNumber(nutriments.carbohydrates_100g) ?? 0;

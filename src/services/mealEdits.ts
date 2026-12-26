@@ -1,5 +1,6 @@
 import type { CoachMealChanges } from '../ai/coachChat';
 import type { MealItem, MealLog } from '../types';
+import { itemUnit } from './portionMath';
 
 const round1 = (value: number) => Math.round(value * 10) / 10;
 
@@ -13,7 +14,11 @@ export function applyMealChanges(meal: MealLog, changes: CoachMealChanges): Meal
         return {
           id: before?.id ?? `${meal.id}-edit-${index}`,
           name,
-          portionLabel: before && before.grams === number(raw.grams) ? before.portionLabel : 'Adjusted portion',
+          portionLabel: before && before.grams === number(raw.grams)
+            ? before.portionLabel
+            : before && itemUnit(before) === 'ml' && number(raw.grams) > 0
+              ? `${Math.round(number(raw.grams))} ml`
+              : 'Adjusted portion',
           portionMultiplier: 1,
           grams: Math.round(number(raw.grams ?? before?.grams)),
           calories: Math.round(number(raw.calories)),
