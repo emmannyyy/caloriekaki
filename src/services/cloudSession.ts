@@ -596,6 +596,8 @@ export async function generateAiOnboardingPlan(
   target?: PlanTarget,
 ): Promise<PersonalizedAiPlan> {
   const fallback = buildFallbackOnboardingPlan(biometrics, target);
+  // Nobody is asked about these, so the plan mustn't talk about them.
+  const { sgPrefs: _notAsked, ...asked } = biometrics;
   try {
     const session = await ensureCloudSession(siteUrl, options);
     const fetchFn = resolveFetch(options);
@@ -612,7 +614,7 @@ export async function generateAiOnboardingPlan(
               Accept: 'application/json',
               Authorization: `Bearer ${authToken}`,
             },
-            body: JSON.stringify({ biometrics: target ? { ...biometrics, dailyTarget: target } : biometrics }),
+            body: JSON.stringify({ biometrics: { ...asked, ...(target ? { dailyTarget: target } : {}) } }),
           },
           options?.timeoutMs ?? 20000,
         );

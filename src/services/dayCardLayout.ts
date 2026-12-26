@@ -85,14 +85,14 @@ const WIDTHS =
     .split(',')
     .map(Number);
 
-/** A slightly generous width, so words never outgrow the box drawn for them. */
+/** A slightly generous width, so words never outgrow the box drawn for them. iPhones space small text about 2% wider than the font says. */
 export function textWidth(text: string, size: number): number {
   let sum = 0;
   for (const ch of text) {
     const code = ch.codePointAt(0)!;
     sum += WIDTHS[code - 32] ?? (code < 0x250 ? 66 : code >= 0x2010 && code <= 0x2027 ? 50 : 104);
   }
-  return Math.ceil((sum / 100) * size * (size > 34 ? 0.995 : 1.02));
+  return Math.ceil((sum / 100) * size * (size > 34 ? 1.03 : 1.045));
 }
 
 const JOINERS = /^(with|and|on|in|of|&|\+|for|from|w\/|the|a|an|at|no|or|plus|topped|served|style)$/i;

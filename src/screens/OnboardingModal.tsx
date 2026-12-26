@@ -595,7 +595,7 @@ export function OnboardingModal({ visible }: OnboardingModalProps) {
 
   // Step 4 — Activity, Training & Meal Reminder Timings
   const [activityLevel, setActivityLevel] = useState<ActivityLevel>('moderate');
-  const [trainingStyles, setTrainingStyles] = useState<TrainingStyle[]>(['gym', 'running']);
+  const [trainingStyles, setTrainingStyles] = useState<TrainingStyle[]>([]);
   const [sports, setSports] = useState<string[]>([]);
   const [showAllSports, setShowAllSports] = useState(false);
   const [customReminders, setCustomReminders] = useState<MealReminderConfig>(() =>
