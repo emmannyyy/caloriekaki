@@ -7,6 +7,8 @@
  * module never crashes outside a native runtime.
  */
 
+import { Platform } from 'react-native';
+
 export type CoachMemoryCategory =
   | 'preference'
   | 'allergy'
@@ -119,14 +121,23 @@ function getWebStorage(): Storage | null {
   return null;
 }
 
+function isNativeMobile(): boolean {
+  const os = (Platform as { OS?: string } | undefined)?.OS;
+  return os === 'ios' || os === 'android';
+}
+
 async function readRaw(key: string): Promise<string | null> {
   const secureStore = await loadSecureStore();
+  if (secureStore && isNativeMobile()) {
+    // On iOS/Android, never fall back to plaintext localStorage; a locked keychain means "try later".
+    return await secureStore.getItemAsync(key);
+  }
   if (secureStore) {
     try {
       const value = await secureStore.getItemAsync(key);
       if (value !== null && value !== undefined) return value;
     } catch {
-      // Fall through to web/memory.
+      // Fall through to web/memory on web and tests.
     }
   }
   const webStorage = getWebStorage();
@@ -143,12 +154,16 @@ async function readRaw(key: string): Promise<string | null> {
 
 async function writeRaw(key: string, value: string): Promise<void> {
   const secureStore = await loadSecureStore();
+  if (secureStore && isNativeMobile()) {
+    await secureStore.setItemAsync(key, value);
+    return;
+  }
   if (secureStore) {
     try {
       await secureStore.setItemAsync(key, value);
       return;
     } catch {
-      // Fall through.
+      // Fall through on web and tests.
     }
   }
   const webStorage = getWebStorage();
@@ -165,11 +180,15 @@ async function writeRaw(key: string, value: string): Promise<void> {
 
 async function deleteRaw(key: string): Promise<void> {
   const secureStore = await loadSecureStore();
+  if (secureStore && isNativeMobile()) {
+    await secureStore.deleteItemAsync(key);
+    return;
+  }
   if (secureStore) {
     try {
       await secureStore.deleteItemAsync(key);
     } catch {
-      // Ignore and still clear fallbacks.
+      // Ignore and still clear fallbacks on web and tests.
     }
   }
   const webStorage = getWebStorage();
@@ -332,16 +351,16 @@ async function persistState(state: CoachMemoryState): Promise<void> {
   const chunks = splitIntoUtf8Shards(serialized, COACH_MEMORY_SHARD_SIZE);
 
   let previousChunks = 0;
-  try {
-    const manifestRaw = await readRaw(MANIFEST_KEY);
-    if (manifestRaw) {
+  const manifestRaw = await readRaw(MANIFEST_KEY);
+  if (manifestRaw) {
+    try {
       const manifest = JSON.parse(manifestRaw) as { chunks?: unknown };
       if (typeof manifest.chunks === 'number' && manifest.chunks > 0) {
         previousChunks = Math.floor(manifest.chunks);
       }
+    } catch {
+      previousChunks = 0;
     }
-  } catch {
-    previousChunks = 0;
   }
 
   for (let i = 0; i < chunks.length; i += 1) {
@@ -357,21 +376,26 @@ async function persistState(state: CoachMemoryState): Promise<void> {
 }
 
 export async function loadCoachMemory(): Promise<CoachMemoryState> {
+  const manifestRaw = await readRaw(MANIFEST_KEY);
+  if (!manifestRaw) return createEmptyCoachMemory();
+  let chunkCount = 0;
   try {
-    const manifestRaw = await readRaw(MANIFEST_KEY);
-    if (!manifestRaw) return createEmptyCoachMemory();
     const manifest = JSON.parse(manifestRaw) as { chunks?: unknown };
-    const chunkCount =
+    chunkCount =
       typeof manifest.chunks === 'number' && manifest.chunks > 0
         ? Math.floor(manifest.chunks)
         : 0;
-    if (chunkCount === 0) return createEmptyCoachMemory();
-    const chunks: string[] = [];
-    for (let i = 0; i < chunkCount; i += 1) {
-      const chunk = await readRaw(`${CHUNK_PREFIX}${i}`);
-      if (chunk === null) return createEmptyCoachMemory();
-      chunks.push(chunk);
-    }
+  } catch {
+    return createEmptyCoachMemory();
+  }
+  if (chunkCount === 0) return createEmptyCoachMemory();
+  const chunks: string[] = [];
+  for (let i = 0; i < chunkCount; i += 1) {
+    const chunk = await readRaw(`${CHUNK_PREFIX}${i}`);
+    if (chunk === null) return createEmptyCoachMemory();
+    chunks.push(chunk);
+  }
+  try {
     const parsed: unknown = JSON.parse(chunks.join(''));
     return normalizeCoachMemoryState(parsed);
   } catch {

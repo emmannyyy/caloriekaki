@@ -204,11 +204,11 @@ export async function fetchCloudUsage(
   siteUrl?: string,
   options?: CloudRequestOptions,
 ): Promise<CloudUsage | null> {
-  let token = await getCloudSessionToken();
-  if (!token) return null;
   const fetchFn = resolveFetch(options);
   if (!fetchFn) return null;
   try {
+    let token = await getCloudSessionToken();
+    if (!token) return null;
     const base = resolveSiteUrl(siteUrl);
     const requestUsage = (authToken: string) =>
       fetchWithTimeout(
@@ -271,8 +271,13 @@ export async function authedRequest(
   options?: CloudRequestOptions,
 ): Promise<Response | null> {
   const fetchFn = resolveFetch(options);
+  if (!fetchFn) return null;
   // Only renew a session. Making a first one would start the free trial.
-  if (!fetchFn || !(await getCloudUserKey())) return null;
+  try {
+    if (!(await getCloudUserKey())) return null;
+  } catch {
+    return null;
+  }
   const send = (token: string) =>
     fetchWithTimeout(
       fetchFn,
@@ -658,7 +663,12 @@ export async function getCachedOnboardingPlan(): Promise<PersonalizedAiPlan | nu
 
 /** Deletes everything our server holds for this person. True when there is nothing left. */
 export async function deleteCloudData(options?: CloudRequestOptions): Promise<boolean> {
-  const token = await getCloudSessionToken();
+  let token: string | null;
+  try {
+    token = await getCloudSessionToken();
+  } catch {
+    return false;
+  }
   if (!token) return true;
   const fetchFn = resolveFetch(options);
   if (!fetchFn) return false;

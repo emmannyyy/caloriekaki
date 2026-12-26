@@ -6,6 +6,7 @@
  * available, then an in-memory map so the app never crashes on import.
  */
 
+import { Platform } from 'react-native';
 import type { AiPlanId } from '../ai/aiPlans';
 import type { UserBiometrics } from '../types';
 
@@ -173,13 +174,22 @@ function getWebStorage(): Storage | null {
 
 const WEB_PREFIX = 'caloriekaki.secure.';
 
+function isNativeMobile(): boolean {
+  const os = (Platform as { OS?: string } | undefined)?.OS;
+  return os === 'ios' || os === 'android';
+}
+
 export async function getSecureItem(key: SecureKey): Promise<string | null> {
   const secureStore = await loadSecureStore();
+  if (secureStore && isNativeMobile()) {
+    // On iOS/Android, never fall back to plaintext localStorage; a locked keychain means "try later".
+    return await secureStore.getItemAsync(key);
+  }
   if (secureStore) {
     try {
       return await secureStore.getItemAsync(key);
     } catch {
-      // Fall through to web / memory fallback.
+      // Fall through to web / memory fallback on web and tests.
     }
   }
   const webStorage = getWebStorage();
@@ -196,6 +206,9 @@ export async function getSecureItem(key: SecureKey): Promise<string | null> {
 /** Like `getSecureItem`, but throws when the Keychain is locked instead of returning null. */
 export async function getSecureItemOrThrow(key: SecureKey): Promise<string | null> {
   const secureStore = await loadSecureStore();
+  if (secureStore && isNativeMobile()) {
+    return await secureStore.getItemAsync(key);
+  }
   const stored = secureStore ? await secureStore.getItemAsync(key) : null;
   return stored ?? getSecureItem(key);
 }
@@ -224,12 +237,17 @@ export async function tightenStoredKeys(): Promise<void> {
 
 export async function setSecureItem(key: SecureKey, value: string): Promise<void> {
   const secureStore = await loadSecureStore();
+  if (secureStore && isNativeMobile()) {
+    // On iOS/Android, never fall back to plaintext localStorage when the keychain fails.
+    await secureStore.setItemAsync(key, value, accessOptions(secureStore, key));
+    return;
+  }
   if (secureStore) {
     try {
       await secureStore.setItemAsync(key, value, accessOptions(secureStore, key));
       return;
     } catch {
-      // Fall through to web / memory fallback.
+      // Fall through to web / memory fallback on web and tests.
     }
   }
   const webStorage = getWebStorage();
@@ -246,11 +264,15 @@ export async function setSecureItem(key: SecureKey, value: string): Promise<void
 
 export async function removeSecureItem(key: SecureKey): Promise<void> {
   const secureStore = await loadSecureStore();
+  if (secureStore && isNativeMobile()) {
+    await secureStore.deleteItemAsync(key);
+    return;
+  }
   if (secureStore) {
     try {
       await secureStore.deleteItemAsync(key);
     } catch {
-      // Ignore and still clear fallbacks.
+      // Ignore and still clear fallbacks on web and tests.
     }
   }
   const webStorage = getWebStorage();
