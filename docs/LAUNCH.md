@@ -12,7 +12,7 @@ Last checked 22 December 2026.
 - Every function is internal. The public surface is the HTTP routes in `convex/http.ts`, which check a token and rate limits.
 - Test on staging first: `npx convex dev --once`. Then deploy: `npm run deploy:backend`. Needs Node 22 (`.nvmrc`).
 - Back up before schema changes: `npx convex export --prod --path <folder>`.
-- `DELETE /api/account` removes a person's meals, habits, workouts, coach notes and tokens. It keeps the usage total.
+- `DELETE /api/account` removes a person's meals, habits, workouts, coach notes and tokens. It keeps the usage total, and whether the phone was proven (below).
 
 ## Tester codes
 
@@ -60,12 +60,25 @@ The app and server are ready. Upgrade buttons stay hidden until Apple returns th
 
 - [ ] Limits per person, per device and per day are set in `convex/` and tested on staging.
 - [ ] The daily AI budget (`AI_DAILY_BUDGET_USD`) is set for the expected number of people.
-  Without it: US$20 a day in total, of which US$5 is for trials and US$5 for testers. `AI_TRIAL_DAILY_BUDGET_USD` and `AI_TESTER_DAILY_BUDGET_USD` change those two.
+  Without it: US$20 a day in total, of which US$5 is for trials and US$5 for testers. Of the trials' US$5, US$1 is for phones that aren't proven. `AI_TRIAL_DAILY_BUDGET_USD`, `AI_TESTER_DAILY_BUDGET_USD` and `AI_UNPROVEN_DAILY_BUDGET_USD` change those three.
 - [ ] Someone gets an alert for the log line "Half of today's AI budget is used". It is written once a day for each total.
 - [ ] `src/ai/guard.ts` runs in the app and again on the server.
 - [ ] API keys exist only in Convex, not in the app or this repo.
 
 See today's spending: `npx convex run --prod ai:status`.
+
+## Proven phones (App Attest)
+
+An iPhone proves itself once, quietly, after its free trial starts (`src/services/appAttest.ts`, `convex/attest.ts`). Nobody is blocked for not doing it. Android, simulators and builds up to 31 share a small daily AI total instead, and see the usual "busy today" message when it is used up. Anyone with a purchase or a tester code counts as proven.
+
+- `ai:status` shows both totals, new phones by proof, and how many proved themselves today.
+- Refusals are logged as "Attestation refused:" with the check that failed.
+- `APP_ATTEST_OFF=1` on production treats everyone as proven, for emergencies.
+- `APP_ATTEST_ALLOW_DEVELOPMENT=1` accepts builds run from Xcode with the development entitlement. Staging only.
+- Deploy the server before the app build that uses it.
+- [ ] Add the App Attest entitlement to `ios/CalorieKaki/CalorieKaki.entitlements` by hand (it is in `app.json` too), then run `pod install`.
+- [ ] On a real iPhone with a TestFlight build, check that `attestedToday` in `ai:status` goes up.
+- [ ] Add to the privacy page, under Deletion, that we keep a note that the phone was checked with Apple.
 
 ## Apple Health
 
