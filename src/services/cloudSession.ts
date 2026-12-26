@@ -8,6 +8,7 @@
  */
 
 import type { UserBiometrics } from '../types';
+import { secureDeviceId } from './secureRandom';
 import {
   getCloudSessionToken,
   getCloudUserKey,
@@ -99,15 +100,7 @@ async function fetchWithTimeout(
 }
 
 function generateDeviceId(): string {
-  try {
-    const cryptoObj = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-    if (cryptoObj && typeof cryptoObj.randomUUID === 'function') {
-      return `ck_device_${cryptoObj.randomUUID()}`;
-    }
-  } catch {
-    // Fall through to Math.random-based id.
-  }
-  return `ck_device_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}`;
+  return secureDeviceId();
 }
 
 function finiteNumber(value: unknown, fallback: number): number {

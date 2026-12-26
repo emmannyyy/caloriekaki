@@ -1,5 +1,6 @@
 /** Small Train settings and the unfinished workout, kept in one file on the phone. */
 import type { HealthDay } from './health';
+import { secureUuid } from './secureRandom';
 
 export interface GymDraftSet {
   weight: string;
@@ -83,8 +84,10 @@ export async function updateTrainStore(change: (store: TrainStore) => Partial<Tr
 
 /** The same for every run, so many shared pictures can't be averaged to find a front door. */
 export async function shareSecret(): Promise<string> {
-  const random = () => Math.random().toString(36).slice(2);
-  const store = await updateTrainStore((s) => ({ shareSecret: s.shareSecret ?? random() + random() }));
+  const current = await loadTrainStore();
+  if (current.shareSecret) return current.shareSecret;
+  const secret = `${secureUuid()}-${secureUuid()}`;
+  const store = await updateTrainStore((s) => ({ shareSecret: s.shareSecret ?? secret }));
   return store.shareSecret!;
 }
 

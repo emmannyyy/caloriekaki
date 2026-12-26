@@ -36,7 +36,7 @@ export function RunShareView({ run, path, best, onBack }: { run: RecordedRun; pa
   const [sharing, setSharing] = useState(false);
   const [secret, setSecret] = useState<string | null>(null);
   useEffect(() => {
-    void shareSecret().then(setSecret);
+    void shareSecret().then(setSecret, () => setSecret(null));
   }, []);
   const scale = Math.min(1, (width - spacing.lg * 2) / SHARE_CARD.width, Math.max(0.6, (height - 330) / SHARE_CARD.height));
   const card = <RunShareCard run={run} path={path} hideEnds={hideEnds} secret={secret} best={best} look={look} />;
