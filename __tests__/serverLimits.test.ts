@@ -215,3 +215,92 @@ describe('tokens', () => {
     expect((await db.fetch('/api/summary', { token: unused })).status).toBe(401);
   });
 });
+
+describe('deleted meals', () => {
+  const log = (token: string, clientId: string, dateKey = '2026-12-24') =>
+    db.fetch('/api/meals', { token, body: { clientId, title: 'Eggs', notes: 'n', date_key: dateKey, items: [egg] } });
+  const remove = (token: string, clientId: string) => db.fetch(`/api/meals/by-client-id/${clientId}`, { method: 'DELETE', token });
+  const count = (userKey: string) => profile(userKey).rows.meals;
+
+  it('adding and deleting over and over doesn’t get past the row limit', async () => {
+    const { token, userKey } = await phone();
+    await log(token, 'first');
+    profile(userKey).rows.meals = 7995;
+    for (let i = 0; i < 5; i += 1) {
+      expect((await log(token, `m${i}`)).status).toBe(201);
+      expect((await remove(token, `m${i}`)).status).toBe(200);
+    }
+    expect(count(userKey)).toBe(8000);
+    expect((await log(token, 'one-more')).status).toBe(409);
+    clock += 91 * DAY;
+    await cleanUp();
+    expect(count(userKey)).toBe(7995);
+    expect((await log(token, 'one-more', '2027-03-20')).status).toBe(201);
+  });
+
+  it('keeps the count right through repeated deletes and re-used ids', async () => {
+    const { token, userKey } = await phone();
+    await log(token, 'a');
+    await log(token, 'b');
+    for (let i = 0; i < 3; i += 1) await remove(token, 'a');
+    expect(count(userKey)).toBe(2);
+    await log(token, 'a');
+    await log(token, 'a');
+    expect(count(userKey)).toBe(3);
+    await remove(token, 'a');
+    clock += 91 * DAY;
+    await cleanUp();
+    await cleanUp();
+    expect(db.rows('meals').map((row) => row.clientId)).toEqual(['b']);
+    expect(count(userKey)).toBe(1);
+  });
+
+  it('doesn’t take off meals deleted before this version, which already were', async () => {
+    const { token, userKey } = await phone();
+    await log(token, 'live');
+    await log(token, 'old');
+    await remove(token, 'old');
+    // How the previous version left it.
+    const old = db.rows('meals').find((row) => row.clientId === 'old')!;
+    delete old.countsAsRow;
+    old.dateKey = '2026-12-24';
+    profile(userKey).rows.meals = 1;
+    clock += 91 * DAY;
+    await cleanUp();
+    expect(db.rows('meals')).toHaveLength(1);
+    expect(count(userKey)).toBe(1);
+  });
+
+  it('leaves nothing of the meal behind, and out of the way of that day’s reads', async () => {
+    const { token } = await phone();
+    await log(token, 'a');
+    await remove(token, 'a');
+    const [row] = db.rows('meals');
+    expect(row).toMatchObject({ deleted: true, title: '', itemsJson: '[]', dateKey: '', totalCalories: 0 });
+    expect(row.notes).toBeUndefined();
+    const { meals } = (await (await db.fetch('/api/meals/changes', { token })).json()) as { meals: object[] };
+    expect(meals).toEqual([{ id: row.mealId, clientId: 'a', origin: 'phone', lastEditedBy: 'phone', updatedAt: clock, deleted: true }]);
+  });
+});
+
+describe('clearing old counters', () => {
+  it('keeps each one until its own time is over', async () => {
+    const { token } = await phone();
+    await chat(token);
+    expect(db.rows('rate_limits').every((row) => row.expiresAt > clock)).toBe(true);
+    clock += 23 * HOUR;
+    await cleanUp();
+    expect(counter('ai:pool')).toBeGreaterThan(0);
+    expect(counter('req_min')).toBe(0);
+    clock += 2 * HOUR;
+    await cleanUp();
+    expect(db.rows('rate_limits')).toHaveLength(0);
+  });
+
+  it('gives counters from before this version 8 days', async () => {
+    const old = (key: string, days: number) => ({ _id: `rate_limits|${key}`, _creationTime: 1, key, windowStartMs: clock - days * DAY, count: 1 });
+    db.rows('rate_limits').push(old('new', 6), old('old', 9));
+    await cleanUp();
+    expect(db.rows('rate_limits').map((row) => row.key)).toEqual(['new']);
+  });
+});

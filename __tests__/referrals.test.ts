@@ -193,7 +193,7 @@ describe('referral backend (Phase 2)', () => {
     expect(dupFp.body.reason).toBe('already_redeemed');
   });
 
-  it('enforces per-user (5/24h) and per-network (10/7d) redeem rate limits', async () => {
+  it('gives each person 5 tries a day', async () => {
     const u1 = await makePhone('rl-1');
     for (let i = 0; i < 5; i += 1) {
       const r = await redeem(u1.token, `BAD00${i}`);
@@ -203,16 +203,45 @@ describe('referral backend (Phase 2)', () => {
     const sixth = await redeem(u1.token, 'BAD006');
     expect(sixth.status).toBe(429);
     expect(sixth.body.reason).toBe('too_many_tries');
+  });
 
-    // Same IP: another 5 attempts from u2 hit the 10/7d network cap on attempt 6.
-    const u2 = await makePhone('rl-2');
-    for (let i = 0; i < 4; i += 1) {
-      const r = await redeem(u2.token, `NET00${i}`);
-      expect(r.status).toBe(400);
+  it('wrong codes on shared Wi-Fi don’t use up everyone’s invites', async () => {
+    const { code } = await getStatus((await makePhone()).token);
+    for (let person = 0; person < 4; person += 1) {
+      const { token } = await makePhone();
+      for (let i = 0; i < 5; i += 1) expect((await redeem(token, `BAD00${i}`)).status).toBe(400);
     }
-    const netBlocked = await redeem(u2.token, 'NET009');
-    expect(netBlocked.status).toBe(429);
-    expect(netBlocked.body.reason).toBe('too_many_tries');
+    expect((await redeem((await makePhone()).token, code)).status).toBe(200);
+  });
+
+  it('stops at 60 tries a day on one network', async () => {
+    const { code } = await getStatus((await makePhone()).token);
+    for (let person = 0; person < 12; person += 1) {
+      const { token } = await makePhone();
+      // More than their own 5, which shouldn't count against the others.
+      for (let i = 0; i < 8; i += 1) await redeem(token, `BAD00${i}`);
+    }
+    const next = await makePhone();
+    expect(await redeem(next.token, code)).toMatchObject({ status: 429, body: { reason: 'too_many_tries' } });
+    db.ip = '198.51.100.9';
+    expect((await redeem((await makePhone()).token, code)).status).toBe(200);
+    db.ip = '203.0.113.7';
+    clock += DAY;
+    expect((await redeem(next.token, code)).status).toBe(200);
+  });
+
+  it('accepts 10 invites a week on one network, even after old counters are cleared', async () => {
+    const { code } = await getStatus((await makePhone()).token);
+    for (let i = 0; i < 10; i += 1) expect((await redeem((await makePhone()).token, code)).status).toBe(200);
+    const next = await makePhone();
+    for (const days of [0, 2.5, 2.5, 1.9]) {
+      clock += days * DAY;
+      await db.runMutation({ file: 'ai', name: 'cleanUp' });
+      expect(await redeem(next.token, code)).toMatchObject({ status: 429, body: { reason: 'too_many_tries' } });
+    }
+    clock += 0.2 * DAY;
+    await db.runMutation({ file: 'ai', name: 'cleanUp' });
+    expect((await redeem(next.token, code)).status).toBe(200);
   });
 
   it('rejects unauthenticated and connector tokens on referral routes', async () => {

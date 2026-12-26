@@ -144,6 +144,8 @@ export default defineSchema({
     deleted: v.optional(v.boolean()),
     /** When the tombstone was written (ms). */
     deletedAt: v.optional(v.number()),
+    /** On a tombstone: it still counts in the owner's `rows`. Missing on older ones, which were taken off when deleted. */
+    countsAsRow: v.optional(v.boolean()),
   })
     .index('by_meal_id', ['mealId'])
     .index('by_user_date', ['userKey', 'dateKey'])
@@ -199,9 +201,11 @@ export default defineSchema({
     key: v.string(),
     windowStartMs: v.number(),
     count: v.number(),
+    /** When the total starts over, so the row can go. Missing on older rows. */
+    expiresAt: v.optional(v.number()),
   })
     .index('by_key', ['key'])
-    .index('by_window', ['windowStartMs']),
+    .index('by_expiry', ['expiresAt', 'windowStartMs']),
 
   /** AI calls that are running. Each is deleted when its real cost is known; see ai.ts. */
   ai_reservations: defineTable({

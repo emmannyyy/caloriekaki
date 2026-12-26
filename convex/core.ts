@@ -292,12 +292,25 @@ async function countWrite(ctx: MutationCtx, userKey: string, network: string, no
 }
 
 /** Keeps count of someone's rows, so the database can't be filled up. */
-async function countRows(ctx: MutationCtx, userKey: string, kind: 'meals' | 'habitLogs', change: 1 | -1, max: number): Promise<void> {
+async function addRow(ctx: MutationCtx, userKey: string, kind: 'meals' | 'habitLogs', max: number): Promise<void> {
   const profile = await profileOf(ctx, userKey);
   if (!profile) return;
   const rows = profile.rows ?? { meals: 0, habitLogs: 0 };
-  if (change > 0 && rows[kind] >= max) refuse(409, 'Your online diary is full.');
-  await ctx.db.patch(profile._id, { rows: { ...rows, [kind]: Math.max(0, rows[kind] + change) } });
+  if (rows[kind] >= max) refuse(409, 'Your online diary is full.');
+  await ctx.db.patch(profile._id, { rows: { ...rows, [kind]: rows[kind] + 1 } });
+}
+
+/** Deletes tombstones for good, and takes each off its owner's count. */
+export async function purgeTombstones(ctx: MutationCtx, tombstones: Doc<'meals'>[]): Promise<void> {
+  const counted = new Map<string, number>();
+  for (const { _id, userKey, countsAsRow } of tombstones) {
+    await ctx.db.delete(_id);
+    if (countsAsRow) counted.set(userKey, (counted.get(userKey) ?? 0) + 1);
+  }
+  for (const [userKey, gone] of counted) {
+    const profile = await profileOf(ctx, userKey);
+    if (profile?.rows) await ctx.db.patch(profile._id, { rows: { ...profile.rows, meals: Math.max(0, profile.rows.meals - gone) } });
+  }
 }
 
 const mealItem = v.object({
@@ -410,7 +423,7 @@ export const logMeal = internalMutation({
     }
     const dateKey = args.dateKey ?? getSgtDateKey();
     await checkRoomOnDate(ctx, args.userKey, dateKey);
-    await countRows(ctx, args.userKey, 'meals', 1, LIMITS.mealsPerPerson);
+    await addRow(ctx, args.userKey, 'meals', LIMITS.mealsPerPerson);
     const changeSeq = await nextMealSeq(ctx, args.userKey);
     const origin = args.origin ?? (args.clientId ? 'phone' : 'agent');
     const id = await ctx.db.insert('meals', {
@@ -479,8 +492,10 @@ export const deleteMeal = internalMutation({
     const meal = await findUserMeal(ctx, userKey, clientId);
     if (!meal) return { deleted: false };
     const changeSeq = await nextMealSeq(ctx, userKey);
-    // Keep a blank tombstone so phones can pull the delete; ai.cleanUp purges it after 90 days.
+    // Keep a blank tombstone so phones can pull the delete; ai.cleanUp purges it after 90 days
+    // and takes it off the owner's count then. Without a date, that day's reads skip it.
     await ctx.db.patch(meal._id, {
+      dateKey: '',
       title: '',
       itemsJson: '[]',
       notes: undefined,
@@ -491,11 +506,11 @@ export const deleteMeal = internalMutation({
       totalFatG: 0,
       deleted: true,
       deletedAt: now,
+      countsAsRow: true,
       updatedAt: now,
       changeSeq,
       lastEditedBy: deletedBy ?? 'phone',
     });
-    await countRows(ctx, userKey, 'meals', -1, LIMITS.mealsPerPerson);
     return { deleted: true };
   },
 });
@@ -707,7 +722,7 @@ export const logHabit = internalMutation({
         .withIndex('by_user_date', (q) => q.eq('userKey', args.userKey).eq('dateKey', dateKey))
         .take(LIMITS.habitsPerDate);
       if (sameDate.length >= LIMITS.habitsPerDate) refuse(409, 'That day already has too many habits.');
-      await countRows(ctx, args.userKey, 'habitLogs', 1, LIMITS.habitLogsPerPerson);
+      await addRow(ctx, args.userKey, 'habitLogs', LIMITS.habitLogsPerPerson);
       await ctx.db.insert('habit_logs', {
         userKey: args.userKey,
         habitId,
@@ -1126,9 +1141,10 @@ export async function addToWindow(ctx: MutationCtx, key: string, amount: number,
     if (row && row.windowStartMs <= since) await ctx.db.patch(row._id, { count: round6(Math.max(0, row.count + amount)) });
     return;
   }
-  if (!row) await ctx.db.insert('rate_limits', { key, windowStartMs: now, count: round6(Math.max(0, amount)) });
-  else if (now - row.windowStartMs >= windowMs) await ctx.db.patch(row._id, { windowStartMs: now, count: round6(Math.max(0, amount)) });
-  else await ctx.db.patch(row._id, { count: round6(Math.max(0, row.count + amount)) });
+  const fresh = { windowStartMs: now, count: round6(Math.max(0, amount)), expiresAt: now + windowMs };
+  if (!row) await ctx.db.insert('rate_limits', { key, ...fresh });
+  else if (now - row.windowStartMs >= windowMs) await ctx.db.patch(row._id, fresh);
+  else await ctx.db.patch(row._id, { count: round6(Math.max(0, row.count + amount)), expiresAt: row.windowStartMs + windowMs });
 }
 
 export async function readWindow(ctx: QueryCtx, key: string, now: number, windowMs = DAY_MS): Promise<number> {

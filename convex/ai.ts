@@ -12,6 +12,7 @@ import {
   ONBOARDING_PLAN_LIFETIME_LIMIT,
   ONBOARDING_PLAN_SPEND_CAP_USD,
   profileOf,
+  purgeTombstones,
   RATE_LIMIT_MAX_REQUESTS,
   RATE_LIMIT_WINDOW_MS,
   readWindow,
@@ -420,21 +421,28 @@ export const status = internalQuery({
 export const cleanUp = internalMutation({
   args: {},
   handler: async (ctx): Promise<{ done: boolean }> => {
-    const old = Date.now() - 2 * DAY_MS;
-    const counters = await ctx.db.query('rate_limits').withIndex('by_window', (q) => q.lt('windowStartMs', old)).take(500);
+    const now = Date.now();
+    const old = now - 2 * DAY_MS;
+    const counters = await ctx.db.query('rate_limits').withIndex('by_expiry', (q) => q.gte('expiresAt', 0).lt('expiresAt', now)).take(500);
+    // Rows from before `expiresAt` existed. The longest any of them ran was a week.
+    const olderCounters = await ctx.db
+      .query('rate_limits')
+      .withIndex('by_expiry', (q) => q.eq('expiresAt', undefined).lt('windowStartMs', now - 8 * DAY_MS))
+      .take(500);
     const reservations = await ctx.db.query('ai_reservations').withIndex('by_created', (q) => q.lt('createdAt', old)).take(500);
     const days = await ctx.db
       .query('ai_daily_spend')
-      .withIndex('by_day_spend', (q) => q.lt('dateKey', getSgtDateKey(new Date(Date.now() - 90 * DAY_MS))))
+      .withIndex('by_day_spend', (q) => q.lt('dateKey', getSgtDateKey(new Date(now - 90 * DAY_MS))))
       .take(500);
     const scans = await ctx.db.query('photo_scans').withIndex('by_created', (q) => q.lt('createdAt', old)).take(500);
-    const tombstoneCutoff = Date.now() - 90 * DAY_MS;
+    const tombstoneCutoff = now - 90 * DAY_MS;
     const tombstones = await ctx.db
       .query('meals')
       .withIndex('by_deleted_at', (q) => q.eq('deleted', true).lt('deletedAt', tombstoneCutoff))
       .take(500);
-    for (const row of [...counters, ...reservations, ...days, ...scans, ...tombstones]) await ctx.db.delete(row._id);
-    const done = Math.max(counters.length, reservations.length, days.length, scans.length, tombstones.length) < 500;
+    for (const row of [...counters, ...olderCounters, ...reservations, ...days, ...scans]) await ctx.db.delete(row._id);
+    await purgeTombstones(ctx, tombstones);
+    const done = Math.max(counters.length, olderCounters.length, reservations.length, days.length, scans.length, tombstones.length) < 500;
     if (!done) await ctx.scheduler.runAfter(0, internal.ai.cleanUp, {});
     return { done };
   },
