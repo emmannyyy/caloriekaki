@@ -4,7 +4,7 @@
 
 - **Website & Privacy Policy:** https://otterlyfit.emmanbuilds.com
 - **Free Forever with BYOK:** Bring your own free **Google AI Studio Gemini** key (or **DeepSeek V4.1 Flash** key) — stored locally in the iOS Keychain (`expo-secure-store`) with zero middleman servers.
-- **Optional Pro Tier (Zero VPS):** Managed OpenRouter streaming proxy via Supabase Edge Function (`deepseek/deepseek-v4.1-flash` with Gemini Flash fallback), 10 AI scans/day + cloud sync + hosted MCP.
+- **Optional Pro:** Managed AI, cloud sync and a hosted connector on the Convex backend in `convex/`.
 - **Exposed Hosted MCP & REST API:** Connect Claude Desktop, Cursor, Hermes, or any personal AI agent directly to your meal & habit log via Streamable HTTP MCP (`POST /mcp`) or bearer-token REST API.
 
 ---
@@ -59,14 +59,10 @@ caloriekaki/
 │   ├── components/         # SVG MacroRings, StreakNudgeCard, UncertaintyBadge, MealCard, PhotoCollageCard
 │   ├── screens/            # Today, Scan/Stream, Collage, Habits, Settings/MCP, Onboarding
 │   └── theme/              # Warm kopitiam light-first design tokens
-├── supabase/
-│   ├── migrations/         # Postgres schema, pg_trgm SG food search, RLS, quota RPC
-│   └── functions/
-│       ├── ai-analyze-proxy/  # OpenRouter streaming vision proxy (10/day Pro, 3 trial)
-│       └── mcp/               # Hosted Streamable HTTP MCP + REST API
+├── convex/                 # Backend: accounts, sync, AI proxy with limits, purchases, connector
 ├── scripts/                # HPB dataset builder & 18-meal SG eval corpus
 ├── site/                   # Static landing & privacy site (otterlyfit.emmanbuilds.com)
-└── __tests__/              # 115 Jest unit, integration, MCP & accuracy benchmark tests
+└── __tests__/              # Jest unit, integration, MCP & accuracy benchmark tests
 ```
 
 ---
@@ -77,7 +73,7 @@ caloriekaki/
 # 1. Install dependencies (Node 22+ recommended for Expo SDK 58)
 npm install
 
-# 2. Run all 115 unit, MCP & 18-meal Singapore accuracy benchmark tests
+# 2. Run the unit, MCP & 18-meal Singapore accuracy benchmark tests
 npm test
 npm run typecheck
 
@@ -89,14 +85,6 @@ npx expo prebuild --platform ios
 npx expo run:ios
 ```
 
-### Deploy Supabase Backend & Hosted MCP (Zero VPS)
+### Backend
 
-```bash
-supabase link --project-ref <your-project-ref>
-supabase db push
-supabase secrets set OPENROUTER_API_KEY=<your-openrouter-key>
-supabase functions deploy ai-analyze-proxy --use-docker=false
-supabase functions deploy mcp --use-docker=false
-```
-
-See [supabase/README.md](supabase/README.md) for Claude Desktop, Cursor, and Hermes MCP client configs, and [NOTICE.md](NOTICE.md) for open-data & MIT attributions.
+See [convex/README.md](convex/README.md). [NOTICE.md](NOTICE.md) has the open-data and MIT attributions.
