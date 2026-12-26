@@ -1,8 +1,11 @@
 /**
  * Keeps meal photos for good. Camera and picker files live in a cache iOS may
  * clear at any time, and the app's folder path changes on every update, so
- * photos are copied into Documents and their paths rebuilt when read.
+ * photos are copied into Documents and their paths rebuilt when read. The copy is
+ * a small JPEG: album photos can be huge, or in a format some screens can't show.
  */
+import { shrinkPhoto } from '../ai/imagePrep';
+
 const FOLDER = 'meal_photos/';
 
 let documentDirectory: string | null = null;
@@ -30,7 +33,9 @@ export async function keepMealPhoto(uri: string | undefined, name: string): Prom
     const folder = documentDirectory + FOLDER;
     await fs.makeDirectoryAsync(folder, { intermediates: true });
     const target = `${folder}${name.replace(/[^a-zA-Z0-9_-]/g, '_')}.jpg`;
-    await fs.copyAsync({ from: uri, to: target });
+    const small = await shrinkPhoto(uri).catch(() => null);
+    if (small) await fs.moveAsync({ from: small, to: target });
+    else await fs.copyAsync({ from: uri, to: target });
     return target;
   } catch {
     return uri; // A meal is still worth logging without its photo.

@@ -148,6 +148,18 @@ export class FakeConvex {
   runQuery = async (ref: any, args: unknown = {}): Promise<any> => this.call(ref, args, { db: this.db });
   runAction = async (ref: any, args: unknown = {}): Promise<any> => this.call(ref, args, this.ctx);
 
+  /** Marks an account as a real phone, making it first if need be. */
+  prove(userKey: string): void {
+    const now = Date.now();
+    const known = this.rows('profiles').find((row) => row.userKey === userKey);
+    if (known) known.attestedAt ??= now;
+    else {
+      const _id = `profiles|${this.nextId++}`;
+      const trial = { tier: 'byok_free', dailyScanLimit: 10, trialScansUsed: 0, goalsJson: '{}', createdAt: now, trialStartedAt: now, trialExpiresAt: now + 3 * 86_400_000 };
+      this.rows('profiles').push({ _id, _creationTime: now, userKey, ...trial, attestedAt: now });
+    }
+  }
+
   get ctx() {
     return {
       runMutation: this.runMutation,

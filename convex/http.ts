@@ -1497,6 +1497,47 @@ http.route({
   handler: withToken('phone', async (ctx, _request, { userKey }) => jsonResponse(await ctx.runQuery(internal.core.getUsage, { userKey }))),
 });
 
+/* ---------------------------- Proving a real phone -------------------------- */
+
+const CANT_PROVE = (reason: string) => jsonResponse({ ok: false, reason, error: 'This phone couldn’t be checked' }, 400);
+
+/** Something new for Apple to sign, so an old answer can't be sent again. */
+http.route({
+  path: '/auth/attest/challenge',
+  method: 'POST',
+  handler: withToken('phone', async (ctx, _request, { userKey }) => {
+    const challenge = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+    if (!(await mutate(ctx, internal.attest.saveChallenge, { userKey, hash: await sha256Hex(challenge) }))) return TOO_FAST();
+    return jsonResponse({ challenge });
+  }),
+});
+
+/** Apple's word that this is a real iPhone running our app. The app passes Apple the SHA-256 of the challenge's text. */
+http.route({
+  path: '/auth/attest',
+  method: 'POST',
+  handler: withToken('phone', async (ctx, request, { userKey }) => {
+    const body = await readJson(request, 24_000);
+    const { keyId, attestation, challenge } = isRecord(body) ? body : {};
+    if (typeof keyId !== 'string' || typeof attestation !== 'string' || typeof challenge !== 'string' || keyId.length > 100 || challenge.length > 100) {
+      return jsonResponse({ error: 'keyId, attestation and challenge are required' }, 400);
+    }
+    const challengeHash = await sha256Hex(challenge);
+    // Used up before anything is checked, so each one gets a single try.
+    const taken = await mutate(ctx, internal.attest.takeChallenge, { userKey, hash: challengeHash });
+    if (taken === 'unknown') return CANT_PROVE('bad_challenge');
+    if (taken === 'ok') {
+      const { keyHash } = await ctx.runAction(internal.attestVerify.verify, { keyId, attestation, challengeHash });
+      if (!keyHash) return CANT_PROVE('not_accepted');
+      if (!(await mutate(ctx, internal.attest.save, { userKey, keyHash }))) return CANT_PROVE('key_in_use');
+    }
+    return jsonResponse({ ok: true, proven: true });
+  }),
+});
+
 /* -------------------------------- Referrals -------------------------------- */
 
 http.route({

@@ -1,4 +1,5 @@
 import { resolveMealPhoto } from './mealPhotos';
+import { PhotoPicks } from './photoPicks';
 import { ScanQueue, type ScanJob } from './scanQueue';
 
 const FILE = 'pending-scans.json';
@@ -24,6 +25,9 @@ export const scanQueue = new ScanQueue({
   save,
 });
 export const saveQueuedJobs = save;
+
+/** Album photos on their way. `ScanQueueProvider` connects it to the album and the queue. */
+export const photoPicks = new PhotoPicks({ open: () => Promise.resolve(null), deliver: () => {} });
 
 export async function openScanQueue(): Promise<boolean> {
   if (!loaded) {

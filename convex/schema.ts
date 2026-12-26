@@ -31,7 +31,21 @@ export default defineSchema({
     rows: v.optional(v.object({ meals: v.number(), habitLogs: v.number() })),
     /** Counter for incremental meal change cursors. */
     mealSeq: v.optional(v.number()),
-  }).index('by_user_key', ['userKey']),
+    /** When Apple vouched for this phone, and a hash of the key it did so with. See attest.ts. */
+    attestedAt: v.optional(v.number()),
+    attestKeyHash: v.optional(v.string()),
+  })
+    .index('by_user_key', ['userKey'])
+    .index('by_attest_key', ['attestKeyHash']),
+
+  /** Challenges given to phones that are about to prove themselves. Each works once. */
+  attest_challenges: defineTable({
+    userKey: v.string(),
+    hash: v.string(),
+    expiresAt: v.number(),
+  })
+    .index('by_user_hash', ['userKey', 'hash'])
+    .index('by_expiry', ['expiresAt']),
 
   testers: defineTable({
     name: v.string(),

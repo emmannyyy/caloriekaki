@@ -12,6 +12,8 @@ export interface ScanProblem {
   isRetryable: boolean;
   /** Offer a paid plan, when one is on sale. */
   upgrade?: boolean;
+  /** The photo was read and has no food in it, so counting it again is pointless. */
+  noFood?: boolean;
 }
 
 const RAW_ERROR_PATTERN =
@@ -48,6 +50,16 @@ function limitOf(error: unknown): Limit {
 export function explainScanError(error: unknown, { hasPhotos, paid }: { hasPhotos: boolean; paid: boolean }): ScanProblem {
   if (error instanceof AiEngineError && error.code?.startsWith('plan_')) {
     return { title: 'Your AI plan needs a look', message: error.message, isRetryable: true };
+  }
+  if (hasPhotos && error instanceof AiEngineError && error.code === 'empty_input') {
+    return {
+      title: 'Couldn’t open this photo',
+      message: 'Try again. If it still won’t open, pick it from your photos again.',
+      isRetryable: true,
+    };
+  }
+  if (error instanceof AiEngineError && error.code === 'no_food_found') {
+    return { ...friendlyScanError(error.message), noFood: true };
   }
   const limit = limitOf(error);
   if (limit === 'trial' && error instanceof Error && /trial|expired/i.test(error.message + ((error as AiEngineError).code ?? ''))) {

@@ -8,7 +8,9 @@ import {
   createProfile,
   dailyAiLimit,
   getSgtDateKey,
+  isAttestOff,
   isFreeAccount,
+  isProven,
   ONBOARDING_PLAN_LIFETIME_LIMIT,
   ONBOARDING_PLAN_SPEND_CAP_USD,
   profileOf,
@@ -20,6 +22,7 @@ import {
   takeFromWindow,
   type Account,
 } from './core';
+import { attestedKey } from './attest';
 import { widerNetwork } from './limits';
 
 declare const process: { env: Record<string, string | undefined> };
@@ -33,16 +36,28 @@ declare const process: { env: Record<string, string | undefined> };
 export const DAILY_BUDGET_USD = 20;
 /** Free trials and test purchases together, or a quarter of a smaller total. Taken out of the total, so they can't stop paying users. */
 export const TRIAL_DAILY_BUDGET_USD = 5;
+/**
+ * The part of that for trials that haven't shown they are a real phone, or a
+ * fifth of a smaller total. They share only this, so they can't use up what
+ * proven phones have. See attest.ts.
+ */
+export const UNPROVEN_DAILY_BUDGET_USD = 1;
 /** Everyone on a tester code together, inside the paying side's share. */
 export const TESTER_DAILY_BUDGET_USD = 5;
-/** Free trials on one network. Phones on one mobile carrier can share an address. */
-export const NETWORK_DAILY_BUDGET_USD = 0.75;
-/** All the trials in one IPv6 /48, which one person can hold all of. */
-export const WIDE_NETWORK_DAILY_BUDGET_USD = 1.5;
-/** Once half of the trials' total is used, a network past this waits for tomorrow, so the rest is left for everybody else. Twice this for a /48. */
+/**
+ * What free accounts on one network may use, proven and unproven apart. Phones
+ * on one mobile carrier can share an address. `wide` is for an IPv6 /48, which
+ * one person can hold all of.
+ */
+export const NETWORK_DAILY_USD = {
+  trial: { one: 0.75, wide: 1.5, oneKey: 'ai:net', wideKey: 'ai:wide' },
+  unproven: { one: 0.25, wide: 0.5, oneKey: 'ai:unproven_net', wideKey: 'ai:unproven_wide' },
+} as const;
+/** Once half of a free total is used, a network past this waits for tomorrow, so the rest is left for everybody else. Twice this for a /48. */
 export const FAIR_NETWORK_USD = 0.1;
 /** One account, a day. Real people use a cent or two. */
 export const ACCOUNT_DAILY_USD: Record<Account['kind'], number> = { trial: 0.5, sandbox: 0.5, pro: 1.5, tester: 1.5 };
+export const UNPROVEN_ACCOUNT_DAILY_USD = 0.2;
 /** Times one photo can be sent before it counts again: automatic retries and "something off?" fixes. */
 export const TRIES_PER_PHOTO = 4;
 /** Times one voice note can be sent for one answer: Coach looks things up in between. */
@@ -59,11 +74,14 @@ function envUsd(name: string, fallback: number): number {
   return Number.isFinite(value) && value >= 0 ? value : fallback;
 }
 
-export function budgets(): { trial: number; pro: number; tester: number } {
+export function budgets(): Record<PoolName, number> {
   const total = envUsd('AI_DAILY_BUDGET_USD', DAILY_BUDGET_USD);
-  const trial = Math.min(total, envUsd('AI_TRIAL_DAILY_BUDGET_USD', Math.min(TRIAL_DAILY_BUDGET_USD, total / 4)));
-  const pro = round6(total - trial);
-  return { trial, pro, tester: Math.min(pro, envUsd('AI_TESTER_DAILY_BUDGET_USD', TESTER_DAILY_BUDGET_USD)) };
+  const free = Math.min(total, envUsd('AI_TRIAL_DAILY_BUDGET_USD', Math.min(TRIAL_DAILY_BUDGET_USD, total / 4)));
+  // Never so little that the largest request can't fit, unless there isn't enough for both.
+  const share = Math.max(free / 5, Math.min(MIN_SHARE_USD, free / 2));
+  const unproven = isAttestOff() ? 0 : round6(Math.min(free, envUsd('AI_UNPROVEN_DAILY_BUDGET_USD', Math.min(UNPROVEN_DAILY_BUDGET_USD, share))));
+  const pro = round6(total - free);
+  return { trial: round6(free - unproven), unproven, pro, tester: Math.min(pro, envUsd('AI_TESTER_DAILY_BUDGET_USD', TESTER_DAILY_BUDGET_USD)) };
 }
 
 /** Each day's total is split, so people using AI at the same moment don't block each other. */
@@ -72,7 +90,8 @@ const SHARES = 4;
 export const MIN_SHARE_USD = 0.25;
 export const sharesIn = (budget: number): number => Math.min(SHARES, Math.max(1, Math.floor(budget / MIN_SHARE_USD)));
 
-type PoolName = 'trial' | 'pro' | 'tester';
+/** `trial` is for free accounts that are proven to be real phones. */
+type PoolName = 'trial' | 'unproven' | 'pro' | 'tester';
 type Pool = { name: PoolName; budget: number; key: string };
 
 const poolKey = (dateKey: string, name: PoolName, share: number) => `ai:pool:${dateKey}:${name}:${share}`;
@@ -90,14 +109,15 @@ async function poolUsed(ctx: QueryCtx, dateKey: string, name: PoolName, now: num
 async function roomFor(
   ctx: QueryCtx,
   account: Account,
+  proven: boolean,
   network: string,
   dateKey: string,
   usd: number,
   now: number,
 ): Promise<{ keys: string[]; pools: Pool[] } | null> {
   const limit = budgets();
-  const isFree = isFreeAccount(account);
-  const names: PoolName[] = isFree ? ['trial'] : account.kind === 'tester' ? ['pro', 'tester'] : ['pro'];
+  const free = isFreeAccount(account) ? (proven ? 'trial' : 'unproven') : null;
+  const names: PoolName[] = free ? [free] : account.kind === 'tester' ? ['pro', 'tester'] : ['pro'];
   const pools: Pool[] = [];
   for (const name of names) {
     const budget = limit[name];
@@ -115,17 +135,18 @@ async function roomFor(
     pools.push({ name, budget, key: found });
   }
   const keys = pools.map((pool) => pool.key);
-  if (isFree) {
+  if (free) {
+    const { one, wide, oneKey, wideKey } = NETWORK_DAILY_USD[free];
     const wider = widerNetwork(network);
     const networks: Array<[key: string, budget: number, fair: number]> = [
-      [`ai:net:${dateKey}:${network}`, NETWORK_DAILY_BUDGET_USD, FAIR_NETWORK_USD],
-      ...(wider ? [[`ai:wide:${dateKey}:${wider}`, WIDE_NETWORK_DAILY_BUDGET_USD, 2 * FAIR_NETWORK_USD] as [string, number, number]] : []),
+      [`${oneKey}:${dateKey}:${network}`, one, FAIR_NETWORK_USD],
+      ...(wider ? [[`${wideKey}:${dateKey}:${wider}`, wide, 2 * FAIR_NETWORK_USD] as [string, number, number]] : []),
     ];
     for (const [key, budget, fair] of networks) {
       const used = await readWindow(ctx, key, now);
       if (round6(used + usd) > budget) return null;
       // Reads every share, so only for networks it could apply to.
-      if (used > fair && (await poolUsed(ctx, dateKey, 'trial', now)) >= limit.trial / 2) return null;
+      if (used > fair && (await poolUsed(ctx, dateKey, free, now)) >= limit[free] / 2) return null;
       keys.push(key);
     }
   }
@@ -212,6 +233,7 @@ export const reserve = internalMutation({
     const estimatedUsd = Number.isFinite(args.estimatedUsd) ? round6(Math.max(0, args.estimatedUsd)) : 1;
     const profile = (await profileOf(ctx, args.userKey)) ?? (await createProfile(ctx, args.userKey, now));
     const account = await accountOf(ctx, profile, now);
+    const proven = isProven(profile, account);
     const refuse = (reason: string, status = 429) => ({
       allowed: false as const,
       reason,
@@ -223,7 +245,7 @@ export const reserve = internalMutation({
     if (account.kind === 'trial' && !((profile.trialExpiresAt ?? 0) > now)) return refuse('trial_expired');
     if (round6(account.usedUsd + estimatedUsd) > account.capUsd) return refuse('spend_cap_reached');
     const today = await spendOn(ctx, account.id, dateKey);
-    if (round6((today?.usd ?? 0) + estimatedUsd) > ACCOUNT_DAILY_USD[account.kind]) return refuse('daily_limit');
+    if (round6((today?.usd ?? 0) + estimatedUsd) > (proven ? ACCOUNT_DAILY_USD[account.kind] : UNPROVEN_ACCOUNT_DAILY_USD)) return refuse('daily_limit');
     const isPlan = args.kind === 'onboarding_plan';
     if (
       isPlan &&
@@ -271,7 +293,7 @@ export const reserve = internalMutation({
       if (!args.isToolRound || rounds === 0 || rounds >= ROUNDS_PER_VOICE_NOTE) voiceKey = `day:voice:${account.id}`;
       if (voiceKey && (await readWindow(ctx, voiceKey, now)) + 1 > dailyAiLimit(account, 'voice')) return refuse('daily_limit');
     }
-    const room = await roomFor(ctx, account, args.network, dateKey, estimatedUsd, now);
+    const room = await roomFor(ctx, account, proven, args.network, dateKey, estimatedUsd, now);
     if (!room) return refuse('busy_today', 503);
 
     // Everything said yes. From here on it is only writing down.
@@ -441,27 +463,35 @@ export const status = internalQuery({
     const limit = budgets();
     const pool = async (name: PoolName) => ({ usedUsd: await poolUsed(ctx, dateKey, name, now), limitUsd: limit[name] });
     const top = await ctx.db.query('ai_daily_spend').withIndex('by_day_spend', (q) => q.eq('dateKey', dateKey)).order('desc').take(10);
-    const networks = await ctx.db
-      .query('rate_limits')
-      .withIndex('by_key', (q) => q.gte('key', `ai:net:${dateKey}:`).lt('key', `ai:net:${dateKey};`))
-      .take(1000);
+    const networks = async (name: keyof typeof NETWORK_DAILY_USD) => {
+      const { one, oneKey } = NETWORK_DAILY_USD[name];
+      const prefix = `${oneKey}:${dateKey}:`;
+      const rows = await ctx.db.query('rate_limits').withIndex('by_key', (q) => q.gte('key', prefix).lt('key', `${oneKey}:${dateKey};`)).take(1000);
+      return {
+        count: rows.length,
+        limitUsd: one,
+        top: rows
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 5)
+          .map((row) => ({ network: masked(row.key.slice(prefix.length)), usd: row.count })),
+      };
+    };
     const NEW_MAX = 5000;
     const newPhones = await ctx.db.query('profiles').withIndex('by_creation_time', (q) => q.gte('_creationTime', dayStart)).take(NEW_MAX);
+    const attested = newPhones.filter((row) => row.attestedAt !== undefined).length;
     const running = await ctx.db.query('ai_reservations').withIndex('by_created', (q) => q.gte('createdAt', now - 5 * 60_000)).take(1000);
     return {
       day: dateKey,
       // Testers are also counted in pro.
-      pools: { trial: await pool('trial'), pro: await pool('pro'), tester: await pool('tester') },
+      // Trial is phones proven to be real. Unproven is every other free account.
+      pools: { trial: await pool('trial'), unproven: await pool('unproven'), pro: await pool('pro'), tester: await pool('tester') },
       topAccounts: top.map((row) => ({ account: masked(row.accountId), kind: row.kind, usd: row.usd, requests: row.requests })),
-      trialNetworks: {
-        count: networks.length,
-        limitUsd: NETWORK_DAILY_BUDGET_USD,
-        top: networks
-          .sort((a, b) => b.count - a.count)
-          .slice(0, 5)
-          .map((row) => ({ network: masked(row.key.slice(`ai:net:${dateKey}:`.length)), usd: row.count })),
-      },
+      trialNetworks: await networks('trial'),
+      unprovenNetworks: await networks('unproven'),
       newPhonesToday: newPhones.length === NEW_MAX ? `${NEW_MAX} or more` : newPhones.length,
+      newPhonesByProof: { attested, unproven: newPhones.length - attested },
+      /** Older phones that proved themselves today are in this one too. */
+      attestedToday: await readWindow(ctx, attestedKey(dateKey), now),
       notYetSettled: running.length,
     };
   },
@@ -485,14 +515,15 @@ export const cleanUp = internalMutation({
       .withIndex('by_day_spend', (q) => q.lt('dateKey', getSgtDateKey(new Date(now - 90 * DAY_MS))))
       .take(500);
     const scans = await ctx.db.query('photo_scans').withIndex('by_created', (q) => q.lt('createdAt', old)).take(500);
+    const challenges = await ctx.db.query('attest_challenges').withIndex('by_expiry', (q) => q.lt('expiresAt', now)).take(500);
     const tombstoneCutoff = now - 90 * DAY_MS;
     const tombstones = await ctx.db
       .query('meals')
       .withIndex('by_deleted_at', (q) => q.eq('deleted', true).lt('deletedAt', tombstoneCutoff))
       .take(500);
-    for (const row of [...counters, ...olderCounters, ...reservations, ...days, ...scans]) await ctx.db.delete(row._id);
+    for (const row of [...counters, ...olderCounters, ...reservations, ...days, ...scans, ...challenges]) await ctx.db.delete(row._id);
     await purgeTombstones(ctx, tombstones);
-    const done = Math.max(counters.length, olderCounters.length, reservations.length, days.length, scans.length, tombstones.length) < 500;
+    const done = Math.max(counters.length, olderCounters.length, reservations.length, days.length, scans.length, challenges.length, tombstones.length) < 500;
     if (!done) await ctx.scheduler.runAfter(0, internal.ai.cleanUp, {});
     return { done };
   },
