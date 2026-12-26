@@ -56,6 +56,7 @@ import {
   playLogSuccess,
   playTap,
 } from '../services/feedback';
+import { applyLeftovers } from '../ai/leftovers';
 import { rescaleWhole, shareOf, withShare } from '../services/sharing';
 import { MealReview } from '../components/MealReview';
 import { CountingCard } from '../components/CountingCard';
@@ -1751,6 +1752,10 @@ export function TodayScreen({
                         })
                       : null,
                   );
+                }}
+                onLeftovers={(left) => {
+                  playTap();
+                  setEditingMeal((prev) => (prev ? recomputeMealTotals({ ...prev, items: applyLeftovers(prev.items, left) }) : null));
                 }}
                 onRemove={(itemId) => {
                   playTap();

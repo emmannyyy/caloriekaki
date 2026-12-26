@@ -41,6 +41,7 @@ JSON shape:
 - "confidence": how sure you are what the food is, 0 to 1.
 - "maybe": at most 2 alternatives, only when a different identity would change the calories (sugared or not, fried or steamed, chicken or pork). Otherwise [].
 - If the user names the food or the amount, trust them over the photo.
+- Only count food someone is having or about to have. In a photo of a person, pet, place, screen or thing, an unopened packet, bottle or shop display in the background is not a meal.
 - If there is no food or drink, return {"title":"","scale":"","items":[]}.`;
 
 const text = { type: 'string' };

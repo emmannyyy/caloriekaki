@@ -165,6 +165,9 @@ async function warnAtHalf(ctx: MutationCtx, { name, budget, key }: Pool, dateKey
   console.error(`Half of today's AI budget is used: ${name}, US$${used.toFixed(2)} of US$${budget.toFixed(2)}`);
 }
 
+/** Photos a day without a meal in them that don't use up a scan. What they cost is still counted. */
+const EMPTY_PHOTOS_FORGIVEN = 3;
+
 /** A scan already counted, and the photos of it in this call. */
 type Join = { scan: Doc<'photo_scans'>; hashes: string[] };
 
@@ -392,12 +395,16 @@ export const settle = internalMutation({
     usd: v.optional(v.number()),
     /** True when the person got no answer, which gives their daily count back. */
     failed: v.boolean(),
+    /** True when the photo had no meal in it. Their first few a day don't use up a scan. */
+    empty: v.optional(v.boolean()),
   },
-  handler: async (ctx, { reservationId, usd, failed }) => {
+  handler: async (ctx, { reservationId, usd, failed, empty }) => {
     const now = Date.now();
     const held = await ctx.db.get(reservationId);
     if (!held) return { settled: false };
     await ctx.db.delete(reservationId);
+    const forgiven =
+      !failed && empty === true && (held.scans ?? []).length > 0 && (await takeFromWindow(ctx, `day:empty:${held.accountId}`, 1, EMPTY_PHOTOS_FORGIVEN, now));
 
     const actual = usd !== undefined && Number.isFinite(usd) ? round6(Math.max(0, usd)) : held.usd;
     const change = round6(actual - held.usd);
@@ -426,7 +433,7 @@ export const settle = internalMutation({
         });
       }
     }
-    if (failed) {
+    if (failed || forgiven) {
       for (const key of [held.dailyKey, held.voiceKey]) if (key) await addToWindow(ctx, key, -1, now, held.createdAt);
       for (const { id, hashes } of held.scans ?? []) {
         const scan = await ctx.db.get(id);

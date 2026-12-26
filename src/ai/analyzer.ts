@@ -16,6 +16,7 @@ import {
   formatSgtClock,
   inferSgtMealType,
 } from './prompts';
+import { buildLeftoversPrompt, LEFTOVERS_REPLY_SCHEMA, LEFTOVERS_SYSTEM_PROMPT, readLeftovers, type LeftoverItem, type Leftovers } from './leftovers';
 import {
   buildVisionScanPrompt,
   countWrittenItems,
@@ -1074,6 +1075,8 @@ interface LoopBase {
   maxOutputTokens?: number;
   timeoutMs?: number;
   trace?: MealScanTraceState;
+  /** Another strict reply shape than a meal's. */
+  replySchema?: Record<string, unknown>;
 }
 
 interface LoopResult {
@@ -1901,7 +1904,7 @@ async function runOpenAiFastVision(
       temperature: base.temperature,
       max_tokens: base.maxOutputTokens ?? 2048,
       response_format: hasImages
-        ? { type: 'json_schema', json_schema: VISION_REPLY_SCHEMA }
+        ? { type: 'json_schema', json_schema: base.replySchema ?? VISION_REPLY_SCHEMA }
         : { type: 'json_object' },
     };
     if (provider === 'openrouter_proxy') {
@@ -1991,7 +1994,7 @@ async function runOwnPlan(base: LoopBase): Promise<LoopResult> {
         temperature: base.temperature,
         max_tokens: base.maxOutputTokens ?? 2048,
         response_format: hasPhotos
-          ? { type: 'json_schema', json_schema: VISION_REPLY_SCHEMA }
+          ? { type: 'json_schema', json_schema: base.replySchema ?? VISION_REPLY_SCHEMA }
           : { type: 'json_object' },
       },
       fetchFn: base.fetchFn,
@@ -2045,7 +2048,7 @@ async function buildVisionDraft(
     throw new AiEngineError(
       described
         ? "I didn't catch any food in that. Try naming the dish, like “fishball noodles, dry”."
-        : "I couldn't find any food in this photo. Try a closer, brighter shot, or type what you ate.",
+        : "I can't see any food or drink in this photo, so nothing was logged. Try a closer, brighter shot, or type what you ate.",
       { code: 'no_food_found', provider: ctx.aiProvider },
     );
   }
@@ -2568,4 +2571,70 @@ export async function analyzeMealStream(
     }
     throw err;
   }
+}
+
+/**
+ * Asks how much of a logged meal is left, from a photo of the leftovers and the
+ * meal's own photos. Null when the photo isn't what is left of this meal.
+ */
+export async function analyzeLeftovers(
+  { items, mealPhotoUris, leftoversUri }: { items: LeftoverItem[]; mealPhotoUris: string[]; leftoversUri: string },
+  config: AnalyzerConfig,
+): Promise<Leftovers | null> {
+  const mode = config.mode;
+  const byok = mode === 'openrouter_paid' && Boolean(config.openRouterByokKey?.trim());
+  if (mode !== 'own_plan' && mode !== 'gemini_byok' && mode !== 'openrouter_paid') {
+    throw new AiEngineError('This needs photo scanning.', { code: 'unsupported_mode', provider: mode });
+  }
+  const fetchFn = config.fetchImpl ?? (typeof fetch === 'function' ? (fetch.bind(globalThis) as FetchLike) : undefined);
+  if (!fetchFn) throw new AiEngineError('No connection.', { code: 'missing_fetch', provider: mode });
+
+  // One at a time, so a meal photo that has gone doesn't take the leftovers with it.
+  const quiet = () => {};
+  const before: PreparedImage[] = [];
+  for (const uri of mealPhotoUris.slice(0, MAX_MEAL_PHOTOS - 1)) {
+    before.push(...(await resolvePreparedImages({ imageUri: uri }, quiet).catch(() => [])));
+  }
+  const last = await resolvePreparedImages({ imageUri: leftoversUri }, quiet);
+  if (last.length === 0) throw new AiEngineError('Couldn’t open that photo.', { code: 'empty_input', provider: mode });
+
+  const now = parseNow(config.now);
+  const model = resolveModelForMode(config);
+  const base: LoopBase = {
+    input: {},
+    config,
+    toolDeps: {},
+    onEvent: quiet,
+    ctx: { input: {}, mealType: inferSgtMealType(now), aiProvider: mode, aiModel: model, now },
+    fetchFn,
+    systemPrompt: LEFTOVERS_SYSTEM_PROMPT,
+    userPrompt: buildLeftoversPrompt(items, before.length),
+    images: [...before, ...last],
+    model,
+    maxToolRounds: 0,
+    temperature: 0,
+    maxOutputTokens: 1200,
+    timeoutMs: config.requestTimeoutMs ?? 30_000,
+    replySchema: LEFTOVERS_REPLY_SCHEMA,
+  };
+  const ask = async (): Promise<Leftovers | null> => {
+    const reply =
+      mode === 'own_plan' ? await runOwnPlan(base)
+      : mode === 'gemini_byok' ? await runGeminiFastVision(base)
+      : await runOpenAiFastVision(base, byok ? 'openrouter_byok' : 'openrouter_proxy');
+    return readLeftovers(parseJsonRecord(reply.text), items);
+  };
+  let answer: Leftovers | null;
+  try {
+    answer = await ask();
+  } catch (error) {
+    if (error instanceof AiEngineError) throw error;
+    // The reply couldn't be read. Once more, then give up.
+    answer = await ask().catch((again) => {
+      if (again instanceof AiEngineError) throw again;
+      throw new AiEngineError('That came back garbled. Please try again.', { code: 'invalid_model_output', provider: mode });
+    });
+  }
+  if (byok) await Promise.resolve(config.onOpenRouterByokScan?.()).catch(() => undefined);
+  return answer;
 }

@@ -92,7 +92,7 @@ describe('photo scan errors', () => {
     );
 
   it('says so when there is no food in the photo', async () => {
-    await expect(scan('{"title":"","scale":"","items":[]}')).rejects.toThrow(/couldn't find any food/i);
+    await expect(scan('{"title":"","scale":"","items":[]}')).rejects.toThrow(/can't see any food/i);
   });
   const prata = (tail: string) =>
     `{"title":"Prata","scale":"plate","items":[{"name":"Plain prata","grams":80,"kcal100":310,"confidence":0.9,"maybe":[]},{"name":"Chicken curry","grams":250,"kcal100":140,"confidence":0.9,${tail}}]}`;

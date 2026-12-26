@@ -71,6 +71,8 @@ export interface MealItem {
   /** Set when the dish was shared: the full dish, and the fraction this person ate. */
   whole?: WholeDish;
   share?: number;
+  /** `share` before leftovers were taken off, so doing it again starts from here. */
+  shareBeforeLeftovers?: number;
   /** True when calories/macros were typed or corrected directly by hand. */
   manualOverride?: boolean;
 }
