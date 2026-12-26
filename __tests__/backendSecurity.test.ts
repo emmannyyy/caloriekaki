@@ -380,7 +380,7 @@ describe('separate daily totals', () => {
     for (let i = 0; i < 60; i += 1) await reserve(`fake-${i}`, 0.19, `net-${i}`);
     const last = await reserve('fake-99', 0.19, 'net-99', 'photo', ['h']);
     expect(last).toMatchObject({ allowed: false, reason: 'busy_today', status: 503 });
-    expect(counter('ai:pool:2026-12-24:trial')).toBeCloseTo(9.88, 6);
+    expect(counter('ai:pool:2026-12-24:trial')).toBeCloseTo(4.56, 6);
     // A total that says no takes nothing from the person.
     expect(counter('day:photo:fake-99')).toBe(0);
     expect(profile('fake-99').trialSpendUsd).toBeUndefined();
@@ -389,12 +389,12 @@ describe('separate daily totals', () => {
   });
 
   it('caps trials on one network, but not people who pay there', async () => {
-    for (let i = 0; i < 4; i += 1) await reserve(`fake-${i}`, 0.9);
-    expect(counter('ai:net:')).toBeCloseTo(2.7, 6);
-    expect((await reserve('fake-9', 0.9, 'other')).allowed).toBe(true);
+    for (let i = 0; i < 4; i += 1) await reserve(`fake-${i}`, 0.3);
+    expect(counter('ai:net:')).toBeCloseTo(0.6, 6);
+    expect((await reserve('fake-9', 0.3, 'other')).allowed).toBe(true);
     const paying = await phone();
     await claim(paying.token, receipt());
-    expect((await reserve(paying.userKey, 5)).allowed).toBe(true);
+    expect((await reserve(paying.userKey, 1.4)).allowed).toBe(true);
   });
 
   it('gives a tester their own ceiling inside the paying side', async () => {
@@ -408,7 +408,7 @@ describe('separate daily totals', () => {
 
   it('always leaves most of a small total to people who pay', () => {
     process.env.AI_DAILY_BUDGET_USD = '8';
-    expect(ai.budgets()).toEqual({ trial: 2, pro: 6, tester: 6 });
+    expect(ai.budgets()).toEqual({ trial: 2, pro: 6, tester: 5 });
   });
 
   it('can switch trial AI off with 0', async () => {
@@ -417,9 +417,9 @@ describe('separate daily totals', () => {
   });
 
   it('has a second cap for a whole IPv6 /48', async () => {
-    for (let i = 0; i < 9; i += 1) await reserve(`fake-${i}`, 0.9, networkKey(`2001:db8:1:${i}::1`));
-    expect(counter('ai:wide:')).toBeCloseTo(5.4, 6);
-    expect((await reserve('next-door', 0.9, networkKey('2001:db8:2:1::1'))).allowed).toBe(true);
+    for (let i = 0; i < 9; i += 1) await reserve(`fake-${i}`, 0.25, networkKey(`2001:db8:1:${i}::1`));
+    expect(counter('ai:wide:')).toBeCloseTo(1.5, 6);
+    expect((await reserve('next-door', 0.25, networkKey('2001:db8:2:1::1'))).allowed).toBe(true);
     expect((await db.runQuery(ref('ai', 'status'))).trialNetworks.count).toBe(7);
   });
 
@@ -435,7 +435,7 @@ describe('separate daily totals', () => {
     const { token, userKey } = await phone();
     await chat(token, say('hello'));
     const status = await db.runQuery(ref('ai', 'status'));
-    expect(status).toMatchObject({ day: '2026-12-24', newPhonesToday: 1, notYetSettled: 0, pools: { trial: { limitUsd: 10 }, pro: { limitUsd: 30 } } });
+    expect(status).toMatchObject({ day: '2026-12-24', newPhonesToday: 1, notYetSettled: 0, pools: { trial: { limitUsd: 5 }, pro: { limitUsd: 15 } } });
     expect(status.topAccounts[0]).toMatchObject({ kind: 'trial', requests: 1 });
     expect(JSON.stringify(status)).not.toContain(userKey);
     expect(JSON.stringify(status)).not.toContain(db.ip);
@@ -631,8 +631,8 @@ describe('purchases', () => {
     const { token, userKey } = await phone();
     await claim(token, receipt({ environment: 'Sandbox' }));
     expect(await usage(token)).toMatchObject({ tier: 'paid_pro', spendCapUsd: 2 });
-    await db.runMutation(ref('ai', 'reserve'), { userKey, kind: 'chat', estimatedUsd: 1, network: 'n' });
-    expect([counter('ai:pool:2026-12-24:trial'), counter('ai:pool:2026-12-24:pro')]).toEqual([1, 0]);
+    await db.runMutation(ref('ai', 'reserve'), { userKey, kind: 'chat', estimatedUsd: 0.5, network: 'n' });
+    expect([counter('ai:pool:2026-12-24:trial'), counter('ai:pool:2026-12-24:pro')]).toEqual([0.5, 0]);
   });
 
   it('starts a new allowance after 30 days', async () => {
@@ -1240,7 +1240,7 @@ describe('goals sync, meal updates, deletes and tombstones', () => {
     // Updating a tombstoned meal fails.
     expect((await callTool(agent, 'update_meal', { meal_id: agentLog.data.id, title: 'Back' })).isError).toBe(true);
 
-    // Tombstone is excluded from summary, JSON export, CSV export, and row count.
+    // Tombstone is excluded from summary, JSON export and CSV export. It still takes up room until it is purged.
     const summaryDec24 = await callTool(agent, 'get_daily_summary', { date_key: '2026-12-24' });
     expect(summaryDec24.data).toMatchObject({ mealCount: 0, totalCalories: 0, totalProteinG: 0, meals: [] });
     const summaryDec23 = await callTool(agent, 'get_daily_summary', { date_key: '2026-12-23' });
@@ -1251,7 +1251,7 @@ describe('goals sync, meal updates, deletes and tombstones', () => {
     const exportCsv = await (await db.fetch('/api/export?format=csv', { token: me.token })).text();
     expect(exportCsv).toContain('Two eggs');
     expect(exportCsv).not.toContain('Laksa');
-    expect(profile(me.userKey).rows.meals).toBe(1);
+    expect(profile(me.userKey).rows.meals).toBe(2);
 
     // /api/meals/changes returns the edited phone meal AND the tombstone (safe for build 24).
     const changes = (await (await db.fetch('/api/meals/changes', { token: me.token })).json()) as any;
@@ -1270,14 +1270,14 @@ describe('goals sync, meal updates, deletes and tombstones', () => {
     clock += 1000;
     const delPhone = await callTool(agent, 'delete_meal', { meal_id: 'phone-m1' });
     expect(delPhone.data.deleted).toBe(true);
-    expect(profile(me.userKey).rows.meals).toBe(0);
+    expect(profile(me.userKey).rows.meals).toBe(2);
     const readded = (await (await db.fetch('/api/meals', {
       token: me.token,
       body: { clientId: 'phone-m1', title: 'Re-added eggs', meal_type: 'breakfast', date_key: '2026-12-24', items: [egg] },
     })).json()) as any;
     expect(readded.title).toBe('Re-added eggs');
     expect(readded.id).not.toBe(phoneMeal.id);
-    expect(profile(me.userKey).rows.meals).toBe(1);
+    expect(profile(me.userKey).rows.meals).toBe(3);
 
     // Tombstones don't count toward the per-date meal limit.
     const capUser = await phone();
@@ -1289,7 +1289,7 @@ describe('goals sync, meal updates, deletes and tombstones', () => {
     await db.fetch('/api/meals/by-client-id/c0', { method: 'DELETE', token: capUser.token });
     expect((await db.fetch('/api/meals', { token: capUser.token, body: { title: 'fits', date_key: '2026-12-24', items: [egg] } })).status).toBe(201);
 
-    // cleanUp keeps recent tombstones and purges ones older than 90 days without double-decrementing rows.meals.
+    // cleanUp keeps recent tombstones and purges ones older than 90 days, taking each off rows.meals once.
     await db.runMutation(ref('ai', 'cleanUp'));
     expect(db.rows('meals').some((r) => r.mealId === agentLog.data.id && r.deleted === true)).toBe(true);
     clock += 91 * DAY;

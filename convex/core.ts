@@ -1,7 +1,7 @@
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from './_generated/server';
 import type { Doc, Id } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
-import { LIMITS, widerNetwork } from './limits';
+import { LIMITS, networkLimits, TOKEN_TOUCH_MS, widerNetwork } from './limits';
 
 const DEFAULT_GOALS = {
   caloriesKcal: 2000,
@@ -38,13 +38,23 @@ export const ONBOARDING_PLAN_SPEND_CAP_USD = 0.75;
 export const RATE_LIMIT_WINDOW_MS = 60_000;
 export const RATE_LIMIT_MAX_REQUESTS = 20;
 /** AI requests one person can make in 24 hours. One Coach message can take a few. */
-export const DAILY_AI_LIMITS: Record<string, { byok_free: number; paid_pro: number }> = {
+export const DAILY_AI_LIMITS: Record<'photo' | 'scan' | 'chat' | 'voice', { byok_free: number; paid_pro: number }> = {
   /** Meals scanned by photo. */
   photo: { byok_free: 3, paid_pro: 120 },
   /** Meals typed in. */
   scan: { byok_free: 40, paid_pro: 120 },
   chat: { byok_free: 150, paid_pro: 400 },
+  /** Voice notes to Coach. Paid plans are held by the chat count. */
+  voice: { byok_free: 20, paid_pro: Infinity },
 };
+/** Enough for App Review to try Pro. */
+const SANDBOX_DAILY_PHOTOS = 10;
+
+/** Test purchases show as Pro, but get the free counts. */
+export function dailyAiLimit(account: Account, counted: 'photo' | 'scan' | 'chat' | 'voice'): number {
+  if (account.kind === 'sandbox' && counted === 'photo') return SANDBOX_DAILY_PHOTOS;
+  return DAILY_AI_LIMITS[counted][isFreeAccount(account) ? 'byok_free' : 'paid_pro'];
+}
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ALLOWANCE_MS = 30 * DAY_MS;
 export const DEVICE_SESSION_WINDOW_MS = 60 * 60 * 1000;
@@ -105,12 +115,12 @@ export function tokenKind(token: { scopes: string[]; label: string }): 'session'
   return token.label === SESSION_LABEL ? 'session' : 'connector';
 }
 
-/** Adds a token, dropping the oldest once someone has too many. */
+/** Adds a token, dropping the oldest once someone has too many. A phone signing in never drops the connector's. */
 async function addToken(ctx: MutationCtx, token: { userKey: string; label: string; tokenHash: string; scopes: string[]; createdAt: number }) {
   const rows = await ctx.db.query('api_tokens').withIndex('by_user_key', (q) => q.eq('userKey', token.userKey)).order('asc').take(500);
   const live = rows.filter((row) => !row.revokedAt);
-  const spare = live.length - (LIMITS.tokensPerPerson - 1);
-  const oldest = [...rows.filter((row) => row.revokedAt), ...live.slice(0, Math.max(0, spare))];
+  const spare = Math.max(0, live.length - (LIMITS.tokensPerPerson - 1));
+  const oldest = [...rows.filter((row) => row.revokedAt), ...live.filter((row) => tokenKind(row) === 'session').slice(0, spare)];
   for (const row of oldest) await ctx.db.delete(row._id);
   await ctx.db.insert('api_tokens', token);
 }
@@ -147,7 +157,20 @@ export const resolveApiToken = internalQuery({
     return {
       userKey: token.userKey,
       kind: tokenKind(token),
+      tokenId: token._id,
+      createdAt: token.createdAt,
+      lastUsedAt: token.lastUsedAt,
     };
+  },
+});
+
+/** Notes that a token was used, at most hourly so that reading stays cheap. */
+export const touchToken = internalMutation({
+  args: { tokenId: v.id('api_tokens') },
+  handler: async (ctx, { tokenId }) => {
+    const now = Date.now();
+    const token = await ctx.db.get(tokenId);
+    if (token && now - (token.lastUsedAt ?? 0) >= TOKEN_TOUCH_MS) await ctx.db.patch(tokenId, { lastUsedAt: now });
   },
 });
 
@@ -279,12 +302,25 @@ async function countWrite(ctx: MutationCtx, userKey: string, network: string, no
 }
 
 /** Keeps count of someone's rows, so the database can't be filled up. */
-async function countRows(ctx: MutationCtx, userKey: string, kind: 'meals' | 'habitLogs', change: 1 | -1, max: number): Promise<void> {
+async function addRow(ctx: MutationCtx, userKey: string, kind: 'meals' | 'habitLogs', max: number): Promise<void> {
   const profile = await profileOf(ctx, userKey);
   if (!profile) return;
   const rows = profile.rows ?? { meals: 0, habitLogs: 0 };
-  if (change > 0 && rows[kind] >= max) refuse(409, 'Your online diary is full.');
-  await ctx.db.patch(profile._id, { rows: { ...rows, [kind]: Math.max(0, rows[kind] + change) } });
+  if (rows[kind] >= max) refuse(409, 'Your online diary is full.');
+  await ctx.db.patch(profile._id, { rows: { ...rows, [kind]: rows[kind] + 1 } });
+}
+
+/** Deletes tombstones for good, and takes each off its owner's count. */
+export async function purgeTombstones(ctx: MutationCtx, tombstones: Doc<'meals'>[]): Promise<void> {
+  const counted = new Map<string, number>();
+  for (const { _id, userKey, countsAsRow } of tombstones) {
+    await ctx.db.delete(_id);
+    if (countsAsRow) counted.set(userKey, (counted.get(userKey) ?? 0) + 1);
+  }
+  for (const [userKey, gone] of counted) {
+    const profile = await profileOf(ctx, userKey);
+    if (profile?.rows) await ctx.db.patch(profile._id, { rows: { ...profile.rows, meals: Math.max(0, profile.rows.meals - gone) } });
+  }
 }
 
 const mealItem = v.object({
@@ -397,7 +433,7 @@ export const logMeal = internalMutation({
     }
     const dateKey = args.dateKey ?? getSgtDateKey();
     await checkRoomOnDate(ctx, args.userKey, dateKey);
-    await countRows(ctx, args.userKey, 'meals', 1, LIMITS.mealsPerPerson);
+    await addRow(ctx, args.userKey, 'meals', LIMITS.mealsPerPerson);
     const changeSeq = await nextMealSeq(ctx, args.userKey);
     const origin = args.origin ?? (args.clientId ? 'phone' : 'agent');
     const id = await ctx.db.insert('meals', {
@@ -466,8 +502,10 @@ export const deleteMeal = internalMutation({
     const meal = await findUserMeal(ctx, userKey, clientId);
     if (!meal) return { deleted: false };
     const changeSeq = await nextMealSeq(ctx, userKey);
-    // Keep a blank tombstone so phones can pull the delete; ai.cleanUp purges it after 90 days.
+    // Keep a blank tombstone so phones can pull the delete; ai.cleanUp purges it after 90 days
+    // and takes it off the owner's count then. Without a date, that day's reads skip it.
     await ctx.db.patch(meal._id, {
+      dateKey: '',
       title: '',
       itemsJson: '[]',
       notes: undefined,
@@ -478,11 +516,11 @@ export const deleteMeal = internalMutation({
       totalFatG: 0,
       deleted: true,
       deletedAt: now,
+      countsAsRow: true,
       updatedAt: now,
       changeSeq,
       lastEditedBy: deletedBy ?? 'phone',
     });
-    await countRows(ctx, userKey, 'meals', -1, LIMITS.mealsPerPerson);
     return { deleted: true };
   },
 });
@@ -694,7 +732,7 @@ export const logHabit = internalMutation({
         .withIndex('by_user_date', (q) => q.eq('userKey', args.userKey).eq('dateKey', dateKey))
         .take(LIMITS.habitsPerDate);
       if (sameDate.length >= LIMITS.habitsPerDate) refuse(409, 'That day already has too many habits.');
-      await countRows(ctx, args.userKey, 'habitLogs', 1, LIMITS.habitLogsPerPerson);
+      await addRow(ctx, args.userKey, 'habitLogs', LIMITS.habitLogsPerPerson);
       await ctx.db.insert('habit_logs', {
         userKey: args.userKey,
         habitId,
@@ -891,7 +929,7 @@ export const getUsage = internalQuery({
       spendUsedUsd: account.usedUsd,
       remainingUsd: round6(Math.max(0, account.capUsd - account.usedUsd)),
       onboardingPlansUsed: profile.onboardingPlansUsed ?? 0,
-      photosLeftToday: Math.max(0, DAILY_AI_LIMITS.photo[account.tier] - (await readWindow(ctx, `day:photo:${account.id}`, now))),
+      photosLeftToday: Math.max(0, dailyAiLimit(account, 'photo') - (await readWindow(ctx, `day:photo:${account.id}`, now))),
     };
   },
 });
@@ -960,7 +998,7 @@ export async function accountOf(ctx: QueryCtx, profile: Doc<'profiles'>, now: nu
 }
 
 /** Sets a profile's plan from what it holds now: a purchase, else a tester code, else nothing. */
-async function refreshPlan(ctx: MutationCtx, userKey: string, now: number): Promise<void> {
+export async function refreshPlan(ctx: MutationCtx, userKey: string, now: number): Promise<void> {
   const profile = await profileOf(ctx, userKey);
   if (!profile) return;
   const testerEndsAt = profile.testerId ? (profile.testerExpiresAt ?? profile.proExpiresAt ?? 0) : 0;
@@ -1113,9 +1151,10 @@ export async function addToWindow(ctx: MutationCtx, key: string, amount: number,
     if (row && row.windowStartMs <= since) await ctx.db.patch(row._id, { count: round6(Math.max(0, row.count + amount)) });
     return;
   }
-  if (!row) await ctx.db.insert('rate_limits', { key, windowStartMs: now, count: round6(Math.max(0, amount)) });
-  else if (now - row.windowStartMs >= windowMs) await ctx.db.patch(row._id, { windowStartMs: now, count: round6(Math.max(0, amount)) });
-  else await ctx.db.patch(row._id, { count: round6(Math.max(0, row.count + amount)) });
+  const fresh = { windowStartMs: now, count: round6(Math.max(0, amount)), expiresAt: now + windowMs };
+  if (!row) await ctx.db.insert('rate_limits', { key, ...fresh });
+  else if (now - row.windowStartMs >= windowMs) await ctx.db.patch(row._id, fresh);
+  else await ctx.db.patch(row._id, { count: round6(Math.max(0, row.count + amount)), expiresAt: row.windowStartMs + windowMs });
 }
 
 export async function readWindow(ctx: QueryCtx, key: string, now: number, windowMs = DAY_MS): Promise<number> {
@@ -1123,10 +1162,50 @@ export async function readWindow(ctx: QueryCtx, key: string, now: number, window
   return row && now - row.windowStartMs < windowMs ? row.count : 0;
 }
 
-/** Counts a request outside AI. False when there have been too many this minute. */
+/** Counts a request towards each limit in turn. False when one of them has had too many this minute. */
 export const countRequest = internalMutation({
-  args: { key: v.string(), limit: v.number() },
-  handler: async (ctx, { key, limit }) => await takeFromWindow(ctx, `req_min:${key}`, 1, limit, Date.now(), RATE_LIMIT_WINDOW_MS),
+  args: { counts: v.array(v.object({ key: v.string(), limit: v.number() })) },
+  handler: async (ctx, { counts }) => {
+    const now = Date.now();
+    for (const { key, limit } of counts) {
+      if (!(await takeFromWindow(ctx, `req_min:${key}`, 1, limit, now, RATE_LIMIT_WINDOW_MS))) return false;
+    }
+    return true;
+  },
+});
+
+const readNetworks = (network: string) => networkLimits('read_net', network, LIMITS.networkReadBytesPerDay);
+
+/** Whether someone may read more today. Asked before the large queries run. `now` keeps the answer out of the query cache. */
+export const canRead = internalQuery({
+  args: { userKey: v.string(), network: v.string(), now: v.number() },
+  handler: async (ctx, { userKey, network, now }) => {
+    const used = await readWindow(ctx, `read_day:${userKey}`, now);
+    let isOver = used >= LIMITS.freeReadBytesPerDay;
+    for (const { key, limit } of readNetworks(network)) isOver ||= (await readWindow(ctx, key, now)) >= limit;
+    if (!isOver) return true;
+    // Only now does it matter what plan they have.
+    const profile = await profileOf(ctx, userKey);
+    const isFree = !profile || isFreeAccount(await accountOf(ctx, profile, now));
+    return !isFree && used < LIMITS.paidReadBytesPerDay;
+  },
+});
+
+export const addRead = internalMutation({
+  args: { userKey: v.string(), network: v.string(), bytes: v.number() },
+  handler: async (ctx, { userKey, network, bytes }) => {
+    const now = Date.now();
+    await addToWindow(ctx, `read_day:${userKey}`, bytes, now);
+    const profile = await profileOf(ctx, userKey);
+    if (profile && !isFreeAccount(await accountOf(ctx, profile, now))) return;
+    for (const { key } of readNetworks(network)) await addToWindow(ctx, key, bytes, now);
+  },
+});
+
+/** An export reads the whole diary. False when someone has had enough of them today. */
+export const countExport = internalMutation({
+  args: { userKey: v.string() },
+  handler: async (ctx, { userKey }) => await takeFromWindow(ctx, `export_day:${userKey}`, 1, LIMITS.exportsPerDay, Date.now()),
 });
 
 /* --------------------------- Shared Coach memory --------------------------- */

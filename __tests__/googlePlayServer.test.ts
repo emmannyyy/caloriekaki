@@ -226,9 +226,21 @@ describe('Google Play server unconfigured behavior', () => {
     expect(await notifyRes.json()).toMatchObject({ ok: false, reason: 'not_configured' });
   });
 
-  it('reports enabled when service account JSON is configured', async () => {
+  it('reports enabled when Google and its notifications are configured', async () => {
     const statusRes = await db.fetch('/billing/google/status', { method: 'GET' });
     expect(await statusRes.json()).toEqual({ enabled: true });
+  });
+
+  it.each(['GOOGLE_PLAY_RTDN_AUDIENCE', 'GOOGLE_PLAY_RTDN_SERVICE_ACCOUNT_EMAIL'])('stays off without %s, because refunds would never arrive', async (missing) => {
+    delete process.env[missing];
+    expect(await (await db.fetch('/billing/google/status', { method: 'GET' })).json()).toEqual({ enabled: false });
+    const { token, userKey } = await phone();
+    googleApiReplies['real-monthly'] = () => json(makeSubV2());
+    const claimRes = await claimGoogle(token, ['real-monthly']);
+    expect(claimRes.status).toBe(503);
+    expect(await claimRes.json()).toMatchObject({ configured: false, pro: false, reason: 'not_configured' });
+    expect(await db.runAction({ file: 'purchases', name: 'claimGoogle' }, { userKey, tokens: ['real-monthly'] })).toMatchObject({ pro: false, reason: 'not_configured' });
+    expect(db.rows('purchases')).toHaveLength(0);
   });
 });
 

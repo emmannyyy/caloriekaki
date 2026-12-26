@@ -21,8 +21,8 @@ import {
   type Provider,
 } from './aiRequest';
 import { COACH_TOOL_DEFINITIONS } from '../src/ai/coachTools';
-import { isGooglePlayConfigured } from '../src/server/googlePlay';
-import { isRecord, LIMITS, networkKey, readChangeCursor, readChangesLimit, readClientId, readDateKey, readGoalsFields, readHabitDelta, readJson, readMealFields, RequestError } from './limits';
+import { isGooglePlayRtdnConfigured } from '../src/server/googlePlay';
+import { CONNECTOR_UNUSED_MS, isRecord, LIMITS, networkKey, networkLimits, readChangeCursor, readChangesLimit, readClientId, readDateKey, readGoalsFields, readHabitDelta, readJson, readMealFields, RequestError, TOKEN_TOUCH_MS } from './limits';
 
 export { MAX_MEDIA_PARTS } from './aiRequest';
 
@@ -105,7 +105,16 @@ interface Caller {
 async function callerOf(ctx: HttpCtx, request: Request): Promise<Caller | null> {
   const token = /^Bearer\s+(\S+)$/i.exec((request.headers.get('authorization') ?? '').trim())?.[1];
   if (!token || token.length > 200) return null;
-  return await ctx.runQuery(internal.core.resolveApiToken, { tokenHash: await sha256Hex(token) });
+  const found = await ctx.runQuery(internal.core.resolveApiToken, { tokenHash: await sha256Hex(token) });
+  if (!found) return null;
+  const { userKey, kind, tokenId, createdAt, lastUsedAt } = found;
+  const now = Date.now();
+  if (kind === 'connector' && now - (lastUsedAt ?? createdAt) >= CONNECTOR_UNUSED_MS) return null;
+  if (now - (lastUsedAt ?? 0) >= TOKEN_TOUCH_MS) {
+    // Only a note, so the request goes on without it.
+    await mutate(ctx, internal.core.touchToken, { tokenId }).catch(() => console.error('Could not note that a token was used'));
+  }
+  return { userKey, kind };
 }
 
 /** Turns a refusal from our own code into a response, and anything unexpected into a plain 500. */
@@ -129,7 +138,7 @@ function open(name: string, perMinute: number, handler: (ctx: HttpCtx, request: 
   return httpAction(async (ctx, request) => {
     try {
       const network = await networkOf(ctx, request);
-      if (!(await mutate(ctx, internal.core.countRequest, { key: `${name}:${network}`, limit: perMinute }))) return TOO_FAST();
+      if (!(await mutate(ctx, internal.core.countRequest, { counts: [{ key: `${name}:${network}`, limit: perMinute }] }))) return TOO_FAST();
       return await handler(ctx, request);
     } catch (error) {
       return failure(error);
@@ -139,8 +148,8 @@ function open(name: string, perMinute: number, handler: (ctx: HttpCtx, request: 
 
 /**
  * For every route with a token. `phone` routes need the phone's own token;
- * `diary` routes also take a connector token. AI routes have their own, tighter
- * limits, so they aren't counted here.
+ * `diary` routes also take a connector token. Callers are counted before their
+ * request is read. AI routes have tighter limits of their own in ai.ts.
  */
 function withToken(
   access: 'phone' | 'diary',
@@ -148,21 +157,55 @@ function withToken(
   options: { isAi?: boolean; refused?: (status: number, message: string) => Response } = {},
 ) {
   const refused = options.refused ?? ((status, message) => jsonResponse({ error: message }, status));
+  const respond = async (ctx: HttpCtx, request: Request): Promise<Response> => {
+    const network = await networkOf(ctx, request);
+    /** Counts a request that couldn't work. Only those are held up, not other people on the network. */
+    const turnAway = async (response: Response) =>
+      (await mutate(ctx, internal.core.countRequest, { counts: networkLimits('bad', network, LIMITS.badRequestsPerMinute) })) ? response : TOO_FAST();
+
+    const caller = await callerOf(ctx, request);
+    if (!caller) return turnAway(refused(401, 'Unauthorized'));
+    if (access === 'phone' && caller.kind !== 'session') return turnAway(refused(403, 'A connector token can’t do this'));
+    const counts = [
+      { key: caller.userKey, limit: LIMITS.requestsPerMinute },
+      ...(options.isAi ? [] : networkLimits('net', network, LIMITS.networkRequestsPerMinute)),
+    ];
+    if (!(await mutate(ctx, internal.core.countRequest, { counts }))) return TOO_FAST();
+    try {
+      return await handler(ctx, request, caller);
+    } catch (error) {
+      if (options.isAi && error instanceof RequestError) return turnAway(failure(error));
+      throw error;
+    }
+  };
   return httpAction(async (ctx, request) => {
     try {
-      const caller = await callerOf(ctx, request);
-      if (!caller) return refused(401, 'Unauthorized');
-      if (access === 'phone' && caller.kind !== 'session') return refused(403, 'A connector token can’t do this');
-      if (!options.isAi && !(await countCaller(ctx, caller))) return TOO_FAST();
-      return await handler(ctx, request, caller);
+      return await respond(ctx, request);
     } catch (error) {
       return failure(error);
     }
   });
 }
 
-const countCaller = (ctx: HttpCtx, caller: Caller) =>
-  mutate(ctx, internal.core.countRequest, { key: caller.userKey, limit: LIMITS.requestsPerMinute });
+/* ------------------------------ Large replies ------------------------------ */
+
+const ENOUGH_TODAY = () => jsonResponse({ error: 'That’s the most you can read in a day. Please try again tomorrow.', reason: 'rate_limited' }, 429);
+
+const canRead = async (ctx: HttpCtx, request: Request, { userKey }: Caller): Promise<boolean> =>
+  ctx.runQuery(internal.core.canRead, { userKey, network: await networkOf(ctx, request), now: Date.now() });
+
+/** Adds a reply to what its reader has had today, if it is large. */
+async function counted(ctx: HttpCtx, request: Request, { userKey }: Caller, response: Response): Promise<Response> {
+  const text = await response.text();
+  const bytes = new TextEncoder().encode(text).length;
+  if (bytes > LIMITS.smallReplyBytes) await mutate(ctx, internal.core.addRead, { userKey, network: await networkOf(ctx, request), bytes });
+  return new Response(text, { status: response.status, headers: response.headers });
+}
+
+/** For routes whose replies can be large. Checks the reader's allowance before `reply` does the work. */
+async function metered(ctx: HttpCtx, request: Request, caller: Caller, reply: () => Promise<Response>): Promise<Response> {
+  return (await canRead(ctx, request, caller)) ? counted(ctx, request, caller, await reply()) : ENOUGH_TODAY();
+}
 
 /* -------------------------------------------------------------------------- */
 /* Upstream routing (Token Pass -> OpenCode Go -> OpenRouter) + key redaction  */
@@ -557,6 +600,8 @@ function planAttempts(request: UpstreamLlmRequest): UpstreamAttempt[] {
         url: 'https://openrouter.ai/api/v1/chat/completions',
         provider: 'openrouter',
         model,
+        // Only companies that don't keep or train on what people send.
+        extraBody: { provider: { data_collection: 'deny' } },
         headers: {
           Authorization: `Bearer ${openRouterKey}`,
           ...common,
@@ -710,13 +755,14 @@ async function runAi(
   ctx: HttpCtx,
   request: Request,
   caller: Caller,
-  use: { kind: AiKind; images?: string[]; isToolRound?: boolean; scanId?: string },
+  use: { kind: AiKind; images?: string[]; audio?: string; isToolRound?: boolean; scanId?: string },
   llm: UpstreamLlmRequest,
 ): Promise<AiOutcome> {
   const reserved = await mutate(ctx, internal.ai.reserve, {
     userKey: caller.userKey,
     kind: use.kind,
     ...(use.images?.length ? { photos: await Promise.all(use.images.map(sha256Hex)) } : {}),
+    ...(use.audio ? { voice: await sha256Hex(use.audio) } : {}),
     isToolRound: use.isToolRound === true,
     ...(use.scanId ? { scanId: use.scanId } : {}),
     estimatedUsd: estimateRequestUsd(llm),
@@ -1276,11 +1322,8 @@ http.route({
 http.route({
   path: '/health',
   method: 'GET',
-  // Counts the whole food list each time, so it gets a small limit.
-  handler: open('health', 20, async (ctx) => {
-    const stats = await ctx.runQuery(internal.foods.getStats, {});
-    return jsonResponse({ ok: true, service: 'caloriekaki-convex', version: '3.0.0', foods: stats });
-  }),
+  // Fixed, so asking often costs next to nothing.
+  handler: httpAction(async () => jsonResponse({ ok: true, service: 'caloriekaki-convex', version: '3.0.0' })),
 });
 
 /* ------------------------------ Connector token ---------------------------- */
@@ -1334,12 +1377,12 @@ http.route({
   }),
 });
 
-/** Lets Android hide upgrade buttons when Google Play credentials are not set yet. */
+/** Lets Android hide upgrade buttons until Google Play is set up, including the messages that tell us about refunds. */
 http.route({
   path: '/billing/google/status',
   method: 'GET',
   handler: open('google_status', 60, async () =>
-    jsonResponse({ enabled: isGooglePlayConfigured(process.env) }),
+    jsonResponse({ enabled: isGooglePlayRtdnConfigured(process.env) }),
   ),
 });
 
@@ -1347,7 +1390,7 @@ http.route({
   path: '/billing/google',
   method: 'POST',
   handler: withToken('phone', async (ctx, request, { userKey }) => {
-    if (!isGooglePlayConfigured(process.env)) {
+    if (!isGooglePlayRtdnConfigured(process.env)) {
       return jsonResponse(
         {
           ok: false,
@@ -1538,9 +1581,10 @@ http.route({
 http.route({
   path: '/api/summary',
   method: 'GET',
-  handler: withToken('diary', async (ctx, request, { userKey }) => {
+  handler: withToken('diary', async (ctx, request, caller) => {
+    const { userKey } = caller;
     const dateKey = readDateKey(new URL(request.url).searchParams.get('date'));
-    return jsonResponse(await ctx.runQuery(internal.core.getDailySummary, { userKey, dateKey }));
+    return metered(ctx, request, caller, async () => jsonResponse(await ctx.runQuery(internal.core.getDailySummary, { userKey, dateKey })));
   }),
 });
 
@@ -1578,18 +1622,17 @@ http.route({
 http.route({
   path: '/api/meals/changes',
   method: 'GET',
-  handler: withToken('phone', async (ctx, request, { userKey }) => {
+  handler: withToken('phone', async (ctx, request, caller) => {
     const params = new URL(request.url).searchParams;
     const cursor = readChangeCursor(params.get('since'));
-    const limit = readChangesLimit(params.get('limit'));
-    const result = await ctx.runQuery(internal.core.listMealChanges, {
-      userKey,
+    const page = {
+      userKey: caller.userKey,
       cursorKind: cursor.kind,
       ...(cursor.kind === 'seq' ? { cursorSeq: cursor.seq } : {}),
       ...(cursor.kind === 'legacy' ? { cursorCreatedAt: cursor.createdAt, cursorMealId: cursor.mealId } : {}),
-      limit,
-    });
-    return jsonResponse(result);
+      limit: readChangesLimit(params.get('limit')),
+    };
+    return metered(ctx, request, caller, async () => jsonResponse(await ctx.runQuery(internal.core.listMealChanges, page)));
   }),
 });
 
@@ -1641,16 +1684,18 @@ http.route({
 http.route({
   path: '/api/export',
   method: 'GET',
-  handler: withToken('phone', async (ctx, request, { userKey }) => {
+  handler: withToken('phone', async (ctx, request, caller) => {
+    const { userKey } = caller;
     const format = (new URL(request.url).searchParams.get('format') || 'json').toLowerCase();
-    const bundle = await ctx.runQuery(internal.core.exportUserData, { userKey });
-    if (format === 'csv') {
+    return metered(ctx, request, caller, async () => {
+      if (!(await mutate(ctx, internal.core.countExport, { userKey }))) return ENOUGH_TODAY();
+      const bundle = await ctx.runQuery(internal.core.exportUserData, { userKey });
+      if (format !== 'csv') return jsonResponse(bundle);
       return new Response(mealsToCsv(bundle.meals), {
         status: 200,
         headers: { 'Content-Type': 'text/csv; charset=utf-8', ...CORS_HEADERS },
       });
-    }
-    return jsonResponse(bundle);
+    });
   }),
 });
 
@@ -1715,9 +1760,13 @@ http.route({
     if (rpc.method === 'tools/call') {
       const name = isRecord(rpc.params) && typeof rpc.params.name === 'string' ? rpc.params.name : '';
       const args = (isRecord(rpc.params) && isRecord(rpc.params.arguments) ? rpc.params.arguments : {}) as Record<string, any>;
+      const tool = toolsFor(auth).find((item) => item.name === name);
+      // Someone who has read enough for today can still log and change meals.
+      if (tool?.annotations.readOnlyHint && !(await canRead(ctx, request, auth))) return ENOUGH_TODAY();
+      let reply: Response;
       try {
         let payload: unknown;
-        switch (toolsFor(auth).some((tool) => tool.name === name) ? name : undefined) {
+        switch (tool?.name) {
           case 'search_sg_food': {
             const query = typeof args.query === 'string' ? args.query.trim() : '';
             if (!query) throw new RequestError(400, 'query is required, e.g. "chicken rice".');
@@ -1795,6 +1844,7 @@ http.route({
             payload = await ctx.runQuery(internal.core.getGoals, { userKey: auth.userKey });
             break;
           case 'export_data': {
+            if (!(await mutate(ctx, internal.core.countExport, { userKey: auth.userKey }))) return ENOUGH_TODAY();
             const bundle = await ctx.runQuery(internal.core.exportUserData, { userKey: auth.userKey });
             payload = args.format === 'csv' ? mealsToCsv(bundle.meals) : bundle;
             break;
@@ -1854,7 +1904,7 @@ http.route({
               error: { code: -32601, message: `Unknown tool: ${String(name).slice(0, 100)}` },
             });
         }
-        return jsonResponse({
+        reply = jsonResponse({
           jsonrpc: '2.0',
           id: rpc.id,
           result: {
@@ -1871,6 +1921,7 @@ http.route({
           },
         });
       }
+      return counted(ctx, request, auth, reply);
     }
 
     return jsonResponse({
@@ -1903,7 +1954,7 @@ http.route({
       const body = await readJson(request, 10_000);
       const biometrics = isRecord(body) ? (isRecord(body.biometrics) ? body.biometrics : body) : {};
       const biometricsJson = JSON.stringify(biometrics);
-      if (biometricsJson.length > 4096) return jsonResponse({ error: 'biometrics payload too large' }, 413);
+      if (biometricsJson.length > 4096) throw new RequestError(413, 'biometrics payload too large');
       const fallback = buildFallbackOnboardingPlan(biometrics);
 
       const clock = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString();
@@ -1971,7 +2022,6 @@ http.route({
       // Clear-cut cases get a ready answer: no AI, no cost.
       const guarded = screenMessage(asked.lastUserText);
       if (guarded) {
-        if (!(await countCaller(ctx, caller))) return TOO_FAST();
         return jsonResponse(
           { choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: guarded.reply } }] },
           200,
@@ -1990,7 +2040,7 @@ http.route({
         request,
         caller,
         // A photo sent to Coach is a photo scan, wherever it is in the conversation.
-        { kind: asked.images.length > 0 ? 'photo' : 'chat', images: asked.images, isToolRound: asked.isToolRound },
+        { kind: asked.images.length > 0 ? 'photo' : 'chat', images: asked.images, audio: asked.audio, isToolRound: asked.isToolRound },
         {
           messages: [{ role: 'system', content: coachSystem(asked.system, notes) + wordsOnly }, ...asked.messages],
           // Saved notes can hold allergies and conditions.
@@ -2017,10 +2067,11 @@ http.route({
     'phone',
     async (ctx, request, caller) => {
       const body = await readJson(request, MAX_AI_BODY_CHARS);
-      if (!isRecord(body)) return jsonResponse({ error: 'Invalid JSON body' }, 400);
+      if (!isRecord(body)) throw new RequestError(400, 'Invalid JSON body');
       const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
       const hasMessages = Array.isArray(body.messages) && body.messages.length > 0;
       const asked = cleanMessages(!hasMessages && prompt ? [{ role: 'user', content: prompt }] : body.messages, 'Description too long');
+      if (asked.audio) throw new RequestError(400, 'Voice notes go to Coach, not here');
       const { system, isVision } = scanSystem(asked.system);
       const hasVision = asked.images.length > 0;
       const tools = ownTools(body.tools, 'scan');
