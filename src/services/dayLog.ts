@@ -4,6 +4,7 @@ import type { MealLog, TrainingStyle, WorkoutSession } from '../types';
 import { formatRunTime } from './ippt';
 import { newestFirst } from './trainProgress';
 import {
+  type Burner,
   computeWorkoutXp,
   estimateWorkoutCalories,
   type WorkoutIntensity,
@@ -205,14 +206,14 @@ function inferEffort(
   activity: ActivityDefinition,
   durationMin: number,
   caloriesBurned: number,
-  weightKg: number,
+  burner: Burner,
 ): WorkoutIntensity {
-  if (!(caloriesBurned > 0) || !(durationMin > 0) || !(weightKg > 0)) return 'moderate';
+  if (!(caloriesBurned > 0) || !(durationMin > 0)) return 'moderate';
   const candidates: WorkoutIntensity[] = ['low', 'moderate', 'high'];
   let best: WorkoutIntensity = 'moderate';
   let bestDiff = Number.POSITIVE_INFINITY;
   for (const level of candidates) {
-    const est = estimateWorkoutCalories('other', durationMin, weightKg, level, activity.met);
+    const est = estimateWorkoutCalories('other', durationMin, burner, level, activity.met);
     const diff = Math.abs(est - caloriesBurned);
     if (diff < bestDiff) {
       bestDiff = diff;
@@ -225,10 +226,9 @@ function inferEffort(
 /** Most recent logged quick-log ("other") workout, for one-tap repeat. */
 export function getLastQuickWorkout(
   recentWorkouts: readonly WorkoutSession[],
-  weightKg: number = 70,
+  burner: Burner = 70,
   activities: readonly ActivityDefinition[] = ACTIVITIES,
 ): LastQuickWorkout | null {
-  const safeWeight = weightKg > 0 ? weightKg : 70;
   for (const session of [...recentWorkouts].sort(newestFirst)) {
     if (session.category !== 'other' || session.health?.imported) continue;
     const activity = matchActivity(session, activities);
@@ -237,7 +237,7 @@ export function getLastQuickWorkout(
     return {
       activity,
       durationMin,
-      effort: inferEffort(activity, durationMin, session.caloriesBurned, safeWeight),
+      effort: inferEffort(activity, durationMin, session.caloriesBurned, burner),
       caloriesBurned: session.caloriesBurned,
       dateKey: session.dateKey,
     };
@@ -247,11 +247,11 @@ export function getLastQuickWorkout(
 
 export function getQuickLogDefaults(
   recentWorkouts: readonly WorkoutSession[],
-  weightKg: number = 70,
+  burner: Burner = 70,
   activities: readonly ActivityDefinition[] = ACTIVITIES,
   sports: readonly string[] = [],
 ): { activity: ActivityDefinition; durationMin: number; effort: WorkoutIntensity } {
-  const last = getLastQuickWorkout(recentWorkouts, weightKg, activities);
+  const last = getLastQuickWorkout(recentWorkouts, burner, activities);
   if (last) {
     return {
       activity: last.activity,
@@ -273,19 +273,18 @@ export function buildQuickActivitySession(input: {
   effort: WorkoutIntensity;
   dateKey: string;
   todayDateKey: string;
-  weightKg: number;
+  burner: Burner;
   caloriesOverride?: number;
   now?: Date;
 }): WorkoutSession {
   const now = input.now ?? new Date();
-  const safeWeightKg = input.weightKg > 0 ? input.weightKg : 70;
   const durationMin = clampQuickMinutes(input.durationMin);
   const caloriesBurned =
     typeof input.caloriesOverride === 'number' &&
     Number.isFinite(input.caloriesOverride) &&
     input.caloriesOverride > 0
       ? Math.round(input.caloriesOverride)
-      : estimateWorkoutCalories('other', durationMin, safeWeightKg, input.effort, input.activity.met);
+      : estimateWorkoutCalories('other', durationMin, input.burner, input.effort, input.activity.met);
   return {
     id: `wo_other_${now.getTime()}_${Math.random().toString(36).slice(2, 8)}`,
     loggedAt: logTimestampForDate(input.dateKey, input.todayDateKey, now),

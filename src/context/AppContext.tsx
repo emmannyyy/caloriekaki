@@ -1283,7 +1283,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const health = useHealth({
     getRepo: ensureWorkoutRepo,
-    weightKg: biometrics?.currentWeightKg ?? 70,
+    weightKg: weightLogs[weightLogs.length - 1]?.weightKg ?? biometrics?.currentWeightKg ?? 70,
     getMeals,
     importWeight,
     onWorkoutsChanged: refreshWorkouts,

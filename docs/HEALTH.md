@@ -39,6 +39,8 @@ Every record has a fixed sync name (`otterlyfit:meal:<id>:<nutrient>`) and a ris
 - **HRV** compares overnight readings with overnight readings when there are enough of them.
 - **Sleep**: time asleep only. The longest sleep of the day is the night and shorter ones are naps. Awake for over two hours starts a new sleep. Sleep also keeps to one device, and a night it saw less than 70% of (next to another device) is left out rather than shown as a short one.
 - **Garmin** shares heart rate all day but no HRV or VO₂ max, and possibly no resting heart rate. When there's no recent resting value, the lowest half-hour average during sleep is used, under its own name: *Lowest heart rate asleep*.
+- **Exercise calories.** A figure from the watch always wins. Without one it's MET × weight, less this person's own resting burn (height, age, sex, weight), using their newest weight. Runs use the ACSM equations. Coach only uses the typed plan.
+- **Daily burn from a watch** (`features/body/burn.ts`): active calories over the last 14 finished days plus resting burn, once 7 worn days exist. It is shown beside the plan's figure and never changes a goal by itself, because wrist devices are commonly 10 to 40% off.
 - **This week** covers the last 7 finished days. Each sentence has a minimum number of days and never says one thing caused another.
 - There is no recovery or readiness score.
 

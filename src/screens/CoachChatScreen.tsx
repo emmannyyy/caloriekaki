@@ -32,6 +32,7 @@ import {
 import { applyMealChanges } from '../services/mealEdits';
 import { addDaysToDateKey } from '../db/repository';
 import { MyKaki, useHoldCelebrations } from '../features/journey';
+import { resolveCurrentEnergy } from '../services/energy';
 import { whileOpen } from '../features/journey/hold';
 import { orderedPlanKeys, useApp, round1 } from '../context/AppContext';
 import { UpgradeSheet } from '../components/UpgradeSheet';
@@ -1167,11 +1168,13 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
               const category = mapActivityToTrainingStyle(input.activityType);
               const activity = category === 'other' ? findActivity(input.activityType) ?? findActivity(input.title) : undefined;
               const durationMin = Math.max(1, Math.round(input.durationMin || 30));
-              const weightKg = biometrics?.currentWeightKg ?? 70;
+              // The typed plan only: a newer weight may have come from the phone's body data, which AI never gets.
+              const energyNow = resolveCurrentEnergy(biometrics, null);
+              const burner = { weightKg: energyNow?.weightKg ?? biometrics?.currentWeightKg ?? 70, restingKcal: energyNow?.bmrKcal };
               const caloriesBurned =
                 typeof input.caloriesBurned === 'number' && input.caloriesBurned > 0
                   ? Math.round(input.caloriesBurned)
-                  : estimateWorkoutCalories(category, durationMin, weightKg, 'moderate', activity?.met);
+                  : estimateWorkoutCalories(category, durationMin, burner, 'moderate', activity?.met);
               const session: WorkoutSession = {
                 id: `coach-wo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
                 loggedAt: new Date().toISOString(),
@@ -1335,7 +1338,7 @@ export function CoachChatScreen({ onOpenProfile }: CoachChatScreenProps = {}) {
       }
     },
     [
-      biometrics?.currentWeightKg,
+      biometrics,
       cloudSessionToken,
       developerModeEnabled,
       aiPlans,

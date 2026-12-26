@@ -15,6 +15,7 @@ import { playTap } from '../services/feedback';
 import { connectHealthForStepsCopy } from '../services/platformCopy';
 import { androidRipple, pageSheetTopInset } from '../theme/platform';
 import { colors, radii, shadows, spacing, tabularNums } from '../theme/tokens';
+import type { MeasuredBurn } from '../features/body/burn';
 import type { UserBiometrics } from '../types';
 
 export interface EnergySheetProps {
@@ -24,6 +25,8 @@ export interface EnergySheetProps {
   summary: EnergySummary;
   biometrics: UserBiometrics | null;
   steps?: number | null;
+  /** What their watch or band says. */
+  measured?: MeasuredBurn | null;
   healthConnected?: boolean;
   healthAvailable?: boolean;
   onConnectHealth?: () => void;
@@ -47,6 +50,7 @@ export function EnergySheet({
   summary,
   biometrics,
   steps = null,
+  measured = null,
   healthConnected = false,
   healthAvailable = false,
   onConnectHealth,
@@ -351,6 +355,21 @@ export function EnergySheet({
               </View>
             </View>
           )}
+
+          {healthConnected && measured && current ? (
+            <View style={styles.card} testID="energy-measured">
+              <View style={styles.sumRow}>
+                <Text maxFontSizeMultiplier={1.5} style={styles.sumTotalLabel}>Your watch says</Text>
+                <Text maxFontSizeMultiplier={1.5} style={styles.sumTotalValue}>{fmt(measured.totalKcal)} kcal a day</Text>
+              </View>
+              <Text maxFontSizeMultiplier={1.5} style={styles.noteText}>
+                {fmt(measured.activeKcal)} active plus your resting burn, on average over {measured.days} days.{' '}
+                {measured.comparedToPlan === 'close'
+                  ? `Your plan assumes ${fmt(current.tdeeKcal)}, so they agree.`
+                  : `Your plan assumes ${fmt(current.tdeeKcal)}. If your weight isn’t moving the way you want, try a ${measured.comparedToPlan} activity level. Watches can be well off too, so go by your weight over a few weeks.`}
+              </Text>
+            </View>
+          ) : null}
 
           {healthConnected && steps !== null && steps > 0 ? (
             <View style={styles.card}>
