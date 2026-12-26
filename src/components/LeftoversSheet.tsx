@@ -69,7 +69,7 @@ export function LeftoversSheet({ visible, items, photoUris, onClose, onApply }: 
       }
     } catch (error) {
       if (error instanceof NeedsTrialError) {
-        show({ at: 'problem', problem: { title: 'Ready when you are', message: 'This uses a photo scan. Get 3 a day, free for 3 days. No card needed.', trial: true } });
+        show({ at: 'problem', problem: { title: 'Ready when you are', message: 'This uses a photo scan. You get 3 a day, free for 3 days. No card needed, and nothing is charged when it ends. Your photo is sent securely to our AI provider to be read.', trial: true } });
         return;
       }
       const { title, message } = explainScanError(error, { hasPhotos: true, paid: cloudUsage?.tier === 'paid_pro' });
