@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, PixelRatio, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import ViewShot, { type ViewShotRef } from 'react-native-view-shot';
 import { ShareIcon } from '../../../components/AppIcons';
 import { AchievementBadge, Kaki, KakiBackdrop } from '../../../components/kaki';
@@ -10,6 +10,7 @@ import type { Journey } from '../engine';
 import { useJourney } from '../look';
 import { computeWeeklyRecap } from '../recap';
 import { OtterMarkBadge } from './ShareBrand';
+import { pictureSize } from '../../../services/sharePicture';
 
 type CardFormat = '4:5' | '9:16';
 
@@ -218,8 +219,7 @@ export function WeeklyRecapView({
             options={{
               format: 'png',
               quality: 1,
-              width: exportW / PixelRatio.get(),
-              height: exportH / PixelRatio.get(),
+              ...pictureSize(exportW, exportH),
             }}
           >
             {renderCardContent(true)}

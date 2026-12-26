@@ -1,5 +1,5 @@
 import type { TextStyle, ViewStyle } from 'react-native';
-import type { FoodSource, MealType } from '../types';
+import type { MealType } from '../types';
 
 export const colors = {
   // Canvas & Surfaces — sleek, minimal warm alabaster
@@ -209,66 +209,6 @@ export const shadows = {
   } satisfies ViewStyle,
 } as const;
 
-export interface SourceBadgeMeta {
-  label: string;
-  description: string;
-  bgColor: string;
-  textColor: string;
-  borderColor: string;
-  dotColor: string;
-}
-
-export const sourceBadgeMeta: Record<FoodSource, SourceBadgeMeta> = {
-  hpb_sg_foodid: {
-    label: 'HPB SG',
-    description: 'Health Promotion Board Singapore database',
-    bgColor: colors.proteinSoft,
-    textColor: colors.protein,
-    borderColor: colors.proteinBorder,
-    dotColor: colors.protein,
-  },
-  sg_chain: {
-    label: 'SG Chain',
-    description: 'Official Singapore chain nutrition guide',
-    bgColor: colors.primarySoft,
-    textColor: colors.primaryDark,
-    borderColor: colors.primaryBorder,
-    dotColor: colors.primary,
-  },
-  open_food_facts: {
-    label: 'Barcode',
-    description: 'Open Food Facts verified barcode',
-    bgColor: colors.fatSoft,
-    textColor: colors.fatDark,
-    borderColor: colors.fatBorder,
-    dotColor: colors.fat,
-  },
-  ai_estimate: {
-    label: 'AI Est.',
-    description: 'AI vision or text estimate',
-    bgColor: colors.carbsSoft,
-    textColor: colors.carbsDark,
-    borderColor: colors.carbsBorder,
-    dotColor: colors.carbs,
-  },
-  user_custom: {
-    label: 'Custom',
-    description: 'User-entered nutrition',
-    bgColor: colors.surfaceSubtle,
-    textColor: colors.inkSecondary,
-    borderColor: colors.borderStrong,
-    dotColor: colors.inkMuted,
-  },
-  recipe_estimate: {
-    label: 'Recipe estimate',
-    description: 'Calculated from typical ingredients',
-    bgColor: colors.surfaceSubtle,
-    textColor: colors.inkSecondary,
-    borderColor: colors.borderStrong,
-    dotColor: colors.inkMuted,
-  },
-};
-
 export interface MealTypeMeta {
   label: string;
   shortLabel: string;
@@ -318,42 +258,6 @@ export const mealTypeMeta: Record<MealType, MealTypeMeta> = {
   },
 };
 
-export interface ConfidenceTone {
-  label: 'high' | 'medium' | 'low';
-  textColor: string;
-  bgColor: string;
-  borderColor: string;
-  dotColor: string;
-}
-
-export function getConfidenceTone(uncertaintyPct: number): ConfidenceTone {
-  if (uncertaintyPct <= 6) {
-    return {
-      label: 'high',
-      textColor: colors.protein,
-      bgColor: colors.proteinSoft,
-      borderColor: colors.proteinBorder,
-      dotColor: colors.protein,
-    };
-  }
-  if (uncertaintyPct <= 10) {
-    return {
-      label: 'medium',
-      textColor: colors.carbsDark,
-      bgColor: colors.carbsSoft,
-      borderColor: colors.carbsBorder,
-      dotColor: colors.carbs,
-    };
-  }
-  return {
-    label: 'low',
-    textColor: colors.inkSecondary,
-    bgColor: colors.surfaceSubtle,
-    borderColor: colors.borderStrong,
-    dotColor: colors.inkMuted,
-  };
-}
-
 export const theme = {
   colors,
   spacing,
@@ -361,9 +265,7 @@ export const theme = {
   typography,
   shadows,
   tabularNums,
-  sourceBadgeMeta,
   mealTypeMeta,
-  getConfidenceTone,
 } as const;
 
 export type Theme = typeof theme;

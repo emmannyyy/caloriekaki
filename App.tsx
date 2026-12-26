@@ -32,7 +32,7 @@ import { AppProvider, useApp } from './src/context/AppContext';
 import { ScanQueueProvider, useDiscardedScan, useScanJobs, useScanQueue } from './src/context/ScanQueueContext';
 import type { ScanJob } from './src/services/scanQueue';
 import { CoachChatScreen } from './src/screens/CoachChatScreen';
-import { CollageScreen } from './src/screens/CollageScreen';
+import { DayCardScreen } from './src/screens/DayCardScreen';
 import { OnboardingModal } from './src/screens/OnboardingModal';
 import { PhysiqueScreen } from './src/screens/PhysiqueScreen';
 import { ScanScreen } from './src/screens/ScanScreen';
@@ -515,19 +515,20 @@ function MainShell() {
       >
         <SafeAreaView style={styles.collageModal} edges={['top', 'bottom']}>
           <View style={styles.collageHeader}>
-            <Text style={styles.collageTitle}>Daily Collage</Text>
+            <Text style={styles.collageTitle} accessibilityRole="header">Share your day</Text>
             <Pressable
               onPress={() => setCollageOpen(false)}
               hitSlop={10}
               accessibilityRole="button"
-              accessibilityLabel="Close collage"
+              accessibilityLabel="Close"
+              testID="day-card-close"
               style={({ pressed }) => [styles.collageCloseBtn, pressed && { opacity: 0.7 }]}
             >
               <XIcon size={19} color={colors.ink} />
             </Pressable>
           </View>
           <View style={styles.content}>
-            <CollageScreen />
+            <DayCardScreen />
           </View>
         </SafeAreaView>
       </Modal>

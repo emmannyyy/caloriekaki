@@ -1,4 +1,5 @@
-/** Small Train settings and the unfinished workout, kept in one file on the phone. */
+/** Small Train and sharing settings and the unfinished workout, kept in one file on the phone. */
+import type { DayCardNumbers, DayCardShape, DayCardTheme } from './dayCardLayout';
 import type { HealthDay } from './health';
 import { secureUuid } from './secureRandom';
 
@@ -16,6 +17,14 @@ export interface GymDraft {
   exercises: Array<{ id: string; sets: GymDraftSet[] }>;
 }
 
+/** How the shared picture of a day looked last time. */
+export interface DayCardChoices {
+  shape: DayCardShape;
+  numbers: DayCardNumbers;
+  theme: DayCardTheme;
+  showTotal: boolean;
+}
+
 export interface TrainStore {
   weeklyGoal: number;
   /** Rest between sets in seconds; 0 turns the timer off. */
@@ -23,6 +32,7 @@ export interface TrainStore {
   draft: GymDraft | null;
   /** Random, made on this phone. Moves the hidden spot on shared run pictures. */
   shareSecret?: string;
+  dayCard?: DayCardChoices;
   health: {
     connected: boolean;
     lastSync: number | null;
@@ -92,5 +102,5 @@ export async function shareSecret(): Promise<string> {
 }
 
 export async function clearTrainStore(): Promise<void> {
-  await updateTrainStore(() => ({ ...DEFAULT_TRAIN_STORE, shareSecret: undefined }));
+  await updateTrainStore(() => ({ ...DEFAULT_TRAIN_STORE, shareSecret: undefined, dayCard: undefined }));
 }
