@@ -4,7 +4,6 @@ import { v } from 'convex/values';
 import { readProPurchase, verifyAppleJws } from '../src/server/appleJws';
 import {
   fetchGoogleSubscription,
-  isGooglePlayConfigured,
   isGooglePlayRtdnConfigured,
   readGoogleRtdnMessage,
   verifyGoogleOidcJwt,
@@ -85,7 +84,7 @@ export const claimGoogle = internalAction({
     error?: string;
     serverError?: boolean;
   }> => {
-    if (!isGooglePlayConfigured(process.env)) {
+    if (!isGooglePlayRtdnConfigured(process.env)) {
       return {
         pro: false,
         expiresAt: 0,

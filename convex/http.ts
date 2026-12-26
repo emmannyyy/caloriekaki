@@ -21,7 +21,7 @@ import {
   type Provider,
 } from './aiRequest';
 import { COACH_TOOL_DEFINITIONS } from '../src/ai/coachTools';
-import { isGooglePlayConfigured } from '../src/server/googlePlay';
+import { isGooglePlayRtdnConfigured } from '../src/server/googlePlay';
 import { isRecord, LIMITS, networkKey, readChangeCursor, readChangesLimit, readClientId, readDateKey, readGoalsFields, readHabitDelta, readJson, readMealFields, RequestError } from './limits';
 
 export { MAX_MEDIA_PARTS } from './aiRequest';
@@ -1333,12 +1333,12 @@ http.route({
   }),
 });
 
-/** Lets Android hide upgrade buttons when Google Play credentials are not set yet. */
+/** Lets Android hide upgrade buttons until Google Play is set up, including the messages that tell us about refunds. */
 http.route({
   path: '/billing/google/status',
   method: 'GET',
   handler: open('google_status', 60, async () =>
-    jsonResponse({ enabled: isGooglePlayConfigured(process.env) }),
+    jsonResponse({ enabled: isGooglePlayRtdnConfigured(process.env) }),
   ),
 });
 
@@ -1346,7 +1346,7 @@ http.route({
   path: '/billing/google',
   method: 'POST',
   handler: withToken('phone', async (ctx, request, { userKey }) => {
-    if (!isGooglePlayConfigured(process.env)) {
+    if (!isGooglePlayRtdnConfigured(process.env)) {
       return jsonResponse(
         {
           ok: false,

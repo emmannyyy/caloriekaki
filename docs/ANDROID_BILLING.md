@@ -4,7 +4,7 @@ Google Play Billing for Otterly Fit Pro is built and tested with fakes, and **OF
 
 - The Android build strips `com.android.vending.BILLING` and excludes `expo-iap` from autolinking.
 - `loadOffers()`, `buyPro()`, `syncPro()` and `manageSubscription()` stay inactive on Android, so buy and "Manage plan" buttons stay hidden.
-- If the server has no Google credentials, `GET /billing/google/status` returns `{ "enabled": false }`, `POST /billing/google` returns HTTP `503` (`not_configured`), and `POST /billing/google-notifications` returns HTTP `503` (`not_configured`).
+- Unless all three Google variables below are set, `GET /billing/google/status` returns `{ "enabled": false }`, `POST /billing/google` returns HTTP `503` (`not_configured`), and `POST /billing/google-notifications` returns HTTP `503` (`not_configured`).
 
 ## Build-time switch
 
@@ -18,7 +18,7 @@ Set it **before both** `npx expo prebuild --platform android --no-install` and t
 
 ## Server environment variables (Convex)
 
-Set these on your Convex deployment (staging first, then production) with `npx convex env set <NAME> <VALUE>`. Never commit values to this repo.
+Set these on your Convex deployment (staging first, then production) with `npx convex env set <NAME> <VALUE>`. Never commit values to this repo. All three are needed: without the notification settings the server would never hear about a refund, so billing stays off.
 
 | Variable | Purpose |
 |---|---|
