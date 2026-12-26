@@ -1763,14 +1763,15 @@ export function TodayScreen({
                   playTap();
                   setEditingMeal((prev) => (prev ? { ...prev, mealType } : null));
                 }}
-                onGrams={(itemId, typed) => {
-                  playTap();
+                onGrams={(itemId, typed, from) => {
+                  if (!from) playTap();
                   const grams = Math.min(5000, typed);
-                  editItem(itemId, (item) =>
-                    item.grams > 0
-                      ? rescaleMealItem(item, (item.portionMultiplier || 1) * (grams / item.grams), grams)
-                      : { ...item, grams },
-                  );
+                  editItem(itemId, (item) => {
+                    const base = from ?? item;
+                    return base.grams > 0
+                      ? rescaleMealItem(base, (base.portionMultiplier || 1) * (grams / base.grams), grams)
+                      : { ...item, grams };
+                  });
                 }}
                 onScale={(itemId, factor) => {
                   playTap();

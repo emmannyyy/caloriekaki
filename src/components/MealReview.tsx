@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { MealDraft, MealItem, MealType } from '../types';
 import { colors, mealTypeMeta, radii, spacing, tabularNums } from '../theme/tokens';
@@ -40,7 +40,8 @@ export interface MealReviewProps {
   canCorrect?: boolean;
   onTitle: (title: string) => void;
   onMealType: (type: MealType) => void;
-  onGrams: (itemId: string, grams: number) => void;
+  /** `from` is the dish before typing began. Scale from it, so half-typed numbers leave no rounding behind. */
+  onGrams: (itemId: string, grams: number, from?: MealItem) => void;
   onScale: (itemId: string, factor: number) => void;
   /** Saves exact user-entered calories and macros for a dish. */
   onExactItem?: (itemId: string, values: NutritionValues) => void;
@@ -84,7 +85,7 @@ function ItemRow({
 }: {
   item: MealItem;
   removable: boolean;
-  onGrams: (grams: number) => void;
+  onGrams: (grams: number, from?: MealItem) => void;
   onScale: (factor: number) => void;
   onEditNutrition?: () => void;
   onSwap?: (name: string) => void;
@@ -94,9 +95,17 @@ function ItemRow({
 }) {
   const [text, setText] = useState(formatNumber(item.grams));
   const [editing, setEditing] = useState(false);
+  // Applied while typing: tapping Log doesn't close the keyboard first, so waiting for that saved the old amount.
+  const from = useRef(item);
+  const sent = useRef(item.grams);
   useEffect(() => {
-    if (!editing) setText(formatNumber(item.grams));
-  }, [editing, item.grams]);
+    // While typing, only follow a change made elsewhere, such as tapping Half.
+    if (!editing || Math.abs(item.grams - sent.current) >= 1) {
+      from.current = item;
+      sent.current = item.grams;
+      setText(formatNumber(item.grams));
+    }
+  }, [editing, item]);
 
   const adjustable = shareOf(item) > 0 && item.calories >= 0 && !item.matchedFoodId?.startsWith('sg-mod-');
   const weighed = item.grams > 0;
@@ -104,10 +113,13 @@ function ItemRow({
   const step = gramStep(item.grams);
   const nudge = (direction: 1 | -1) =>
     weighed ? onGrams(Math.max(1, Math.round((Math.round(item.grams / step) * step + direction * step) * 100) / 100)) : onScale(direction > 0 ? 1.25 : 0.8);
-  const commit = () => {
-    setEditing(false);
-    const grams = parseLocaleNumber(text);
-    if (grams !== null && grams > 0) onGrams(grams);
+  const type = (value: string) => {
+    const next = value.replace(/[^0-9.,]/g, '');
+    setText(next);
+    const typed = parseLocaleNumber(next);
+    const grams = typed !== null && typed > 0 ? Math.min(5000, typed) : from.current.grams;
+    sent.current = grams;
+    onGrams(grams, from.current);
   };
   const displayKcal = roundDisplay(item.calories);
 
@@ -160,10 +172,13 @@ function ItemRow({
           {weighed ? (
             <TextInput
               value={editing ? `${text}` : `${formatNumber(item.grams)}${unit}`}
-              onFocus={() => setEditing(true)}
-              onChangeText={(value) => setText(value.replace(/[^0-9.,]/g, ''))}
-              onBlur={commit}
-              onSubmitEditing={commit}
+              onFocus={() => {
+                from.current = item;
+                sent.current = item.grams;
+                setEditing(true);
+              }}
+              onChangeText={type}
+              onBlur={() => setEditing(false)}
               keyboardType="decimal-pad"
               returnKeyType="done"
               selectTextOnFocus
@@ -395,7 +410,7 @@ export function MealReview(props: MealReviewProps) {
             <ItemRow
               item={item}
               removable={foods.length > 1}
-              onGrams={(grams) => props.onGrams(item.id, grams)}
+              onGrams={(grams, from) => props.onGrams(item.id, grams, from)}
               onScale={(factor) => props.onScale(item.id, factor)}
               onEditNutrition={onExactItem ? () => setEditingItemId(item.id) : undefined}
               onSwap={onSwap ? (name) => onSwap(item.id, name) : undefined}

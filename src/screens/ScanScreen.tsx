@@ -821,9 +821,9 @@ export function ScanScreen({ visible, initialMode, onClose, onCheckQueue, onSave
     });
   };
 
-  const handleSetItemGrams = (itemId: string, nextGrams: number) => {
+  const handleSetItemGrams = (itemId: string, nextGrams: number, from?: MealItem) => {
     const clampedGrams = cleanDecimal(Math.max(0.1, Math.min(5000, nextGrams)));
-    void Haptics.selectionAsync().catch(() => {});
+    if (!from) void Haptics.selectionAsync().catch(() => {});
     setFinalDraft((prev) => {
       if (!prev) return null;
       return recalcDraft({

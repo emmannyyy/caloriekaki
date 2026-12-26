@@ -68,3 +68,12 @@ describe('drinks in ml', () => {
     expect((await product({}))?.servingDesc).toBe('100 g');
   });
 });
+
+it('scaling from the amount before typing leaves no rounding from half-typed numbers', () => {
+  const start = glass();
+  // What saving each keystroke would give if every step built on the last one.
+  const chained = [2, 23, 234].reduce((item, g) => rescaleMealItem(item, g / item.grams, g), start);
+  expect(chained.calories).not.toBe(152);
+  expect([2, 23, 234].map((g) => rescaleMealItem(start, g / 200, g)).at(-1)?.calories).toBe(152);
+  expect(rescaleMealItem(start, 1, 200)).toEqual(start);
+});
