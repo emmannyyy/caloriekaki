@@ -11,6 +11,8 @@
  * back to a pure-TS passthrough that still produces a usable base64 data URL.
  */
 
+import { oneAtATime } from '../services/oneAtATime';
+
 export const MAX_IMAGE_WIDTH = 896;
 export const JPEG_COMPRESSION_QUALITY = 0.72;
 /** Alias kept for callers/tests that use the shorter name. */
@@ -193,24 +195,29 @@ function buildPassthroughPreparedImage(resolved: ResolvedImageInput): PreparedIm
   };
 }
 
-async function compressWithExpoImageManipulator(
+interface SavedJpeg {
+  uri: string;
+  width: number;
+  height: number;
+  base64?: string;
+}
+
+async function resizeToJpeg(
   source: string,
-  maxWidth: number,
-  quality: number,
-): Promise<PreparedImage> {
+  { maxWidth, maxHeight, quality, base64 }: { maxWidth: number; maxHeight?: number; quality: number; base64: boolean },
+): Promise<SavedJpeg> {
   const mod = await import('expo-image-manipulator');
-  let saved: { uri: string; width: number; height: number; base64?: string };
 
   if (mod.ImageManipulator && typeof mod.ImageManipulator.manipulate === 'function') {
     // Downsample while decoding so full-resolution camera photos never blow up memory.
-    const context = mod.ImageManipulator.manipulate(source, { maxWidth });
+    const context = mod.ImageManipulator.manipulate(source, maxHeight ? { maxWidth, maxHeight } : { maxWidth });
     try {
       const image = await context.renderAsync();
       try {
-        saved = await image.saveAsync({
+        return await image.saveAsync({
           compress: quality,
           format: mod.SaveFormat.JPEG,
-          base64: true,
+          base64,
         });
       } finally {
         try {
@@ -226,16 +233,35 @@ async function compressWithExpoImageManipulator(
         // Ignore.
       }
     }
-  } else if (typeof mod.manipulateAsync === 'function') {
+  }
+  if (typeof mod.manipulateAsync === 'function') {
     // Older SDK compatibility path.
-    saved = await mod.manipulateAsync(
+    return mod.manipulateAsync(
       source,
       [{ resize: { width: maxWidth } }],
-      { compress: quality, format: mod.SaveFormat.JPEG, base64: true },
+      { compress: quality, format: mod.SaveFormat.JPEG, base64 },
     );
-  } else {
-    throw new Error('expo-image-manipulator API unavailable.');
   }
+  throw new Error('expo-image-manipulator API unavailable.');
+}
+
+/** The longest side of a photo kept with a meal: sharp full screen, a few hundred KB. */
+export const KEPT_PHOTO_SIDE = 1600;
+
+/** Makes a small JPEG of a photo and says where it is. */
+export async function shrinkPhoto(uri: string): Promise<string> {
+  const saved = await oneAtATime(() =>
+    resizeToJpeg(uri, { maxWidth: KEPT_PHOTO_SIDE, maxHeight: KEPT_PHOTO_SIDE, quality: 0.85, base64: false }),
+  );
+  return saved.uri;
+}
+
+async function compressWithExpoImageManipulator(
+  source: string,
+  maxWidth: number,
+  quality: number,
+): Promise<PreparedImage> {
+  const saved = await oneAtATime(() => resizeToJpeg(source, { maxWidth, quality, base64: true }));
 
   if (!saved || !saved.base64) {
     throw new Error('expo-image-manipulator did not return base64 data.');

@@ -1,6 +1,7 @@
 import type { MealDraft, MealType } from '../types';
 
-export type ScanJobStatus = 'waiting' | 'working' | 'ready' | 'failed';
+/** `asking` holds several photos until the person says whether they are one meal. */
+export type ScanJobStatus = 'asking' | 'waiting' | 'working' | 'ready' | 'failed';
 
 export interface ScanJobProblem {
   title: string;
@@ -28,10 +29,16 @@ export interface ScanJob {
   tries: number;
   draft?: MealDraft;
   problem?: ScanJobProblem;
+  /** Its photos are still being copied somewhere safe. Counting starts after that. */
+  saving?: boolean;
+  /** Too many photos were picked for one meal, so each became its own. */
+  splitUp?: boolean;
 }
 
-export type NewScanJob = Pick<ScanJob, 'photoUris' | 'text' | 'dateKey' | 'mealType'> & {
+export type NewScanJob = Pick<ScanJob, 'photoUris' | 'text' | 'dateKey' | 'mealType' | 'saving' | 'splitUp'> & {
   scanId?: string;
+  /** Ask whether the photos are one meal before counting. */
+  ask?: boolean;
   /** When the scan began, if that was before now. */
   createdAt?: string;
 };
@@ -92,27 +99,59 @@ export class ScanQueue {
 
   /** `running` hands over a scan already in progress instead of starting it again. */
   add(input: NewScanJob, running?: Promise<MealDraft>): ScanJob {
-    const now = this.now();
-    const job: ScanJob = {
-      id: `job_${now.toString(36)}_${randomId()}`,
-      scanId: input.scanId ?? newScanId(now),
-      photoUris: input.photoUris,
-      text: input.text,
-      createdAt: input.createdAt ?? new Date(now).toISOString(),
-      dateKey: input.dateKey,
-      mealType: input.mealType,
-      status: running ? 'working' : 'waiting',
-      tries: running ? 1 : 0,
-    };
+    const job = this.newJob(input, running !== undefined);
     this.commit([...this.jobs, job]);
     if (running) void this.settle(job.id, running);
     else this.pump();
     return job;
   }
 
-  /** Points a job at the permanent copy of its photo. */
-  setPhotos(id: string, photoUris: string[]): void {
-    this.patch(id, { photoUris });
+  addMany(inputs: NewScanJob[]): ScanJob[] {
+    const added = inputs.map((input) => this.newJob(input));
+    this.commit([...this.jobs, ...added]);
+    this.pump();
+    return added;
+  }
+
+  /** Several photos are one meal, or a meal each. */
+  answer(id: string, answer: 'one' | 'separate'): void {
+    const job = this.jobs.find((entry) => entry.id === id);
+    if (job?.status !== 'asking') return;
+    const meals =
+      answer === 'one'
+        ? [{ ...job, status: 'waiting' as const }]
+        : job.photoUris.map((uri) =>
+            this.newJob({
+              photoUris: [uri],
+              dateKey: job.dateKey,
+              mealType: job.mealType,
+              createdAt: job.createdAt,
+              saving: job.saving,
+            }),
+          );
+    this.commit(this.jobs.flatMap((entry) => (entry.id === id ? meals : [entry])));
+    this.pump();
+  }
+
+  /** Points at the kept copy of a photo. False when no meal has that photo any more. */
+  replacePhoto(from: string, to: string): boolean {
+    if (!this.jobs.some((job) => job.photoUris.includes(from))) return false;
+    this.commit(
+      this.jobs.map((job) =>
+        job.photoUris.includes(from) ? { ...job, photoUris: job.photoUris.map((uri) => (uri === from ? to : uri)) } : job,
+      ),
+    );
+    return true;
+  }
+
+  photosSaved(id: string): void {
+    this.patch(id, { saving: undefined });
+    this.pump();
+  }
+
+  /** Changes made while checking a meal. */
+  update(id: string, change: Pick<ScanJob, 'photoUris' | 'draft' | 'saving'>): void {
+    this.patch(id, change);
   }
 
   retry(id: string): void {
@@ -142,14 +181,33 @@ export class ScanQueue {
   /** Call when the app opens or comes back: picks up anything that was cut off. */
   wake(): void {
     this.pausedUntil = 0;
-    this.commit(
-      this.jobs.map((job) =>
-        job.status === 'failed' && job.problem?.retryOnOpen
-          ? { ...job, status: 'waiting' as const, tries: 0, problem: undefined }
-          : job,
-      ),
-    );
+    if (this.jobs.some((job) => job.status === 'failed' && job.problem?.retryOnOpen)) {
+      this.commit(
+        this.jobs.map((job) =>
+          job.status === 'failed' && job.problem?.retryOnOpen
+            ? { ...job, status: 'waiting' as const, tries: 0, problem: undefined }
+            : job,
+        ),
+      );
+    }
     this.pump();
+  }
+
+  private newJob(input: NewScanJob, running = false): ScanJob {
+    const now = this.now();
+    return {
+      id: `job_${now.toString(36)}_${randomId()}`,
+      scanId: input.scanId ?? newScanId(now),
+      photoUris: input.photoUris,
+      text: input.text,
+      createdAt: input.createdAt ?? new Date(now).toISOString(),
+      dateKey: input.dateKey,
+      mealType: input.mealType,
+      status: input.ask ? 'asking' : running ? 'working' : 'waiting',
+      tries: running ? 1 : 0,
+      ...(input.saving ? { saving: true } : {}),
+      ...(input.splitUp ? { splitUp: true } : {}),
+    };
   }
 
   private now(): number {
@@ -177,7 +235,7 @@ export class ScanQueue {
   private pump(): void {
     if (this.now() < this.pausedUntil) return;
     while (this.jobs.filter((job) => job.status === 'working').length < MAX_AT_ONCE) {
-      const next = this.jobs.find((job) => job.status === 'waiting');
+      const next = this.jobs.find((job) => job.status === 'waiting' && !job.saving);
       if (!next) return;
       this.patch(next.id, { status: 'working', tries: next.tries + 1 });
       const job = this.jobs.find((entry) => entry.id === next.id)!;

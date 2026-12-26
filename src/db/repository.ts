@@ -842,11 +842,12 @@ export class ExpoSqliteRepository implements StorageAdapter {
       'SELECT date_key FROM meals UNION SELECT date_key FROM workouts',
     );
     const keys = new Set(rows.map((row) => row.date_key));
-    if (this.extraWorkoutRepo) {
-      const extra = this.extraWorkoutRepo.listAllWorkouts
-        ? await this.extraWorkoutRepo.listAllWorkouts()
-        : await this.extraWorkoutRepo.listRecentWorkouts(100_000);
-      for (const session of extra) keys.add(session.dateKey);
+    const extra = this.extraWorkoutRepo;
+    if (extra?.listWorkoutDateKeys) {
+      for (const day of await extra.listWorkoutDateKeys()) keys.add(day);
+    } else if (extra) {
+      const sessions = extra.listAllWorkouts ? await extra.listAllWorkouts() : await extra.listRecentWorkouts(100_000);
+      for (const session of sessions) keys.add(session.dateKey);
     }
     return Array.from(keys);
   }

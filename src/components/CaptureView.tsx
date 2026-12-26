@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import { StatusBar } from 'expo-status-bar';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { countingJobs, useScanJobs } from '../context/ScanQueueContext';
+import type { PhotoPick } from '../services/photoPicks';
 import { colors, radii, spacing } from '../theme/tokens';
 import { CameraIcon, DumbbellIcon, GalleryIcon, SearchIcon, TypeIcon, XIcon } from './AppIcons';
+import { PhotosOnTheWay, PhotoThumb, SameMeal } from './PhotoTray';
 
 export interface CaptureViewProps {
   /** True when adding another dish to a meal that is already being reviewed. */
@@ -19,9 +22,16 @@ export interface CaptureViewProps {
   onKeepSnapping?: (next: boolean) => void;
   /** Photos already queued in this session. */
   snapped?: string[];
-  stillCounting?: number;
-  /** Something queued hit a limit or an error, so not everything is counted. */
-  notCounted?: boolean;
+  /** Album photos that haven't arrived yet. */
+  picks?: PhotoPick[];
+  /** This many photos were too many for one meal, so each became its own. */
+  splitCount?: number;
+  /** The album can't be opened again yet. */
+  albumBusy?: boolean;
+  onPickAgain: (id: string) => void;
+  onRemovePick: (id: string) => void;
+  /** Several photos waiting to hear whether they are one meal. */
+  sameMeal?: { photoUris: string[]; onOne: () => void; onSeparate: () => void; onRemove: () => void } | null;
   onPhoto: (uri: string) => void;
   onBarcode: (code: string) => void;
   onPickLibrary: () => void;
@@ -44,8 +54,12 @@ export function CaptureView({
   keepSnapping,
   onKeepSnapping,
   snapped = [],
-  stillCounting = 0,
-  notCounted = false,
+  picks = [],
+  albumBusy = false,
+  splitCount = 0,
+  onPickAgain,
+  onRemovePick,
+  sameMeal = null,
   onPhoto,
   onBarcode,
   onPickLibrary,
@@ -113,6 +127,8 @@ export function CaptureView({
 
   const denied = permission !== null && !permission.granted && !permission.canAskAgain;
   const live = Boolean(permission?.granted) && !failed;
+  const coming = picks.filter((pick) => pick.state !== 'opening');
+  const loading = coming.some((pick) => pick.state !== 'failed');
 
   return (
     <View style={styles.root}>
@@ -126,14 +142,14 @@ export function CaptureView({
           onCameraReady={() => setReady(true)}
           onMountError={() => setFailed(true)}
           barcodeScannerSettings={{ barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e'] }}
-          onBarcodeScanned={adding ? undefined : handleBarcode}
+          onBarcodeScanned={adding || sameMeal || splitCount > 0 ? undefined : handleBarcode}
         />
       ) : null}
 
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.flash, { opacity: flash }]} />
 
       <View style={[styles.top, { paddingTop: insets.top + spacing.sm }]}>
-        <Pressable onPress={onClose} style={styles.roundBtn} accessibilityRole="button" accessibilityLabel="Close camera">
+        <Pressable onPress={onClose} style={styles.roundBtn} accessibilityRole="button" accessibilityLabel="Close camera" testID="camera-close">
           <XIcon size={20} color="#FFFFFF" />
         </Pressable>
         <View style={styles.topActions}>
@@ -187,17 +203,30 @@ export function CaptureView({
       </View>
 
       <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 12) + spacing.sm }]}>
+        {sameMeal ? (
+          <View style={styles.tray}>
+            <SameMeal onCamera {...sameMeal} />
+          </View>
+        ) : (
+        <>
+        {splitCount > 0 ? (
+          <Text style={styles.tip} testID="camera-split-note" accessibilityLiveRegion="polite">
+            {splitCount} photos, so each one is its own meal
+          </Text>
+        ) : coming.length > 0 ? (
+          <View style={styles.tray}>
+            {coming.map((pick) => (
+              <PhotosOnTheWay key={pick.id} pick={pick} onCamera onAgain={onPickAgain} onRemove={onRemovePick} />
+            ))}
+          </View>
+        ) : keepSnapping && !adding && !barcodeHint && snapped.length > 0 ? (
+          <CountingTip />
+        ) : (
         <Text style={styles.tip}>
           {adding
             ? 'Snap the next dish or drink'
             : barcodeHint
               ? 'Point at the barcode'
-              : keepSnapping && snapped.length > 0
-                ? stillCounting > 0
-                  ? `Counting ${stillCounting}. Snap the next meal or tap Done`
-                  : notCounted
-                    ? 'Photos saved, not all counted yet. Tap Done'
-                    : 'All counted. Tap Done to check them'
               : keepSnapping
                 ? 'One photo per meal. Results wait on Today'
               : scansLeft !== undefined
@@ -206,8 +235,9 @@ export function CaptureView({
                   : `Snap your food, or point at a barcode\n${scansLeft} photo ${scansLeft === 1 ? 'scan' : 'scans'} left today`
                 : 'Snap your food, or point at a barcode'}
         </Text>
+        )}
 
-        {keepSnapping !== undefined && onKeepSnapping ? (
+        {keepSnapping !== undefined && onKeepSnapping && coming.length === 0 && splitCount === 0 ? (
           <View style={styles.pace} accessibilityRole="radiogroup">
             {([false, true] as const).map((later) => (
               <Pressable
@@ -219,6 +249,7 @@ export function CaptureView({
                 style={[styles.paceBtn, keepSnapping === later && styles.paceBtnOn]}
                 accessibilityRole="radio"
                 accessibilityState={{ checked: keepSnapping === later }}
+                testID={later ? 'camera-keep-snapping' : 'camera-see-now'}
               >
                 <Text maxFontSizeMultiplier={1.2} style={[styles.paceText, keepSnapping === later && styles.paceTextOn]}>
                   {later ? 'Keep snapping' : 'See result now'}
@@ -231,9 +262,11 @@ export function CaptureView({
         <View style={styles.shutterRow}>
           <Pressable
             onPress={onPickLibrary}
-            style={({ pressed }) => [styles.sideBtn, pressed && styles.pressed]}
+            disabled={albumBusy}
+            style={({ pressed }) => [styles.sideBtn, albumBusy && styles.shutterOff, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Choose from photos"
+            testID="camera-photos"
           >
             <GalleryIcon size={22} color="#FFFFFF" />
             <Text maxFontSizeMultiplier={1.2} style={styles.sideLabel}>Photos</Text>
@@ -245,22 +278,36 @@ export function CaptureView({
             style={({ pressed }) => [styles.shutter, (!live || !ready) && styles.shutterOff, pressed && styles.shutterPressed]}
             accessibilityRole="button"
             accessibilityLabel="Take photo and scan"
+            testID="camera-shutter"
           >
             <View style={styles.shutterCore}>{taking ? <ActivityIndicator color={colors.primary} /> : null}</View>
           </Pressable>
 
-          {snapped.length > 0 ? (
+          {snapped.length > 0 || (loading && !adding) ? (
             <Pressable
               onPress={onDone}
               style={({ pressed }) => [styles.sideBtn, pressed && styles.pressed]}
               accessibilityRole="button"
-              accessibilityLabel={`Done, ${snapped.length} ${snapped.length === 1 ? 'meal' : 'meals'} snapped`}
+              accessibilityLabel={
+                snapped.length > 0
+                  ? `Done, ${snapped.length} ${snapped.length === 1 ? 'meal' : 'meals'} snapped`
+                  : 'Done, photos still loading'
+              }
+              testID="camera-done"
             >
               <Animated.View style={{ transform: [{ scale: bump }] }}>
-                <Image source={{ uri: snapped[snapped.length - 1] }} style={styles.stack} />
-                <View style={styles.stackBadge}>
-                  <Text maxFontSizeMultiplier={1} style={styles.stackCount}>{snapped.length}</Text>
-                </View>
+                {snapped.length > 0 ? (
+                  <PhotoThumb uri={snapped[snapped.length - 1]} style={styles.stack} />
+                ) : (
+                  <View style={[styles.stack, styles.stackLoading]}>
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  </View>
+                )}
+                {snapped.length > 0 ? (
+                  <View style={styles.stackBadge}>
+                    <Text maxFontSizeMultiplier={1} style={styles.stackCount}>{snapped.length}</Text>
+                  </View>
+                ) : null}
               </Animated.View>
               <Text maxFontSizeMultiplier={1.2} style={styles.doneLabel}>Done</Text>
             </Pressable>
@@ -270,6 +317,7 @@ export function CaptureView({
               style={({ pressed }) => [styles.sideBtn, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Enter barcode number"
+              testID="camera-enter-barcode"
             >
               <Text style={styles.digits}>123</Text>
               <Text maxFontSizeMultiplier={1.2} style={styles.sideLabel}>Enter</Text>
@@ -280,6 +328,7 @@ export function CaptureView({
               style={({ pressed }) => [styles.sideBtn, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Type what you ate"
+              testID="camera-type"
             >
               <TypeIcon size={22} color="#FFFFFF" />
               <Text maxFontSizeMultiplier={1.2} style={styles.sideLabel}>Type</Text>
@@ -293,6 +342,7 @@ export function CaptureView({
             style={({ pressed }) => [styles.searchBar, styles.searchBarFlex, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Add food by hand"
+            testID="camera-by-hand"
           >
             <SearchIcon size={16} color="rgba(255,255,255,0.8)" />
             <Text maxFontSizeMultiplier={1.25} style={styles.searchText} numberOfLines={1}>
@@ -306,14 +356,32 @@ export function CaptureView({
               style={({ pressed }) => [styles.exercisePill, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Log exercise instead"
+              testID="camera-exercise"
             >
               <DumbbellIcon size={16} color="#FFFFFF" strokeWidth={2} />
               <Text maxFontSizeMultiplier={1.25} style={styles.exercisePillText}>Exercise</Text>
             </Pressable>
           ) : null}
         </View>
+        </>
+        )}
       </View>
     </View>
+  );
+}
+
+/** Watches the queue by itself, so a finished meal doesn't redraw the camera. */
+function CountingTip() {
+  const counting = useScanJobs(countingJobs);
+  const stuck = useScanJobs((jobs) => jobs.some((job) => job.status === 'failed'));
+  return (
+    <Text style={styles.tip}>
+      {counting > 0
+        ? `Counting ${counting}. Snap the next meal or tap Done`
+        : stuck
+          ? 'Photos saved, not all counted yet. Tap Done'
+          : 'All counted. Tap Done to check them'}
+    </Text>
   );
 }
 
@@ -380,12 +448,14 @@ const styles = StyleSheet.create({
     borderRadius: radii.lg,
   },
   flash: { backgroundColor: '#FFFFFF' },
+  tray: { padding: spacing.md, gap: spacing.md, borderRadius: radii.xl, backgroundColor: 'rgba(0,0,0,0.62)' },
   pace: { alignSelf: 'center', flexDirection: 'row', padding: 3, borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.42)' },
   paceBtn: { minHeight: 42, paddingHorizontal: 16, borderRadius: 21, justifyContent: 'center' },
   paceBtnOn: { backgroundColor: '#FFFFFF' },
   paceText: { color: '#FFFFFF', fontSize: 14.5, fontWeight: '600' },
   paceTextOn: { color: colors.ink, fontWeight: '700' },
   stack: { width: 46, height: 46, borderRadius: 12, borderWidth: 2, borderColor: '#FFFFFF' },
+  stackLoading: { backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' },
   stackBadge: {
     position: 'absolute',
     top: -7,
