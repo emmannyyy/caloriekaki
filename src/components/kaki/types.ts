@@ -16,7 +16,7 @@ export type KakiMood = 'happy' | 'proud' | 'focused' | 'sleepy' | 'worried' | 'w
 /** Kaki grows with the person's total active days and never shrinks back. */
 export type KakiStage = 'pup' | 'paddler' | 'athlete' | 'champion' | 'legend';
 
-/** Things Kaki can wear, unlocked by milestones, the clam shop, or inviting a friend. */
+/** Things Kaki can wear, unlocked by milestones, the clam shop, or bringing friends. */
 export type KakiOutfit =
   | 'headband'
   | 'cap'
@@ -32,7 +32,8 @@ export type KakiOutfit =
   | 'batik'
   | 'hawker_tee'
   | 'raincoat'
-  | 'buddy_scarf';
+  | 'buddy_scarf'
+  | 'captain_cap';
 
 /** Hand-held or wrist extras bought in Kaki's shop. */
 export type KakiAccessory =
@@ -43,13 +44,14 @@ export type KakiAccessory =
   | 'boba'
   | 'smartwatch';
 
-/** Companion pets bought in Kaki's shop. */
+/** Companion pets from Kaki's shop. `raft_pup` comes from bringing friends. */
 export type KakiPet =
   | 'kingfisher'
   | 'baby_otter'
   | 'mynah'
   | 'hornbill'
-  | 'community_cat';
+  | 'community_cat'
+  | 'raft_pup';
 
 /** Singapore scenes behind Kaki, bought in Kaki's shop. */
 export type KakiBackground =

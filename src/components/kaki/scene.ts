@@ -508,7 +508,7 @@ export function buildFace({ pose = 'idle', mood: asked, stage, outfit, small }: 
   const mood: Face = asked ?? poseMood[pose];
   const o: HeadLook = { mood, stage, outfit, look: pose === 'think' ? [0.45, -0.5] : [0, 0], small };
   const blinks = mood !== 'proud' && mood !== 'sleepy' && outfit !== 'shades';
-  const tall = outfit === 'crown' ? 26 : outfit === 'cap' || outfit === 'bucket_hat' ? 14 : stage === 'pup' && !outfit ? 14 : 0;
+  const tall = outfit === 'crown' || outfit === 'captain_cap' ? 26 : outfit === 'cap' || outfit === 'bucket_hat' ? 14 : stage === 'pup' && !outfit ? 14 : 0;
   const side = 208 + tall;
   return {
     view: [-side / 2, -side / 2 - tall / 2, side],

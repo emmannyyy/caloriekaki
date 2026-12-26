@@ -24,10 +24,11 @@ export const headDefs: Defs = {
   headWide: { t: 'clip', d: HEAD_WIDE },
 };
 
-type Gear = 'tuft' | 'goggles' | 'band' | 'champ' | 'legend' | 'cap' | 'crown' | 'bucket_hat';
+type Gear = 'tuft' | 'goggles' | 'band' | 'champ' | 'legend' | 'cap' | 'crown' | 'bucket_hat' | 'captain_cap';
+const HATS: readonly (KakiOutfit | undefined)[] = ['cap', 'crown', 'bucket_hat', 'captain_cap'];
 function gearFor(stage: KakiStage, outfit?: KakiOutfit): Gear {
   if (outfit === 'headband') return 'band';
-  if (outfit === 'cap' || outfit === 'crown' || outfit === 'bucket_hat') return outfit;
+  if (HATS.includes(outfit)) return outfit as Gear;
   return { pup: 'tuft', paddler: 'goggles', athlete: 'band', champion: 'champ', legend: 'legend' }[stage] as Gear;
 }
 
@@ -217,7 +218,7 @@ export function headFront(o: HeadLook): Shape[] {
   if (mood === 'worried' && !small) {
     out.push(path('M71 -30C79 -18 81 -12 76 -7C71 -3 64 -6 64 -13C64 -18 68 -23 71 -30Z', 'url(#glass)'), circle(69, -12, 2, '#FFFFFF', { opacity: 0.8 }));
   }
-  out.push(...(outfit === 'headband' || outfit === 'cap' || outfit === 'crown' || outfit === 'bucket_hat' ? [worn(gear(o))] : gear(o)));
+  out.push(...(outfit === 'headband' || HATS.includes(outfit) ? [worn(gear(o))] : gear(o)));
   if (outfit === 'shades') out.push(worn(shades(tx, ty)), ...(mood === 'worried' || mood === 'focused' ? brows(mood, tx, ty - 1, small) : []));
   return out;
 }
@@ -325,6 +326,22 @@ function gear({ stage, outfit, look: [tx, ty], small }: HeadLook): Shape[] {
           { transform: `translate(${5 + tx * 4} -62) rotate(5)` },
         ),
       ];
+    case 'captain_cap': {
+      // Only from bringing friends: a gold ship's cap with a navy band and an anchor
+      const x = tx * 10;
+      return [
+        path('M-78 -48C-90 -60 -104 -72 -101 -84C-96 -103 -48 -120 0 -120C48 -120 96 -103 101 -84C104 -72 90 -60 78 -48C44 -66 -44 -66 -78 -48Z', 'url(#gold)', { stroke: '#A8650F', strokeWidth: 1.6, strokeLinejoin: 'round' }),
+        path('M-101 -84C-88 -70 -46 -80 0 -80C46 -80 88 -70 101 -84C104 -72 90 -60 78 -48C44 -66 -44 -66 -78 -48C-90 -60 -104 -72 -101 -84Z', '#B86E12', { opacity: 0.28 }),
+        line('M-84 -90C-68 -104 -40 -111 -14 -113', '#FFFFFF', 4, { opacity: 0.6 }),
+        path('M-79 -50C-44 -70 44 -70 79 -50L83 -27C48 -46 -48 -46 -83 -27Z', 'url(#blueDeep)', { stroke: '#0B1B4D', strokeWidth: 1.2, strokeOpacity: 0.6 }),
+        line('M-80 -33C-46 -51 46 -51 80 -33', '#FFD466', 3.6),
+        path(`M-80 -29C-48 -47 48 -47 80 -29C76 -21 ${66 + x} -17 ${58 + x} -18C${30 + x} -34 ${x - 30} -34 ${x - 58} -18C${x - 66} -17 -76 -21 -80 -29Z`, INK),
+        line(`M${x - 48} -28C${x - 22} -38 ${x + 22} -38 ${x + 48} -28`, '#FFFFFF', 2.6, { opacity: 0.3 }),
+        circle(x, -73, small ? 19 : 17.5, 'url(#blueDeep)', { stroke: '#FFE9A8', strokeWidth: 3 }),
+        circle(x, -82.5, 2.8, 'none', { stroke: '#FFE9A8', strokeWidth: 2.4 }),
+        line(`M${x} -79V-63M${x - 5} -75.5H${x + 5}M${x - 9} -70C${x - 8} -64 ${x - 4} -62.500 ${x} -62.500C${x + 4} -62.500 ${x + 8} -64 ${x + 9} -70`, '#FFE9A8', 2.8),
+      ];
+    }
     case 'bucket_hat': {
       const x = tx * 8;
       return [

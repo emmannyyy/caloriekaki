@@ -1,13 +1,14 @@
 /**
  * Expanded badge catalog & pure evaluation from logged history.
  *
- * All non-streak badges are derived directly from meals, workouts, and habits
- * (never stored counters), so backfills, edits, and deletions always stay exact.
+ * Badges are derived directly from meals, workouts, and habits (never stored
+ * counters), so backfills, edits, and deletions always stay exact. The Friends
+ * ones come from the server's count of friends and the days a picture was shared.
  */
 import type { DailyGoals, Habit, HabitLog, MealLog, WorkoutSession } from '../../types';
 import { MILESTONES, toDay, type Journey } from './engine';
 
-export type BadgeGroup = 'logging' | 'food' | 'training' | 'streaks' | 'singapore';
+export type BadgeGroup = 'logging' | 'food' | 'training' | 'streaks' | 'singapore' | 'friends';
 
 export const BADGE_GROUPS: ReadonlyArray<{ id: BadgeGroup; label: string }> = [
   { id: 'logging', label: 'Logging' },
@@ -15,6 +16,7 @@ export const BADGE_GROUPS: ReadonlyArray<{ id: BadgeGroup; label: string }> = [
   { id: 'training', label: 'Training' },
   { id: 'streaks', label: 'Streaks' },
   { id: 'singapore', label: 'Singapore' },
+  { id: 'friends', label: 'Friends' },
 ];
 
 export type NonStreakBadgeId =
@@ -34,7 +36,13 @@ export type NonStreakBadgeId =
   | 'hawker_explorer'
   | 'kopi_siu_dai_week'
   | 'kopitiam_morning'
-  | 'cai_fan_pro';
+  | 'cai_fan_pro'
+  | 'raft_starter'
+  | 'good_company'
+  | 'full_raft'
+  | 'otter_colony'
+  | 'show_and_tell'
+  | 'storyteller';
 
 export interface BadgeDef {
   id: NonStreakBadgeId;
@@ -44,6 +52,8 @@ export interface BadgeDef {
   target: number;
   clams: number;
   accent: string;
+  /** For the Friends group: friends who finished their days, or days a picture was shared. */
+  counts?: 'friends' | 'shares';
 }
 
 export const BADGE_DEFS: ReadonlyArray<BadgeDef> = [
@@ -71,7 +81,17 @@ export const BADGE_DEFS: ReadonlyArray<BadgeDef> = [
   { id: 'kopi_siu_dai_week', group: 'singapore', name: 'Kopi Siu Dai Week', description: 'Kosong, siu dai or zero-sugar 5 days in a week', target: 5, clams: 15, accent: '#0F766E' },
   { id: 'kopitiam_morning', group: 'singapore', name: 'Kopitiam Morning', description: 'Log 5 SG breakfasts', target: 5, clams: 12, accent: '#92400E' },
   { id: 'cai_fan_pro', group: 'singapore', name: 'Cai Fan Pro', description: 'Log 5 cai fan or nasi padang meals', target: 5, clams: 12, accent: '#16803C' },
+
+  // Friends
+  { id: 'raft_starter', group: 'friends', name: 'Raft Starter', description: '1 friend joined with your code', target: 1, clams: 10, accent: '#0284C7', counts: 'friends' },
+  { id: 'good_company', group: 'friends', name: 'Good Company', description: '3 friends joined with your code', target: 3, clams: 15, accent: '#0F766E', counts: 'friends' },
+  { id: 'full_raft', group: 'friends', name: 'Full Raft', description: '5 friends joined, and a Raft Pup for Kaki', target: 5, clams: 20, accent: '#1D4ED8', counts: 'friends' },
+  { id: 'otter_colony', group: 'friends', name: 'Otter Colony', description: '15 friends joined, and a gold cap for Kaki', target: 15, clams: 25, accent: '#D97706', counts: 'friends' },
+  { id: 'show_and_tell', group: 'friends', name: 'Show and Tell', description: 'Share a day card, recap or badge picture', target: 1, clams: 8, accent: '#E05224', counts: 'shares' },
+  { id: 'storyteller', group: 'friends', name: 'Storyteller', description: 'Share a picture on 10 different days', target: 10, clams: 15, accent: '#7C3AED', counts: 'shares' },
 ];
+
+export const isFriendBadge = (achievementId: string): boolean => badgeDefById(achievementId)?.counts === 'friends';
 
 export interface BadgeProgress extends BadgeDef {
   current: number;
@@ -97,6 +117,12 @@ export interface BadgeEvaluationInput {
   goals: Pick<DailyGoals, 'proteinG'>;
   journey: Pick<Journey, 'best'>;
   todayDateKey: string;
+  /** Friends who finished their days, from the server. */
+  qualifiedFriends?: number;
+  /** Days a picture was shared. */
+  shareDays?: number;
+  /** False on phones that can't tell, where the sharing badges would never be earned. */
+  countsShares?: boolean;
 }
 
 export interface BadgeEvaluation {
@@ -288,6 +314,8 @@ export function computeBadges(input: BadgeEvaluationInput): BadgeEvaluation {
   const bestWaterWeek = maxInSevenDayWindow(waterHitDays);
   const bestKopiWeek = maxInSevenDayWindow(kopiLightDays);
 
+  const friends = input.qualifiedFriends ?? 0;
+  const shareDays = input.shareDays ?? 0;
   const progressMap: Record<NonStreakBadgeId, number> = {
     first_snap: photoMeals,
     ten_meals: mealCount,
@@ -306,9 +334,16 @@ export function computeBadges(input: BadgeEvaluationInput): BadgeEvaluation {
     kopi_siu_dai_week: bestKopiWeek,
     kopitiam_morning: sgBreakfastCount,
     cai_fan_pro: caiFanCount,
+    raft_starter: friends,
+    good_company: friends,
+    full_raft: friends,
+    otter_colony: friends,
+    show_and_tell: shareDays,
+    storyteller: shareDays,
   };
 
-  const badges: BadgeProgress[] = BADGE_DEFS.map((def) => {
+  const shown = BADGE_DEFS.filter((def) => def.counts !== 'shares' || input.countsShares !== false || shareDays >= def.target);
+  const badges: BadgeProgress[] = shown.map((def) => {
     const raw = progressMap[def.id];
     const current = Math.min(def.target, raw);
     return {

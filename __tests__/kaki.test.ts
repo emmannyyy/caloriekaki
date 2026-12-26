@@ -35,9 +35,10 @@ const outfits: (KakiOutfit | undefined)[] = [
   'hawker_tee',
   'raincoat',
   'buddy_scarf',
+  'captain_cap',
 ];
 const accessories: KakiAccessory[] = ['kopi_cup', 'water_bottle', 'kettlebell', 'ezlink', 'boba', 'smartwatch'];
-const pets: KakiPet[] = ['kingfisher', 'baby_otter', 'mynah', 'hornbill', 'community_cat'];
+const pets: KakiPet[] = ['kingfisher', 'baby_otter', 'mynah', 'hornbill', 'community_cat', 'raft_pup'];
 const backgrounds: KakiBackground[] = ['void_deck', 'hawker', 'ecp', 'mrt', 'bukit_timah', 'marina_bay'];
 const vibes: WeeklyVibe[] = ['radiant', 'steady', 'cozy', 'rested'];
 

@@ -76,6 +76,7 @@ export const paints: Defs = {
   foliage: v([0, '#4ADE80'], [1, '#15803D']),
   hdbWall: v([0, '#FAF5EE'], [1, '#EDE3D5']),
   kingfisherBlue: diag([0, '#38BDF8'], [0.5, '#0284C7'], [1, '#1D4ED8']),
+  pupFur: ball(0.36, 0.22, 0.86, [0, '#E3BC90'], [0.5, '#C4925F'], [1, '#97663D']),
   ginger: diag([0, '#FDBA74'], [0.5, '#EA8B44'], [1, '#C26128']),
   vibeRadiant: ball(0.5, 0.5, 0.5, [0, '#FFE484', 0.58], [0.6, '#FFC247', 0.2], [1, '#FFC247', 0]),
   vibeSteady: ball(0.5, 0.5, 0.5, [0, '#FFDFAA', 0.42], [0.65, '#F7B873', 0.14], [1, '#F7B873', 0]),

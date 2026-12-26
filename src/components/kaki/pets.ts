@@ -1,4 +1,4 @@
-import { circle, line, oval, path, place, type Shape } from './core';
+import { circle, line, oval, path, place, star, type Shape } from './core';
 import { pulse, swing, type Part } from './motion';
 import { EDGE, INK } from './paint';
 import type { KakiPet } from './types';
@@ -42,6 +42,32 @@ export function petShapes(pet: KakiPet): Shape[] {
         oval(12, -5, 3.6, 2.2, 'url(#blush)'),
         oval(-8, 25, 6, 4, 'url(#paw)'),
         oval(9, 25, 6, 4, 'url(#paw)'),
+      ];
+
+    case 'raft_pup':
+      return [
+        // Floats on its back holding a star, paler and fluffier than the baby otter
+        oval(2, 19, 47, 11, 'url(#waterBack)'),
+        path('M22 6C32 6 38 -2 37 -13C45 -6 47 10 35 17C29 20 22 18 18 14Z', 'url(#pupFur)', { stroke: EDGE, strokeWidth: 1.1 }),
+        oval(7, 9, 26, 15, 'url(#pupFur)', { stroke: EDGE, strokeWidth: 1.2 }),
+        oval(8, 5, 18, 9.5, 'url(#cream)'),
+        oval(25, -3, 5, 7.5, 'url(#paw)', { transform: 'rotate(14 25 -3)' }),
+        oval(17, -5, 5, 7.5, 'url(#paw)', { transform: 'rotate(-6 17 -5)' }),
+        path(star(3, -3, 9, 4.6), 'url(#gold)', { stroke: '#A8650F', strokeWidth: 1.2, strokeLinejoin: 'round' }),
+        oval(-4, 3, 5, 3.8, 'url(#paw)', { transform: 'rotate(-24 -4 3)' }),
+        oval(10, 3, 5, 3.8, 'url(#paw)', { transform: 'rotate(24 10 3)' }),
+        circle(-36, -15, 5.5, 'url(#pupFur)', { stroke: EDGE, strokeWidth: 1.1 }),
+        circle(-9, -17, 5.5, 'url(#pupFur)', { stroke: EDGE, strokeWidth: 1.1 }),
+        path('M-30 -21C-31 -28 -27 -31 -23 -31C-24 -29 -23 -27 -22 -26C-20 -30 -16 -31 -13 -29C-16 -28 -16 -25 -16 -21Z', 'url(#pupFur)', { stroke: EDGE, strokeWidth: 1 }),
+        oval(-22, -7, 19, 16.5, 'url(#pupFur)', { stroke: EDGE, strokeWidth: 1.2 }),
+        oval(-22, -2, 13.5, 9.5, 'url(#cream)'),
+        line('M-33 -9Q-29.500 -14 -26 -9M-18 -9Q-14.500 -14 -11 -9', INK, 2.4),
+        oval(-22, -4.5, 4.2, 2.9, '#2C180E'),
+        line('M-26 0Q-24 2.500 -22 0Q-20 2.500 -18 0', INK, 1.7),
+        oval(-33, -3, 3.6, 2.4, 'url(#blush)'),
+        oval(-11, -3, 3.6, 2.4, 'url(#blush)'),
+        path('M-45 17C-39 12 -33 12 -27 16C-20 20 -13 20 -6 16C1 12 8 12 15 16C22 20 29 20 36 16C41 13 46 14 49 17C48 27 27 31 2 31C-23 31 -44 27 -45 17Z', '#58B4F0', { opacity: 0.92 }),
+        line('M-36 22Q-30 18.500 -24 22M-4 24Q2 20.500 8 24M24 22.500Q30 19 36 22.500', '#FFFFFF', 2, { opacity: 0.8 }),
       ];
 
     case 'mynah':
